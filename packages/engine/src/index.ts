@@ -21,4 +21,3 @@ export {
 export * from './npc/brain';
 export * from './actions';
 export { findCharacter } from './util';
-export { onPlayerMessage } from './host';

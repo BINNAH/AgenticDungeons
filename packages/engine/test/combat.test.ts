@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, damagePC, healPC, onPlayerMessage, resolveCast,
-    spawnEnemies, startCombat, unitAction, type CombatEvent, type NpcBrain,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, createPlayerTurn, damagePC, healPC, resolveCast,
+    spawnEnemies, startCombat, unitAction, useConsumable, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -42,35 +42,52 @@ describe('unit_action', () => {
         expect(db.loadGameState(campaignId).combat?.active).toBe(false);
     });
 
-    it('waits for the player when an enemy wins initiative, until onPlayerMessage', async () => {
+    it('lets the player re-decide when an enemy wins initiative, then allows one action next message', async () => {
         const { db, campaignId, ctx } = setup();
-        addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 10 } });
+        const aria = addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 10 } });
         await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
 
         restore = minRolls(); // everything rolls 1: Aria 1 vs goblin 1+2 = 3
 
-        const first = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
-        expect(first.text).toMatch(/It's Aria's turn/);
+        // Message 1: "I attack the goblin" → combat starts, goblin acts first
+        const message1 = { ...ctx, turn: createPlayerTurn('Aria', [aria.id]) };
+        const first = await run(unitAction, message1, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(first.text).toMatch(/It's Aria's turn — ask their player/);
         const goblinAttack = first.result.details.events!.find(e => e.type === 'attack');
         expect(goblinAttack).toMatchObject({ attacker: 'Goblin', target: 'Aria', hit: false, fumble: true });
 
-        // The DM tries to act again before the player has spoken
-        const blocked = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
-        expect(blocked.text).toMatch(/Wait for Aria's player/);
+        // The DM retries the declared attack in the same message
+        const blocked = await run(unitAction, message1, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(blocked.text).toMatch(/action for this message is already used/);
 
-        onPlayerMessage(db, campaignId);
-        const allowed = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        // Message 2: the player chooses
+        const message2 = { ...ctx, turn: createPlayerTurn('Aria', [aria.id]) };
+        const allowed = await run(unitAction, message2, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
         const events = allowed.result.details.events!;
         expect(events.filter(e => e.type === 'attack').map(e => (e as { attacker: string }).attacker)).toEqual(['Aria', 'Goblin']);
         expect(events.at(-2)).toMatchObject({ type: 'turn_prompt', name: 'Aria', characterType: 'pc' });
+
+        // It's Aria's turn again, but message 2's action is spent: no chaining rounds
+        const chained = await run(unitAction, message2, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(chained.text).toMatch(/already used/);
     });
 
-    it('refuses to act for a character whose player did not speak', async () => {
+    it('refuses to act for a character the speaker does not control', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, FIGHTER);
-        addCharacter(db, campaignId, WIZARD);
-        const { text } = await run(unitAction, { ...ctx, actingCharacter: 'Bram' }, { character_name: 'Aria', action_type: 'dodge' });
-        expect(text).toMatch(/Cannot act for Aria — the last message was from Bram/);
+        const bram = addCharacter(db, campaignId, WIZARD);
+        const turn = createPlayerTurn('Bram', [bram.id]);
+        const { text } = await run(unitAction, { ...ctx, turn }, { character_name: 'Aria', action_type: 'dodge' });
+        expect(text).toMatch(/Can't act for Aria: this message is from Bram/);
+    });
+
+    it('matches control by character id, not by similar names', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, name: 'Bram' });
+        const abram = addCharacter(db, campaignId, { ...WIZARD, name: 'Abram' });
+        const turn = createPlayerTurn('Abram', [abram.id]);
+        const { text } = await run(unitAction, { ...ctx, turn }, { character_name: 'Bram', action_type: 'dodge' });
+        expect(text).toMatch(/Can't act for Bram/);
     });
 
     it('enforces turn order in combat', async () => {
@@ -81,10 +98,26 @@ describe('unit_action', () => {
 
         restore = minRolls();
         await run(startCombat, ctx, { enemy_names: [] });
-        onPlayerMessage(db, campaignId);
         // Aria (1+2=3) ties both goblins at 3 and goes first; Bram (1+0) is last.
         const { text } = await run(unitAction, ctx, { character_name: 'Bram', action_type: 'dodge' });
-        expect(text).toMatch(/It's not Bram's turn! Current turn: Aria/);
+        expect(text).toMatch(/It's not Bram's turn — it's Aria's/);
+    });
+
+    it('applies turn order to potions too', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const bram = addCharacter(db, campaignId, {
+            ...WIZARD,
+            stats: { ...WIZARD.stats!, dex: 10 },
+            inventory: { equipped: {}, items: [{ index: 'potion-of-healing', name: 'Potion of Healing', quantity: 1, type: 'item' }], gold: 0 },
+        });
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = minRolls();
+        await run(startCombat, ctx, { enemy_names: [] });
+
+        const { text } = await run(useConsumable, { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) }, { character_name: 'Bram', item: 'potion' });
+        expect(text).toMatch(/It's not Bram's turn — it's Aria's/);
+        expect(db.getCharacter(bram.id)?.inventory?.items).toHaveLength(1); // not consumed
     });
 });
 

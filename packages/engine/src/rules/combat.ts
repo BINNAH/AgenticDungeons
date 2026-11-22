@@ -625,15 +625,6 @@ export async function autoStartCombat(
     deps: CombatDeps, collector: CombatEventCollector,
 ): Promise<void> {
     await beginCombat(state, characters, state.enemies, deps, collector);
-
-    // If NPCs went first and it's now a PC's turn, block the DM from acting for them.
-    if (state.combat?.active) {
-        const { initiative, currentTurn } = state.combat;
-        if (initiative[currentTurn]?.type === 'pc' && initiative[0]?.type === 'npc') {
-            state.combat.awaitingPlayerInput = true;
-        }
-    }
-
     deps.db.saveGameState(campaignId, state);
 }
 

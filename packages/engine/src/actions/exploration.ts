@@ -12,6 +12,7 @@ import { autoStartCombat } from '../rules/combat';
 import { getArmor, getMonster, getWeapon } from '../srd';
 import type { CharacterInventory, Enemy, GameState, InventoryItem } from '../types';
 import { findCharacter } from '../util';
+import { checkActor, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 // ── move_to ──────────────────────────────────────────────────────────
@@ -24,11 +25,11 @@ export const moveTo = defineAction({
         location: Type.String({ description: 'Location name or ID to move to (must be connected to current location)' }),
     }),
     async execute(ctx, params) {
-        const { db, campaignId, moveGate } = ctx;
+        const { db, campaignId, turn } = ctx;
 
-        // One move per turn. Bail before touching state so the DM can narrate
-        // the arrival it already has and wrap the turn.
-        if (moveGate?.hasMovedThisTurn()) {
+        // One move per player message. Bail before touching state so the DM can
+        // narrate the arrival it already has and wrap the turn.
+        if (turn?.moved) {
             return textResult('The party has already moved once this turn. Describe what happens at the current location and end your turn — you can continue traveling on the next prompt so the players can keep up with the scene change.');
         }
 
@@ -150,8 +151,11 @@ export const moveTo = defineAction({
         lines.push('', `**Exits:** ${exits.join(', ')}`);
 
         db.saveGameState(campaignId, state);
-        // Only a successful move uses up the turn; failed lookups let the DM retry.
-        moveGate?.markMovedThisTurn();
+        // Only a successful move uses up the message's move; failed lookups let the DM retry.
+        if (turn) turn.moved = true;
+        // Walking into an ambush uses the message's action too: players choose
+        // their first combat move next message, even if they won initiative.
+        if (combatStarted) useAction(ctx);
 
         return combatStarted ? collectorResult(collector, lines.join('\n')) : textResult(lines.join('\n'));
     },
@@ -279,6 +283,8 @@ export const takeItem = defineAction({
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
 
         const availableList = available.map(e => `- ${e.loot.description}`).join('\n');
         const itemQuery = (params.item || '').toLowerCase().trim();

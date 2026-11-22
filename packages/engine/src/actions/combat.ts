@@ -13,6 +13,7 @@ import {
     advancePlayerTurn, autoStartCombat, beginCombat, resolveAttack, resolveCast,
 } from '../rules/combat';
 import { findByName, findCharacter } from '../util';
+import { checkActor, checkCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionContext } from './types';
 
 export const startCombat = defineAction({
@@ -50,14 +51,15 @@ export const startCombat = defineAction({
 
         const collector = new CombatEventCollector();
         await beginCombat(state, characters, combatEnemies, ctx, collector);
+        // Starting combat uses up this message's action: players choose their
+        // first combat action in their next message.
+        useAction(ctx);
 
         const combat = state.combat!;
         if (combat.active) {
             const current = combat.initiative[combat.currentTurn];
             collector.add({ type: 'turn_prompt', name: current.name, characterType: current.type });
             collector.text(`${current.name}'s turn. What do you do?`);
-            // Block the DM from immediately acting for this player
-            if (current.type === 'pc') combat.awaitingPlayerInput = true;
         }
 
         db.saveGameState(campaignId, state);
@@ -79,58 +81,45 @@ export const unitAction = defineAction({
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
 
-        let state = db.loadGameState(campaignId);
+        const state = db.loadGameState(campaignId);
         const characters = db.getCampaignCharacters(campaignId);
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
 
-        // Player-input gate: only act for the character whose player just spoke,
-        // so the DM can't play for other people.
-        if (ctx.actingCharacter) {
-            const acting = ctx.actingCharacter.toLowerCase();
-            const charLower = char.name.toLowerCase();
-            if (acting !== charLower && !charLower.includes(acting) && !acting.includes(charLower)) {
-                return textResult(`Cannot act for ${char.name} — the last message was from ${ctx.actingCharacter}. Wait for ${char.name}'s player to send a message before taking their action.`);
-            }
-        }
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
 
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
-        let inCombat = state.combat?.active ?? false;
         const collector = new CombatEventCollector();
 
         // Attacking a scene enemy outside combat starts combat
-        if (!inCombat && (actionType === 'attack' || actionType === 'cast') && params.target && state.enemies.length > 0) {
-            if (findByName(state.enemies, params.target)) {
-                await autoStartCombat(state, characters, campaignId, ctx, collector);
-                state = db.loadGameState(campaignId);
-                inCombat = true;
+        const startsCombat = !state.combat?.active
+            && (actionType === 'attack' || actionType === 'cast')
+            && !!params.target
+            && !!findByName(state.enemies, params.target);
 
-                // Only resolve the action if this character won initiative. If anyone
-                // went first, let the player re-decide after seeing what happened.
-                const charInitIndex = state.combat!.initiative.findIndex(e => e.id === char.id);
-                if (charInitIndex === 0) {
-                    await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
-                } else {
-                    const current = state.combat!.initiative[state.combat!.currentTurn];
-                    collector.text(`It's ${current.name}'s turn.`);
-                }
-                db.saveGameState(campaignId, state);
-                return collectorResult(collector);
+        if (startsCombat) {
+            await autoStartCombat(state, characters, campaignId, ctx, collector);
+            useAction(ctx);
+
+            // The declared action happens only if this character won initiative.
+            // If anyone went first, the player re-decides after seeing what happened.
+            const combat = state.combat!;
+            if (combat.initiative[0]?.id === char.id) {
+                await resolveUnitAction(ctx, char, params, state, characters, true, collector);
+            } else if (combat.active) {
+                const current = combat.initiative[combat.currentTurn];
+                collector.text(`It's ${current.name}'s turn — ask their player what they do.`);
             }
+            db.saveGameState(campaignId, state);
+            return collectorResult(collector);
         }
 
-        // In combat, validate it's this character's turn
+        const inCombat = state.combat?.active ?? false;
         if (inCombat) {
-            if (state.combat!.awaitingPlayerInput) {
-                return textResult(`Wait for ${char.name}'s player to choose their action. Do NOT call unit_action until the player sends a message.`);
-            }
-            const current = state.combat!.initiative[state.combat!.currentTurn];
-            if (current.type === 'ally') {
-                return textResult(`${current.name} is an NPC ally — their turn resolves automatically.`);
-            }
-            if (current.id !== char.id) {
-                return textResult(`It's not ${char.name}'s turn! Current turn: ${current.name}.`);
-            }
+            const refused = checkCombatAction(ctx, state, char);
+            if (refused) return refused;
+            useAction(ctx);
         }
 
         await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);

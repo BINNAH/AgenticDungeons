@@ -30,23 +30,19 @@ parameters and an `execute(ctx, params)` function. Anything that hosts tools
 can drive it: an agent framework, an MCP server, or a test.
 
 ```ts
-import { GameDB, dmActions, onPlayerMessage } from '@agentic-dnd/engine';
+import { GameDB, dmActions, createPlayerTurn } from '@agentic-dnd/engine';
 
 const db = new GameDB('data/game.db');
 const campaign = db.createCampaign({ name: 'The Goblin Cave' });
 
-// When a player speaks, release any "wait for the player" combat gate.
-onPlayerMessage(db, campaign.id);
+// For each player message: who sent it, and which characters they control.
+// The host decides this from the real sender, never from model output.
+const turn = createPlayerTurn('Aria', [ariaId]);
 
-// When the model calls a tool:
+// When the model calls a tool while answering that message:
 const action = dmActions.find(a => a.name === 'unit_action')!;
 const result = await action.execute(
-    {
-        db,
-        campaignId: campaign.id,
-        actingCharacter: 'Aria', // who actually spoke; set by the host, never by the model
-        npcBrain,                // optional: LLM-driven enemy/ally turns
-    },
+    { db, campaignId: campaign.id, turn, npcBrain /* optional */ },
     { character_name: 'Aria', action_type: 'attack', target: 'goblin' },
 );
 ```
@@ -55,9 +51,16 @@ Design rules the engine enforces:
 
 - **Server-authoritative dice.** All rolls happen inside actions. The model
   decides *what* happens; the engine decides *how it turns out*.
-- **No playing for other people.** `unit_action` only acts for the character
-  whose player just spoke (`actingCharacter`), and combat waits for a real
-  player message before a PC's turn (`onPlayerMessage`).
+- **No playing for other people.** Each player message gets a `PlayerTurn`.
+  Actions that commit a character (attacking, casting, drinking a potion,
+  handing over gear) only work for characters the speaker controls. In
+  combat, a message buys at most one turn-consuming action, on that
+  character's initiative turn, so the DM can't chain rounds or take the next
+  player's turn. Starting combat uses up the message's action; players pick
+  their first combat move next message. The party moves at most once per
+  message. Refusals tell the DM what to do instead ("narrate and wait").
+- **The DM stays the DM.** Skill checks, reading sheets, spawning enemies, and
+  NPC conversations are ungated.
 - **NPC turns are pluggable.** Pass an `NpcBrain` to have a model choose enemy
   and ally actions (the prompts and tool schemas are exported so every host
   asks the same way). Without one, NPCs use a built-in weighted attack.

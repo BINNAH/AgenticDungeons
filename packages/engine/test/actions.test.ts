@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-    addCampaignDir, allActions, dmActions, endConversation, equipItem, getCampaignTemplate, giveItem,
-    listCampaignTemplates, loadEncounter, moveTo, parseNpcDecision, readCharacter, rest, skillCheck,
-    stabilize, takeItem, talkToNpc, useConsumable, type ActionContext, type MoveGate,
+    addCampaignDir, allActions, createPlayerTurn, dmActions, endConversation, equipItem, getCampaignTemplate,
+    giveItem, listCampaignTemplates, loadEncounter, moveTo, parseNpcDecision, readCharacter, rest, skillCheck,
+    stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -76,15 +76,51 @@ describe('move_to and the campaign map', () => {
         expect(blocked.text).toMatch(/Can't reach Wolf Den from Millhaven/);
     });
 
-    it('limits the party to one move per turn when a gate is supplied', async () => {
+    it('limits the party to one move per player message', async () => {
         const { ctx } = inGoblinCave();
-        let moved = false;
-        const moveGate: MoveGate = { hasMovedThisTurn: () => moved, markMovedThisTurn: () => { moved = true; } };
-        const gated: ActionContext = { ...ctx, moveGate };
+        const turn = createPlayerTurn('Aria', []);
+        const message: ActionContext = { ...ctx, turn };
 
-        await run(moveTo, gated, { location: 'millhaven' });
-        expect(moved).toBe(true);
-        expect((await run(moveTo, gated, { location: 'forest trail' })).text).toMatch(/already moved once this turn/);
+        await run(moveTo, message, { location: 'millhaven' });
+        expect(turn.moved).toBe(true);
+        expect((await run(moveTo, message, { location: 'forest trail' })).text).toMatch(/already moved once this turn/);
+
+        const nextMessage: ActionContext = { ...ctx, turn: createPlayerTurn('Aria', []) };
+        expect((await run(moveTo, nextMessage, { location: 'forest trail' })).text).toMatch(/## Forest Trail/);
+    });
+
+    it('walking into an ambush uses up the message\'s action', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-ambush-'));
+        try {
+            writeFileSync(join(dir, 'ambush.json'), JSON.stringify({
+                id: 'ambush_test', name: 'Ambush', description: 'A test.', level_range: [1, 1], setting: 'A road',
+                npcs: [], quest: { id: 'q', name: 'Q', description: '', giver: '', objectives: [], rewards: { gold: 0, xp_bonus: 0, description: '' } },
+                locations: [
+                    { id: 'road', name: 'Road', type: 'wilderness', description: 'A quiet road.', connections: ['pass'] },
+                    { id: 'pass', name: 'Pass', type: 'wilderness', description: 'A narrow pass.', connections: ['road'],
+                      encounter: { id: 'e', enemies: [{ name: 'Goblin', srd_index: 'goblin' }], description: 'Goblins leap out!', aggro: true } },
+                ],
+                dm_guidance: '',
+            }));
+            addCampaignDir(dir);
+
+            const { db, campaignId, ctx } = setup();
+            const aria = addCharacter(db, campaignId, FIGHTER);
+            db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'ambush_test', currentLocationId: 'road', visitedLocations: ['road'] });
+
+            restore = maxRolls(); // Aria wins initiative (ties go to PCs)
+            const turn = createPlayerTurn('Aria', [aria.id]);
+            const moved = await run(moveTo, { ...ctx, turn }, { location: 'pass' });
+            expect(moved.text).toMatch(/Enemies attack on sight/);
+            expect(db.loadGameState(campaignId).combat?.active).toBe(true);
+            expect(turn.actionUsed).toBe(true);
+
+            // Aria won initiative, but the player declared movement, not an attack
+            const attack = await run(unitAction, { ...ctx, turn }, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+            expect(attack.text).toMatch(/already used/);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it('spawns an aggro encounter with a sneak option instead of starting combat', async () => {
@@ -127,6 +163,17 @@ describe('loot and inventory', () => {
         const { text } = await run(giveItem, ctx, { from_character: 'Aria', to_character: 'Bram', item: 'shield' });
         expect(text).toMatch(/shield lowered/);
         expect(db.getCharacter(aria.id)?.ac).toBe(16);
+    });
+
+    it('only lets the speaker move their own gear around', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const bram = addCharacter(db, campaignId, WIZARD);
+        const message: ActionContext = { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) };
+
+        expect((await run(equipItem, message, { character_name: 'Aria', item_name: 'unequip shield' })).text).toMatch(/Can't act for Aria/);
+        expect((await run(giveItem, message, { from_character: 'Aria', to_character: 'Bram', item: 'gold' })).text).toMatch(/Can't act for Aria/);
+        expect((await run(giveItem, message, { from_character: 'Bram', to_character: 'Aria', item: 'gold', quantity: 1 })).text).toMatch(/Bram gives 1gp/);
     });
 
     it('equips and unequips', async () => {

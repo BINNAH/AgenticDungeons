@@ -16,29 +16,46 @@ import type { NpcBrain } from '../npc/brain';
 import type { CombatEvent } from '../events';
 import { CombatEventCollector } from '../events';
 
-/** Limits the party to one location change per DM turn. */
-export interface MoveGate {
-    /** True if the party already completed a move this turn. */
-    hasMovedThisTurn(): boolean;
-    /** Called after a successful move to mark the turn as used. */
-    markMovedThisTurn(): void;
+/**
+ * The DM's allowance for responding to one player message.
+ *
+ * The host creates a fresh PlayerTurn for every player message, from who
+ * actually sent it (never from model output), and passes it in ActionContext
+ * for that whole DM turn. It is never saved. Rules it enforces:
+ *
+ * - Actions that commit a character (attack, cast, drink, equip, give, ...)
+ *   only work for characters the speaker controls.
+ * - In combat, at most one turn-consuming action per message, and only on
+ *   that character's initiative turn. Starting combat also uses it up, so
+ *   players choose their first combat action in their next message.
+ * - At most one location change per message.
+ *
+ * Without a PlayerTurn in the context, actions are ungated (tests, scripts,
+ * single-user MCP play).
+ */
+export interface PlayerTurn {
+    /** Who sent the message, for refusal messages (e.g. their character's name). */
+    speaker: string;
+    /** Characters the speaking player controls. */
+    characterIds: string[];
+    /** A turn-consuming combat action was taken (or combat started) this message. */
+    actionUsed: boolean;
+    /** The party already changed location this message. */
+    moved: boolean;
+}
+
+export function createPlayerTurn(speaker: string, characterIds: string[]): PlayerTurn {
+    return { speaker, characterIds, actionUsed: false, moved: false };
 }
 
 export interface ActionContext {
     db: GameDB;
     /** The campaign being played. Actions refuse to run without one. */
     campaignId: string | null;
-    /**
-     * Name of the character whose player sent the latest message. `unit_action`
-     * refuses to act for any other player character, so the DM can't play for
-     * people. The HOST sets this from who actually spoke; it must never come
-     * from model output. Null/undefined disables the check (e.g. solo play).
-     */
-    actingCharacter?: string | null;
+    /** The player message the DM is responding to. See PlayerTurn. */
+    turn?: PlayerTurn;
     /** Decides enemy and ally turns. Without one, NPCs use the built-in fallback attack. */
     npcBrain?: NpcBrain;
-    /** Optional one-move-per-turn limit for `move_to`. */
-    moveGate?: MoveGate;
     /** Called whenever a character's sheet changes (HP, inventory, slots). */
     onCharacterUpdated?: (characterId: string) => void;
 }

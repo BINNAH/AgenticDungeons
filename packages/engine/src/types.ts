@@ -118,8 +118,6 @@ export interface CombatState {
     currentTurn: number;  // index into initiative
     enemies: Enemy[];
     log: string[];
-    /** Set after combat starts with NPCs going first. Blocks the DM from replaying player actions until a player speaks. */
-    awaitingPlayerInput?: boolean;
 }
 
 export interface DyingState {

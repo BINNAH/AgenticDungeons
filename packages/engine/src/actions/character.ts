@@ -10,6 +10,7 @@ import { advancePlayerTurn, healPC } from '../rules/combat';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
 import { characterNames, findCharacter } from '../util';
+import { checkActor, checkCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 /** AC from equipped armor and shield, or 10 + DEX when unarmored. */
@@ -178,6 +179,8 @@ export const equipItem = defineAction({
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
 
         const inv = char.inventory;
         if (!inv) return textResult(`${char.name} has no inventory.`);
@@ -265,6 +268,8 @@ export const giveItem = defineAction({
         if (!giver) return textResult(`Giver "${params.from_character}" not found.`);
         if (!receiver) return textResult(`Receiver "${params.to_character}" not found.`);
         if (giver.id === receiver.id) return textResult(`${giver.name} can't give an item to themselves.`);
+        const notTheirs = checkActor(ctx, giver);
+        if (notTheirs) return notTheirs;
 
         const giverInv = cloneInv(giver.inventory);
         const receiverInv = cloneInv(receiver.inventory);
@@ -384,6 +389,8 @@ export const rest = defineAction({
         if (!params.character_name) return textResult('Short rest requires character_name.');
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
         if (char.died_at != null) return textResult(`${char.name} is dead. Resting can't help — they need revivify.`);
         if (char.hp_max == null) return textResult(`${char.name} has no HP max set.`);
 
@@ -436,6 +443,16 @@ export const useConsumable = defineAction({
         const characters = db.getCampaignCharacters(campaignId);
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
+
+        // Drinking a potion is an Action in 5e: in combat it needs the character's turn.
+        const state = db.loadGameState(campaignId);
+        const inCombat = state.combat?.active ?? false;
+        if (inCombat) {
+            const refused = checkCombatAction(ctx, state, char);
+            if (refused) return refused;
+        }
 
         const inv = char.inventory;
         if (!inv || inv.items.length === 0) return textResult(`${char.name} has no items to use.`);
@@ -449,7 +466,7 @@ export const useConsumable = defineAction({
         const effect = CONSUMABLE_EFFECTS[item.index];
         if (!effect) return textResult(`${item.name} isn't a known consumable. The server doesn't have an effect defined for it.`);
 
-        const state = db.loadGameState(campaignId);
+        if (inCombat) useAction(ctx);
         const collector = new CombatEventCollector();
         let resultText: string;
 
@@ -474,8 +491,7 @@ export const useConsumable = defineAction({
 
         collector.text(resultText);
 
-        // Drinking a potion is an Action in 5e
-        if (state.combat?.active) await advancePlayerTurn(state, characters, ctx, collector);
+        if (inCombat) await advancePlayerTurn(state, characters, ctx, collector);
         db.saveGameState(campaignId, state);
 
         return collectorResult(collector);
@@ -504,11 +520,21 @@ export const stabilize = defineAction({
         if (!healer) return textResult(`Healer "${params.healer}" not found.`);
         if (!target) return textResult(`Target "${params.target}" not found.`);
         if (healer.id === target.id) return textResult(`${healer.name} can't stabilize themselves while unconscious.`);
+        const notTheirs = checkActor(ctx, healer);
+        if (notTheirs) return notTheirs;
         if (target.died_at != null) return textResult(`${target.name} is dead. Stabilization is too late — they need revivify.`);
 
         const dying = state.dyingPCs?.[target.id];
         if (!dying) return textResult(`${target.name} isn't dying — no need to stabilize.`);
         if (dying.stable) return textResult(`${target.name} is already stable.`);
+
+        // Stabilizing takes the healer's action: in combat it needs their turn.
+        const inCombat = state.combat?.active ?? false;
+        if (inCombat) {
+            const refused = checkCombatAction(ctx, state, healer);
+            if (refused) return refused;
+            useAction(ctx);
+        }
 
         const collector = new CombatEventCollector();
         let success: boolean;
@@ -535,7 +561,7 @@ export const stabilize = defineAction({
             collector.text(`${target.name} is still dying.`);
         }
 
-        if (state.combat?.active) await advancePlayerTurn(state, characters, ctx, collector);
+        if (inCombat) await advancePlayerTurn(state, characters, ctx, collector);
         db.saveGameState(campaignId, state);
 
         return collectorResult(collector);
