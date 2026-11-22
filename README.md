@@ -7,8 +7,13 @@ rules engine keeps the game honest: the AI never rolls dice or edits HP itself.
 Bring your own model: a cloud API key, or a local OpenAI-compatible server
 (llama.cpp, Ollama, LM Studio, vLLM, ...).
 
-> **Status: early.** The rules engine and the server (DM agent, multiplayer,
-> voice, portraits) are done and tested. The web UI is next.
+Or skip the app and be the DM's brain yourself: the engine also runs as an
+[MCP server](#play-from-claude-code-or-any-mcp-client), so Claude Code, Claude
+Desktop, or any MCP client can run a campaign with real rules.
+
+> **Status: early.** The rules engine, server (DM agent, multiplayer, voice,
+> portraits), web UI, and MCP server are done and tested, but haven't seen
+> many real players or models yet.
 
 ## Quick start
 
@@ -17,6 +22,7 @@ Requires Node 22+.
 ```bash
 npm install
 cp .env.example .env     # then set LLM_PROVIDER and LLM_MODEL (and an API key for cloud models)
+npm run build            # the web UI
 npm start                # http://localhost:3500 — API at /api, WebSocket at /ws
 ```
 
@@ -42,8 +48,8 @@ packages/
             campaign templates, and the actions the DM calls. No LLM, no HTTP.
   server/   The DM agent, model/voice/image providers, REST API, multiplayer
             WebSocket. Runs standalone or mounts inside another app.
-  web/      Web UI.                                              (next)
-  mcp/      MCP server exposing the engine to any MCP client.    (later)
+  web/      Web UI: React, phone-friendly. Served by the server once built.
+  mcp/      MCP server: the engine as tools for any MCP client.
 ```
 
 ## How a turn works
@@ -96,6 +102,62 @@ NPC turns are pluggable: pass an `NpcBrain` to have a model choose enemy and
 ally actions (the server's default uses the DM's model). Without one, NPCs use
 a built-in weighted attack.
 
+## Play from Claude Code (or any MCP client)
+
+`packages/mcp` serves the engine over MCP. The client's model is the Dungeon
+Master and the engine rolls the dice, so no model settings are needed on this
+side.
+
+**In this repo**, `.mcp.json` already registers it. Run `claude` here,
+approve the `agentic-dnd` server, then run the `/mcp__agentic-dnd__play`
+prompt or just ask: "let's start the goblin cave".
+
+**From anywhere**, register it for your user. Point `AGENTIC_DND_DATA` at the
+repo's `data` folder to share campaigns with the web app:
+
+```bash
+claude mcp add agentic-dnd --scope user \
+  -e AGENTIC_DND_DATA=/path/to/AgenticDnD/data \
+  -- node /path/to/AgenticDnD/packages/mcp/bin/agentic-dnd-mcp.mjs
+```
+
+For Claude Desktop and other clients, the same command goes in their config:
+
+```json
+{
+  "mcpServers": {
+    "agentic-dnd": {
+      "command": "node",
+      "args": ["/path/to/AgenticDnD/packages/mcp/bin/agentic-dnd-mcp.mjs"],
+      "env": { "AGENTIC_DND_DATA": "/path/to/AgenticDnD/data" }
+    }
+  }
+}
+```
+
+What the client gets:
+
+- **The DM's tools**: `move_to`, `unit_action`, `skill_check`, `rest`, and the
+  rest of the engine's actions, the same ones the app's DM calls. Results are
+  plain text, and every game tool ends with a `<game-state>` note.
+- **Setup tools**: `list_adventures`, `new_campaign`, `list_campaigns`,
+  `open_campaign`, `create_character` (stats default to the standard array
+  arranged for the class), `add_to_party` (including AI-controlled allies),
+  `remove_from_party`, `list_characters`, `get_game_state`, `roll_dice`.
+- **Table rules on demand**: `begin_player_turn` applies the multiplayer rules
+  to one player message (only their characters act, one combat action, one
+  move); `end_player_turn` returns to GM mode, where anything goes. Handy for
+  testing the rules engine by hand.
+- **A `play` prompt**: the DM rules, the adventure, the party, and where things
+  stand.
+
+Campaigns and characters live in the same database as the web app's, so
+either can pick up where the other left off. The web UI doesn't refresh live
+on changes made over MCP. Enemy turns use the engine's built-in tactics.
+
+To host it in your own app, `createDndMcpServer({ db })` from
+`@agentic-dnd/mcp` returns an `McpServer` for any transport.
+
 ## Embedding the server in another app
 
 ```ts
@@ -136,6 +198,8 @@ SDXL; for anything else, export your workflow in API format, put
 npm test          # vitest: engine rules + server end-to-end with a scripted model
 npm run typecheck # strict tsc for every package
 npm run dev       # server with reload
+npm run dev:web   # web UI with hot reload (proxies to the server)
+npm run mcp       # the MCP server on stdio
 ```
 
 Packages ship TypeScript source and run under `tsx`; there is no build step yet.

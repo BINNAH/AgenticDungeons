@@ -26,5 +26,6 @@ export function characterNames(characters: CampaignCharacter[]): string {
 
 /** Debug logging, enabled with AGENTIC_DND_DEBUG=1. */
 export function debug(...args: unknown[]): void {
-    if (process.env.AGENTIC_DND_DEBUG) console.log(...args);
+    // stderr, never stdout: stdout carries the protocol when an MCP host runs over stdio.
+    if (process.env.AGENTIC_DND_DEBUG) console.error(...args);
 }

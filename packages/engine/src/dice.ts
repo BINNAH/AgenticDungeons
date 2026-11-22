@@ -135,6 +135,17 @@ export function roll(formula: string, reason?: string): RollResult {
 }
 
 /** Format a roll result into a human-readable string. */
+/** The rolls not kept, counting duplicates: [1, 4, 2, 1] keeping [4, 2, 1] dropped [1]. */
+function droppedDice(rolls: number[], kept: number[]): number[] {
+    const remaining = [...kept];
+    return rolls.filter(v => {
+        const i = remaining.indexOf(v);
+        if (i === -1) return true;
+        remaining.splice(i, 1);
+        return false;
+    });
+}
+
 export function formatRoll(r: RollResult): string {
     const lines: string[] = [];
 
@@ -143,7 +154,7 @@ export function formatRoll(r: RollResult): string {
 
     for (const g of r.groups) {
         const droppedNote = g.rolls.length !== g.kept.length
-            ? ` (kept: [${g.kept.join(', ')}], dropped: [${g.rolls.filter(v => !g.kept.includes(v)).join(', ')}])`
+            ? ` (kept: [${g.kept.join(', ')}], dropped: [${droppedDice(g.rolls, g.kept).join(', ')}])`
             : '';
         lines.push(`  ${g.notation}: [${g.rolls.join(', ')}]${droppedNote} = ${g.subtotal}`);
     }

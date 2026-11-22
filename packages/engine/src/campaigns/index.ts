@@ -12,6 +12,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { GameDB } from '../db';
+import type { Campaign, GameState } from '../types';
 
 export interface CampaignNpc {
     id: string;
@@ -163,4 +165,25 @@ export function getCampaignTemplate(id: string): CampaignTemplate | undefined {
 
 export function listCampaignTemplates(): CampaignTemplate[] {
     return [...scan().values()];
+}
+
+/**
+ * Create a campaign that plays a template adventure: named after it (unless
+ * a name is given), with the party at the first location. Returns null when
+ * there is no template with that id.
+ */
+export function startCampaignFromTemplate(db: GameDB, templateId: string, name?: string): Campaign | null {
+    const template = getCampaignTemplate(templateId);
+    if (!template) return null;
+    const campaign = db.createCampaign({ name: name?.trim() || template.name, setting: template.setting });
+    const start = template.locations[0];
+    const state: GameState = {
+        combat: null,
+        enemies: [],
+        templateId: template.id,
+        currentLocationId: start?.id,
+        visitedLocations: start ? [start.id] : [],
+    };
+    db.saveGameState(campaign.id, state);
+    return campaign;
 }

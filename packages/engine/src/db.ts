@@ -193,7 +193,7 @@ export class GameDB {
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
             WHERE cc.campaign_id IN (${placeholders}) AND c.deleted_at IS NULL
-            ORDER BY cc.joined_at ASC
+            ORDER BY cc.joined_at ASC, cc.rowid ASC
         `).all(...ids) as any[];
 
         const charsByCampaign = new Map<string, CampaignCharacter[]>();
@@ -410,7 +410,7 @@ export class GameDB {
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
             WHERE cc.campaign_id = ? AND c.deleted_at IS NULL
-            ORDER BY cc.joined_at ASC
+            ORDER BY cc.joined_at ASC, cc.rowid ASC
         `).all(campaignId);
         return rows.map(row => this.parseCampaignCharacterRow(row));
     }

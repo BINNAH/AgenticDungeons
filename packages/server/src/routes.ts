@@ -6,8 +6,8 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
-    getCampaignTemplate, listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
-    type Character, type CharacterStats, type GameDB, type GameState,
+    listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons, startCampaignFromTemplate,
+    type Character, type CharacterStats, type GameDB,
 } from '@agentic-dnd/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
@@ -115,18 +115,8 @@ export function createRoutes(deps: RouteDeps): Router {
 
     router.post('/campaigns/from-template', (req, res) => {
         const templateId = requireText(req.body?.templateId, 'templateId');
-        const template = getCampaignTemplate(templateId);
-        if (!template) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
-        const campaign = db.createCampaign({ name: template.name, setting: template.setting });
-        const start = template.locations[0];
-        const state: GameState = {
-            combat: null,
-            enemies: [],
-            templateId: template.id,
-            currentLocationId: start?.id,
-            visitedLocations: start ? [start.id] : [],
-        };
-        db.saveGameState(campaign.id, state);
+        const campaign = startCampaignFromTemplate(db, templateId);
+        if (!campaign) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
         res.status(201).json({ campaign });
     });
 

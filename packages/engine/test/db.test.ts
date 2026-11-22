@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GameDB } from '../src';
 import { addCharacter, FIGHTER, setup, WIZARD } from './helpers';
 
@@ -97,5 +97,20 @@ describe('GameDB schema compatibility', () => {
         db.close();
         expect(raw.open).toBe(true);
         raw.close();
+    });
+});
+
+describe('GameDB party order', () => {
+    it('keeps join order when characters join in the same millisecond', () => {
+        const { db, campaignId } = setup();
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+        try {
+            for (const name of ['Cora', 'Aria', 'Bram', 'Dax']) addCharacter(db, campaignId, { ...FIGHTER, name });
+        } finally {
+            now.mockRestore();
+        }
+        const order = ['Cora', 'Aria', 'Bram', 'Dax'];
+        expect(db.getCampaignCharacters(campaignId).map(c => c.name)).toEqual(order);
+        expect(db.listCampaignsWithCharacters()[0].characters.map(c => c.name)).toEqual(order);
     });
 });

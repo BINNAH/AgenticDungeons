@@ -20,4 +20,5 @@ export {
 } from './rules/combat';
 export * from './npc/brain';
 export * from './actions';
+export * from './dm';
 export { findCharacter } from './util';

@@ -13,11 +13,12 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p packages/engine && tsc -p packages/server && tsc -p packages/web",
+    "typecheck": "tsc -p packages/engine && tsc -p packages/server && tsc -p packages/mcp && tsc -p packages/web",
     "build": "npm run build -w @agentic-dnd/web",
     "start": "tsx packages/server/src/main.ts",
     "dev": "tsx watch packages/server/src/main.ts",
-    "dev:web": "npm run dev -w @agentic-dnd/web"
+    "dev:web": "npm run dev -w @agentic-dnd/web",
+    "mcp": "node packages/mcp/bin/agentic-dnd-mcp.mjs"
   },
   "overrides": {
     "basic-ftp": "^6.2.6",

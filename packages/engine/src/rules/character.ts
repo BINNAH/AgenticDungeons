@@ -1,7 +1,7 @@
 /**
  * Character creation rules: hit points, starting equipment, default spells.
  */
-import type { CharacterInventory, CharacterStats, SpellSlotLevel, SpellSlotState } from '../types';
+import type { Ability, CharacterInventory, CharacterStats, SpellSlotLevel, SpellSlotState } from '../types';
 
 /** Ability modifier for a score. */
 export function abilityModifier(score: number): number {
@@ -222,4 +222,34 @@ export function getDefaultSpellState(charClass: string, level: number): SpellSlo
     }
 
     return { slots, knownSpells, preparedSpells: knownSpells, cantrips };
+}
+
+// ── Suggested ability scores ─────────────────────────────────────────
+
+/** The 5e standard array. */
+export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
+
+/** The abilities each class cares about most, best first. */
+export const CLASS_ABILITY_PRIORITY: Record<string, Ability[]> = {
+    barbarian: ['str', 'con', 'dex', 'wis', 'cha', 'int'],
+    bard: ['cha', 'dex', 'con', 'wis', 'int', 'str'],
+    cleric: ['wis', 'con', 'str', 'cha', 'dex', 'int'],
+    druid: ['wis', 'con', 'dex', 'int', 'cha', 'str'],
+    fighter: ['str', 'con', 'dex', 'wis', 'cha', 'int'],
+    monk: ['dex', 'wis', 'con', 'str', 'int', 'cha'],
+    paladin: ['str', 'cha', 'con', 'wis', 'dex', 'int'],
+    ranger: ['dex', 'wis', 'con', 'str', 'int', 'cha'],
+    rogue: ['dex', 'int', 'con', 'cha', 'wis', 'str'],
+    sorcerer: ['cha', 'con', 'dex', 'wis', 'int', 'str'],
+    warlock: ['cha', 'con', 'dex', 'wis', 'int', 'str'],
+    wizard: ['int', 'con', 'dex', 'wis', 'cha', 'str'],
+};
+
+/** Assign the best scores to the abilities the class cares about most. */
+export function suggestStats(charClass: string | null | undefined, scores: number[] = STANDARD_ARRAY): CharacterStats {
+    const order = CLASS_ABILITY_PRIORITY[(charClass ?? '').toLowerCase()] ?? ['str', 'dex', 'con', 'int', 'wis', 'cha'];
+    const sorted = [...scores].sort((a, b) => b - a);
+    const stats: CharacterStats = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+    order.forEach((ability, i) => { stats[ability] = sorted[i] ?? 10; });
+    return stats;
 }

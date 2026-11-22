@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { roll } from '../src';
+import { formatRoll, roll, setRandomSource } from '../src';
 import { maxRolls, minRolls } from './helpers';
 
 let restore: (() => void) | undefined;
@@ -44,5 +44,18 @@ describe('roll', () => {
             expect(t).toBeGreaterThanOrEqual(1);
             expect(t).toBeLessThanOrEqual(20);
         }
+    });
+});
+
+describe('formatRoll', () => {
+    it('lists dropped dice even when a kept die has the same value', () => {
+        // d6 faces from the random source: 1, 4, 2, 1
+        const faces = [0, 0.5, 0.2, 0];
+        let i = 0;
+        restore = setRandomSource(() => faces[i++]);
+        const r = roll('4d6kh3');
+        expect(r.groups[0].rolls).toEqual([1, 4, 2, 1]);
+        expect(r.total).toBe(7);
+        expect(formatRoll(r)).toContain('(kept: [4, 2, 1], dropped: [1])');
     });
 });

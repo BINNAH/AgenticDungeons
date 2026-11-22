@@ -1,0 +1,26 @@
+{
+  "name": "@agentic-dnd/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the AgenticDnD rules engine: play or test 5e campaigns from any MCP client (Claude Code, Claude Desktop, ...). The client's model is the Dungeon Master; the engine rolls the dice.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "agentic-dnd-mcp": "./bin/agentic-dnd-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "dependencies": {
+    "@agentic-dnd/engine": "0.1.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@sinclair/typebox": "^0.34.41",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0"
+  }
+}

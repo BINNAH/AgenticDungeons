@@ -17,8 +17,11 @@ in committed files, and no "D&D"/"Dungeons & Dragons" in product naming
 npm install          # workspaces: packages/*
 npm test             # vitest, all packages
 npm run typecheck    # strict tsc for every package (must stay clean)
+npm run build        # build the web UI (packages/web/dist)
 npm start            # standalone server on :3500 (reads .env; see .env.example)
 npm run dev          # same, with reload
+npm run dev:web      # web UI with hot reload, proxying to the server
+npm run mcp          # MCP server on stdio (.mcp.json registers it for Claude Code)
 ```
 
 Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
@@ -27,12 +30,18 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 ## Layout
 
 - `packages/engine` (`@agentic-dnd/engine`): pure rules and state. Dice, SRD 5.1
-  data, characters, combat, campaign templates, `GameDB` (SQLite), and the
-  `GameAction`s the DM calls. **No LLM, no HTTP.**
+  data, characters, combat, campaign templates, `GameDB` (SQLite), the
+  `GameAction`s the DM calls, and what the DM is told (`dm.ts`: the DM rules,
+  system prompt, and `<game-state>` note). **No LLM, no HTTP.**
 - `packages/server` (`@agentic-dnd/server`): `createDndServer()` returns a router
   and a WebSocket handler (mountable in another app); `main.ts` is the
   standalone entry. DM agent, tables, providers, REST, WS protocol.
-- `packages/web`: the web UI (in progress). `main.ts` serves `packages/web/dist` when it exists.
+- `packages/web`: the web UI (React 19, Vite, Tailwind 4, zustand). `main.ts` serves
+  `packages/web/dist` when it exists.
+- `packages/mcp` (`@agentic-dnd/mcp`): the engine as an MCP server; the client's model
+  is the DM. `createDndMcpServer({ db })` returns an `McpServer`; `main.ts` runs it on
+  stdio, launched by `bin/agentic-dnd-mcp.mjs` (registers tsx, so it works from any
+  cwd). Depends on the engine only.
 
 ## Architecture rules
 
@@ -45,7 +54,8 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   in `ActionContext.turn` for that whole DM turn. It's never persisted. It
   limits character-committing actions to the speaker's characters, allows one
   turn-consuming combat action per message (on that character's initiative
-  turn), and one move per message. No `turn` = ungated (tests, MCP).
+  turn), and one move per message. No `turn` = ungated (tests, MCP GM mode). Over
+  MCP, `begin_player_turn` sets one until the next call; `end_player_turn` clears it.
 - **Refusals say what to do instead.** Tool results are for the model:
   "Can't act for X … ask X's player and end your turn" beats "Error". Same
   for REST errors: tell the user which setting to change.
@@ -56,6 +66,13 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - **Every model call goes through `LlmBinding`**, using `completeWith()` for one-shot calls
   (NPC brain, compaction, appearance) and `streamFn` for the agent. That's what
   lets hosts proxy calls and tests script them.
+- **The DM rules text is shared.** `dmRules(playersSection)` in the engine builds
+  it; the chat app uses `DM_SYSTEM_PROMPT`, and MCP swaps in its own Players
+  section. Keep `DM_SYSTEM_PROMPT` byte-stable unless you mean to change it
+  (prompt caches).
+- **stdout belongs to MCP.** Over stdio, anything written to stdout corrupts the
+  protocol. Engine code logs with `debug()` (stderr), and the MCP `main.ts`
+  points `console.log` at stderr too. Never add stdout logging to the engine.
 - **Tools run sequentially** (`toolExecution: 'sequential'`). pi-agent-core 0.73
   defaults to parallel, which would race on game state.
 - Engine results use `{ content: [{ type: 'text', text }], details }`, the
@@ -78,6 +95,12 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - `@mariozechner/pi-agent-core` 0.73: `agent.state.model` and `agent.state.messages`
   are plain settable properties; `agent.prompt(string)` stores the user message
   content as an array of parts, not a string.
+- MCP SDK v2 (`@modelcontextprotocol/server` and `/client`, not the v1 `sdk`
+  package). TypeBox schemas go in through `fromJsonSchema()` after a JSON round
+  trip (drops TypeBox's symbol keys). MCP tests use
+  `InMemoryTransport.createLinkedPair()`, plus one real stdio launch.
+- Shell heredocs on this setup can eat backslashes. For scripted file edits,
+  write the script to a file first, or use an editor tool.
 
 ## npm gotchas
 
