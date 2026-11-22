@@ -1,0 +1,17 @@
+{
+  "name": "@agentic-dnd/engine",
+  "version": "0.1.0",
+  "description": "Rules engine for AgenticDnD: dice, SRD 5.1 data, combat, characters, campaigns, and the actions an AI Dungeon Master calls. No LLM, no HTTP.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.41",
+    "better-sqlite3": "^12.6.2"
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "id": "goblin_cave",
+  "name": "The Goblin Cave",
+  "description": "A nearby village has been plagued by goblin raids. The adventurers are hired to clear out a cave system northeast of town.",
+  "level_range": [1, 2],
+  "recommended_players": 3,
+  "setting": "The Greenhollow region — rolling farmland at the edge of dense forest. The village of Millhaven sits where the Old Trade Road meets the Briarwood. Goblin raiders from the caves have been stealing livestock and supplies for weeks, growing bolder each night.",
+  "npcs": [
+    {
+      "id": "elder_maren",
+      "name": "Elder Maren",
+      "role": "quest_giver",
+      "description": "A weathered, no-nonsense village elder in her sixties. Missing her left eye from an old goblin raid twenty years ago. Wears a faded green shawl and carries a gnarled walking stick. Tough but fair — she's held Millhaven together through worse.",
+      "location": "Millhaven village square",
+      "dialogue": {
+        "greeting": "Those green-skinned devils took my best dairy cow last night. Third raid this month. The militia's stretched thin guarding the farms — we need someone to go to the source.",
+        "quest_offer": "50 gold pieces to whoever clears out that cave northeast of here, past the old mill. Follow the creek upstream — you'll smell them before you see the entrance.",
+        "if_asked_about_goblins": "Started about six weeks ago. Small raids at first — a chicken here, some grain there. Now they're taking cattle and threatening farmers. Something's organizing them.",
+        "on_completion": "You've done Millhaven a great service. Here's your gold, as promised. The farmers can sleep easy tonight."
+      }
+    },
+    {
+      "id": "brin_the_smith",
+      "name": "Brin the Smith",
+      "role": "merchant",
+      "description": "A burly half-orc blacksmith with kind eyes and soot-stained hands. Runs the only forge in Millhaven. Will buy or sell weapons and basic supplies.",
+      "location": "Millhaven forge",
+      "dialogue": {
+        "greeting": "Need something sharp? I've got blades, and I can fix armor too. Prices are fair.",
+        "if_asked_about_cave": "I sharpened old Garrett's sword last week — he tried to scout the cave alone. Came back with a goblin arrow in his shoulder and said there were at least a dozen of them in there."
+      }
+    }
+  ],
+  "quest": {
+    "id": "clear_the_cave",
+    "name": "Clear the Goblin Cave",
+    "description": "Eliminate or drive out the goblins from the cave system northeast of Millhaven.",
+    "giver": "elder_maren",
+    "objectives": [
+      { "id": "reach_cave", "description": "Find the goblin cave northeast of Millhaven", "type": "explore" },
+      { "id": "clear_entrance", "description": "Deal with the goblin lookout at the cave entrance", "type": "kill" },
+      { "id": "clear_chamber", "description": "Clear the main goblin camp inside the cave", "type": "kill" },
+      { "id": "clear_den", "description": "Handle the wolves in the back den", "type": "kill" },
+      { "id": "return_to_maren", "description": "Return to Elder Maren to collect the reward", "type": "talk" }
+    ],
+    "rewards": {
+      "gold": 50,
+      "xp_bonus": 50,
+      "description": "50gp from Elder Maren + loot from the cave"
+    }
+  },
+  "locations": [
+    {
+      "id": "millhaven",
+      "name": "Millhaven",
+      "type": "town",
+      "description": "A small farming village of about forty souls. Timber-framed houses cluster around a village square with a well. The old mill sits by the creek at the east edge of town. Smoke rises from Brin's forge. The mood is tense — goblin raids have everyone on edge.",
+      "npcs": ["elder_maren", "brin_the_smith"],
+      "connections": ["forest_trail"],
+      "loot": [
+        { "description": "A dented iron dagger lying by the well, dropped in the last raid", "item": "dagger" },
+        { "description": "A small coin purse spilled near the smithy", "gold": 5 }
+      ]
+    },
+    {
+      "id": "forest_trail",
+      "name": "Forest Trail",
+      "type": "wilderness",
+      "description": "A narrow trail follows the creek upstream through dense forest. Sunlight barely reaches the forest floor. After about an hour's walk, the trees thin and rocky ground slopes upward toward the cave mouth.",
+      "dm_notes": "Optional random encounter: 2 wolves (use wolf_den encounter) if you want to wear down the party before the cave. Survival DC 12 to find the trail quickly; failure adds an extra hour.",
+      "connections": ["millhaven", "cave_entrance"]
+    },
+    {
+      "id": "cave_entrance",
+      "name": "Cave Entrance",
+      "type": "dungeon",
+      "description": "A narrow cave mouth, half-hidden by thornbushes and hanging moss. The stench of goblin — rotting food, unwashed bodies, and smoke — hits you before you see anything. Wolf tracks and small bootprints mark the muddy ground.",
+      "encounter": {
+        "id": "entrance_ambush",
+        "enemies": [
+          { "name": "Goblin Lookout", "srd_index": "goblin" }
+        ],
+        "description": "A single goblin crouches behind a rock near the entrance, keeping watch. It has a shortbow ready.",
+        "aggro": true,
+        "sneak_dc": 14
+      },
+      "dm_notes": "Perception DC 12 to spot the lookout goblin before it spots the party. If spotted, the party can surprise it. If not, the goblin fires an arrow and shrieks to alert the main chamber. Stealth DC 14 to sneak past without fighting.",
+      "connections": ["forest_trail", "main_chamber"],
+      "loot": []
+    },
+    {
+      "id": "main_chamber",
+      "name": "Main Chamber",
+      "type": "dungeon",
+      "description": "A large cavern lit by a sputtering campfire in a crude stone ring. Stolen goods are piled in the corner — sacks of grain, a battered wooden shield, coils of rope, and a crate of turnips. Three goblins huddle around the fire, arguing over a chicken leg. The ceiling is about 15 feet high with stalactites dripping water.",
+      "encounter": {
+        "id": "main_fight",
+        "enemies": [
+          { "name": "Goblin", "srd_index": "goblin" },
+          { "name": "Goblin", "srd_index": "goblin" },
+          { "name": "Goblin", "srd_index": "goblin" }
+        ],
+        "description": "Three goblins around a campfire. They're distracted but will fight if they notice intruders.",
+        "aggro": true,
+        "sneak_dc": 14
+      },
+      "dm_notes": "Stealth DC 14 to surprise the goblins. If the entrance lookout alerted them, they're ready with weapons drawn (no surprise possible). The stolen supplies are worth about 15gp if returned to the village. Negotiation is possible: Persuasion DC 18 or Intimidation DC 15 to make them flee.",
+      "connections": ["cave_entrance", "wolf_den"],
+      "loot": [
+        { "description": "Stolen village supplies worth 15gp", "gold": 15 },
+        { "description": "A small pouch with coins", "gold": 8 }
+      ]
+    },
+    {
+      "id": "wolf_den",
+      "name": "Wolf Den",
+      "type": "dungeon",
+      "description": "A side cave that reeks of wet fur and blood. Two wolves are chained to iron stakes driven into the rock — the goblins' trained guard beasts. They snarl and strain at their chains as you enter. Against the far wall sits a locked wooden chest.",
+      "encounter": {
+        "id": "wolf_fight",
+        "enemies": [
+          { "name": "Wolf", "srd_index": "wolf" },
+          { "name": "Wolf", "srd_index": "wolf" }
+        ],
+        "description": "Two chained wolves. They can attack anyone within 10 feet of their stakes.",
+        "aggro": false,
+        "sneak_dc": null
+      },
+      "dm_notes": "Animal Handling DC 15 to calm the wolves instead of fighting — on success they become docile and can be freed. The chest is locked: Thieves' Tools DC 12 to pick, or STR DC 15 to force open. Breaking it is noisy. This is the final room — clearing it completes the dungeon.",
+      "connections": ["main_chamber"],
+      "loot": [
+        { "description": "Locked chest containing coins and a Potion of Healing", "gold": 25 },
+        { "description": "Potion of Healing (2d4+2 HP)", "item": "potion-of-healing" }
+      ]
+    }
+  ],
+  "dm_guidance": "This is a straightforward 3-room dungeon for level 1 characters. Total XP from all encounters: ~250 XP (1 goblin + 3 goblins + 2 wolves). With the quest XP bonus of 50, a 3-person party earns ~100 XP each — a good start toward level 2.\n\nPacing tips:\n- Start in Millhaven for roleplay and quest setup (10-15 min)\n- The forest trail builds tension (5 min)\n- Each cave room should be its own scene with description, player decisions, then combat if needed (15-20 min each)\n- Return to Millhaven for a satisfying conclusion\n\nEncourage creative solutions — the goblins can be negotiated with, the wolves can be calmed, and the chest can be forced open. Not everything needs to be solved with combat."
+}

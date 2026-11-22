@@ -1,0 +1,969 @@
+/**
+ * Combat rules: initiative, attacks, spells, damage, healing, death saves,
+ * and NPC turn resolution. Used by the combat actions and by any action that
+ * consumes a combat turn (potions, stabilizing).
+ *
+ * These functions mutate the passed-in GameState and characters. Callers are
+ * responsible for saving the state afterwards.
+ */
+import type { GameDB } from '../db';
+import type {
+    Ability, CampaignCharacter, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
+} from '../types';
+import { roll, randomFloat, type RollResult } from '../dice';
+import type { CombatEventCollector, InitiativeEntry, SubRoll } from '../events';
+import {
+    findSpellByName, getMonster, getProficiencyBonus, getSpellcastingAbility, getWeapon, getWeaponAbility,
+    type SrdMonsterAction,
+} from '../srd';
+import type { NpcBrain, NpcDecision } from '../npc/brain';
+import { abilityModifier, calculateHpMax, getMod } from './character';
+import { debug, findByName, findCharacter } from '../util';
+
+/** What the combat rules need from the host. `ActionContext` satisfies this. */
+export interface CombatDeps {
+    db: GameDB;
+    npcBrain?: NpcBrain;
+    onCharacterUpdated?: (characterId: string) => void;
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+/** Build subRolls from a RollResult so a UI can show each die individually. */
+function buildSubRolls(dmgRoll: RollResult): SubRoll[] | undefined {
+    const allRolls: SubRoll[] = [];
+    for (const group of dmgRoll.groups) {
+        for (const val of group.kept) {
+            allRolls.push({ natural: val, modifier: 0, total: val, formula: `1d${group.sides}` });
+        }
+    }
+    return allRolls.length > 1 ? allRolls : undefined;
+}
+
+/** Effective max HP; falls back to the class default when unset. */
+export function getEffectiveHpMax(char: CampaignCharacter): number {
+    return char.hp_max ?? calculateHpMax(char.class, char.level || 1, char.stats);
+}
+
+/** Effective current HP. Never null — defaults to max. */
+export function getEffectiveHp(char: CampaignCharacter): number {
+    return char.hp_current ?? getEffectiveHpMax(char);
+}
+
+/** Alive = not permanently dead and above 0 HP. */
+export function isAlive(char: CampaignCharacter): boolean {
+    if (char.died_at != null) return false;
+    return getEffectiveHp(char) > 0;
+}
+
+/** Permanently dead (failed death saves). */
+export function isDead(char: CampaignCharacter): boolean {
+    return char.died_at != null;
+}
+
+// ── Saving Throws ────────────────────────────────────────────────────
+
+/** 5e save proficiencies per class. */
+const SAVE_PROFICIENCIES: Record<string, Ability[]> = {
+    barbarian: ['str', 'con'],
+    bard: ['dex', 'cha'],
+    cleric: ['wis', 'cha'],
+    druid: ['int', 'wis'],
+    fighter: ['str', 'con'],
+    monk: ['str', 'dex'],
+    paladin: ['wis', 'cha'],
+    ranger: ['str', 'dex'],
+    rogue: ['dex', 'int'],
+    sorcerer: ['con', 'cha'],
+    warlock: ['wis', 'cha'],
+    wizard: ['int', 'wis'],
+};
+
+/** Roll a saving throw for a PC, adding proficiency if the class is save-proficient. */
+export function rollPcSave(
+    char: CampaignCharacter, ability: Ability, dc: number,
+): { roll: number; modifier: number; total: number; saved: boolean } {
+    const abilityMod = getMod(char.stats, ability);
+    const profAbilities = SAVE_PROFICIENCIES[(char.class || '').toLowerCase()] || [];
+    const profBonus = profAbilities.includes(ability) ? getProficiencyBonus(char.level || 1) : 0;
+    const modifier = abilityMod + profBonus;
+    const r = roll('1d20');
+    const total = r.total + modifier;
+    return { roll: r.total, modifier, total, saved: total >= dc };
+}
+
+// ── Death Saves ──────────────────────────────────────────────────────
+
+function getOrInitDying(state: GameState, charId: string): DyingState {
+    if (!state.dyingPCs) state.dyingPCs = {};
+    if (!state.dyingPCs[charId]) state.dyingPCs[charId] = { successes: 0, failures: 0, stable: false };
+    return state.dyingPCs[charId];
+}
+
+function clearDying(state: GameState, charId: string): void {
+    if (state.dyingPCs) delete state.dyingPCs[charId];
+}
+
+/**
+ * Apply damage to a PC with death-save rules:
+ * - HP drops to 0: enters dying state.
+ * - Already dying (HP 0, not stable): adds death save failures. Crit = +2, else +1.
+ * - Massive damage (overkill >= hp_max): instant permadeath.
+ * - 3 failures: permanent death.
+ */
+export function damagePC(
+    char: CampaignCharacter, damage: number, isCrit: boolean,
+    state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+): { hp: number; died: boolean } {
+    const { db, onCharacterUpdated } = deps;
+    if (isDead(char)) return { hp: 0, died: true };
+
+    const currentHp = char.hp_current ?? char.hp_max ?? 0;
+
+    // Already at 0 HP → damage adds death save failures
+    if (currentHp <= 0) {
+        const dying = getOrInitDying(state, char.id);
+        dying.stable = false;
+        const addFailures = isCrit ? 2 : 1;
+        dying.failures += addFailures;
+        collector.text(`${char.name} takes ${damage} damage while dying (+${addFailures} death save failure${addFailures > 1 ? 's' : ''}: ${dying.failures}/3).`);
+        collector.add({ type: 'death_save', characterId: char.id, name: char.name, result: 'fail', failures: dying.failures, successes: dying.successes });
+        if (dying.failures >= 3) {
+            db.markCharacterDead(char.id);
+            char.died_at = Date.now();
+            clearDying(state, char.id);
+            collector.add({ type: 'character_died', characterId: char.id, name: char.name });
+            collector.text(`${char.name} has died.`);
+            onCharacterUpdated?.(char.id);
+            return { hp: 0, died: true };
+        }
+        return { hp: 0, died: false };
+    }
+
+    const result = db.modifyHp(char.id, -damage);
+    if (!result) return { hp: 0, died: false };
+    char.hp_current = result.hp;
+    onCharacterUpdated?.(char.id);
+
+    if (result.hp === 0) {
+        // Massive damage rule: overkill >= hp_max → instant death
+        const overkill = damage - currentHp;
+        if (overkill >= (char.hp_max ?? Infinity)) {
+            db.markCharacterDead(char.id);
+            char.died_at = Date.now();
+            collector.add({ type: 'character_died', characterId: char.id, name: char.name, reason: 'massive_damage' });
+            collector.text(`${char.name} takes massive damage and dies instantly!`);
+            return { hp: 0, died: true };
+        }
+        getOrInitDying(state, char.id);
+        collector.add({ type: 'dying_start', characterId: char.id, name: char.name });
+        collector.text(`${char.name} drops to 0 HP and falls unconscious. Death saves begin.`);
+    }
+
+    return { hp: result.hp, died: false };
+}
+
+/** Heal a PC. Any healing clears dying state. The dead can't be healed (needs revivify). */
+export function healPC(
+    char: CampaignCharacter, amount: number,
+    state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+): { hp: number; hp_max: number } | null {
+    if (isDead(char)) {
+        collector.text(`${char.name} is dead. Healing has no effect — they need revivify.`);
+        return null;
+    }
+    const wasDying = !!state.dyingPCs?.[char.id];
+    const result = deps.db.modifyHp(char.id, amount);
+    if (!result) return null;
+    char.hp_current = result.hp;
+    deps.onCharacterUpdated?.(char.id);
+
+    if (wasDying && result.hp > 0) {
+        clearDying(state, char.id);
+        collector.add({ type: 'dying_end', characterId: char.id, name: char.name, reason: 'healed' });
+        collector.text(`${char.name} regains consciousness.`);
+    }
+    return result;
+}
+
+/** Auto-roll a death save at the start of a dying PC's turn. */
+function runDyingTurn(char: CampaignCharacter, state: GameState, deps: CombatDeps, collector: CombatEventCollector): void {
+    const { db, onCharacterUpdated } = deps;
+    const dying = state.dyingPCs?.[char.id];
+    if (!dying) return;
+    if (dying.stable) {
+        collector.text(`${char.name} is down but stable. Skipping turn.`);
+        return;
+    }
+
+    const d20 = roll('1d20').groups[0].rolls[0];
+
+    if (d20 === 20) {
+        db.modifyHp(char.id, 1 - (char.hp_current ?? 0));
+        char.hp_current = 1;
+        clearDying(state, char.id);
+        onCharacterUpdated?.(char.id);
+        collector.add({ type: 'death_save', characterId: char.id, name: char.name, roll: 20, result: 'nat_20_revive' });
+        collector.text(`${char.name} death save: NAT 20! Regains consciousness at 1 HP.`);
+        return;
+    }
+    if (d20 === 1) {
+        dying.failures += 2;
+        collector.add({ type: 'death_save', characterId: char.id, name: char.name, roll: 1, result: 'nat_1_fail', failures: dying.failures });
+        collector.text(`${char.name} death save: NAT 1! +2 failures (${dying.failures}/3).`);
+    } else if (d20 >= 10) {
+        dying.successes += 1;
+        collector.add({ type: 'death_save', characterId: char.id, name: char.name, roll: d20, result: 'success', successes: dying.successes });
+        collector.text(`${char.name} death save: rolled ${d20} — success (${dying.successes}/3).`);
+    } else {
+        dying.failures += 1;
+        collector.add({ type: 'death_save', characterId: char.id, name: char.name, roll: d20, result: 'fail', failures: dying.failures });
+        collector.text(`${char.name} death save: rolled ${d20} — failure (${dying.failures}/3).`);
+    }
+
+    if (dying.failures >= 3) {
+        db.markCharacterDead(char.id);
+        char.died_at = Date.now();
+        clearDying(state, char.id);
+        onCharacterUpdated?.(char.id);
+        collector.add({ type: 'character_died', characterId: char.id, name: char.name });
+        collector.text(`${char.name} has died.`);
+    } else if (dying.successes >= 3) {
+        dying.stable = true;
+        dying.successes = 0;
+        dying.failures = 0;
+        collector.add({ type: 'dying_stable', characterId: char.id, name: char.name });
+        collector.text(`${char.name} is stabilized — unconscious but no longer dying.`);
+    }
+}
+
+// ── Targeting ────────────────────────────────────────────────────────
+
+/** Weighted random pick: higher weight = more likely. */
+function weightedPick<T>(items: T[], weights: number[]): T {
+    const total = weights.reduce((s, w) => s + w, 0);
+    let r = randomFloat() * total;
+    for (let i = 0; i < items.length; i++) {
+        r -= weights[i];
+        if (r <= 0) return items[i];
+    }
+    return items[items.length - 1];
+}
+
+/** Enemies focus tanky characters: higher AC and HP% = more likely to be targeted. */
+function pickNpcTarget(livingPCs: CampaignCharacter[]): CampaignCharacter {
+    if (livingPCs.length === 1) return livingPCs[0];
+    // Tanks draw aggro; squishy casters get left alone (mostly). HP% means
+    // enemies finish off wounded targets less often (more fun).
+    return weightedPick(livingPCs, livingPCs.map(c => (c.ac ?? 10) * ((c.hp_current ?? c.hp_max ?? 1) / (c.hp_max ?? 1))));
+}
+
+/** Allies focus wounded enemies to finish them off. */
+function pickAllyTarget(livingEnemies: Enemy[]): Enemy {
+    if (livingEnemies.length === 1) return livingEnemies[0];
+    return weightedPick(livingEnemies, livingEnemies.map(e => Math.max(0.1, 1 - e.hp / e.hp_max + 0.3)));
+}
+
+// ── Attacks ──────────────────────────────────────────────────────────
+
+/** Attack details from the equipped weapon (SRD lookup), or an unarmed strike. */
+export function getAttackDetails(char: CampaignCharacter): {
+    damageDice: string;
+    ability: 'str' | 'dex';
+    attackBonus: number;
+    weaponName: string;
+} {
+    const weaponIndex = char.inventory?.equipped?.weapon;
+    const prof = getProficiencyBonus(char.level || 1);
+
+    if (weaponIndex) {
+        const weapon = getWeapon(weaponIndex);
+        if (weapon) {
+            const ability = getWeaponAbility(weapon, char.stats);
+            return {
+                damageDice: weapon.damage.damage_dice,
+                ability,
+                attackBonus: getMod(char.stats, ability) + prof,
+                weaponName: weapon.name,
+            };
+        }
+    }
+
+    return { damageDice: '1', ability: 'str', attackBonus: getMod(char.stats, 'str') + prof, weaponName: 'Unarmed Strike' };
+}
+
+/** A basic NPC weapon attack (also the fallback when the brain has no decision). */
+function resolveNpcAttack(
+    enemy: Enemy, target: CampaignCharacter, action: SrdMonsterAction | undefined,
+    state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+): void {
+    const atkBonus = action?.attack_bonus ?? enemy.attack_bonus;
+    const damageDice = action?.damage_dice ?? enemy.damage;
+    const withAction = action?.name ? ` with ${action.name}` : '';
+    const targetAC = target.ac ?? 10;
+
+    const atkRoll = roll('1d20');
+    const atkTotal = atkRoll.total + atkBonus;
+    const isCrit = atkRoll.total === 20;
+    const hit = atkTotal >= targetAC;
+
+    collector.add({
+        type: 'attack', attacker: enemy.name, target: target.name,
+        roll: atkRoll.total, modifier: atkBonus, total: atkTotal,
+        ac: targetAC, hit, fumble: atkRoll.total === 1, crit: isCrit,
+    });
+
+    if (!hit) {
+        collector.add({ type: 'miss', attacker: enemy.name, target: target.name });
+        collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. MISS.`);
+        return;
+    }
+
+    const dmgRoll = roll(damageDice);
+    const damage = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
+    const result = damagePC(target, damage, isCrit, state, deps, collector);
+
+    collector.add({
+        type: 'damage', attacker: enemy.name, target: target.name,
+        amount: damage, formula: damageDice, hp: result.hp, hp_max: target.hp_max ?? 0, killed: result.died,
+        subRolls: buildSubRolls(dmgRoll),
+    });
+    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. HIT for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+}
+
+/** Run one enemy turn: ask the brain, fall back to a weapon attack. */
+async function resolveNpcTurn(
+    enemy: Enemy, characters: CampaignCharacter[], state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+): Promise<void> {
+    const livingPCs = characters.filter(isAlive);
+    if (livingPCs.length === 0) {
+        collector.text(`${enemy.name} has no targets.`);
+        return;
+    }
+
+    const combat = state.combat!;
+    const monster = enemy.srd_index ? getMonster(enemy.srd_index) : undefined;
+    const allyEnemies = combat.enemies.filter(e => e.hp > 0 && e.id !== enemy.id);
+
+    let decision: NpcDecision | null = null;
+    if (deps.npcBrain) {
+        try {
+            decision = await deps.npcBrain.decideEnemyAction({ enemy, monster, livingPCs, allyEnemies, round: combat.round });
+        } catch (err) {
+            console.warn(`[npc] brain failed for ${enemy.name}, using fallback:`, err);
+        }
+    }
+    debug(`[npc] ${enemy.name} decision: ${decision ? JSON.stringify(decision) : 'fallback'}`);
+
+    if (!decision || decision.action === 'attack') {
+        let target = pickNpcTarget(livingPCs);
+        if (decision?.target) {
+            const q = decision.target.toLowerCase();
+            const found = livingPCs.find(c => c.name.toLowerCase().includes(q));
+            if (found) target = found;
+        }
+
+        let chosenAction: SrdMonsterAction | undefined;
+        if (decision?.actionName && monster) {
+            const wanted = decision.actionName.toLowerCase();
+            chosenAction = monster.actions.find(a => a.name.toLowerCase() === wanted);
+        }
+        if (!chosenAction && monster?.actions?.length) chosenAction = monster.actions[0];
+
+        resolveNpcAttack(enemy, target, chosenAction, state, deps, collector);
+    } else if (decision.action === 'dodge') {
+        collector.text(`${enemy.name} takes the Dodge action. Attacks against ${enemy.name} have disadvantage until next turn.`);
+    } else if (decision.action === 'disengage') {
+        collector.text(`${enemy.name} disengages and retreats.`);
+    } else if (decision.action === 'dash') {
+        collector.text(`${enemy.name} dashes.`);
+    } else if (decision.action === 'skip') {
+        collector.text(`${enemy.name} does nothing.`);
+    }
+}
+
+/** Run one AI-controlled ally turn: ask the brain, fall back to a weapon attack. */
+async function resolveAllyTurn(
+    char: CampaignCharacter, state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+): Promise<void> {
+    const combat = state.combat!;
+    const livingEnemies = combat.enemies.filter(e => e.hp > 0);
+    if (livingEnemies.length === 0) {
+        collector.text(`${char.name} has no targets.`);
+        return;
+    }
+
+    let decision: NpcDecision | null = null;
+    if (deps.npcBrain) {
+        try {
+            const allyPCs = characters.filter(c => c.id !== char.id && isAlive(c));
+            decision = await deps.npcBrain.decideAllyAction({ character: char, livingEnemies, allyPCs, round: combat.round });
+        } catch (err) {
+            console.warn(`[npc] brain failed for ally ${char.name}, using fallback:`, err);
+        }
+    }
+    debug(`[npc] ${char.name} (ally) decision: ${decision ? JSON.stringify(decision) : 'fallback'}`);
+
+    if (decision?.action === 'cast' && decision.spell) {
+        resolveCast(char, decision.spell, decision.target, state, characters, deps, collector);
+        return;
+    }
+    if (decision?.action === 'dodge') {
+        collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
+        return;
+    }
+    if (decision?.action === 'disengage') {
+        collector.text(`${char.name} disengages and retreats.`);
+        return;
+    }
+    if (decision?.action === 'skip') {
+        collector.text(`${char.name} holds their action.`);
+        return;
+    }
+
+    // Attack (default / fallback)
+    let target = pickAllyTarget(livingEnemies);
+    if (decision?.target) {
+        const q = decision.target.toLowerCase();
+        const found = livingEnemies.find(e => e.name.toLowerCase().includes(q));
+        if (found) target = found;
+    }
+
+    const atk = getAttackDetails(char);
+    const atkRoll = roll('1d20');
+    const atkTotal = atkRoll.total + atk.attackBonus;
+    const isCrit = atkRoll.total === 20;
+    const isMiss = atkRoll.total === 1;
+    const hit = isCrit || (!isMiss && atkTotal >= target.ac);
+
+    collector.add({
+        type: 'attack', attacker: char.name, target: target.name,
+        roll: atkRoll.total, modifier: atk.attackBonus, total: atkTotal,
+        ac: target.ac, hit, fumble: isMiss, crit: isCrit,
+    });
+
+    if (!hit) {
+        collector.add({ type: 'miss', attacker: char.name, target: target.name });
+        collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${target.ac}. MISS.`);
+        return;
+    }
+
+    const abilityMod = getMod(char.stats, atk.ability);
+    const dmgRoll = roll(atk.damageDice);
+    let damage = isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod;
+    damage = Math.max(1, damage);
+
+    target.hp = Math.max(0, target.hp - damage);
+
+    collector.add({
+        type: 'damage', attacker: char.name, target: target.name,
+        amount: damage, formula: atk.damageDice, hp: target.hp, hp_max: target.hp_max, killed: target.hp <= 0,
+        subRolls: buildSubRolls(dmgRoll),
+    });
+    collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
+}
+
+// ── Turn flow ────────────────────────────────────────────────────────
+
+/** End combat if all enemies are down (victory) or all player-controlled PCs are down (TPK). */
+function checkCombatEnd(combat: CombatState, characters: CampaignCharacter[], collector: CombatEventCollector): boolean {
+    if (combat.enemies.every(e => e.hp <= 0)) {
+        const totalXP = combat.enemies.reduce((sum, e) => sum + Math.floor(e.cr * 200), 0);
+        const livingPCs = characters.filter(isAlive);
+        const xpEach = livingPCs.length > 0 ? Math.floor(totalXP / livingPCs.length) : 0;
+        collector.add({ type: 'combat_end', reason: 'victory', xp_total: totalXP, xp_each: xpEach, survivors: livingPCs.length });
+        collector.text(`All enemies defeated! Total XP: ${totalXP} (${xpEach} each for ${livingPCs.length} surviving character${livingPCs.length !== 1 ? 's' : ''}).`);
+        return true;
+    }
+
+    // TPK: only player-controlled PCs count (living AI allies don't save you)
+    const humanPCs = characters.filter(c => !c.auto_combat);
+    if (humanPCs.length > 0 && humanPCs.every(c => c.hp_current != null && c.hp_current <= 0)) {
+        collector.add({ type: 'combat_end', reason: 'tpk' });
+        collector.text('Total Party Kill! All characters have fallen.');
+        return true;
+    }
+
+    return false;
+}
+
+/** Run NPC/ally/dying turns until it's an active PC's turn or combat ends. */
+async function runNpcTurns(state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector): Promise<void> {
+    const combat = state.combat!;
+    debug(`[npc] runNpcTurns round=${combat.round} turn=${combat.currentTurn}`);
+
+    while (true) {
+        const current = combat.initiative[combat.currentTurn];
+        if (!current) break;
+
+        // Dying/dead PCs are auto-resolved, not prompted. Only stop for an ACTIVE PC.
+        if (current.type === 'pc') {
+            const pcChar = characters.find(c => c.id === current.id);
+            if (!pcChar) break;
+            if (isDead(pcChar)) {
+                collector.text(`${current.name} is dead. Skipping turn.`);
+            } else if ((pcChar.hp_current ?? pcChar.hp_max ?? 1) <= 0) {
+                runDyingTurn(pcChar, state, deps, collector);
+            } else {
+                break; // active PC — wait for input
+            }
+        }
+
+        if (current.type === 'npc') {
+            const enemy = combat.enemies.find(e => e.id === current.id);
+            if (enemy && enemy.hp > 0) {
+                await resolveNpcTurn(enemy, characters, state, deps, collector);
+            } else if (enemy) {
+                collector.text(`${current.name} is dead. Skipping turn.`);
+            }
+        } else if (current.type === 'ally') {
+            const allyChar = characters.find(c => c.id === current.id);
+            if (allyChar && isAlive(allyChar)) {
+                await resolveAllyTurn(allyChar, state, characters, deps, collector);
+            } else if (allyChar) {
+                collector.text(`${current.name} is down. Skipping turn.`);
+            }
+        }
+
+        if (checkCombatEnd(combat, characters, collector)) {
+            combat.active = false;
+            return;
+        }
+
+        combat.currentTurn = (combat.currentTurn + 1) % combat.initiative.length;
+        if (combat.currentTurn === 0) {
+            combat.round++;
+            collector.add({ type: 'round', number: combat.round });
+            collector.text(`--- Round ${combat.round} ---`);
+        }
+    }
+}
+
+/** Make sure every PC has hp_max and hp_current set before combat. */
+function initPartyHp(characters: CampaignCharacter[], deps: CombatDeps): void {
+    for (const c of characters) {
+        const maxHp = getEffectiveHpMax(c);
+        if (c.hp_max == null) {
+            deps.db.updateCharacter(c.id, { hp_max: maxHp });
+            c.hp_max = maxHp;
+            deps.onCharacterUpdated?.(c.id);
+        }
+        if (c.hp_current == null) {
+            deps.db.setHpCurrent(c.id, maxHp);
+            c.hp_current = maxHp;
+        }
+    }
+}
+
+/** Roll initiative for the party and the given enemies, sorted highest first. */
+function rollInitiative(characters: CampaignCharacter[], enemies: Enemy[]): { order: CombatantEntry[]; entries: InitiativeEntry[] } {
+    const order: CombatantEntry[] = [];
+    const entries: InitiativeEntry[] = [];
+
+    for (const c of characters) {
+        const dexMod = getMod(c.stats, 'dex');
+        const initRoll = roll('1d20');
+        const total = initRoll.total + dexMod;
+        const type = c.auto_combat ? 'ally' as const : 'pc' as const;
+        order.push({ id: c.id, name: c.name, type, initiative: total });
+        entries.push({ name: c.name, characterType: type, roll: initRoll.total, modifier: dexMod, total });
+    }
+    for (const e of enemies) {
+        const initRoll = roll('1d20');
+        // Enemies have no DEX in the scene data; attack_bonus/2 is a rough proxy.
+        const dexProxy = Math.floor(e.attack_bonus / 2);
+        const total = initRoll.total + dexProxy;
+        order.push({ id: e.id, name: e.name, type: 'npc', initiative: total });
+        entries.push({ name: e.name, characterType: 'npc', roll: initRoll.total, modifier: dexProxy, total });
+    }
+
+    // Highest first; ties go PCs > allies > enemies.
+    const typePriority = { pc: 0, ally: 1, npc: 2 };
+    order.sort((a, b) => b.initiative !== a.initiative ? b.initiative - a.initiative : typePriority[a.type] - typePriority[b.type]);
+    entries.sort((a, b) => b.total !== a.total ? b.total - a.total : typePriority[a.characterType] - typePriority[b.characterType]);
+    return { order, entries };
+}
+
+/**
+ * Begin combat against the given enemies: roll initiative, emit the opening
+ * events, and run NPC turns if an NPC won initiative. Mutates `state`.
+ * Returns false if there's nothing to fight.
+ */
+export async function beginCombat(
+    state: GameState, characters: CampaignCharacter[], enemies: Enemy[],
+    deps: CombatDeps, collector: CombatEventCollector,
+): Promise<void> {
+    const combatEnemies = enemies.map(e => ({ ...e }));
+    initPartyHp(characters, deps);
+
+    const { order, entries } = rollInitiative(characters, combatEnemies);
+    state.combat = { active: true, round: 1, initiative: order, currentTurn: 0, enemies: combatEnemies, log: [] };
+
+    collector.add({ type: 'combat_start', round: 1 });
+    collector.text('COMBAT BEGINS! Round 1.');
+    collector.add({ type: 'initiative', entries });
+    collector.add({
+        type: 'party_status',
+        members: characters.map(c => ({ name: c.name, hp: getEffectiveHp(c), hp_max: getEffectiveHpMax(c), ac: c.ac ?? 10 })),
+    });
+    collector.add({
+        type: 'enemy_status',
+        enemies: combatEnemies.map(e => ({ name: e.name, hp: e.hp, hp_max: e.hp_max, ac: e.ac })),
+    });
+
+    if (order[0]?.type !== 'pc') {
+        await runNpcTurns(state, characters, deps, collector);
+    }
+}
+
+/**
+ * Auto-start combat with every enemy in the scene (used when the party attacks
+ * out of combat, or walks into an aggro encounter). Saves the game state.
+ */
+export async function autoStartCombat(
+    state: GameState, characters: CampaignCharacter[], campaignId: string,
+    deps: CombatDeps, collector: CombatEventCollector,
+): Promise<void> {
+    await beginCombat(state, characters, state.enemies, deps, collector);
+
+    // If NPCs went first and it's now a PC's turn, block the DM from acting for them.
+    if (state.combat?.active) {
+        const { initiative, currentTurn } = state.combat;
+        if (initiative[currentTurn]?.type === 'pc' && initiative[0]?.type === 'npc') {
+            state.combat.awaitingPlayerInput = true;
+        }
+    }
+
+    deps.db.saveGameState(campaignId, state);
+}
+
+/**
+ * Shared turn advancement for any player action that consumes a combat turn
+ * (unit_action, use_consumable, stabilize). Advances initiative, checks for
+ * the end of combat, runs NPC turns up to the next PC, and prompts them.
+ */
+export async function advancePlayerTurn(
+    state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+): Promise<void> {
+    const combat = state.combat;
+    if (!combat?.active) return;
+
+    combat.currentTurn = (combat.currentTurn + 1) % combat.initiative.length;
+    if (combat.currentTurn === 0) {
+        combat.round++;
+        collector.add({ type: 'round', number: combat.round });
+        collector.text(`--- Round ${combat.round} ---`);
+    }
+
+    if (checkCombatEnd(combat, characters, collector)) {
+        combat.active = false;
+        return;
+    }
+
+    await runNpcTurns(state, characters, deps, collector);
+
+    if (combat.active) {
+        const next = combat.initiative[combat.currentTurn];
+        collector.add({ type: 'turn_prompt', name: next.name, characterType: next.type });
+        collector.text(`${next.name}'s turn. What do you do?`);
+    }
+}
+
+/** Resolve a weapon attack by a party member. */
+export function resolveAttack(
+    attacker: CampaignCharacter, targetName: string | undefined,
+    state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+): void {
+    if (!targetName) {
+        collector.text(`${attacker.name} attacks... nothing? Specify a target.`);
+        return;
+    }
+
+    let targetEnemy: Enemy | null = state.combat ? findByName(state.combat.enemies, targetName) : null;
+    if (!targetEnemy && state.enemies.length > 0) targetEnemy = findByName(state.enemies, targetName);
+
+    let targetChar: CampaignCharacter | null = null;
+    let targetAC: number;
+    if (targetEnemy) {
+        targetAC = targetEnemy.ac;
+    } else {
+        targetChar = findCharacter(characters, targetName);
+        if (!targetChar) {
+            collector.text(`Target "${targetName}" not found.`);
+            return;
+        }
+        targetAC = targetChar.ac ?? 10;
+    }
+
+    const atk = getAttackDetails(attacker);
+    const atkRoll = roll('1d20');
+    const atkTotal = atkRoll.total + atk.attackBonus;
+    const isCrit = atkRoll.total === 20;
+    const isMiss = atkRoll.total === 1;
+    const hit = isCrit || (!isMiss && atkTotal >= targetAC);
+    const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
+
+    collector.add({
+        type: 'attack', attacker: attacker.name, target: targetDisplayName,
+        roll: atkRoll.total, modifier: atk.attackBonus, total: atkTotal,
+        ac: targetAC, hit, crit: isCrit, fumble: isMiss,
+    });
+
+    const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${targetAC}.`;
+    if (!hit) {
+        collector.add({ type: 'miss', attacker: attacker.name, target: targetDisplayName });
+        collector.text(`${rolledLine} MISS.`);
+        return;
+    }
+
+    const abilityMod = getMod(attacker.stats, atk.ability);
+    const dmgRoll = roll(atk.damageDice);
+    const damage = isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod;
+
+    if (targetEnemy) {
+        targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
+        collector.add({
+            type: 'damage', attacker: attacker.name, target: targetDisplayName,
+            amount: damage, formula: atk.damageDice, hp: targetEnemy.hp, hp_max: targetEnemy.hp_max,
+            killed: targetEnemy.hp <= 0, subRolls: buildSubRolls(dmgRoll),
+        });
+        collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+    } else if (targetChar) {
+        const result = damagePC(targetChar, damage, isCrit, state, deps, collector);
+        collector.add({
+            type: 'damage', attacker: attacker.name, target: targetDisplayName,
+            amount: damage, formula: atk.damageDice, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
+            subRolls: buildSubRolls(dmgRoll),
+        });
+        collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${result.hp}/${targetChar.hp_max ?? 0}.`);
+    }
+}
+
+/** Find a living combat enemy (or any scene enemy) by partial name. */
+function findSpellTarget(state: GameState, targetName: string): Enemy | null {
+    const tq = targetName.toLowerCase().trim();
+    let enemy: Enemy | null = state.combat?.enemies.find(e => e.name.toLowerCase().includes(tq) && e.hp > 0) || null;
+    if (!enemy && state.enemies.length > 0) enemy = state.enemies.find(e => e.name.toLowerCase().includes(tq)) || null;
+    return enemy;
+}
+
+/** Resolve a spell: healing, utility, auto-hit, attack-roll, and saving-throw spells. */
+export function resolveCast(
+    caster: CampaignCharacter, spellName: string, targetName: string | undefined,
+    state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+): void {
+    const { db, onCharacterUpdated } = deps;
+    const spell = findSpellByName(spellName);
+    if (!spell) {
+        collector.text(`${caster.name} casts ${spellName}. (Spell not in SRD data — DM narrates the effect.)`);
+        return;
+    }
+
+    if (spell.level > 0) {
+        if (!db.useSpellSlot(caster.id, spell.level)) {
+            collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining!`);
+            return;
+        }
+        collector.text(`${caster.name} expends a level ${spell.level} spell slot.`);
+        onCharacterUpdated?.(caster.id);
+    }
+
+    // ── Healing ──
+    if (spell.healing) {
+        const healTarget = targetName ? findCharacter(characters, targetName) : caster;
+        if (!healTarget) {
+            collector.text(`${caster.name} casts ${spell.name}... but can't find target "${targetName}".`);
+            return;
+        }
+
+        if (spell.healing.set_hp != null) {
+            // Revivify-style: clear death, set HP to a fixed value
+            const healed = spell.healing.set_hp;
+            if (healTarget.died_at != null) {
+                db.reviveCharacter(healTarget.id);
+                healTarget.died_at = null;
+            }
+            if (state.dyingPCs?.[healTarget.id]) delete state.dyingPCs[healTarget.id];
+            const hpResult = db.modifyHp(healTarget.id, healed - (healTarget.hp_current ?? 0));
+            if (hpResult) healTarget.hp_current = hpResult.hp;
+            collector.text(`${caster.name} casts ${spell.name} on ${healTarget.name}! ${healTarget.name} returns with ${healed} HP.`);
+        } else {
+            const healRoll = spell.healing.healing_dice !== '0' ? roll(spell.healing.healing_dice) : { total: 0 };
+            let bonus = 0;
+            if (spell.healing.add_modifier) {
+                const ability = getSpellcastingAbility(caster.class || '');
+                if (ability && caster.stats) bonus = getMod(caster.stats, ability);
+            }
+            const healed = Math.max(1, healRoll.total + bonus);
+            const hpResult = healPC(healTarget, healed, state, deps, collector);
+            const hp = hpResult?.hp ?? 0;
+            const hp_max = hpResult?.hp_max ?? 0;
+            const formula = spell.healing.healing_dice + (bonus > 0 ? `+${bonus}` : '');
+            collector.add({ type: 'heal', caster: caster.name, target: healTarget.name, amount: healed, formula, hp, hp_max });
+            collector.text(`${caster.name} casts ${spell.name} on ${healTarget.name}, restoring ${healed} HP (${formula} = ${healed}). ${healTarget.name} HP: ${hp}/${hp_max}.`);
+        }
+        onCharacterUpdated?.(healTarget.id);
+        return;
+    }
+
+    // ── Utility / buff ──
+    if (!spell.damage) {
+        collector.text(`${caster.name} casts ${spell.name}. ${spell.desc}`);
+        return;
+    }
+    const spellDamage = spell.damage;
+
+    // ── Auto-hit (Magic Missile) ──
+    if (spell.auto_hit && spellDamage.dart_count) {
+        const dartCount = spellDamage.dart_count;
+        let totalDamage = 0;
+        const subRolls: SubRoll[] = [];
+        for (let i = 0; i < dartCount; i++) {
+            const dmg = roll(spellDamage.damage_dice);
+            totalDamage += dmg.total;
+            subRolls.push({ natural: dmg.groups[0]?.rolls[0] ?? dmg.total, modifier: dmg.modifier, total: dmg.total, formula: spellDamage.damage_dice });
+        }
+
+        if (targetName) {
+            const targetEnemy = findSpellTarget(state, targetName);
+            if (targetEnemy) {
+                targetEnemy.hp = Math.max(0, targetEnemy.hp - totalDamage);
+                collector.add({
+                    type: 'damage', attacker: caster.name, target: targetEnemy.name,
+                    amount: totalDamage, formula: `${dartCount}x(${spellDamage.damage_dice})`,
+                    hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0, subRolls,
+                });
+                collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetEnemy.name} for ${totalDamage} ${spellDamage.damage_type} damage. ${targetEnemy.name} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
+                return;
+            }
+
+            const targetChar = findCharacter(characters, targetName);
+            if (targetChar) {
+                damagePC(targetChar, totalDamage, false, state, deps, collector);
+                collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetChar.name} for ${totalDamage} ${spellDamage.damage_type} damage.`);
+                return;
+            }
+        }
+
+        collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts deal ${totalDamage} total ${spellDamage.damage_type} damage.`);
+        return;
+    }
+
+    const castAbility = getSpellcastingAbility(caster.class || '') || 'int';
+    const spellMod = getMod(caster.stats, castAbility);
+    const prof = getProficiencyBonus(caster.level || 1);
+
+    // ── Attack roll (Fire Bolt, Ray of Frost) ──
+    if (spell.attack_type) {
+        if (!targetName) {
+            collector.text(`${caster.name} tries to cast ${spell.name}... at what target?`);
+            return;
+        }
+
+        const spellAttackBonus = spellMod + prof;
+        const targetEnemy = findSpellTarget(state, targetName);
+        const targetChar = targetEnemy ? null : findCharacter(characters, targetName);
+        const targetAC = targetEnemy?.ac ?? targetChar?.ac ?? 10;
+        const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
+
+        const atkRoll = roll('1d20');
+        const atkTotal = atkRoll.total + spellAttackBonus;
+        const isCrit = atkRoll.total === 20;
+        const isMiss = atkRoll.total === 1;
+        const hit = isCrit || (!isMiss && atkTotal >= targetAC);
+
+        collector.add({
+            type: 'attack', attacker: caster.name, target: targetDisplayName,
+            roll: atkRoll.total, modifier: spellAttackBonus, total: atkTotal,
+            ac: targetAC, hit, crit: isCrit, fumble: isMiss, spell: spell.name,
+        });
+
+        if (!hit) {
+            collector.add({ type: 'miss', attacker: caster.name, target: targetDisplayName });
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${spellAttackBonus}) vs AC ${targetAC}. MISS.`);
+            return;
+        }
+
+        const dmgRoll = roll(spellDamage.damage_dice);
+        const damage = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
+
+        if (targetEnemy) {
+            targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
+            collector.add({
+                type: 'damage', attacker: caster.name, target: targetDisplayName,
+                amount: damage, formula: spellDamage.damage_dice,
+                hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0,
+                subRolls: buildSubRolls(dmgRoll),
+            });
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+        } else if (targetChar) {
+            damagePC(targetChar, damage, isCrit, state, deps, collector);
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage.`);
+        }
+        return;
+    }
+
+    // ── Saving throw (Burning Hands) — roll damage once, resolve saves per target ──
+    if (spell.dc) {
+        const saveDC = 8 + spellMod + prof;
+        const saveAbility = spell.dc.type.toLowerCase() as keyof CharacterStats;
+        const halfOnSave = (spell.dc.on_success || '').toLowerCase().includes('half');
+        const dmgRoll = roll(spellDamage.damage_dice);
+        collector.text(`${caster.name} casts ${spell.name}! DC ${saveDC} ${spell.dc.type.toUpperCase()} save. Damage: ${dmgRoll.total} ${spellDamage.damage_type} (half on save). ${spell.desc}`);
+
+        const damageAfterSave = (saved: boolean) => saved ? (halfOnSave ? Math.floor(dmgRoll.total / 2) : 0) : dmgRoll.total;
+
+        const applyToEnemy = (targetEnemy: Enemy) => {
+            // Enemies use their SRD ability score for the save; unknown monsters save at +0.
+            const monster = targetEnemy.srd_index ? getMonster(targetEnemy.srd_index) : undefined;
+            const saveMod = monster ? abilityModifier(monster[saveAbility]) : 0;
+            const saveRoll = roll('1d20');
+            const saveTotal = saveRoll.total + saveMod;
+            const saved = saveTotal >= saveDC;
+            const finalDamage = damageAfterSave(saved);
+            targetEnemy.hp = Math.max(0, targetEnemy.hp - finalDamage);
+            collector.add({ type: 'save', target: targetEnemy.name, ability: saveAbility, dc: saveDC, roll: saveRoll.total, modifier: saveMod, total: saveTotal, saved });
+            collector.add({
+                type: 'damage', attacker: caster.name, target: targetEnemy.name,
+                amount: finalDamage, formula: spellDamage.damage_dice,
+                hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0,
+                subRolls: buildSubRolls(dmgRoll),
+            });
+            collector.text(`${targetEnemy.name} ${saved ? 'SAVES' : 'FAILS'} (rolled ${saveTotal}) — takes ${finalDamage} damage. HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
+        };
+
+        const applyToPc = (targetPc: CampaignCharacter) => {
+            const save = rollPcSave(targetPc, saveAbility, saveDC);
+            const finalDamage = damageAfterSave(save.saved);
+            collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, roll: save.roll, modifier: save.modifier, total: save.total, saved: save.saved });
+            collector.text(`${targetPc.name} ${save.saved ? 'SAVES' : 'FAILS'} (rolled ${save.total}) — takes ${finalDamage} damage.`);
+            if (finalDamage > 0) damagePC(targetPc, finalDamage, false, state, deps, collector);
+        };
+
+        if (targetName) {
+            const targetEnemy = findSpellTarget(state, targetName);
+            if (targetEnemy) {
+                applyToEnemy(targetEnemy);
+                return;
+            }
+            const targetPc = findCharacter(characters, targetName);
+            if (targetPc) {
+                applyToPc(targetPc);
+                return;
+            }
+        }
+
+        // No specific target → area effect: every living enemy
+        const livingEnemies = (state.combat ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
+        if (livingEnemies.length === 0) {
+            collector.text('No targets in range.');
+            return;
+        }
+        for (const enemy of livingEnemies) applyToEnemy(enemy);
+        return;
+    }
+
+    // Fallback: damage spell with neither attack roll nor save
+    const dmgRoll = roll(spellDamage.damage_dice);
+    collector.text(`${caster.name} casts ${spell.name} for ${dmgRoll.total} ${spellDamage.damage_type} damage. ${spell.desc}`);
+}

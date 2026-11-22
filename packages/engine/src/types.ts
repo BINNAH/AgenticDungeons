@@ -1,0 +1,161 @@
+/**
+ * Core game types shared by the database, rules, and actions.
+ */
+
+export interface CharacterStats {
+    str: number;
+    dex: number;
+    con: number;
+    int: number;
+    wis: number;
+    cha: number;
+}
+
+export type Ability = keyof CharacterStats;
+
+// ── Equipment & Inventory ───────────────────────────────────────────
+
+export interface EquippedItems {
+    weapon?: string;   // SRD weapon index, e.g. "longsword"
+    armor?: string;    // SRD armor index, e.g. "chain-mail"
+    shield?: boolean;  // whether a shield is equipped
+}
+
+export interface InventoryItem {
+    index: string;     // SRD item index or custom identifier
+    name: string;      // display name
+    quantity: number;
+    type: 'weapon' | 'armor' | 'shield' | 'item';
+}
+
+export interface CharacterInventory {
+    equipped: EquippedItems;
+    items: InventoryItem[];
+    gold: number;
+}
+
+// ── Spell State ─────────────────────────────────────────────────────
+
+export interface SpellSlotLevel {
+    max: number;
+    used: number;
+}
+
+export interface SpellSlotState {
+    slots: Record<number, SpellSlotLevel>; // key is spell level (1-9)
+    knownSpells: string[];    // SRD spell indices
+    preparedSpells: string[]; // subset of known (for prepared casters)
+    cantrips: string[];       // SRD cantrip indices
+}
+
+// ── Campaigns & Characters ──────────────────────────────────────────
+
+export interface Campaign {
+    id: string;
+    name: string;
+    setting: string | null;
+    dm_notes: string | null;
+    created_at: number;
+    updated_at: number;
+}
+
+export interface Character {
+    id: string;
+    name: string;
+    race: string | null;
+    class: string | null;
+    level: number;
+    backstory: string | null;
+    appearance: string | null;
+    appearance_expanded: string | null;
+    portrait: string | null;
+    stats: CharacterStats | null;
+    hp_max: number | null;
+    hp_current: number | null;
+    ac: number | null;
+    inventory: CharacterInventory | null;
+    spell_state: SpellSlotState | null;
+    /** TTS voice id for this character (app-defined, e.g. a Kokoro voice). */
+    voice_id: string | null;
+    /** Timestamp when the character permanently died (3 failed death saves). Null = alive. Record is kept as a tombstone. */
+    died_at: number | null;
+    created_at: number;
+    updated_at: number;
+}
+
+export interface CampaignCharacter extends Character {
+    is_active: boolean;
+    joined_at: number;
+    /** When true the character is an AI-controlled party ally in combat. */
+    auto_combat: boolean;
+}
+
+// ── Game State ──────────────────────────────────────────────────────
+
+export interface Enemy {
+    id: string;
+    name: string;
+    hp: number;
+    hp_max: number;
+    ac: number;
+    attack_bonus: number;
+    damage: string;       // dice formula, e.g. "1d6+2"
+    cr: number;           // challenge rating
+    srd_index?: string;   // links to SRD monster for multi-action lookup
+}
+
+export interface CombatantEntry {
+    id: string;
+    name: string;
+    type: 'pc' | 'npc' | 'ally';
+    initiative: number;
+}
+
+export interface CombatState {
+    active: boolean;
+    round: number;
+    initiative: CombatantEntry[];
+    currentTurn: number;  // index into initiative
+    enemies: Enemy[];
+    log: string[];
+    /** Set after combat starts with NPCs going first. Blocks the DM from replaying player actions until a player speaks. */
+    awaitingPlayerInput?: boolean;
+}
+
+export interface DyingState {
+    successes: number;
+    failures: number;
+    stable: boolean;
+}
+
+export interface GameState {
+    combat: CombatState | null;
+    /** Enemies present in the current scene (not yet in combat) */
+    enemies: Enemy[];
+    /** Campaign template ID (if running a pre-built campaign) */
+    templateId?: string;
+    /** Current location ID within the campaign template */
+    currentLocationId?: string;
+    /** Location IDs the party has visited (encounters don't re-spawn) */
+    visitedLocations?: string[];
+    /** Loot entries already taken per location: locationId → indices of location.loot taken */
+    takenLoot?: Record<string, number[]>;
+    /** Hit dice spent per character since last long rest: characterId → count */
+    hitDiceUsed?: Record<string, number>;
+    /** Death save state per character at 0 HP. Cleared on healing. Absent = not dying. */
+    dyingPCs?: Record<string, DyingState>;
+    /**
+     * Active NPC conversation. Set by `talk_to_npc`, cleared by `end_conversation`
+     * or automatically when the party moves to a different location.
+     */
+    engagedNpc?: { npcId: string; characterId: string; startedAt: number };
+    /**
+     * Per-NPC TTS voice ids, picked lazily on first speech. NPC templates live in
+     * static JSON so voices can't be persisted there; this map is the backing store.
+     */
+    npcVoices?: Record<string, string>;
+}
+
+export function emptyGameState(): GameState {
+    return { combat: null, enemies: [] };
+}

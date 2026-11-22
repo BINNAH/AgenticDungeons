@@ -1,0 +1,533 @@
+/**
+ * Character actions: read_character, skill_check, equip_item, give_item,
+ * rest, use_consumable, stabilize.
+ */
+import { Type } from '@sinclair/typebox';
+import { roll } from '../dice';
+import { CombatEventCollector } from '../events';
+import { abilityModifier, getMod, hitDieSize } from '../rules/character';
+import { advancePlayerTurn, healPC } from '../rules/combat';
+import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
+import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
+import { characterNames, findCharacter } from '../util';
+import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
+
+/** AC from equipped armor and shield, or 10 + DEX when unarmored. */
+function recalcAc(char: CampaignCharacter, inv: CharacterInventory): number {
+    const dexMod = getMod(char.stats, 'dex');
+    if (inv.equipped.armor) return calculateArmorAC(getArmor(inv.equipped.armor), !!inv.equipped.shield, dexMod);
+    return 10 + dexMod + (inv.equipped.shield ? 2 : 0);
+}
+
+function cloneInv(inv: CharacterInventory | null): CharacterInventory {
+    if (!inv) return { equipped: {}, items: [], gold: 0 };
+    return { equipped: { ...inv.equipped }, items: inv.items.map(i => ({ ...i })), gold: inv.gold };
+}
+
+/** Find an inventory item by exact name/index, then partial. */
+function findItem(items: InventoryItem[], query: string): InventoryItem | undefined {
+    const q = query.toLowerCase().trim();
+    return items.find(i => i.name.toLowerCase() === q || i.index.toLowerCase() === q)
+        || items.find(i => i.name.toLowerCase().includes(q) || i.index.toLowerCase().includes(q));
+}
+
+function signed(n: number): string {
+    return n >= 0 ? `+${n}` : `${n}`;
+}
+
+// ── read_character ───────────────────────────────────────────────────
+
+function formatCharacterSheet(c: CampaignCharacter): string {
+    const lines: string[] = [`# ${c.name}`];
+
+    const identity = [c.race, c.class].filter(Boolean).join(' ');
+    lines.push(identity ? `Level ${c.level} ${identity}` : `Level ${c.level}`);
+
+    const combat: string[] = [];
+    if (c.hp_max != null) combat.push(`HP: ${c.hp_current ?? c.hp_max}/${c.hp_max}`);
+    if (c.ac != null) combat.push(`AC: ${c.ac}`);
+    if (combat.length) lines.push(combat.join(' | '));
+
+    if (c.stats) {
+        const s = c.stats;
+        const fmt = (score: number) => `${score}(${signed(abilityModifier(score))})`;
+        lines.push(`STR ${fmt(s.str)} DEX ${fmt(s.dex)} CON ${fmt(s.con)} INT ${fmt(s.int)} WIS ${fmt(s.wis)} CHA ${fmt(s.cha)}`);
+    }
+
+    if (c.inventory) {
+        const inv = c.inventory;
+        const gear: string[] = [];
+        if (inv.equipped.weapon) {
+            const w = getWeapon(inv.equipped.weapon);
+            gear.push(w ? `Weapon: ${w.name} (${w.damage.damage_dice} ${w.damage.damage_type})` : `Weapon: ${inv.equipped.weapon}`);
+        }
+        if (inv.equipped.armor) {
+            const a = getArmor(inv.equipped.armor);
+            gear.push(a ? `Armor: ${a.name} (AC ${a.armor_class.base})` : `Armor: ${inv.equipped.armor}`);
+        }
+        if (inv.equipped.shield) gear.push('Shield: +2 AC');
+        if (gear.length) lines.push(gear.join(' | '));
+        if (inv.gold > 0) lines.push(`Gold: ${inv.gold} gp`);
+        const otherItems = inv.items.filter(i => i.index !== inv.equipped.weapon && i.index !== inv.equipped.armor && !(i.type === 'shield' && inv.equipped.shield));
+        if (otherItems.length) lines.push(`Inventory: ${otherItems.map(i => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ''}`).join(', ')}`);
+    }
+
+    if (c.spell_state) {
+        const ss = c.spell_state;
+        if (ss.cantrips.length) lines.push(`Cantrips: ${ss.cantrips.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
+        const slots = Object.entries(ss.slots).map(([lvl, slot]) => `Lv${lvl}: ${slot.max - slot.used}/${slot.max}`);
+        if (slots.length) lines.push(`Spell Slots: ${slots.join(', ')}`);
+        if (ss.preparedSpells.length) lines.push(`Prepared: ${ss.preparedSpells.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
+    }
+
+    if (c.backstory) lines.push(`\nBackstory: ${c.backstory}`);
+
+    return lines.join('\n');
+}
+
+export const readCharacter = defineAction({
+    name: 'read_character',
+    label: 'Read Character Sheet',
+    description: 'Look up a character\'s full sheet (stats, class, backstory, etc.) by name. Use this when you need to check a character\'s abilities, modifiers, or background for skill checks, combat, or roleplay.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'The character\'s name (or partial name) to look up' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const characters = db.getCampaignCharacters(campaignId);
+        if (characters.length === 0) return textResult('No characters in this campaign.');
+
+        const match = findCharacter(characters, params.character_name);
+        if (!match) return textResult(`No character matching "${params.character_name}". Available: ${characterNames(characters)}`);
+
+        return textResult(formatCharacterSheet(match));
+    },
+});
+
+// ── skill_check ──────────────────────────────────────────────────────
+
+/** Skill and ability names → the ability score they use. */
+const SKILL_TO_ABILITY: Record<string, Ability> = {
+    athletics: 'str',
+    acrobatics: 'dex', sleight_of_hand: 'dex', stealth: 'dex',
+    arcana: 'int', history: 'int', investigation: 'int', nature: 'int', religion: 'int',
+    animal_handling: 'wis', insight: 'wis', medicine: 'wis', perception: 'wis', survival: 'wis',
+    deception: 'cha', intimidation: 'cha', performance: 'cha', persuasion: 'cha',
+    strength: 'str', dexterity: 'dex', constitution: 'con',
+    intelligence: 'int', wisdom: 'wis', charisma: 'cha',
+    str: 'str', dex: 'dex', con: 'con', int: 'int', wis: 'wis', cha: 'cha',
+};
+
+export const skillCheck = defineAction({
+    name: 'skill_check',
+    label: 'Skill Check',
+    description: 'Make a skill or ability check for a character. Rolls d20 + ability modifier vs DC. Use for: athletics, acrobatics, stealth, perception, persuasion, investigation, etc. Also accepts raw ability names (strength, dexterity, etc.).',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character making the check' }),
+        skill: Type.String({ description: 'Skill or ability name (e.g. "perception", "stealth", "strength", "athletics")' }),
+        dc: Type.Number({ description: 'Difficulty Class (5=trivial, 10=easy, 15=medium, 20=hard, 25=very hard)' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const ability = SKILL_TO_ABILITY[params.skill.toLowerCase().replace(/\s+/g, '_')];
+        if (!ability) {
+            const valid = Object.keys(SKILL_TO_ABILITY).filter(k => k.length > 3).join(', ');
+            return textResult(`Unknown skill "${params.skill}". Valid: ${valid}`);
+        }
+
+        const characters = db.getCampaignCharacters(campaignId);
+        const char = findCharacter(characters, params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found. Available: ${characterNames(characters)}`);
+        if (!char.stats) return textResult(`${char.name} has no ability scores set.`);
+
+        const mod = abilityModifier(char.stats[ability]);
+        const natural = roll('1d20').total;
+        const total = natural + mod;
+        const dc = params.dc;
+        const passed = total >= dc;
+
+        const lines = [
+            `**${char.name}** — ${params.skill} check (DC ${dc})`,
+            `d20: ${natural} ${signed(mod)} = **${total}** vs DC ${dc}`,
+            passed ? `**PASS** (by ${total - dc})` : `**FAIL** (by ${dc - total})`,
+        ];
+        if (natural === 20) lines.push('Natural 20!');
+        else if (natural === 1) lines.push('Natural 1...');
+
+        return textResult(lines.join('\n'));
+    },
+});
+
+// ── equip_item ───────────────────────────────────────────────────────
+
+export const equipItem = defineAction({
+    name: 'equip_item',
+    label: 'Equip Item',
+    description: 'Equip or unequip a weapon, armor, or shield from a character\'s inventory. Does not consume a combat turn.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character equipping/unequipping the item' }),
+        item_name: Type.String({ description: 'Name of the item to equip, or "unequip weapon"/"unequip armor"/"unequip shield" to unequip' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+
+        const inv = char.inventory;
+        if (!inv) return textResult(`${char.name} has no inventory.`);
+
+        const itemInput = (params.item_name || '').toLowerCase().trim();
+        const equipped = { ...inv.equipped };
+        let result: string;
+
+        if (itemInput.startsWith('unequip')) {
+            const slot = itemInput.replace('unequip', '').trim();
+            if (['weapon', 'sword', 'bow', 'mace', 'axe'].some(w => slot.includes(w))) {
+                if (!equipped.weapon) return textResult(`${char.name} has no weapon equipped.`);
+                result = `${char.name} stows ${getWeapon(equipped.weapon)?.name || equipped.weapon}.`;
+                equipped.weapon = undefined;
+            } else if (['armor', 'mail', 'leather'].some(w => slot.includes(w))) {
+                if (!equipped.armor) return textResult(`${char.name} has no armor equipped.`);
+                result = `${char.name} removes ${getArmor(equipped.armor)?.name || equipped.armor}.`;
+                equipped.armor = undefined;
+            } else if (slot.includes('shield')) {
+                if (!equipped.shield) return textResult(`${char.name} has no shield equipped.`);
+                result = `${char.name} puts away their shield.`;
+                equipped.shield = false;
+            } else {
+                return textResult('Unequip what? Specify: "unequip weapon", "unequip armor", or "unequip shield".');
+            }
+        } else {
+            const item = findItem(inv.items, itemInput);
+            if (!item) {
+                return textResult(`${char.name} doesn't have "${params.item_name}" in their inventory. Items: ${inv.items.map(i => i.name).join(', ') || 'none'}`);
+            }
+
+            if (item.type === 'weapon') {
+                const oldWeapon = equipped.weapon;
+                equipped.weapon = item.index;
+                const w = getWeapon(item.index);
+                const label = w ? `${w.name} (${w.damage.damage_dice} ${w.damage.damage_type})` : item.name;
+                result = oldWeapon && oldWeapon !== item.index
+                    ? `${char.name} stows ${getWeapon(oldWeapon)?.name || oldWeapon} and equips ${label}.`
+                    : `${char.name} equips ${label}.`;
+            } else if (item.type === 'armor') {
+                const oldArmor = equipped.armor;
+                equipped.armor = item.index;
+                const a = getArmor(item.index);
+                const label = a ? `${a.name} (AC ${a.armor_class.base})` : item.name;
+                result = oldArmor && oldArmor !== item.index
+                    ? `${char.name} dons ${label}, removing ${getArmor(oldArmor)?.name || oldArmor}.`
+                    : `${char.name} dons ${label}.`;
+            } else if (item.type === 'shield') {
+                equipped.shield = true;
+                result = `${char.name} equips a shield (+2 AC).`;
+            } else {
+                return textResult(`${item.name} can't be equipped — it's not a weapon, armor, or shield.`);
+            }
+        }
+
+        const newInventory: CharacterInventory = { ...inv, equipped };
+        const newAc = recalcAc(char, newInventory);
+        db.updateCharacter(char.id, { inventory: newInventory, ac: newAc });
+        ctx.onCharacterUpdated?.(char.id);
+
+        if (newAc !== char.ac) result += ` AC is now ${newAc}.`;
+        return textResult(result);
+    },
+});
+
+// ── give_item ────────────────────────────────────────────────────────
+
+export const giveItem = defineAction({
+    name: 'give_item',
+    label: 'Give Item',
+    description: 'Transfer an item or gold from one party member to another. Use "gold" as the item name to transfer coins (requires quantity). If the giver has the item equipped and gives away the last of them, it is automatically unequipped.',
+    parameters: Type.Object({
+        from_character: Type.String({ description: 'Character giving the item' }),
+        to_character: Type.String({ description: 'Character receiving the item' }),
+        item: Type.String({ description: 'Item name/slug to transfer, or "gold"' }),
+        quantity: Type.Optional(Type.Integer({ description: 'How many to give. Defaults to all the giver has.' })),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId, onCharacterUpdated } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const characters = db.getCampaignCharacters(campaignId);
+        const giver = findCharacter(characters, params.from_character);
+        const receiver = findCharacter(characters, params.to_character);
+        if (!giver) return textResult(`Giver "${params.from_character}" not found.`);
+        if (!receiver) return textResult(`Receiver "${params.to_character}" not found.`);
+        if (giver.id === receiver.id) return textResult(`${giver.name} can't give an item to themselves.`);
+
+        const giverInv = cloneInv(giver.inventory);
+        const receiverInv = cloneInv(receiver.inventory);
+        const itemQ = (params.item || '').toLowerCase().trim();
+
+        // Gold
+        if (itemQ === 'gold' || itemQ === 'gp' || itemQ === 'coins') {
+            const qty = params.quantity ?? giverInv.gold;
+            if (qty <= 0) return textResult('Quantity must be positive.');
+            if (giverInv.gold < qty) return textResult(`${giver.name} only has ${giverInv.gold}gp, can't give ${qty}.`);
+
+            giverInv.gold -= qty;
+            receiverInv.gold += qty;
+            db.updateCharacter(giver.id, { inventory: giverInv });
+            db.updateCharacter(receiver.id, { inventory: receiverInv });
+            onCharacterUpdated?.(giver.id);
+            onCharacterUpdated?.(receiver.id);
+            return textResult(`${giver.name} gives ${qty}gp to ${receiver.name}. (${giver.name}: ${giverInv.gold}gp left, ${receiver.name}: ${receiverInv.gold}gp)`);
+        }
+
+        // Items
+        const sourceItem = findItem(giverInv.items, itemQ);
+        if (!sourceItem) {
+            const list = giverInv.items.map(i => `${i.name} ×${i.quantity}`).join(', ') || 'none';
+            return textResult(`${giver.name} doesn't have "${params.item}". Inventory: ${list}`);
+        }
+
+        const qty = params.quantity ?? sourceItem.quantity;
+        if (qty <= 0) return textResult('Quantity must be positive.');
+        if (qty > sourceItem.quantity) return textResult(`${giver.name} only has ${sourceItem.quantity} ${sourceItem.name}, can't give ${qty}.`);
+
+        sourceItem.quantity -= qty;
+        let unequippedMsg = '';
+        if (sourceItem.quantity === 0) {
+            giverInv.items.splice(giverInv.items.indexOf(sourceItem), 1);
+            // Unequip if this was the equipped item for its slot
+            if (sourceItem.type === 'weapon' && giverInv.equipped.weapon === sourceItem.index) {
+                giverInv.equipped.weapon = undefined;
+                unequippedMsg = ` (${sourceItem.name} unequipped)`;
+            } else if (sourceItem.type === 'armor' && giverInv.equipped.armor === sourceItem.index) {
+                giverInv.equipped.armor = undefined;
+                unequippedMsg = ` (${sourceItem.name} removed)`;
+            } else if (sourceItem.type === 'shield' && giverInv.equipped.shield) {
+                giverInv.equipped.shield = false;
+                unequippedMsg = ' (shield lowered)';
+            }
+        }
+
+        const destItem = receiverInv.items.find(i => i.index === sourceItem.index);
+        if (destItem) destItem.quantity += qty;
+        else receiverInv.items.push({ index: sourceItem.index, name: sourceItem.name, quantity: qty, type: sourceItem.type });
+
+        const giverAcAfter = recalcAc(giver, giverInv);
+        const acChanged = giverAcAfter !== giver.ac;
+        db.updateCharacter(giver.id, acChanged ? { inventory: giverInv, ac: giverAcAfter } : { inventory: giverInv });
+        db.updateCharacter(receiver.id, { inventory: receiverInv });
+        onCharacterUpdated?.(giver.id);
+        onCharacterUpdated?.(receiver.id);
+
+        const acNote = acChanged ? ` (${giver.name}'s AC: ${giverAcAfter})` : '';
+        const qtyLabel = qty === 1 ? sourceItem.name : `${qty}× ${sourceItem.name}`;
+        return textResult(`${giver.name} gives ${qtyLabel} to ${receiver.name}.${unequippedMsg}${acNote}`);
+    },
+});
+
+// ── rest ─────────────────────────────────────────────────────────────
+
+export const rest = defineAction({
+    name: 'rest',
+    label: 'Rest',
+    description: 'The party rests. "short" rest: one character spends hit dice to heal (requires character_name and hit_dice). "long" rest: entire party is fully restored — full HP, all spell slots, and half their hit dice pool recovers. Combat must not be active.',
+    parameters: Type.Object({
+        rest_type: Type.Union([Type.Literal('short'), Type.Literal('long')], { description: '"short" = spend hit dice; "long" = full recovery' }),
+        character_name: Type.Optional(Type.String({ description: 'Required for short rest: which character is resting' })),
+        hit_dice: Type.Optional(Type.Integer({ description: 'Short rest only: how many hit dice to spend (default 1)' })),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId, onCharacterUpdated } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (state.combat?.active) return textResult('Cannot rest during combat.');
+
+        const characters = db.getCampaignCharacters(campaignId).filter(c => c.is_active);
+        if (characters.length === 0) return textResult('No active party members to rest.');
+
+        const hitDiceUsed = { ...(state.hitDiceUsed || {}) };
+
+        // ── Long rest: full HP, spell slots, recover ceil(level/2) hit dice ──
+        if (params.rest_type === 'long') {
+            const lines: string[] = ['The party takes a long rest. 8 hours pass.'];
+            for (const c of characters) {
+                if (c.hp_max != null) db.setHpCurrent(c.id, c.hp_max);
+                if (c.spell_state) db.restoreSpellSlots(c.id);
+                const used = hitDiceUsed[c.id] || 0;
+                const recovered = Math.min(used, Math.max(1, Math.ceil(c.level / 2)));
+                hitDiceUsed[c.id] = used - recovered;
+
+                const hpLine = c.hp_max != null ? `HP ${c.hp_max}/${c.hp_max}` : 'HP —';
+                const slotLine = c.spell_state ? ', spell slots restored' : '';
+                const diceLine = recovered > 0 ? `, +${recovered} hit die${recovered === 1 ? '' : 's'}` : '';
+                lines.push(`- ${c.name}: ${hpLine}${slotLine}${diceLine}`);
+                onCharacterUpdated?.(c.id);
+            }
+            db.saveGameState(campaignId, { ...state, hitDiceUsed });
+            return textResult(lines.join('\n'));
+        }
+
+        // ── Short rest: one character spends hit dice ──
+        if (!params.character_name) return textResult('Short rest requires character_name.');
+        const char = findCharacter(characters, params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        if (char.hp_max == null) return textResult(`${char.name} has no HP max set.`);
+
+        const used = hitDiceUsed[char.id] || 0;
+        const available = Math.max(0, char.level - used);
+        const requested = params.hit_dice ?? 1;
+        if (requested <= 0) return textResult('hit_dice must be positive.');
+        if (available === 0) return textResult(`${char.name} has no hit dice left (${used}/${char.level} used). Take a long rest.`);
+
+        const toSpend = Math.min(requested, available);
+        const die = hitDieSize(char.class);
+        const con = getMod(char.stats, 'con');
+        const r = roll(`${toSpend}d${die}${con >= 0 ? '+' : ''}${con * toSpend}`, `${char.name} short rest — ${toSpend}× d${die} hit die`);
+
+        // Bad rolls with negative CON still heal at least 1 per die
+        const healing = Math.max(toSpend, r.total);
+        const result = db.modifyHp(char.id, healing);
+        hitDiceUsed[char.id] = used + toSpend;
+        db.saveGameState(campaignId, { ...state, hitDiceUsed });
+        onCharacterUpdated?.(char.id);
+
+        const rollsLine = r.groups.map(g => `[${g.rolls.join(', ')}]`).join(' ');
+        const remaining = char.level - hitDiceUsed[char.id];
+        return textResult(`${char.name} takes a short rest. Spends ${toSpend}× d${die}: ${rollsLine} ${con >= 0 ? '+' : ''}${con * toSpend} CON = ${healing} HP recovered. HP: ${result?.hp}/${result?.hp_max}. Hit dice: ${remaining}/${char.level} remaining.`);
+    },
+});
+
+// ── use_consumable ───────────────────────────────────────────────────
+
+/** Consumable effects, keyed by inventory item index. */
+const CONSUMABLE_EFFECTS: Record<string, { kind: 'heal'; formula: string } | { kind: 'narrate'; text: string }> = {
+    'potion-of-healing': { kind: 'heal', formula: '2d4+2' },
+    'potion-of-greater-healing': { kind: 'heal', formula: '4d4+4' },
+};
+
+export const useConsumable = defineAction({
+    name: 'use_consumable',
+    label: 'Use Consumable',
+    description: 'A character drinks a potion, reads a scroll, or uses a consumable from their inventory. Server rolls the effect. In combat, this consumes the character\'s turn (drinking a potion is an Action in 5e). The item is removed from inventory on use.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character using the consumable' }),
+        item: Type.String({ description: 'Name or slug of the consumable to use (must be in the character\'s inventory)' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const characters = db.getCampaignCharacters(campaignId);
+        const char = findCharacter(characters, params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+
+        const inv = char.inventory;
+        if (!inv || inv.items.length === 0) return textResult(`${char.name} has no items to use.`);
+
+        const item = findItem(inv.items, params.item || '');
+        if (!item) {
+            const list = inv.items.map(i => `${i.name} ×${i.quantity}`).join(', ') || 'none';
+            return textResult(`${char.name} doesn't have "${params.item}". Inventory: ${list}`);
+        }
+
+        const effect = CONSUMABLE_EFFECTS[item.index];
+        if (!effect) return textResult(`${item.name} isn't a known consumable. The server doesn't have an effect defined for it.`);
+
+        const state = db.loadGameState(campaignId);
+        const collector = new CombatEventCollector();
+        let resultText: string;
+
+        if (effect.kind === 'heal') {
+            const r = roll(effect.formula);
+            // Route through healPC so dying state clears
+            const hpResult = healPC(char, r.total, state, ctx, collector);
+            if (!hpResult) {
+                resultText = `${char.name} drinks ${item.name} but the effect fizzles.`;
+            } else {
+                const rolls = r.groups.map(g => `[${g.rolls.join(', ')}]`).join(' ');
+                resultText = `${char.name} drinks ${item.name}. Rolled ${r.formula} = ${rolls}${r.modifier ? ` +${r.modifier}` : ''} = ${r.total} HP recovered. HP: ${hpResult.hp}/${hpResult.hp_max}.`;
+            }
+        } else {
+            resultText = `${char.name} uses ${item.name}. ${effect.text}`;
+        }
+
+        // Use up one
+        const newItems = inv.items.map(i => i === item ? { ...i, quantity: i.quantity - 1 } : i).filter(i => i.quantity > 0);
+        db.updateCharacter(char.id, { inventory: { ...inv, items: newItems, equipped: { ...inv.equipped } } });
+        ctx.onCharacterUpdated?.(char.id);
+
+        collector.text(resultText);
+
+        // Drinking a potion is an Action in 5e
+        if (state.combat?.active) await advancePlayerTurn(state, characters, ctx, collector);
+        db.saveGameState(campaignId, state);
+
+        return collectorResult(collector);
+    },
+});
+
+// ── stabilize ────────────────────────────────────────────────────────
+
+export const stabilize = defineAction({
+    name: 'stabilize',
+    label: 'Stabilize',
+    description: 'One character stabilizes a dying ally (who is at 0 HP). Spare-the-dying cantrip = auto-success; otherwise Medicine check DC 10. A stable ally stops rolling death saves but stays unconscious. Consumes the stabilizer\'s turn in combat.',
+    parameters: Type.Object({
+        healer: Type.String({ description: 'Character performing the stabilization' }),
+        target: Type.String({ description: 'Dying ally to stabilize' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        const characters = db.getCampaignCharacters(campaignId);
+
+        const healer = findCharacter(characters, params.healer);
+        const target = findCharacter(characters, params.target);
+        if (!healer) return textResult(`Healer "${params.healer}" not found.`);
+        if (!target) return textResult(`Target "${params.target}" not found.`);
+        if (healer.id === target.id) return textResult(`${healer.name} can't stabilize themselves while unconscious.`);
+        if (target.died_at != null) return textResult(`${target.name} is dead. Stabilization is too late — they need revivify.`);
+
+        const dying = state.dyingPCs?.[target.id];
+        if (!dying) return textResult(`${target.name} isn't dying — no need to stabilize.`);
+        if (dying.stable) return textResult(`${target.name} is already stable.`);
+
+        const collector = new CombatEventCollector();
+        let success: boolean;
+
+        if (healer.spell_state?.cantrips?.includes('spare-the-dying')) {
+            success = true;
+            collector.text(`${healer.name} casts Spare the Dying on ${target.name}.`);
+        } else {
+            // Medicine check. Proficiency is assumed (simplification).
+            const modifier = getMod(healer.stats, 'wis') + getProficiencyBonus(healer.level || 1);
+            const r = roll('1d20');
+            const total = r.total + modifier;
+            success = total >= 10;
+            collector.text(`${healer.name} attempts Medicine (DC 10): rolled ${r.total} + ${modifier} = ${total}. ${success ? 'SUCCESS' : 'FAIL'}.`);
+        }
+
+        if (success) {
+            dying.stable = true;
+            dying.successes = 0;
+            dying.failures = 0;
+            collector.add({ type: 'dying_stable', characterId: target.id, name: target.name });
+            collector.text(`${target.name} is stabilized — unconscious but no longer dying.`);
+        } else {
+            collector.text(`${target.name} is still dying.`);
+        }
+
+        if (state.combat?.active) await advancePlayerTurn(state, characters, ctx, collector);
+        db.saveGameState(campaignId, state);
+
+        return collectorResult(collector);
+    },
+});

@@ -1,0 +1,254 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+    addCampaignDir, allActions, dmActions, endConversation, equipItem, getCampaignTemplate, giveItem,
+    listCampaignTemplates, loadEncounter, moveTo, parseNpcDecision, readCharacter, rest, skillCheck,
+    stabilize, takeItem, talkToNpc, useConsumable, type ActionContext, type MoveGate,
+} from '../src';
+import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
+
+let restore: (() => void) | undefined;
+afterEach(() => {
+    restore?.();
+    restore = undefined;
+});
+
+function inGoblinCave() {
+    const s = setup();
+    s.db.saveGameState(s.campaignId, { combat: null, enemies: [], templateId: 'goblin_cave' });
+    return s;
+}
+
+describe('action definitions', () => {
+    it('have unique names and object parameter schemas (usable as MCP tools)', () => {
+        const names = allActions.map(a => a.name);
+        expect(new Set(names).size).toBe(names.length);
+        for (const a of allActions) {
+            expect(a.parameters.type).toBe('object');
+            expect(a.description.length).toBeGreaterThan(20);
+        }
+        expect(dmActions.map(a => a.name)).toEqual([
+            'read_character', 'skill_check', 'move_to', 'unit_action', 'equip_item', 'take_item',
+            'give_item', 'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation',
+        ]);
+    });
+});
+
+describe('read_character / skill_check', () => {
+    it('reads a sheet by partial name', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const { text } = await run(readCharacter, ctx, { character_name: 'ar' });
+        expect(text).toMatch(/# Aria/);
+        expect(text).toMatch(/HP: 12\/12 \| AC: 18/);
+        expect(text).toMatch(/STR 16\(\+3\)/);
+    });
+
+    it('passes on a natural 20 and fails on a natural 1', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        restore = maxRolls();
+        expect((await run(skillCheck, ctx, { character_name: 'Aria', skill: 'athletics', dc: 15 })).text).toMatch(/PASS[\s\S]*Natural 20/);
+        restore();
+        restore = minRolls();
+        expect((await run(skillCheck, ctx, { character_name: 'Aria', skill: 'stealth', dc: 5 })).text).toMatch(/FAIL/);
+    });
+
+    it('explains unknown skills', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const { text } = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'juggling', dc: 10 });
+        expect(text).toMatch(/Unknown skill "juggling". Valid: athletics/);
+    });
+});
+
+describe('move_to and the campaign map', () => {
+    it('moves along connections only', async () => {
+        const { ctx } = inGoblinCave();
+        const first = await run(moveTo, ctx, { location: 'millhaven' });
+        expect(first.text).toMatch(/## Millhaven/);
+        expect(first.text).toMatch(/Elder Maren/);
+        expect(first.text).toMatch(/\*\*Exits:\*\* Forest Trail/);
+
+        const blocked = await run(moveTo, ctx, { location: 'wolf den' });
+        expect(blocked.text).toMatch(/Can't reach Wolf Den from Millhaven/);
+    });
+
+    it('limits the party to one move per turn when a gate is supplied', async () => {
+        const { ctx } = inGoblinCave();
+        let moved = false;
+        const moveGate: MoveGate = { hasMovedThisTurn: () => moved, markMovedThisTurn: () => { moved = true; } };
+        const gated: ActionContext = { ...ctx, moveGate };
+
+        await run(moveTo, gated, { location: 'millhaven' });
+        expect(moved).toBe(true);
+        expect((await run(moveTo, gated, { location: 'forest trail' })).text).toMatch(/already moved once this turn/);
+    });
+
+    it('spawns an aggro encounter with a sneak option instead of starting combat', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+        await run(moveTo, ctx, { location: 'forest trail' });
+        const { text } = await run(moveTo, ctx, { location: 'cave entrance' });
+        expect(text).toMatch(/Stealth DC 14 to sneak past/);
+        const state = db.loadGameState(campaignId);
+        expect(state.enemies.map(e => [e.name, e.srd_index, e.hp])).toEqual([['Goblin Lookout', 'goblin', 7]]);
+        expect(state.combat).toBeNull();
+    });
+});
+
+describe('loot and inventory', () => {
+    it('takes template loot once', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        expect((await run(takeItem, ctx, { character_name: 'Aria', item: 'dagger' })).text).toMatch(/Aria takes Dagger/);
+        expect(db.getCharacter(aria.id)?.inventory?.items.find(i => i.index === 'dagger')?.quantity).toBe(1);
+
+        expect((await run(takeItem, ctx, { character_name: 'Aria', item: 'dagger' })).text).toMatch(/isn't in the loot here/);
+        expect((await run(takeItem, ctx, { character_name: 'Aria', item: 'coin purse' })).text).toMatch(/\+5gp/);
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(15);
+    });
+
+    it('gives gold and items between party members', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        const bram = addCharacter(db, campaignId, WIZARD);
+
+        await run(giveItem, ctx, { from_character: 'Aria', to_character: 'Bram', item: 'gold', quantity: 4 });
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(6);
+        expect(db.getCharacter(bram.id)?.inventory?.gold).toBe(14);
+
+        // Giving away the equipped shield unequips it and lowers AC
+        const { text } = await run(giveItem, ctx, { from_character: 'Aria', to_character: 'Bram', item: 'shield' });
+        expect(text).toMatch(/shield lowered/);
+        expect(db.getCharacter(aria.id)?.ac).toBe(16);
+    });
+
+    it('equips and unequips', async () => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, WIZARD);
+        expect((await run(equipItem, ctx, { character_name: 'Bram', item_name: 'dagger' })).text).toMatch(/stows Quarterstaff and equips Dagger/);
+        expect(db.getCharacter(bram.id)?.inventory?.equipped.weapon).toBe('dagger');
+        await run(equipItem, ctx, { character_name: 'Bram', item_name: 'unequip weapon' });
+        expect(db.getCharacter(bram.id)?.inventory?.equipped.weapon).toBeUndefined();
+    });
+
+    it('drinks a potion: heals and uses it up', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, {
+            ...FIGHTER,
+            inventory: { equipped: {}, items: [{ index: 'potion-of-healing', name: 'Potion of Healing', quantity: 1, type: 'item' }], gold: 0 },
+        });
+        db.modifyHp(aria.id, -11);
+        restore = maxRolls();
+        const { text } = await run(useConsumable, ctx, { character_name: 'Aria', item: 'potion' });
+        expect(text).toMatch(/10 HP recovered. HP: 11\/12/);
+        expect(db.getCharacter(aria.id)?.inventory?.items).toHaveLength(0);
+    });
+});
+
+describe('rest', () => {
+    it('long rest restores HP and spell slots', async () => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, WIZARD);
+        db.modifyHp(bram.id, -5);
+        db.useSpellSlot(bram.id, 1);
+        await run(rest, ctx, { rest_type: 'long' });
+        expect(db.getHpCurrent(bram.id)).toBe(7);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+    });
+
+    it('short rest spends hit dice until none are left', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        db.modifyHp(aria.id, -11);
+        restore = maxRolls();
+        expect((await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' })).text).toMatch(/12 HP recovered. HP: 12\/12/);
+        expect((await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' })).text).toMatch(/no hit dice left/);
+    });
+
+    it('is refused during combat', async () => {
+        const { db, campaignId, ctx } = setup();
+        db.saveGameState(campaignId, { combat: { active: true, round: 1, initiative: [], currentTurn: 0, enemies: [], log: [] }, enemies: [] });
+        expect((await run(rest, ctx, { rest_type: 'long' })).text).toMatch(/Cannot rest during combat/);
+    });
+});
+
+describe('stabilize', () => {
+    it('stabilizes a dying ally with a Medicine check', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        addCharacter(db, campaignId, WIZARD);
+        db.setHpCurrent(aria.id, 0);
+        db.saveGameState(campaignId, { combat: null, enemies: [], dyingPCs: { [aria.id]: { successes: 0, failures: 1, stable: false } } });
+
+        restore = maxRolls();
+        const { text } = await run(stabilize, ctx, { healer: 'Bram', target: 'Aria' });
+        expect(text).toMatch(/SUCCESS/);
+        expect(db.loadGameState(campaignId).dyingPCs?.[aria.id]).toEqual({ successes: 0, failures: 0, stable: true });
+    });
+});
+
+describe('NPC conversations', () => {
+    it('only talks to NPCs at the current location, and ends cleanly', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        const talk = await run(talkToNpc, ctx, { character_name: 'Aria', npc: 'maren' });
+        expect(talk.text).toMatch(/Aria approaches Elder Maren/);
+        expect(db.loadGameState(campaignId).engagedNpc?.npcId).toBe('elder_maren');
+
+        await run(endConversation, ctx, {});
+        expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
+    });
+});
+
+describe('encounters', () => {
+    it('lists and loads canned encounters with SRD stats', async () => {
+        const { db, campaignId, ctx } = setup();
+        expect((await run(loadEncounter, ctx, { encounter_id: 'list' })).text).toMatch(/goblin_ambush/);
+        await run(loadEncounter, ctx, { encounter_id: 'goblin ambush' });
+        expect(db.loadGameState(campaignId).enemies[0]).toMatchObject({ name: 'Goblin', hp: 7, ac: 15 });
+    });
+});
+
+describe('campaign templates', () => {
+    it('loads the bundled campaign', () => {
+        expect(listCampaignTemplates().map(t => t.id)).toContain('goblin_cave');
+    });
+
+    it('picks up campaigns from extra folders', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-campaigns-'));
+        try {
+            writeFileSync(join(dir, 'tiny.json'), JSON.stringify({
+                id: 'tiny_test', name: 'Tiny', description: 'A test.', level_range: [1, 1], setting: 'Nowhere',
+                npcs: [], quest: { id: 'q', name: 'Q', description: '', giver: '', objectives: [], rewards: { gold: 0, xp_bonus: 0, description: '' } },
+                locations: [{ id: 'room', name: 'Room', type: 'building', description: 'A room.', connections: [] }],
+                dm_guidance: '',
+            }));
+            addCampaignDir(dir);
+            expect(getCampaignTemplate('tiny_test')?.name).toBe('Tiny');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+        expect(getCampaignTemplate('tiny_test')).toBeUndefined();
+    });
+});
+
+describe('parseNpcDecision', () => {
+    it('maps tool calls to decisions', () => {
+        expect(parseNpcDecision('skip_turn', {})).toEqual({ action: 'skip' });
+        expect(parseNpcDecision('take_action', { action: 'Attack', target: 'Aria', detail: 'Scimitar' }))
+            .toEqual({ action: 'attack', target: 'Aria', actionName: 'Scimitar', spell: undefined });
+        expect(parseNpcDecision('take_action', { action: 'cast', detail: 'Fire Bolt' }))
+            .toMatchObject({ action: 'cast', spell: 'Fire Bolt' });
+        expect(parseNpcDecision('take_action', { action: 'teleport' })).toBeNull();
+        expect(parseNpcDecision('something_else', {})).toBeNull();
+    });
+});

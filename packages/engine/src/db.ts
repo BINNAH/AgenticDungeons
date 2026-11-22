@@ -1,0 +1,553 @@
+/**
+ * GameDB — SQLite storage for campaigns, characters, and game state.
+ *
+ * The schema matches the app this engine was extracted from, so an existing
+ * database file opens without migration. The host app can share the same
+ * SQLite file for its own tables (chat sessions, portraits): pass an open
+ * better-sqlite3 handle instead of a path.
+ */
+import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
+import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
+import { getArmor, calculateArmorAC } from './srd';
+import {
+    emptyGameState,
+    type Campaign, type CampaignCharacter, type Character, type CharacterInventory,
+    type CharacterStats, type GameState, type SpellSlotState,
+} from './types';
+
+export interface CreateCharacterInput {
+    name: string;
+    race?: string;
+    class?: string;
+    level?: number;
+    backstory?: string;
+    appearance?: string;
+    stats?: CharacterStats;
+    hp_max?: number;
+    ac?: number;
+    inventory?: CharacterInventory;
+}
+
+export interface UpdateCharacterInput {
+    name?: string;
+    race?: string;
+    class?: string;
+    level?: number;
+    backstory?: string;
+    appearance?: string;
+    appearance_expanded?: string | null;
+    portrait?: string;
+    stats?: CharacterStats;
+    hp_max?: number;
+    ac?: number;
+    inventory?: CharacterInventory;
+    spell_state?: SpellSlotState;
+}
+
+/** AC from equipped armor and shield, or 10 + DEX when unarmored. */
+function deriveAc(stats: CharacterStats, inventory: CharacterInventory | null | undefined): number {
+    const dexMod = abilityModifier(stats.dex);
+    if (inventory?.equipped?.armor) {
+        return calculateArmorAC(getArmor(inventory.equipped.armor), !!inventory.equipped.shield, dexMod);
+    }
+    return 10 + dexMod + (inventory?.equipped?.shield ? 2 : 0);
+}
+
+export class GameDB {
+    private db: Database.Database;
+    private readonly ownsConnection: boolean;
+
+    /** Open a database file, or wrap an existing better-sqlite3 connection. */
+    constructor(pathOrDb: string | Database.Database) {
+        if (typeof pathOrDb === 'string') {
+            this.db = new Database(pathOrDb);
+            this.db.pragma('journal_mode = WAL');
+            this.ownsConnection = true;
+        } else {
+            this.db = pathOrDb;
+            this.ownsConnection = false;
+        }
+        this.init();
+    }
+
+    /** The underlying connection, for hosts that store their own tables in the same file. */
+    get connection(): Database.Database {
+        return this.db;
+    }
+
+    private init(): void {
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS campaigns (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                setting TEXT,
+                dm_notes TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                deleted_at INTEGER
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS characters (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                race TEXT,
+                class TEXT,
+                level INTEGER NOT NULL DEFAULT 1,
+                backstory TEXT,
+                stats TEXT,
+                hp_max INTEGER,
+                ac INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                deleted_at INTEGER
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS campaign_characters (
+                campaign_id TEXT NOT NULL,
+                character_id TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                joined_at INTEGER NOT NULL,
+                PRIMARY KEY (campaign_id, character_id)
+            )
+        `);
+
+        const columnNames = (table: string) =>
+            new Set((this.db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name));
+        const addColumn = (table: string, existing: Set<string>, column: string, definition: string) => {
+            if (!existing.has(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        };
+
+        const charCols = columnNames('characters');
+        addColumn('characters', charCols, 'hp_current', 'INTEGER');
+        addColumn('characters', charCols, 'appearance', 'TEXT');
+        addColumn('characters', charCols, 'portrait', 'TEXT');
+        addColumn('characters', charCols, 'appearance_expanded', 'TEXT');
+        addColumn('characters', charCols, 'inventory', 'TEXT');
+        addColumn('characters', charCols, 'spell_state', 'TEXT');
+        addColumn('characters', charCols, 'voice_id', 'TEXT');
+        addColumn('characters', charCols, 'died_at', 'INTEGER');
+
+        const campCols = columnNames('campaigns');
+        addColumn('campaigns', campCols, 'game_state', 'TEXT');
+        addColumn('campaigns', campCols, 'dm_voice_id', 'TEXT');
+        // TTS defaults to on so speech works out of the box.
+        addColumn('campaigns', campCols, 'tts_enabled', 'INTEGER NOT NULL DEFAULT 1');
+
+        // One-time upgrade from the original schema, which shipped tts_enabled
+        // DEFAULT 0. Gated on user_version so a later toggle-off is respected.
+        const userVersion = this.db.pragma('user_version', { simple: true }) as number;
+        if (userVersion < 1) {
+            this.db.exec('UPDATE campaigns SET tts_enabled = 1 WHERE tts_enabled = 0');
+            this.db.pragma('user_version = 1');
+        }
+
+        const ccCols = columnNames('campaign_characters');
+        addColumn('campaign_characters', ccCols, 'auto_combat', 'INTEGER NOT NULL DEFAULT 0');
+    }
+
+    // ── Campaign CRUD ────────────────────────────────────────────
+
+    createCampaign(data: { name: string; setting?: string; dm_notes?: string }): Campaign {
+        const id = randomUUID();
+        const now = Date.now();
+        this.db.prepare(`
+            INSERT INTO campaigns (id, name, setting, dm_notes, tts_enabled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 1, ?, ?)
+        `).run(id, data.name, data.setting || null, data.dm_notes || null, now, now);
+
+        return {
+            id, name: data.name,
+            setting: data.setting || null,
+            dm_notes: data.dm_notes || null,
+            created_at: now, updated_at: now,
+        };
+    }
+
+    getCampaign(id: string): Campaign | null {
+        const row = this.db.prepare(
+            'SELECT id, name, setting, dm_notes, created_at, updated_at FROM campaigns WHERE id = ? AND deleted_at IS NULL'
+        ).get(id) as Campaign | undefined;
+        return row || null;
+    }
+
+    listCampaigns(): Campaign[] {
+        return this.db.prepare(
+            'SELECT id, name, setting, dm_notes, created_at, updated_at FROM campaigns WHERE deleted_at IS NULL ORDER BY updated_at DESC'
+        ).all() as Campaign[];
+    }
+
+    /** List campaigns with their characters included (avoids N+1 queries) */
+    listCampaignsWithCharacters(): (Campaign & { characters: CampaignCharacter[] })[] {
+        const campaigns = this.listCampaigns();
+        if (campaigns.length === 0) return [];
+
+        const ids = campaigns.map(c => c.id);
+        const placeholders = ids.map(() => '?').join(',');
+        const rows = this.db.prepare(`
+            SELECT c.*, cc.campaign_id, cc.is_active, cc.joined_at, cc.auto_combat
+            FROM characters c
+            JOIN campaign_characters cc ON c.id = cc.character_id
+            WHERE cc.campaign_id IN (${placeholders}) AND c.deleted_at IS NULL
+            ORDER BY cc.joined_at ASC
+        `).all(...ids) as any[];
+
+        const charsByCampaign = new Map<string, CampaignCharacter[]>();
+        for (const row of rows) {
+            const list = charsByCampaign.get(row.campaign_id) ?? [];
+            list.push(this.parseCampaignCharacterRow(row));
+            charsByCampaign.set(row.campaign_id, list);
+        }
+
+        return campaigns.map(c => ({ ...c, characters: charsByCampaign.get(c.id) || [] }));
+    }
+
+    updateCampaign(id: string, data: { name?: string; setting?: string; dm_notes?: string }): Campaign | null {
+        const existing = this.getCampaign(id);
+        if (!existing) return null;
+
+        const now = Date.now();
+        const name = data.name ?? existing.name;
+        const setting = data.setting !== undefined ? data.setting : existing.setting;
+        const dm_notes = data.dm_notes !== undefined ? data.dm_notes : existing.dm_notes;
+
+        this.db.prepare(
+            'UPDATE campaigns SET name = ?, setting = ?, dm_notes = ?, updated_at = ? WHERE id = ?'
+        ).run(name, setting, dm_notes, now, id);
+
+        return { ...existing, name, setting, dm_notes, updated_at: now };
+    }
+
+    /** Soft delete. */
+    deleteCampaign(id: string): boolean {
+        const result = this.db.prepare(
+            'UPDATE campaigns SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'
+        ).run(Date.now(), id);
+        return result.changes > 0;
+    }
+
+    // ── Character CRUD ───────────────────────────────────────────
+
+    createCharacter(data: CreateCharacterInput): Character {
+        const id = randomUUID();
+        const now = Date.now();
+        const level = data.level ?? 1;
+
+        // Auto-calculate HP if not explicitly provided; start at full health.
+        const hp_max = data.hp_max ?? (data.class ? calculateHpMax(data.class, level, data.stats || null) : null);
+        const hp_current = hp_max;
+
+        // Starting equipment when a class is set and no inventory was given.
+        const inventory = data.inventory ?? (data.class ? getStartingEquipment(data.class) : null);
+
+        // AC from equipped armor (or 10 + DEX when unarmored).
+        let ac = data.ac ?? null;
+        if (ac == null && data.stats) ac = deriveAc(data.stats, inventory);
+
+        const spell_state = data.class ? getDefaultSpellState(data.class, level) : null;
+
+        this.db.prepare(`
+            INSERT INTO characters (id, name, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            id, data.name, data.race || null, data.class || null, level,
+            data.backstory || null, data.appearance || null, null,
+            data.stats ? JSON.stringify(data.stats) : null,
+            hp_max, hp_current, ac,
+            inventory ? JSON.stringify(inventory) : null,
+            spell_state ? JSON.stringify(spell_state) : null,
+            now, now,
+        );
+
+        return {
+            id, name: data.name,
+            race: data.race || null, class: data.class || null,
+            level, backstory: data.backstory || null,
+            appearance: data.appearance || null, appearance_expanded: null, portrait: null,
+            stats: data.stats || null, hp_max, hp_current, ac,
+            inventory, spell_state, voice_id: null, died_at: null,
+            created_at: now, updated_at: now,
+        };
+    }
+
+    private parseCharacterRow(row: any): Character {
+        const { deleted_at: _deleted, campaign_id: _campaign, is_active: _active, joined_at: _joined, auto_combat: _auto, ...rest } = row;
+        return {
+            ...rest,
+            stats: row.stats ? JSON.parse(row.stats) : null,
+            inventory: row.inventory ? JSON.parse(row.inventory) : null,
+            spell_state: row.spell_state ? JSON.parse(row.spell_state) : null,
+        };
+    }
+
+    private parseCampaignCharacterRow(row: any): CampaignCharacter {
+        return {
+            ...this.parseCharacterRow(row),
+            is_active: !!row.is_active,
+            auto_combat: !!row.auto_combat,
+            joined_at: row.joined_at,
+        };
+    }
+
+    getCharacter(id: string): Character | null {
+        const row = this.db.prepare('SELECT * FROM characters WHERE id = ? AND deleted_at IS NULL').get(id);
+        return row ? this.parseCharacterRow(row) : null;
+    }
+
+    listCharacters(): Character[] {
+        const rows = this.db.prepare('SELECT * FROM characters WHERE deleted_at IS NULL ORDER BY updated_at DESC').all();
+        return rows.map(row => this.parseCharacterRow(row));
+    }
+
+    updateCharacter(id: string, data: UpdateCharacterInput): Character | null {
+        const existing = this.getCharacter(id);
+        if (!existing) return null;
+
+        const now = Date.now();
+        const charClass = data.class !== undefined ? data.class : existing.class;
+        const level = data.level ?? existing.level;
+        const stats = data.stats !== undefined ? data.stats : existing.stats;
+
+        let hp_max = data.hp_max !== undefined ? data.hp_max : existing.hp_max;
+        if (hp_max == null && charClass) hp_max = calculateHpMax(charClass, level, stats);
+
+        // If hp_max changed (e.g. level up, class change), heal to full
+        let hp_current = existing.hp_current;
+        if (hp_max != null && (existing.hp_max == null || hp_max !== existing.hp_max)) hp_current = hp_max;
+
+        const inventory = data.inventory !== undefined ? data.inventory : existing.inventory;
+
+        let ac = data.ac !== undefined ? data.ac : existing.ac;
+        if (ac == null && stats) ac = deriveAc(stats, inventory);
+
+        const spell_state = data.spell_state !== undefined ? data.spell_state : existing.spell_state;
+
+        const updated = {
+            name: data.name ?? existing.name,
+            race: data.race !== undefined ? data.race : existing.race,
+            class: charClass,
+            level,
+            backstory: data.backstory !== undefined ? data.backstory : existing.backstory,
+            appearance: data.appearance !== undefined ? data.appearance : existing.appearance,
+            appearance_expanded: data.appearance_expanded !== undefined ? data.appearance_expanded : existing.appearance_expanded,
+            portrait: data.portrait !== undefined ? data.portrait : existing.portrait,
+            stats,
+            hp_max,
+            hp_current,
+            ac,
+            inventory,
+            spell_state,
+        };
+
+        this.db.prepare(`
+            UPDATE characters SET name = ?, race = ?, class = ?, level = ?, backstory = ?,
+                appearance = ?, appearance_expanded = ?, portrait = ?, stats = ?, hp_max = ?, hp_current = ?, ac = ?,
+                inventory = ?, spell_state = ?, updated_at = ?
+            WHERE id = ?
+        `).run(
+            updated.name, updated.race, updated.class, updated.level, updated.backstory,
+            updated.appearance, updated.appearance_expanded, updated.portrait,
+            updated.stats ? JSON.stringify(updated.stats) : null,
+            updated.hp_max, updated.hp_current, updated.ac,
+            updated.inventory ? JSON.stringify(updated.inventory) : null,
+            updated.spell_state ? JSON.stringify(updated.spell_state) : null,
+            now, id,
+        );
+
+        return {
+            id, ...updated,
+            voice_id: existing.voice_id ?? null,
+            died_at: existing.died_at ?? null,
+            created_at: existing.created_at,
+            updated_at: now,
+        };
+    }
+
+    /** Soft delete. */
+    deleteCharacter(id: string): boolean {
+        const result = this.db.prepare(
+            'UPDATE characters SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'
+        ).run(Date.now(), id);
+        return result.changes > 0;
+    }
+
+    // ── Campaign-Character membership ────────────────────────────
+
+    addCharacterToCampaign(campaignId: string, characterId: string): boolean {
+        try {
+            this.db.prepare(`
+                INSERT OR REPLACE INTO campaign_characters (campaign_id, character_id, is_active, joined_at)
+                VALUES (?, ?, 1, ?)
+            `).run(campaignId, characterId, Date.now());
+            this.db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(Date.now(), campaignId);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    removeCharacterFromCampaign(campaignId: string, characterId: string): boolean {
+        const result = this.db.prepare(
+            'DELETE FROM campaign_characters WHERE campaign_id = ? AND character_id = ?'
+        ).run(campaignId, characterId);
+        return result.changes > 0;
+    }
+
+    /** Mark a party member as AI-controlled (an "ally") in combat. */
+    setAutoCombat(campaignId: string, characterId: string, enabled: boolean): void {
+        this.db.prepare(
+            'UPDATE campaign_characters SET auto_combat = ? WHERE campaign_id = ? AND character_id = ?'
+        ).run(enabled ? 1 : 0, campaignId, characterId);
+    }
+
+    getCampaignCharacters(campaignId: string): CampaignCharacter[] {
+        const rows = this.db.prepare(`
+            SELECT c.*, cc.is_active, cc.joined_at, cc.auto_combat
+            FROM characters c
+            JOIN campaign_characters cc ON c.id = cc.character_id
+            WHERE cc.campaign_id = ? AND c.deleted_at IS NULL
+            ORDER BY cc.joined_at ASC
+        `).all(campaignId);
+        return rows.map(row => this.parseCampaignCharacterRow(row));
+    }
+
+    // ── Game State ──────────────────────────────────────────────
+
+    /** The saved game state, or null if none has been saved yet. */
+    getGameState(campaignId: string): GameState | null {
+        const row = this.db.prepare(
+            'SELECT game_state FROM campaigns WHERE id = ? AND deleted_at IS NULL'
+        ).get(campaignId) as { game_state: string | null } | undefined;
+        if (!row?.game_state) return null;
+        return JSON.parse(row.game_state);
+    }
+
+    /** The saved game state, or a fresh empty state. */
+    loadGameState(campaignId: string): GameState {
+        return this.getGameState(campaignId) ?? emptyGameState();
+    }
+
+    saveGameState(campaignId: string, state: GameState): void {
+        this.db.prepare(
+            'UPDATE campaigns SET game_state = ?, updated_at = ? WHERE id = ?'
+        ).run(JSON.stringify(state), Date.now(), campaignId);
+    }
+
+    clearGameState(campaignId: string): void {
+        this.db.prepare(
+            'UPDATE campaigns SET game_state = NULL, updated_at = ? WHERE id = ?'
+        ).run(Date.now(), campaignId);
+    }
+
+    // ── HP ──────────────────────────────────────────────────────
+
+    getHpCurrent(characterId: string): number | null {
+        const row = this.db.prepare(
+            'SELECT hp_current, hp_max FROM characters WHERE id = ? AND deleted_at IS NULL'
+        ).get(characterId) as { hp_current: number | null; hp_max: number | null } | undefined;
+        if (!row) return null;
+        return row.hp_current ?? row.hp_max ?? null;
+    }
+
+    setHpCurrent(characterId: string, hp: number): void {
+        this.db.prepare(
+            'UPDATE characters SET hp_current = ?, updated_at = ? WHERE id = ?'
+        ).run(hp, Date.now(), characterId);
+    }
+
+    /** Mark a character as permanently dead (tombstone). Record and all data are preserved. */
+    markCharacterDead(characterId: string): void {
+        const now = Date.now();
+        this.db.prepare('UPDATE characters SET died_at = ?, updated_at = ? WHERE id = ?').run(now, now, characterId);
+    }
+
+    /** Revive a dead character (clear tombstone). Used by revivify etc. */
+    reviveCharacter(characterId: string): void {
+        this.db.prepare('UPDATE characters SET died_at = NULL, updated_at = ? WHERE id = ?').run(Date.now(), characterId);
+    }
+
+    /** Modify HP by delta, clamped to [0, hp_max]. Returns new HP. */
+    modifyHp(characterId: string, delta: number): { hp: number; hp_max: number } | null {
+        const row = this.db.prepare(
+            'SELECT hp_current, hp_max FROM characters WHERE id = ? AND deleted_at IS NULL'
+        ).get(characterId) as { hp_current: number | null; hp_max: number | null } | undefined;
+        if (!row || row.hp_max == null) return null;
+        const current = row.hp_current ?? row.hp_max;
+        const newHp = Math.max(0, Math.min(row.hp_max, current + delta));
+        this.db.prepare(
+            'UPDATE characters SET hp_current = ?, updated_at = ? WHERE id = ?'
+        ).run(newHp, Date.now(), characterId);
+        return { hp: newHp, hp_max: row.hp_max };
+    }
+
+    // ── Spell Slots ─────────────────────────────────────────────
+
+    getSpellState(characterId: string): SpellSlotState | null {
+        const row = this.db.prepare(
+            'SELECT spell_state FROM characters WHERE id = ? AND deleted_at IS NULL'
+        ).get(characterId) as { spell_state: string | null } | undefined;
+        if (!row?.spell_state) return null;
+        return JSON.parse(row.spell_state);
+    }
+
+    saveSpellState(characterId: string, state: SpellSlotState): void {
+        this.db.prepare(
+            'UPDATE characters SET spell_state = ?, updated_at = ? WHERE id = ?'
+        ).run(JSON.stringify(state), Date.now(), characterId);
+    }
+
+    /** Use a spell slot at the given level. Returns false if none available. */
+    useSpellSlot(characterId: string, level: number): boolean {
+        const state = this.getSpellState(characterId);
+        if (!state) return false;
+        const slot = state.slots[level];
+        if (!slot || slot.used >= slot.max) return false;
+        slot.used++;
+        this.saveSpellState(characterId, state);
+        return true;
+    }
+
+    /** Restore all spell slots (long rest). */
+    restoreSpellSlots(characterId: string): void {
+        const state = this.getSpellState(characterId);
+        if (!state) return;
+        for (const slot of Object.values(state.slots)) slot.used = 0;
+        this.saveSpellState(characterId, state);
+    }
+
+    // ── Voice & TTS settings (stored on campaign/character rows) ──
+
+    setCharacterVoice(characterId: string, voiceId: string | null): void {
+        this.db.prepare('UPDATE characters SET voice_id = ?, updated_at = ? WHERE id = ?')
+            .run(voiceId, Date.now(), characterId);
+    }
+
+    setCampaignDmVoice(campaignId: string, voiceId: string | null): void {
+        this.db.prepare('UPDATE campaigns SET dm_voice_id = ?, updated_at = ? WHERE id = ?')
+            .run(voiceId, Date.now(), campaignId);
+    }
+
+    getCampaignDmVoice(campaignId: string): string | null {
+        const row = this.db.prepare('SELECT dm_voice_id FROM campaigns WHERE id = ?').get(campaignId) as { dm_voice_id: string | null } | undefined;
+        return row?.dm_voice_id ?? null;
+    }
+
+    isTtsEnabled(campaignId: string): boolean {
+        const row = this.db.prepare('SELECT tts_enabled FROM campaigns WHERE id = ?').get(campaignId) as { tts_enabled: number } | undefined;
+        return row?.tts_enabled === 1;
+    }
+
+    setTtsEnabled(campaignId: string, enabled: boolean): void {
+        this.db.prepare('UPDATE campaigns SET tts_enabled = ?, updated_at = ? WHERE id = ?')
+            .run(enabled ? 1 : 0, Date.now(), campaignId);
+    }
+
+    /** Close the connection if this instance opened it. */
+    close(): void {
+        if (this.ownsConnection) this.db.close();
+    }
+}

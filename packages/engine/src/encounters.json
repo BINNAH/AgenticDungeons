@@ -1,0 +1,48 @@
+{
+  "goblin_ambush": {
+    "name": "Goblin Ambush",
+    "description": "A narrow cave passage opens into a small chamber. A goblin crouches behind a rock, scimitar drawn.",
+    "enemies": [
+      { "name": "Goblin", "hp": 7, "ac": 15, "attack_bonus": 4, "damage": "1d6+2", "cr": 0.25 }
+    ]
+  },
+  "skeleton_guard": {
+    "name": "Skeleton Guard",
+    "description": "A dusty crypt. A skeleton stands motionless by the far wall, rusted sword in hand. Its empty eye sockets flicker with pale light as you enter.",
+    "enemies": [
+      { "name": "Skeleton", "hp": 13, "ac": 13, "attack_bonus": 4, "damage": "1d6+2", "cr": 0.25 }
+    ]
+  },
+  "wolf_den": {
+    "name": "Wolf Den",
+    "description": "The forest trail leads to a shallow cave. Two wolves snarl from the shadows, teeth bared.",
+    "enemies": [
+      { "name": "Wolf", "hp": 11, "ac": 13, "attack_bonus": 4, "damage": "2d4+2", "cr": 0.25 },
+      { "name": "Wolf", "hp": 11, "ac": 13, "attack_bonus": 4, "damage": "2d4+2", "cr": 0.25 }
+    ]
+  },
+  "bandit_roadblock": {
+    "name": "Bandit Roadblock",
+    "description": "The road narrows between two boulders. A scruffy bandit steps out, crossbow aimed. 'Your gold or your life.'",
+    "enemies": [
+      { "name": "Bandit", "hp": 11, "ac": 12, "attack_bonus": 3, "damage": "1d6+1", "cr": 0.125 }
+    ]
+  },
+  "goblin_gang": {
+    "name": "Goblin Gang",
+    "description": "Three goblins huddle around a campfire in a ruined tower. They spot you and reach for their weapons.",
+    "enemies": [
+      { "name": "Goblin", "hp": 7, "ac": 15, "attack_bonus": 4, "damage": "1d6+2", "cr": 0.25 },
+      { "name": "Goblin", "hp": 7, "ac": 15, "attack_bonus": 4, "damage": "1d6+2", "cr": 0.25 },
+      { "name": "Goblin", "hp": 7, "ac": 15, "attack_bonus": 4, "damage": "1d6+2", "cr": 0.25 }
+    ]
+  },
+  "giant_rat_nest": {
+    "name": "Giant Rat Nest",
+    "description": "The cellar stinks. Enormous rats the size of dogs screech from between the barrels.",
+    "enemies": [
+      { "name": "Giant Rat", "hp": 7, "ac": 12, "attack_bonus": 4, "damage": "1d4+2", "cr": 0.125 },
+      { "name": "Giant Rat", "hp": 7, "ac": 12, "attack_bonus": 4, "damage": "1d4+2", "cr": 0.125 }
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { GameDB } from '../src';
+import { addCharacter, FIGHTER, setup, WIZARD } from './helpers';
+
+describe('GameDB characters', () => {
+    it('derives HP, AC, equipment, and spells from class', () => {
+        const { db, campaignId } = setup();
+        const fighter = addCharacter(db, campaignId, FIGHTER);
+        expect(fighter.hp_max).toBe(12);            // d10 + CON 2
+        expect(fighter.hp_current).toBe(12);
+        expect(fighter.ac).toBe(18);                // chain mail 16 + shield
+        expect(fighter.inventory?.equipped.weapon).toBe('longsword');
+        expect(fighter.spell_state).toBeNull();
+
+        const wizard = addCharacter(db, campaignId, WIZARD);
+        expect(wizard.hp_max).toBe(7);              // d6 + CON 1
+        expect(wizard.ac).toBe(12);                 // unarmored 10 + DEX 2
+        expect(wizard.spell_state?.slots[1]).toEqual({ max: 2, used: 0 });
+        expect(wizard.spell_state?.cantrips).toContain('fire-bolt');
+    });
+
+    it('lists campaign members with membership flags', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        db.setAutoCombat(campaignId, c.id, true);
+        const [member] = db.getCampaignCharacters(campaignId);
+        expect(member.name).toBe('Aria');
+        expect(member.auto_combat).toBe(true);
+        expect(member.is_active).toBe(true);
+        expect(member).not.toHaveProperty('deleted_at');
+    });
+
+    it('clamps HP changes to [0, max]', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        expect(db.modifyHp(c.id, -50)).toEqual({ hp: 0, hp_max: 12 });
+        expect(db.modifyHp(c.id, 500)).toEqual({ hp: 12, hp_max: 12 });
+    });
+
+    it('tracks spell slot use and long-rest restore', () => {
+        const { db, campaignId } = setup();
+        const w = addCharacter(db, campaignId, WIZARD);
+        expect(db.useSpellSlot(w.id, 1)).toBe(true);
+        expect(db.useSpellSlot(w.id, 1)).toBe(true);
+        expect(db.useSpellSlot(w.id, 1)).toBe(false);
+        db.restoreSpellSlots(w.id);
+        expect(db.getSpellState(w.id)?.slots[1].used).toBe(0);
+    });
+
+    it('defaults game state when none is saved', () => {
+        const { db, campaignId } = setup();
+        expect(db.getGameState(campaignId)).toBeNull();
+        expect(db.loadGameState(campaignId)).toEqual({ combat: null, enemies: [] });
+    });
+
+    it('soft-deletes campaigns and characters', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        expect(db.deleteCharacter(c.id)).toBe(true);
+        expect(db.getCampaignCharacters(campaignId)).toHaveLength(0);
+        expect(db.deleteCampaign(campaignId)).toBe(true);
+        expect(db.getCampaign(campaignId)).toBeNull();
+    });
+});
+
+describe('GameDB schema compatibility', () => {
+    it('upgrades a database created with the original minimal schema', () => {
+        const raw = new Database(':memory:');
+        raw.exec(`
+            CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT);
+            CREATE TABLE campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL, setting TEXT, dm_notes TEXT,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+            CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, race TEXT, class TEXT,
+                level INTEGER NOT NULL DEFAULT 1, backstory TEXT, stats TEXT, hp_max INTEGER, ac INTEGER,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+            CREATE TABLE campaign_characters (campaign_id TEXT NOT NULL, character_id TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1, joined_at INTEGER NOT NULL, PRIMARY KEY (campaign_id, character_id));
+            INSERT INTO campaigns VALUES ('c1', 'Old Campaign', NULL, NULL, 1, 1, NULL);
+            INSERT INTO characters VALUES ('p1', 'Old Hero', 'dwarf', 'cleric', 2, NULL, NULL, 15, 16, 1, 1, NULL);
+            INSERT INTO campaign_characters VALUES ('c1', 'p1', 1, 1);
+        `);
+
+        const db = new GameDB(raw);
+        expect(db.getCampaign('c1')?.name).toBe('Old Campaign');
+        const [hero] = db.getCampaignCharacters('c1');
+        expect(hero.name).toBe('Old Hero');
+        expect(hero.auto_combat).toBe(false);
+        expect(db.isTtsEnabled('c1')).toBe(true);
+        expect(db.getHpCurrent('p1')).toBe(15); // hp_current falls back to hp_max
+
+        // The host's own tables in the shared file are untouched
+        const convoCols = (raw.pragma('table_info(conversations)') as { name: string }[]).map(c => c.name);
+        expect(convoCols).toEqual(['id', 'title']);
+
+        // Wrapping a shared connection doesn't close it
+        db.close();
+        expect(raw.open).toBe(true);
+        raw.close();
+    });
+});

@@ -1,0 +1,122 @@
+[
+  {
+    "index": "padded",
+    "name": "Padded",
+    "armor_category": "Light",
+    "armor_class": { "base": 11, "dex_bonus": true, "max_bonus": null },
+    "str_minimum": 0,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 5, "unit": "gp" },
+    "weight": 8
+  },
+  {
+    "index": "leather-armor",
+    "name": "Leather Armor",
+    "armor_category": "Light",
+    "armor_class": { "base": 11, "dex_bonus": true, "max_bonus": null },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 10, "unit": "gp" },
+    "weight": 10
+  },
+  {
+    "index": "studded-leather-armor",
+    "name": "Studded Leather Armor",
+    "armor_category": "Light",
+    "armor_class": { "base": 12, "dex_bonus": true, "max_bonus": null },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 45, "unit": "gp" },
+    "weight": 13
+  },
+  {
+    "index": "hide-armor",
+    "name": "Hide Armor",
+    "armor_category": "Medium",
+    "armor_class": { "base": 12, "dex_bonus": true, "max_bonus": 2 },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 10, "unit": "gp" },
+    "weight": 12
+  },
+  {
+    "index": "chain-shirt",
+    "name": "Chain Shirt",
+    "armor_category": "Medium",
+    "armor_class": { "base": 13, "dex_bonus": true, "max_bonus": 2 },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 50, "unit": "gp" },
+    "weight": 20
+  },
+  {
+    "index": "scale-mail",
+    "name": "Scale Mail",
+    "armor_category": "Medium",
+    "armor_class": { "base": 14, "dex_bonus": true, "max_bonus": 2 },
+    "str_minimum": 0,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 50, "unit": "gp" },
+    "weight": 45
+  },
+  {
+    "index": "breastplate",
+    "name": "Breastplate",
+    "armor_category": "Medium",
+    "armor_class": { "base": 14, "dex_bonus": true, "max_bonus": 2 },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 400, "unit": "gp" },
+    "weight": 20
+  },
+  {
+    "index": "half-plate-armor",
+    "name": "Half Plate Armor",
+    "armor_category": "Medium",
+    "armor_class": { "base": 15, "dex_bonus": true, "max_bonus": 2 },
+    "str_minimum": 0,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 750, "unit": "gp" },
+    "weight": 40
+  },
+  {
+    "index": "ring-mail",
+    "name": "Ring Mail",
+    "armor_category": "Heavy",
+    "armor_class": { "base": 14, "dex_bonus": false, "max_bonus": null },
+    "str_minimum": 0,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 30, "unit": "gp" },
+    "weight": 40
+  },
+  {
+    "index": "chain-mail",
+    "name": "Chain Mail",
+    "armor_category": "Heavy",
+    "armor_class": { "base": 16, "dex_bonus": false, "max_bonus": null },
+    "str_minimum": 13,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 75, "unit": "gp" },
+    "weight": 55
+  },
+  {
+    "index": "splint-armor",
+    "name": "Splint Armor",
+    "armor_category": "Heavy",
+    "armor_class": { "base": 17, "dex_bonus": false, "max_bonus": null },
+    "str_minimum": 15,
+    "stealth_disadvantage": true,
+    "cost": { "quantity": 200, "unit": "gp" },
+    "weight": 60
+  },
+  {
+    "index": "shield",
+    "name": "Shield",
+    "armor_category": "Shield",
+    "armor_class": { "base": 2, "dex_bonus": false, "max_bonus": null },
+    "str_minimum": 0,
+    "stealth_disadvantage": false,
+    "cost": { "quantity": 10, "unit": "gp" },
+    "weight": 6
+  }
+]

@@ -1,0 +1,24 @@
+/**
+ * @agentic-dnd/engine — the rules engine.
+ *
+ * Pure game logic and state: dice, SRD data, combat, characters, campaign
+ * templates, and the actions an AI Dungeon Master calls. No LLM, no HTTP.
+ * Hosts (the app server, an MCP server, tests) supply an `ActionContext`.
+ */
+export * from './types';
+export { GameDB, type CreateCharacterInput, type UpdateCharacterInput } from './db';
+export * from './dice';
+export * from './events';
+export * from './srd';
+export * from './campaigns';
+export * from './rules/character';
+export {
+    type CombatDeps,
+    damagePC, healPC, rollPcSave, getAttackDetails,
+    getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
+    beginCombat, autoStartCombat, advancePlayerTurn, resolveAttack, resolveCast,
+} from './rules/combat';
+export * from './npc/brain';
+export * from './actions';
+export { findCharacter } from './util';
+export { onPlayerMessage } from './host';

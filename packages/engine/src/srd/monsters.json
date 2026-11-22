@@ -1,0 +1,311 @@
+[
+  {
+    "index": "goblin",
+    "name": "Goblin",
+    "size": "Small",
+    "type": "humanoid",
+    "alignment": "neutral evil",
+    "armor_class": 15,
+    "hit_points": 7,
+    "hit_dice": "2d6",
+    "speed": { "walk": 30 },
+    "str": 8, "dex": 14, "con": 10, "int": 10, "wis": 8, "cha": 8,
+    "challenge_rating": 0.25,
+    "xp": 50,
+    "special_abilities": [
+      { "name": "Nimble Escape", "desc": "The goblin can take the Disengage or Hide action as a bonus action on each of its turns." }
+    ],
+    "actions": [
+      {
+        "name": "Scimitar",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) slashing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "slashing"
+      },
+      {
+        "name": "Shortbow",
+        "desc": "Ranged Weapon Attack: +4 to hit, range 80/320 ft., one target. Hit: 5 (1d6 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "wolf",
+    "name": "Wolf",
+    "size": "Medium",
+    "type": "beast",
+    "alignment": "unaligned",
+    "armor_class": 13,
+    "hit_points": 11,
+    "hit_dice": "2d8+2",
+    "speed": { "walk": 40 },
+    "str": 12, "dex": 15, "con": 12, "int": 3, "wis": 12, "cha": 6,
+    "challenge_rating": 0.25,
+    "xp": 50,
+    "special_abilities": [
+      { "name": "Keen Hearing and Smell", "desc": "The wolf has advantage on Wisdom (Perception) checks that rely on hearing or smell." },
+      { "name": "Pack Tactics", "desc": "The wolf has advantage on an attack roll against a creature if at least one of the wolf's allies is within 5 ft. of the creature and the ally isn't incapacitated." }
+    ],
+    "actions": [
+      {
+        "name": "Bite",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 7 (2d4 + 2) piercing damage. If the target is a creature, it must succeed on a DC 11 Strength saving throw or be knocked prone.",
+        "attack_bonus": 4,
+        "damage_dice": "2d4+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "bugbear",
+    "name": "Bugbear",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "chaotic evil",
+    "armor_class": 16,
+    "hit_points": 27,
+    "hit_dice": "5d8+5",
+    "speed": { "walk": 30 },
+    "str": 15, "dex": 14, "con": 13, "int": 8, "wis": 11, "cha": 9,
+    "challenge_rating": 1,
+    "xp": 200,
+    "special_abilities": [
+      { "name": "Brute", "desc": "A melee weapon deals one extra die of its damage when the bugbear hits with it (included in the attack)." },
+      { "name": "Surprise Attack", "desc": "If the bugbear surprises a creature and hits it with an attack during the first round of combat, the target takes an extra 7 (2d6) damage from the attack." }
+    ],
+    "actions": [
+      {
+        "name": "Morningstar",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 11 (2d8 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "2d8+2",
+        "damage_type": "piercing"
+      },
+      {
+        "name": "Javelin",
+        "desc": "Melee or Ranged Weapon Attack: +4 to hit, reach 5 ft. or range 30/120 ft., one target. Hit: 9 (2d6 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "2d6+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "giant-rat",
+    "name": "Giant Rat",
+    "size": "Small",
+    "type": "beast",
+    "alignment": "unaligned",
+    "armor_class": 12,
+    "hit_points": 7,
+    "hit_dice": "2d6",
+    "speed": { "walk": 30 },
+    "str": 7, "dex": 15, "con": 11, "int": 2, "wis": 10, "cha": 4,
+    "challenge_rating": 0.125,
+    "xp": 25,
+    "special_abilities": [
+      { "name": "Keen Smell", "desc": "The rat has advantage on Wisdom (Perception) checks that rely on smell." },
+      { "name": "Pack Tactics", "desc": "The rat has advantage on an attack roll against a creature if at least one of the rat's allies is within 5 ft. of the creature and the ally isn't incapacitated." }
+    ],
+    "actions": [
+      {
+        "name": "Bite",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 4 (1d4 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d4+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "skeleton",
+    "name": "Skeleton",
+    "size": "Medium",
+    "type": "undead",
+    "alignment": "lawful evil",
+    "armor_class": 13,
+    "hit_points": 13,
+    "hit_dice": "2d8+4",
+    "speed": { "walk": 30 },
+    "str": 10, "dex": 14, "con": 15, "int": 6, "wis": 8, "cha": 5,
+    "challenge_rating": 0.25,
+    "xp": 50,
+    "damage_vulnerabilities": ["bludgeoning"],
+    "damage_immunities": ["poison"],
+    "condition_immunities": ["exhaustion", "poisoned"],
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Shortsword",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "piercing"
+      },
+      {
+        "name": "Shortbow",
+        "desc": "Ranged Weapon Attack: +4 to hit, range 80/320 ft., one target. Hit: 5 (1d6 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "bandit",
+    "name": "Bandit",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any non-lawful",
+    "armor_class": 12,
+    "hit_points": 11,
+    "hit_dice": "2d8+2",
+    "speed": { "walk": 30 },
+    "str": 11, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10,
+    "challenge_rating": 0.125,
+    "xp": 25,
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Scimitar",
+        "desc": "Melee Weapon Attack: +3 to hit, reach 5 ft., one target. Hit: 4 (1d6 + 1) slashing damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d6+1",
+        "damage_type": "slashing"
+      },
+      {
+        "name": "Light Crossbow",
+        "desc": "Ranged Weapon Attack: +3 to hit, range 80/320 ft., one target. Hit: 5 (1d8 + 1) piercing damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d8+1",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "kobold",
+    "name": "Kobold",
+    "size": "Small",
+    "type": "humanoid",
+    "alignment": "lawful evil",
+    "armor_class": 12,
+    "hit_points": 5,
+    "hit_dice": "2d6-2",
+    "speed": { "walk": 30 },
+    "str": 7, "dex": 15, "con": 9, "int": 8, "wis": 7, "cha": 8,
+    "challenge_rating": 0.125,
+    "xp": 25,
+    "special_abilities": [
+      { "name": "Sunlight Sensitivity", "desc": "While in sunlight, the kobold has disadvantage on attack rolls, as well as on Wisdom (Perception) checks that rely on sight." },
+      { "name": "Pack Tactics", "desc": "The kobold has advantage on an attack roll against a creature if at least one of the kobold's allies is within 5 ft. of the creature and the ally isn't incapacitated." }
+    ],
+    "actions": [
+      {
+        "name": "Dagger",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 4 (1d4 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d4+2",
+        "damage_type": "piercing"
+      },
+      {
+        "name": "Sling",
+        "desc": "Ranged Weapon Attack: +4 to hit, range 30/120 ft., one target. Hit: 4 (1d4 + 2) bludgeoning damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d4+2",
+        "damage_type": "bludgeoning"
+      }
+    ]
+  },
+  {
+    "index": "zombie",
+    "name": "Zombie",
+    "size": "Medium",
+    "type": "undead",
+    "alignment": "neutral evil",
+    "armor_class": 8,
+    "hit_points": 22,
+    "hit_dice": "3d8+9",
+    "speed": { "walk": 20 },
+    "str": 13, "dex": 6, "con": 16, "int": 3, "wis": 6, "cha": 5,
+    "challenge_rating": 0.25,
+    "xp": 50,
+    "damage_immunities": ["poison"],
+    "condition_immunities": ["poisoned"],
+    "special_abilities": [
+      { "name": "Undead Fortitude", "desc": "If damage reduces the zombie to 0 hit points, it must make a Constitution saving throw with a DC of 5 + the damage taken, unless the damage is radiant or from a critical hit. On a success, the zombie drops to 1 hit point instead." }
+    ],
+    "actions": [
+      {
+        "name": "Slam",
+        "desc": "Melee Weapon Attack: +3 to hit, reach 5 ft., one target. Hit: 4 (1d6 + 1) bludgeoning damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d6+1",
+        "damage_type": "bludgeoning"
+      }
+    ]
+  },
+  {
+    "index": "giant-spider",
+    "name": "Giant Spider",
+    "size": "Large",
+    "type": "beast",
+    "alignment": "unaligned",
+    "armor_class": 14,
+    "hit_points": 26,
+    "hit_dice": "4d10+4",
+    "speed": { "walk": 30, "climb": 30 },
+    "str": 14, "dex": 16, "con": 12, "int": 2, "wis": 11, "cha": 4,
+    "challenge_rating": 1,
+    "xp": 200,
+    "special_abilities": [
+      { "name": "Spider Climb", "desc": "The spider can climb difficult surfaces, including upside down on ceilings, without needing to make an ability check." },
+      { "name": "Web Sense", "desc": "While in contact with a web, the spider knows the exact location of any other creature in contact with the same web." },
+      { "name": "Web Walker", "desc": "The spider ignores movement restrictions caused by webbing." }
+    ],
+    "actions": [
+      {
+        "name": "Bite",
+        "desc": "Melee Weapon Attack: +5 to hit, reach 5 ft., one creature. Hit: 7 (1d8 + 3) piercing damage, and the target must make a DC 11 Constitution saving throw, taking 9 (2d8) poison damage on a failed save, or half as much on a successful one. If the poison damage reduces the target to 0 hit points, the target is stable but poisoned for 1 hour, even after regaining hit points, and is paralyzed while poisoned in this way.",
+        "attack_bonus": 5,
+        "damage_dice": "1d8+3",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "owlbear",
+    "name": "Owlbear",
+    "size": "Large",
+    "type": "monstrosity",
+    "alignment": "unaligned",
+    "armor_class": 13,
+    "hit_points": 59,
+    "hit_dice": "7d10+21",
+    "speed": { "walk": 40 },
+    "str": 20, "dex": 12, "con": 17, "int": 3, "wis": 12, "cha": 7,
+    "challenge_rating": 3,
+    "xp": 700,
+    "special_abilities": [
+      { "name": "Keen Sight and Smell", "desc": "The owlbear has advantage on Wisdom (Perception) checks that rely on sight or smell." }
+    ],
+    "actions": [
+      {
+        "name": "Beak",
+        "desc": "Melee Weapon Attack: +7 to hit, reach 5 ft., one creature. Hit: 10 (1d10 + 5) piercing damage.",
+        "attack_bonus": 7,
+        "damage_dice": "1d10+5",
+        "damage_type": "piercing"
+      },
+      {
+        "name": "Claws",
+        "desc": "Melee Weapon Attack: +7 to hit, reach 5 ft., one target. Hit: 14 (2d8 + 5) slashing damage.",
+        "attack_bonus": 7,
+        "damage_dice": "2d8+5",
+        "damage_type": "slashing"
+      }
+    ]
+  }
+]
