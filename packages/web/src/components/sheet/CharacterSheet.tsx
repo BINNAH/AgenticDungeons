@@ -1,0 +1,276 @@
+/**
+ * The full character sheet: Stats, Gear, Spells, Bio. Read-only unless
+ * `editable` (then the Bio tab can generate portraits and pick a voice).
+ */
+import { useEffect, useState } from 'react';
+import { api } from '../../lib/api';
+import { ABILITIES, modifier, proficiency, signed } from '../../lib/rules';
+import type { CharacterView, DyingState, TtsVoice } from '../../lib/types';
+import { attempt, useApp } from '../../store/app';
+import { spellName, useSrd } from '../../store/srd';
+import { IconShield, IconSkull } from '../icons';
+import { Badge, cx, HpBar, inputClass, SectionTitle } from '../ui';
+import { PortraitGallery, PortraitStudio, usePortraits } from './Portraits';
+import { armorTip, spellTip, weaponTip } from './srdTips';
+import { Tooltip } from './Tooltip';
+
+export type SheetTab = 'stats' | 'gear' | 'spells' | 'bio';
+
+const TABS: { id: SheetTab; label: string }[] = [
+    { id: 'stats', label: 'Stats' },
+    { id: 'gear', label: 'Gear' },
+    { id: 'spells', label: 'Spells' },
+    { id: 'bio', label: 'Bio' },
+];
+
+export function CharacterSheet({ character, dying, editable, tab: initialTab = 'stats', onChanged }: {
+    character: CharacterView;
+    dying?: DyingState;
+    editable?: boolean;
+    tab?: SheetTab;
+    onChanged?: (c: CharacterView) => void;
+}) {
+    const [tab, setTab] = useState<SheetTab>(initialTab);
+    return (
+        <div className="flex flex-col min-h-0">
+            <div className="flex border-b border-line shrink-0 sticky top-0 bg-bg z-10" role="tablist">
+                {TABS.map(t => (
+                    <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+                        className={cx('flex-1 py-2.5 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2',
+                            tab === t.id ? 'text-accent border-accent' : 'text-dim border-transparent hover:text-ink')}>
+                        {t.label}
+                    </button>
+                ))}
+            </div>
+            <div className="p-4">
+                {tab === 'stats' && <StatsTab c={character} dying={dying} />}
+                {tab === 'gear' && <GearTab c={character} />}
+                {tab === 'spells' && <SpellsTab c={character} />}
+                {tab === 'bio' && <BioTab c={character} editable={editable} onChanged={onChanged} />}
+            </div>
+        </div>
+    );
+}
+
+function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
+    return (
+        <div className="flex flex-col items-center justify-center p-2 rounded-xl bg-surface2 border border-line min-w-0">
+            <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">{label}</span>
+            <span className="text-xl font-bold text-ink leading-tight">{value}</span>
+            {sub}
+        </div>
+    );
+}
+
+function StatsTab({ c, dying }: { c: CharacterView; dying?: DyingState }) {
+    const hp = c.hp_current ?? c.hp_max ?? 0;
+    const max = c.hp_max ?? 0;
+    const dead = c.died_at != null;
+    return (
+        <div className="space-y-4">
+            <div className="flex items-center gap-3">
+                {c.portraitUrl
+                    ? <img src={c.portraitUrl} alt={c.name} className={cx('w-20 h-20 rounded-xl object-cover border-2 border-line', dead && 'grayscale')} />
+                    : <div className="w-20 h-20 rounded-xl bg-surface2 border border-line flex items-center justify-center text-3xl font-display text-dim">{c.name.charAt(0)}</div>}
+                <div className="min-w-0">
+                    <h2 className="font-display text-xl text-ink truncate">{c.name}</h2>
+                    <div className="text-xs text-dim">{[c.race, c.class, `Level ${c.level}`].filter(Boolean).join(' · ')}</div>
+                    {dead && <Badge tone="red" className="mt-1.5"><IconSkull size={10} /> Dead</Badge>}
+                    {dying && !dead && <Badge tone="red" className="mt-1.5">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}
+                </div>
+            </div>
+
+            <div className="flex items-stretch gap-2">
+                <div className="flex-1 p-2.5 rounded-xl bg-surface2 border border-line">
+                    <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">Hit points</span>
+                        <span className="text-sm font-mono font-bold text-ink">{hp} / {max}</span>
+                    </div>
+                    <HpBar hp={hp} max={max} height="h-2.5" />
+                </div>
+                <Stat label="AC" value={<span className="inline-flex items-center gap-1"><IconShield size={14} className="text-dim" />{c.ac ?? '—'}</span>} />
+                <Stat label="Prof" value={signed(proficiency(c.level))} />
+            </div>
+
+            {c.stats ? (
+                <div>
+                    <SectionTitle>Ability scores</SectionTitle>
+                    <div className="grid grid-cols-3 gap-2">
+                        {ABILITIES.map(a => {
+                            const score = c.stats![a.key];
+                            const mod = modifier(score);
+                            return (
+                                <div key={a.key} className="flex flex-col items-center p-2 rounded-xl bg-surface2 border border-line">
+                                    <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">{a.abbr}</span>
+                                    <span className="text-xl font-bold text-ink">{score}</span>
+                                    <span className={cx('text-xs font-mono font-semibold', mod >= 0 ? 'text-emerald-400' : 'text-red-400')}>{signed(mod)}</span>
+                                    <span className="text-[9px] text-dim mt-0.5">{a.label}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            ) : <p className="text-sm text-dim italic">No ability scores set.</p>}
+        </div>
+    );
+}
+
+function GearTab({ c }: { c: CharacterView }) {
+    const srd = useSrd();
+    const inv = c.inventory;
+    if (!inv) return <p className="text-sm text-dim italic">No equipment yet.</p>;
+    const { weapon, armor, shield } = inv.equipped;
+    const named = (index: string) => inv.items.find(i => i.index === index)?.name ?? index;
+    const rest = inv.items.filter(i =>
+        !(i.type === 'weapon' && i.index === weapon) && !(i.type === 'armor' && i.index === armor) && !(i.type === 'shield' && shield));
+    const tipFor = (item: { index: string; type: string }) => {
+        if (item.type === 'weapon') { const w = srd?.weapons.get(item.index); return w ? weaponTip(w) : null; }
+        if (item.type === 'armor') { const a = srd?.armor.get(item.index); return a ? armorTip(a) : null; }
+        return null;
+    };
+    const slot = (icon: string, label: string, tip: React.ReactNode | null, hover: string) => (
+        <Tooltip content={tip}>
+            <div className={cx('flex items-center gap-2.5 px-3 py-2 rounded-xl bg-surface2 border border-line transition-colors', hover)}>
+                <span className="text-base">{icon}</span>
+                <span className="text-sm font-medium text-ink truncate">{label}</span>
+            </div>
+        </Tooltip>
+    );
+    return (
+        <div className="space-y-4">
+            <div>
+                <SectionTitle>Equipped</SectionTitle>
+                <div className="space-y-1.5">
+                    {weapon && slot('⚔️', named(weapon), srd?.weapons.get(weapon) ? weaponTip(srd.weapons.get(weapon)!) : null, 'hover:border-orange-500/30')}
+                    {armor && slot('🛡️', named(armor), srd?.armor.get(armor) ? armorTip(srd.armor.get(armor)!) : null, 'hover:border-sky-500/30')}
+                    {shield && slot('🛡️', 'Shield (+2 AC)', null, '')}
+                    {!weapon && !armor && !shield && <p className="text-xs text-dim italic">Nothing equipped.</p>}
+                </div>
+            </div>
+            <div>
+                <SectionTitle>Pack</SectionTitle>
+                {rest.length ? (
+                    <div className="space-y-1">
+                        {rest.map((item, i) => (
+                            <Tooltip key={i} content={tipFor(item)}>
+                                <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-surface border border-line text-sm hover:border-dim/40 transition-colors">
+                                    <span className="text-ink truncate">{item.name}</span>
+                                    {item.quantity > 1 && <span className="text-dim text-xs ml-2">×{item.quantity}</span>}
+                                </div>
+                            </Tooltip>
+                        ))}
+                    </div>
+                ) : <p className="text-xs text-dim italic">Empty.</p>}
+            </div>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                <span>🪙</span><span className="text-sm font-medium text-amber-300">{inv.gold} gp</span>
+            </div>
+        </div>
+    );
+}
+
+function SpellsTab({ c }: { c: CharacterView }) {
+    const srd = useSrd();
+    const ss = c.spell_state;
+    if (!ss) return <p className="text-sm text-dim italic">{c.name} doesn't cast spells{c.class && /paladin|ranger/i.test(c.class) && c.level < 2 ? ' yet (from level 2)' : ''}.</p>;
+    const tip = (index: string) => { const s = srd?.spells.get(index); return s ? spellTip(s) : null; };
+    const leveled = ss.preparedSpells.length ? ss.preparedSpells : ss.knownSpells;
+    return (
+        <div className="space-y-4">
+            {Object.keys(ss.slots).length > 0 && (
+                <div>
+                    <SectionTitle>Spell slots</SectionTitle>
+                    <div className="space-y-2">
+                        {Object.entries(ss.slots).map(([level, slot]) => {
+                            const left = slot.max - slot.used;
+                            return (
+                                <div key={level} className="flex items-center gap-2.5">
+                                    <span className="text-xs text-dim w-12 shrink-0">Level {level}</span>
+                                    <div className="flex gap-1">
+                                        {Array.from({ length: slot.max }, (_, i) => (
+                                            <span key={i} className={cx('w-4.5 h-4.5 rounded-full border-2', i < left ? 'bg-sky-500 border-sky-400' : 'border-line')} />
+                                        ))}
+                                    </div>
+                                    <span className="text-xs text-dim ml-auto">{left}/{slot.max}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+            {ss.cantrips.length > 0 && (
+                <div>
+                    <SectionTitle>Cantrips</SectionTitle>
+                    <div className="flex flex-wrap gap-1.5">
+                        {ss.cantrips.map(idx => (
+                            <Tooltip key={idx} content={tip(idx)} className="inline-block">
+                                <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/25 hover:border-emerald-400/50 text-xs text-emerald-300 font-medium">{spellName(idx, srd)}</span>
+                            </Tooltip>
+                        ))}
+                    </div>
+                </div>
+            )}
+            {leveled.length > 0 && (
+                <div>
+                    <SectionTitle>Spells</SectionTitle>
+                    <div className="space-y-1">
+                        {leveled.map(idx => (
+                            <Tooltip key={idx} content={tip(idx)}>
+                                <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/20 hover:border-sky-400/40 text-sm text-sky-200 font-medium">
+                                    <span>{spellName(idx, srd)}</span>
+                                    {srd?.spells.get(idx) && <span className="text-[10px] text-dim">Lv {srd.spells.get(idx)!.level}</span>}
+                                </div>
+                            </Tooltip>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function VoicePicker({ c, onChanged }: { c: CharacterView; onChanged?: (c: CharacterView) => void }) {
+    const tts = useApp(s => s.status?.tts);
+    const [voices, setVoices] = useState<TtsVoice[]>([]);
+    const [value, setValue] = useState(c.voice_id ?? '');
+    useEffect(() => { if (tts?.enabled) api.voices().then(r => setVoices(r.voices)).catch(() => {}); }, [tts?.enabled]);
+    useEffect(() => setValue(c.voice_id ?? ''), [c.voice_id]);
+    if (!tts?.enabled) return null;
+    return (
+        <label className="block">
+            <span className="block text-[11px] font-semibold text-dim uppercase tracking-wider mb-1.5">Voice</span>
+            <select value={value} className={inputClass}
+                onChange={async e => {
+                    setValue(e.target.value);
+                    const updated = await attempt(() => api.setVoice(c.id, e.target.value || null));
+                    if (updated) onChanged?.(updated);
+                }}>
+                <option value="">Default</option>
+                {voices.map(v => <option key={v.id} value={v.id}>{v.name}{v.accent ? ` (${v.accent})` : ''}</option>)}
+            </select>
+            <span className="block text-[11px] text-dim mt-1">Saved for when characters' own lines are voiced (the narrator voice is set per campaign).</span>
+        </label>
+    );
+}
+
+function BioTab({ c, editable, onChanged }: { c: CharacterView; editable?: boolean; onChanged?: (c: CharacterView) => void }) {
+    const portraits = usePortraits(c.id);
+    return (
+        <div className="space-y-5">
+            <PortraitGallery character={c} portraits={portraits} />
+            {editable ? <PortraitStudio character={c} onSaved={onChanged} /> : c.appearance && (
+                <div>
+                    <SectionTitle>Appearance</SectionTitle>
+                    <p className="text-sm text-ink/90 leading-relaxed whitespace-pre-wrap">{c.appearance}</p>
+                </div>
+            )}
+            {editable && <VoicePicker c={c} onChanged={onChanged} />}
+            <div>
+                <SectionTitle>Backstory</SectionTitle>
+                {c.backstory
+                    ? <p className="text-sm text-ink/90 leading-relaxed whitespace-pre-wrap">{c.backstory}</p>
+                    : <p className="text-sm text-dim italic">No backstory written yet.</p>}
+            </div>
+        </div>
+    );
+}

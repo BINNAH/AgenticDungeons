@@ -7,6 +7,7 @@
  * at the table receives the DM's streamed reply.
  */
 import type { Character, CombatEvent, GameState } from '@agentic-dnd/engine';
+import type { SceneView } from './scene';
 
 export type ClientMessage =
     | { type: 'hello'; clientId: string; name: string }
@@ -26,7 +27,7 @@ export interface PlayerInfo {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {
@@ -45,7 +46,7 @@ export type ServerMessage =
     | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[] }
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
     | { type: 'dm_error'; error: string }
-    | { type: 'game_state'; state: GameState }
+    | { type: 'game_state'; state: GameState; scene: SceneView | null }
     | { type: 'character_updated'; character: Character }
     | { type: 'tts'; index: number; text: string; url: string }
     | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string }

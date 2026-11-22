@@ -487,6 +487,17 @@ function checkCombatEnd(combat: CombatState, characters: CampaignCharacter[], co
     return false;
 }
 
+/**
+ * Combat is over. The scene keeps only the enemies still standing, with their
+ * wounds, so the slain don't linger as "present" (or come back at full HP in
+ * the next fight).
+ */
+function finishCombat(state: GameState): void {
+    const combat = state.combat!;
+    combat.active = false;
+    state.enemies = combat.enemies.filter(e => e.hp > 0).map(e => ({ ...e }));
+}
+
 /** Run NPC/ally/dying turns until it's an active PC's turn or combat ends. */
 async function runNpcTurns(state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector): Promise<void> {
     const combat = state.combat!;
@@ -526,7 +537,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
         }
 
         if (checkCombatEnd(combat, characters, collector)) {
-            combat.active = false;
+            finishCombat(state);
             return;
         }
 
@@ -647,7 +658,7 @@ export async function advancePlayerTurn(
     }
 
     if (checkCombatEnd(combat, characters, collector)) {
-        combat.active = false;
+        finishCombat(state);
         return;
     }
 

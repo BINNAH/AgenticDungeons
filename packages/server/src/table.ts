@@ -19,6 +19,7 @@ import { matchExpression } from './images/portraits';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
+import { describeScene } from './scene';
 import type { SessionStore } from './store';
 import { SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 
@@ -62,6 +63,11 @@ export class Table {
         return this.pending > 0;
     }
 
+    /** Players with at least one connected socket. */
+    get onlineCount(): number {
+        return [...this.seats.values()].filter(s => s.sockets.size > 0).length;
+    }
+
     get isEmpty(): boolean {
         return [...this.seats.values()].every(s => s.sockets.size === 0);
     }
@@ -73,13 +79,15 @@ export class Table {
         seat.name = name;
         seat.sockets.add(ws);
         this.seats.set(playerId, seat);
+        const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
             sessionId: this.sessionId,
             campaignId: this.campaignId,
             players: this.players(),
             busy: this.busy,
-            gameState: this.deps.db.loadGameState(this.campaignId),
+            gameState,
+            scene: describeScene(gameState),
         });
         this.broadcast({ type: 'players', players: this.players() });
     }
@@ -308,7 +316,8 @@ export class Table {
                     result: text,
                     events: result?.details?.events,
                 });
-                this.broadcast({ type: 'game_state', state: this.deps.db.loadGameState(this.campaignId) });
+                const state = this.deps.db.loadGameState(this.campaignId);
+                this.broadcast({ type: 'game_state', state, scene: describeScene(state) });
                 break;
             }
             case 'turn_end':

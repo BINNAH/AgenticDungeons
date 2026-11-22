@@ -1,0 +1,246 @@
+/**
+ * How each transcript item looks: player lines, DM narration (with its
+ * collapsible thinking), tool cards, and notices.
+ */
+import { memo, useState, type ReactNode } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { CombatEvents, hasCombatEvents, type CombatCast } from '../components/combat/CombatEvents';
+import { InlineDie } from '../components/combat/DiceAnimation';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin } from '../components/icons';
+import { Avatar, cx, Spinner } from '../components/ui';
+import { finishAnimation, hasAnimated, useAnimations } from '../store/animation';
+import { splitThink, type Item } from './transcript';
+
+export function MarkdownText({ text, className }: { text: string; className?: string }) {
+    return (
+        <div className={cx('prose-dm', className)}>
+            <Markdown remarkPlugins={[remarkGfm]} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>
+                {text}
+            </Markdown>
+        </div>
+    );
+}
+
+// ── Player ───────────────────────────────────────────────────────────
+
+export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: {
+    item: Extract<Item, { kind: 'player' }>;
+    mine: boolean;
+    portraitUrl: string | null;
+}) {
+    return (
+        <div className={cx('flex gap-2.5 items-end', mine && 'flex-row-reverse')}>
+            <Avatar name={item.speaker} url={item.portraitUrl ?? portraitUrl} size="md" />
+            <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0', mine && 'items-end flex flex-col')}>
+                <div className={cx('text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>{item.speaker}</div>
+                <div className={cx(
+                    'px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
+                    mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
+                )}>
+                    {item.text}
+                </div>
+            </div>
+        </div>
+    );
+});
+
+// ── DM ───────────────────────────────────────────────────────────────
+
+function Thinking({ text, live }: { text: string; live: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div className="mb-2">
+            <button type="button" onClick={() => setOpen(o => !o)}
+                className="inline-flex items-center gap-1.5 text-[11px] text-dim hover:text-ink transition-colors">
+                <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
+                <span>{live ? 'Thinking…' : 'Thought'}</span>
+                {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+            </button>
+            {open && (
+                <div className="mt-1.5 pl-3 border-l-2 border-violet-400/20 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                    {text}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export const DmMessage = memo(function DmMessage({ item }: { item: Extract<Item, { kind: 'dm' }> }) {
+    const inline = splitThink(item.text);
+    const thinking = [item.thinking, inline.thinking].filter(Boolean).join('\n\n');
+    const text = inline.text;
+    const stillThinking = item.streaming && !text;
+    return (
+        <div className="rounded-2xl bg-surface border border-line px-4 py-3.5">
+            <div className="flex items-center gap-2 mb-1.5">
+                <span className="font-display text-[13px] tracking-wide text-gold">Dungeon Master</span>
+            </div>
+            {thinking && <Thinking text={thinking} live={stillThinking} />}
+            {text
+                ? <MarkdownText text={text} className={cx('text-[15px] text-ink', item.streaming && 'stream-caret')} />
+                : item.streaming && !thinking && <span className="stream-caret text-dim text-sm" />}
+        </div>
+    );
+});
+
+// ── Tools ────────────────────────────────────────────────────────────
+
+const TOOL_ICONS: Record<string, string> = {
+    read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', start_combat: '⚔️',
+    equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
+    talk_to_npc: '💬', end_conversation: '👋', spawn_enemies: '👹', load_encounter: '👹',
+};
+
+const TOOL_LABELS: Record<string, string> = {
+    read_character: 'Character sheet', skill_check: 'Skill check', move_to: 'Travel', unit_action: 'Action',
+    start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
+    use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest', talk_to_npc: 'Conversation',
+    end_conversation: 'End conversation', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
+};
+
+const MARKER = '<!--COMBAT_EVENTS-->';
+
+/** The readable part of a tool result (combat results carry a JSON payload with a text summary). */
+function readableResult(result: string): string {
+    if (!result.startsWith(MARKER)) return result;
+    try {
+        return (JSON.parse(result.slice(MARKER.length)) as { summary?: string }).summary ?? '';
+    } catch {
+        return '';
+    }
+}
+
+function firstLine(text: string): string {
+    const line = text.split('\n').map(l => l.replace(/[#*_`>]/g, '').trim()).find(Boolean) ?? '';
+    return line.length > 140 ? `${line.slice(0, 137)}…` : line;
+}
+
+function argSummary(name: string, args: unknown): string {
+    const a = (args ?? {}) as Record<string, unknown>;
+    const who = typeof a.character_name === 'string' ? a.character_name : '';
+    switch (name) {
+        case 'read_character': return who ? `Checks ${who}'s sheet` : 'Checks a sheet';
+        case 'move_to': return `Heading to ${a.location ?? '…'}`;
+        case 'skill_check': return `${who} · ${a.skill ?? ''} check`;
+        case 'unit_action': return [who, a.action_type, a.target ? `→ ${a.target}` : '', a.detail ? `(${a.detail})` : ''].filter(Boolean).join(' ');
+        default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');
+    }
+}
+
+function ToolShell({ icon, title, tone = 'neutral', children, details }: {
+    icon: ReactNode;
+    title: ReactNode;
+    tone?: 'neutral' | 'error' | 'refusal';
+    children?: ReactNode;
+    details?: ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
+    const t = {
+        neutral: 'bg-surface/60 border-line',
+        error: 'bg-red-500/[0.06] border-red-500/25',
+        refusal: 'bg-amber-500/[0.06] border-amber-500/25',
+    }[tone];
+    return (
+        <div className={cx('rounded-xl border text-[13px]', t)}>
+            <button type="button" onClick={() => details && setOpen(o => !o)}
+                className={cx('w-full flex items-center gap-2 px-3 py-2 text-left', details ? 'cursor-pointer' : 'cursor-default')}>
+                <span className="shrink-0 w-5 text-center">{icon}</span>
+                <span className="flex-1 min-w-0 text-dim truncate">{title}</span>
+                {details && (open ? <IconChevronDown size={13} className="text-dim shrink-0" /> : <IconChevronRight size={13} className="text-dim shrink-0" />)}
+            </button>
+            {children && <div className="px-3 pb-2.5 -mt-0.5">{children}</div>}
+            {open && details && <div className="px-3 pb-3 border-t border-line/60 pt-2.5">{details}</div>}
+        </div>
+    );
+}
+
+const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20: (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
+
+function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const m = item.result ? CHECK.exec(item.result) : null;
+    if (!m) return <GenericTool item={item} />;
+    const [, who, skill, dc, natural, mod, total, outcome] = m;
+    const pass = outcome === 'PASS';
+    return (
+        <ToolShell icon="🎲" title={<span><span className="text-ink font-medium">{who}</span> · <span className="capitalize">{skill}</span> check</span>}>
+            <div className="flex items-center gap-2 flex-wrap">
+                <InlineDie value={Number(natural)} delay={item.live ? 900 : 0} />
+                <span className="font-mono text-xs text-dim">{mod} = <span className="text-ink font-bold">{total}</span> vs DC {dc}</span>
+                <span className={cx('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', pass ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
+                    {pass ? 'Success' : 'Fail'}
+                </span>
+                {natural === '20' && <span className="text-[11px] font-bold text-yellow-300">Natural 20!</span>}
+                {natural === '1' && <span className="text-[11px] font-bold text-red-400">Natural 1</span>}
+            </div>
+        </ToolShell>
+    );
+}
+
+function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const result = item.result ?? '';
+    const heading = /^##\s+(.+)$/m.exec(result)?.[1];
+    if (!heading || item.isError) return <GenericTool item={item} />;
+    return (
+        <ToolShell
+            icon={<IconPin size={14} className="text-gold inline" />}
+            title={<span>Arrived at <span className="text-gold font-display text-[14px]">{heading}</span></span>}
+            details={<MarkdownText text={result.replace(/^##\s+.+\n?/m, '')} className="text-[13px] text-dim" />}
+        />
+    );
+}
+
+function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const label = TOOL_LABELS[item.name] ?? item.name.replace(/_/g, ' ');
+    const result = item.result === null ? null : readableResult(item.result);
+    const refusal = !!result && /^(can't|cannot|not your turn|you can't|no )/i.test(result.trim());
+    const summary = result === null ? argSummary(item.name, item.args) : firstLine(result) || label;
+    return (
+        <ToolShell
+            icon={item.result === null ? <Spinner size={13} className="text-dim inline" /> : item.isError ? <IconAlert size={14} className="text-red-400 inline" /> : TOOL_ICONS[item.name] ?? '⚙️'}
+            tone={item.isError ? 'error' : refusal ? 'refusal' : 'neutral'}
+            title={<span><span className="text-ink/80 font-medium">{label}</span>{summary && summary !== label ? <span> · {summary}</span> : null}</span>}
+            details={result !== null ? (
+                <div className="space-y-2">
+                    {result && <MarkdownText text={result} className="text-[13px] text-ink/90" />}
+                    {item.args !== undefined && (
+                        <pre className="text-[11px] text-dim bg-bg rounded-lg p-2 overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(item.args, null, 2)}</pre>
+                    )}
+                </div>
+            ) : undefined}
+        />
+    );
+}
+
+export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<Item, { kind: 'tool' }>; cast: CombatCast }) {
+    // The log is the outcome in words: keep it hidden until the dice have rolled.
+    const animating = useAnimations(s => s.queue.includes(item.key));
+    if (item.result !== null && hasCombatEvents(item.events)) {
+        const animate = item.live && !hasAnimated(item.key);
+        const summary = readableResult(item.result);
+        return (
+            <div className="rounded-2xl border border-red-500/15 bg-gradient-to-b from-red-500/[0.05] to-transparent px-3 py-3">
+                <CombatEvents events={item.events} cast={cast} animate={animate} onFinished={() => finishAnimation(item.key)} />
+                {summary && !animating && (
+                    <details className="mt-2 text-[11px] text-dim">
+                        <summary className="select-none hover:text-ink">Log</summary>
+                        <MarkdownText text={summary} className="mt-1.5 text-[12px]" />
+                    </details>
+                )}
+            </div>
+        );
+    }
+    if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
+    if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
+    return <GenericTool item={item} />;
+});
+
+export function Notice({ item }: { item: Extract<Item, { kind: 'notice' }> }) {
+    return (
+        <div className={cx('flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[13px]',
+            item.tone === 'error' ? 'bg-red-500/[0.07] border-red-500/25 text-red-200' : 'bg-surface2 border-line text-dim')}>
+            <IconAlert size={15} className="shrink-0 mt-0.5" />
+            <span className="whitespace-pre-wrap">{item.text}</span>
+        </div>
+    );
+}

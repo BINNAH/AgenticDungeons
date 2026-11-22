@@ -128,8 +128,22 @@ describe('playing at the table', () => {
         alice.send({ type: 'join', sessionId });
         const table = await alice.waitFor('table');
         expect(table.campaignId).toBe(campaignId);
+        // Players see where they are, but none of the DM-only template details.
+        expect(table.scene).toMatchObject({
+            adventure: 'The Goblin Cave',
+            location: { id: 'millhaven', name: 'Millhaven', type: 'town' },
+            exits: [{ id: 'forest_trail', name: 'Forest Trail', visited: false }],
+        });
+        expect(table.scene!.npcs.length).toBeGreaterThan(0);
+        expect(JSON.stringify(table.scene)).not.toMatch(/dm_notes|dialogue|encounter|loot/);
         bob.send({ type: 'join', sessionId });
         await bob.waitFor('table');
+
+        // The campaign page can show who's at which table.
+        await alice.waitFor('players', m => m.players.filter(p => p.online).length === 2);
+        const { body } = await api('GET', `/campaigns/${campaignId}`);
+        expect(body.sessions.find((s: { id: string }) => s.id === sessionId).online).toBe(2);
+        expect(body.scene.location.name).toBe('Millhaven');
 
         alice.send({ type: 'claim', characterId: ariaId });
         bob.send({ type: 'claim', characterId: bramId });
@@ -157,7 +171,9 @@ describe('playing at the table', () => {
 
         const toolEnd = await bob.waitFor('tool_end', m => m.name === 'move_to', since);
         expect(toolEnd.result).toMatch(/## Forest Trail/);
-        await bob.waitFor('game_state', m => m.state.currentLocationId === 'forest_trail', since);
+        const moved = await bob.waitFor('game_state', m => m.state.currentLocationId === 'forest_trail', since);
+        expect(moved.scene?.location.name).toBe('Forest Trail');
+        expect(moved.scene?.exits.find(e => e.id === 'millhaven')?.visited).toBe(true);
         const done = await bob.waitFor('dm_done', () => true, since);
         expect(done.contextTokens).toBe(120);
         expect(bob.all('text_delta', since).map(m => m.delta).join('')).toBe('Trees close in. Something watches.');

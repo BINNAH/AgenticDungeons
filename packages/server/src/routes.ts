@@ -12,6 +12,7 @@ import {
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import { toTranscript } from './prompt';
+import { describeScene } from './scene';
 import type { SessionStore } from './store';
 import type { AudioCache, TtsProvider } from './tts';
 
@@ -129,13 +130,19 @@ export function createRoutes(deps: RouteDeps): Router {
         res.status(201).json({ campaign });
     });
 
+    /** Sessions, each with how many players are at its table right now. */
+    const sessionsOf = (campaignId: string) =>
+        store.listSessions(campaignId).map(s => ({ ...s, online: hub.activeTable(s.id)?.onlineCount ?? 0 }));
+
     router.get('/campaigns/:id', (req, res) => {
         const campaign = campaignOr404(req.params.id);
+        const gameState = db.loadGameState(campaign.id);
         res.json({
             campaign,
             characters: db.getCampaignCharacters(campaign.id).map(withUrls),
-            sessions: store.listSessions(campaign.id),
-            gameState: db.loadGameState(campaign.id),
+            sessions: sessionsOf(campaign.id),
+            gameState,
+            scene: describeScene(gameState),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getCampaignDmVoice(campaign.id) },
         });
     });
@@ -186,7 +193,7 @@ export function createRoutes(deps: RouteDeps): Router {
 
     router.get('/campaigns/:id/sessions', (req, res) => {
         campaignOr404(req.params.id);
-        res.json({ sessions: store.listSessions(req.params.id) });
+        res.json({ sessions: sessionsOf(req.params.id) });
     });
 
     router.post('/campaigns/:id/sessions', (req, res) => {

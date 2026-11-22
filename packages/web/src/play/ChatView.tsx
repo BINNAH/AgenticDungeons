@@ -1,0 +1,180 @@
+/**
+ * The scrolling chat: virtualized (long sessions stay fast), follows new
+ * output while you're at the bottom, and holds back everything after a
+ * combat card until its dice have finished rolling.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { IconChevronDown, IconSword } from '../components/icons';
+import { Avatar } from '../components/ui';
+import { socket } from '../lib/socket';
+import { useAnimations } from '../store/animation';
+import { myCharacterIds, usePlay } from '../store/play';
+import { useCast } from './cast';
+import { DmMessage, Notice, PlayerLine, ToolCard } from './items';
+import type { Item } from './transcript';
+
+interface FooterContext {
+    thinking: boolean;
+    holding: boolean;
+}
+
+function Footer({ context }: { context?: FooterContext }) {
+    return (
+        <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
+            {context?.holding ? (
+                <div className="flex items-center gap-2 text-xs text-dim py-2 animate-pulse"><IconSword size={13} /> Resolving combat…</div>
+            ) : context?.thinking ? (
+                <div className="flex items-center gap-2.5 text-xs text-dim py-2">
+                    <span className="inline-flex gap-1">
+                        {[0, 1, 2].map(i => <span key={i} className="w-1.5 h-1.5 rounded-full bg-gold/70 animate-bounce" style={{ animationDelay: `${i * 120}ms` }} />)}
+                    </span>
+                    The DM is thinking…
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+function Header() {
+    return <div className="h-3" />;
+}
+
+export function Transcript() {
+    const items = usePlay(s => s.items);
+    const party = usePlay(s => s.party);
+    const players = usePlay(s => s.players);
+    const busy = usePlay(s => s.busy);
+    const queue = useAnimations(s => s.queue);
+    const cast = useCast();
+    const list = useRef<VirtuosoHandle>(null);
+    // Follow new output (including a streaming message or combat card growing)
+    // until the reader scrolls up; reaching the bottom again resumes following.
+    const stick = useRef(true);
+    const [following, setFollowing] = useState(true);
+    const unstick = () => {
+        if (!stick.current) return;
+        stick.current = false;
+        setFollowing(false);
+    };
+    const restick = () => {
+        stick.current = true;
+        setFollowing(true);
+    };
+    const toBottom = (behavior: 'auto' | 'smooth' = 'auto') => list.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior });
+    const touchY = useRef(0);
+    const scroller = useCallback((el: HTMLElement | Window | null) => {
+        if (!(el instanceof HTMLElement)) return;
+        el.addEventListener('wheel', e => { if (e.deltaY < 0) unstick(); }, { passive: true });
+        el.addEventListener('touchstart', e => { touchY.current = e.touches[0]?.clientY ?? 0; }, { passive: true });
+        el.addEventListener('touchmove', e => { if ((e.touches[0]?.clientY ?? 0) > touchY.current + 8) unstick(); }, { passive: true });
+        el.addEventListener('keydown', e => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) unstick(); });
+    }, []);
+
+    // Everything after the first still-animating combat card waits for it.
+    const holdAt = queue.length ? items.findIndex(i => queue.includes(i.key)) : -1;
+    const visible = holdAt === -1 ? items : items.slice(0, holdAt + 1);
+
+    const myNames = useMemo(() => {
+        const ids = new Set(myCharacterIds(players));
+        return party.filter(c => ids.has(c.id)).map(c => c.name);
+    }, [party, players]);
+    const portraitByName = useMemo(() => new Map(party.map(c => [c.name.toLowerCase(), c.portraitUrl])), [party]);
+
+    // A combat card starting to animate pulls the view to it.
+    useEffect(() => {
+        if (holdAt === -1) return;
+        restick();
+        toBottom('smooth');
+    }, [holdAt]);
+
+    const last = visible.at(-1);
+    const streaming = last?.kind === 'dm' && last.streaming;
+    const context: FooterContext = { thinking: busy && !streaming && holdAt === -1, holding: holdAt !== -1 && holdAt < items.length - 1 };
+
+    const render = (item: Item) => {
+        switch (item.kind) {
+            case 'player': {
+                const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');
+                const first = item.speaker.split(' & ')[0].toLowerCase();
+                return <PlayerLine item={item} mine={mine} portraitUrl={portraitByName.get(first) ?? null} />;
+            }
+            case 'dm': return <DmMessage item={item} />;
+            case 'tool': return <ToolCard item={item} cast={cast} />;
+            case 'notice': return <Notice item={item} />;
+        }
+    };
+
+    return (
+        <div className="relative flex-1 min-h-0">
+            <Virtuoso
+                ref={list}
+                className="h-full"
+                data={visible}
+                context={context}
+                computeItemKey={(_, item) => item.key}
+                initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+                scrollerRef={scroller}
+                followOutput={() => (stick.current ? 'smooth' : false)}
+                totalListHeightChanged={() => { if (stick.current) toBottom(); }}
+                atBottomStateChange={bottom => { if (bottom) restick(); }}
+                atBottomThreshold={120}
+                increaseViewportBy={{ top: 800, bottom: 400 }}
+                itemContent={(_, item) => <div className="max-w-3xl mx-auto px-3 sm:px-5 py-1.5">{render(item)}</div>}
+                components={{ Header, Footer }}
+            />
+            {!following && (
+                <button
+                    type="button"
+                    onClick={() => { restick(); toBottom('smooth'); }}
+                    className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised"
+                >
+                    <IconChevronDown size={14} /> Latest
+                </button>
+            )}
+        </div>
+    );
+}
+
+/** What a brand-new session shows before anyone speaks. */
+export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
+    const party = usePlay(s => s.party);
+    const campaignName = usePlay(s => s.campaignName);
+    const scene = usePlay(s => s.scene);
+    const openers = [
+        "Let's begin our adventure!",
+        'I look around and take in my surroundings.',
+        'What do I know about this place?',
+        'Is there anyone nearby I can talk to?',
+    ];
+    return (
+        <div className="flex-1 overflow-y-auto">
+            <div className="max-w-md mx-auto px-4 py-10 flex flex-col items-center gap-6 text-center">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-red-500/20 to-violet-500/20 flex items-center justify-center text-3xl">🐉</div>
+                <div>
+                    <h2 className="font-display text-2xl text-ink">{campaignName || 'A new session'}</h2>
+                    <p className="text-sm text-dim mt-1">{scene ? `${scene.adventure} · ${scene.location.name}` : 'Your AI Dungeon Master awaits.'}</p>
+                </div>
+                {party.length > 0 && (
+                    <div className="flex flex-wrap justify-center gap-2">
+                        {party.map(c => (
+                            <span key={c.id} className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-surface border border-line text-xs">
+                                <Avatar name={c.name} url={c.portraitUrl} size="xs" />
+                                <span className="text-ink">{c.name}</span>
+                                <span className="text-dim">{c.class ?? ''}</span>
+                            </span>
+                        ))}
+                    </div>
+                )}
+                <div className="w-full flex flex-col gap-2">
+                    {openers.map(text => (
+                        <button key={text} type="button" onClick={() => onPick(text)}
+                            className="text-left px-4 py-3 rounded-xl bg-surface hover:bg-surface2 border border-line text-sm text-dim hover:text-ink transition-colors">
+                            {text}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+}

@@ -1,0 +1,110 @@
+/**
+ * A character's full sheet, with editing (details, scores, story), portraits,
+ * voice, and delete.
+ */
+import { useEffect, useState } from 'react';
+import { IconEdit, IconTrash } from '../components/icons';
+import { AbilityEditor } from '../components/sheet/Abilities';
+import { CharacterSheet } from '../components/sheet/CharacterSheet';
+import { AppHeader } from '../components/shell';
+import { Button, confirmDialog, cx, Field, IconButton, inputClass, Modal, Spinner } from '../components/ui';
+import { api, type CharacterInput } from '../lib/api';
+import { CLASSES, RACES } from '../lib/rules';
+import type { CharacterView } from '../lib/types';
+import { navigate } from '../router';
+import { attempt, useApp } from '../store/app';
+
+function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () => void; onSaved: (c: CharacterView) => void }) {
+    const [name, setName] = useState(c.name);
+    const [race, setRace] = useState(c.race ?? '');
+    const [cls, setCls] = useState(c.class ?? '');
+    const [level, setLevel] = useState(c.level);
+    const [stats, setStats] = useState(c.stats ?? { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 });
+    const [backstory, setBackstory] = useState(c.backstory ?? '');
+    const [busy, setBusy] = useState(false);
+    const races = RACES.some(r => r.name === race) || !race ? RACES.map(r => r.name) : [race, ...RACES.map(r => r.name)];
+    const classes = CLASSES.some(k => k.name === cls) || !cls ? CLASSES.map(k => k.name) : [cls, ...CLASSES.map(k => k.name)];
+
+    const save = async () => {
+        setBusy(true);
+        const input: CharacterInput = { name: name.trim(), race, class: cls, level, stats, backstory };
+        const updated = await attempt(() => api.updateCharacter(c.id, input));
+        setBusy(false);
+        if (updated) { onSaved(updated); onClose(); }
+    };
+
+    return (
+        <Modal title={`Edit ${c.name}`} onClose={onClose} wide
+            footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button><Button tone="violet" busy={busy} disabled={!name.trim()} onClick={save}>Save</Button></>}>
+            <div className="space-y-4">
+                <Field label="Name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} maxLength={60} /></Field>
+                <div className="grid grid-cols-3 gap-2">
+                    <Field label="Race">
+                        <select className={inputClass} value={race} onChange={e => setRace(e.target.value)}>
+                            <option value="">—</option>{races.map(r => <option key={r}>{r}</option>)}
+                        </select>
+                    </Field>
+                    <Field label="Class">
+                        <select className={inputClass} value={cls} onChange={e => setCls(e.target.value)}>
+                            <option value="">—</option>{classes.map(k => <option key={k}>{k}</option>)}
+                        </select>
+                    </Field>
+                    <Field label="Level">
+                        <select className={inputClass} value={level} onChange={e => setLevel(Number(e.target.value))}>
+                            {Array.from({ length: 20 }, (_, i) => i + 1).map(l => <option key={l} value={l}>{l}</option>)}
+                        </select>
+                    </Field>
+                </div>
+                {(cls !== (c.class ?? '') || level !== c.level) && (
+                    <p className="text-[11px] text-amber-200/80">HP is recalculated (and refilled) for the new class or level. Gear and spells stay as they are.</p>
+                )}
+                <div>
+                    <div className="text-[11px] font-semibold text-dim uppercase tracking-wider mb-1.5">Ability scores</div>
+                    <AbilityEditor stats={stats} onChange={setStats} />
+                </div>
+                <Field label="Backstory">
+                    <textarea className={cx(inputClass, 'resize-none')} rows={5} value={backstory} onChange={e => setBackstory(e.target.value)} />
+                </Field>
+                <p className="text-[11px] text-dim">Appearance, portraits, and voice are on the Bio tab.</p>
+            </div>
+        </Modal>
+    );
+}
+
+export function CharacterPage({ id }: { id: string }) {
+    const [c, setC] = useState<CharacterView | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [editing, setEditing] = useState(false);
+    const version = useApp(s => s.characterVersion[id] ?? 0);
+
+    useEffect(() => {
+        api.character(id).then(r => setC(r.character)).catch(err => setError(err.message));
+    }, [id, version]);
+
+    const back = history.length > 1 ? () => history.back() : () => navigate('/');
+
+    if (error) return <div className="flex-1"><AppHeader back="/" /><p className="text-center text-sm text-red-300 p-8">{error}</p></div>;
+    if (!c) return <div className="flex-1"><AppHeader back="/" /><div className="py-16 flex justify-center text-dim"><Spinner size={22} /></div></div>;
+
+    return (
+        <div className="flex-1">
+            <AppHeader title={c.name} back="/"
+                actions={<IconButton label="Edit details" onClick={() => setEditing(true)}><IconEdit size={16} /></IconButton>} />
+            <main className="max-w-2xl mx-auto px-0 sm:px-4 py-0 sm:py-6">
+                <div className="sm:rounded-2xl sm:border border-line bg-surface/40 overflow-hidden">
+                    <CharacterSheet character={c} editable onChanged={setC} />
+                </div>
+                <div className="flex items-center gap-2 px-4 sm:px-0 py-6">
+                    <Button tone="neutral" size="sm" onClick={back}>Back</Button>
+                    <Button tone="violet" size="sm" onClick={() => setEditing(true)}><IconEdit size={13} /> Edit details</Button>
+                    <span className="flex-1" />
+                    <Button tone="danger" size="sm" onClick={async () => {
+                        if (!await confirmDialog(<>Delete <b>{c.name}</b>? They'll leave every party they're in.</>, { confirmLabel: 'Delete', danger: true })) return;
+                        if (await attempt(() => api.deleteCharacter(c.id))) navigate('/');
+                    }}><IconTrash size={13} /> Delete</Button>
+                </div>
+            </main>
+            {editing && <EditCharacter c={c} onClose={() => setEditing(false)} onSaved={setC} />}
+        </div>
+    );
+}

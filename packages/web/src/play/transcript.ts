@@ -1,0 +1,131 @@
+/**
+ * The chat transcript as the client shows it: player lines, DM text
+ * segments, and tool cards, in the order they happened.
+ *
+ * History comes from GET /sessions/:id; a live DM turn arrives as WebSocket
+ * events. One DM turn can be text → tool calls → more text, so each tool
+ * call closes the current text segment and later text starts a new one.
+ *
+ * Pure functions only (no React, no DOM), so they are easy to test.
+ */
+import type { CombatEvent, ServerMessage, TranscriptEntry } from '../lib/types';
+
+export type Item =
+    | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number }
+    | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number }
+    | {
+        kind: 'tool';
+        key: string;
+        name: string;
+        args: unknown;
+        /** Null while the tool is still running. */
+        result: string | null;
+        isError: boolean;
+        events: CombatEvent[];
+        /** Arrived live (play the combat animation), not loaded from history. */
+        live: boolean;
+        timestamp: number;
+    }
+    | { kind: 'notice'; key: string; tone: 'error' | 'info'; text: string; timestamp: number };
+
+let seq = 0;
+const nextKey = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+
+function eventsFrom(details: unknown): CombatEvent[] {
+    const events = (details as { events?: unknown } | undefined)?.events;
+    return Array.isArray(events) ? (events as CombatEvent[]) : [];
+}
+
+/** Items for a saved transcript. */
+export function fromTranscript(entries: TranscriptEntry[]): Item[] {
+    return entries.map((e, i): Item => {
+        const key = `h${i}`;
+        switch (e.kind) {
+            case 'player':
+                return { kind: 'player', key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp };
+            case 'dm':
+                return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
+            case 'tool':
+                return {
+                    kind: 'tool', key, name: e.name, args: e.args, result: e.result, isError: e.isError,
+                    events: eventsFrom(e.details), live: false, timestamp: e.timestamp,
+                };
+        }
+    });
+}
+
+/** The DM text segment still receiving deltas, if the last item is one. */
+function openSegment(items: Item[]): Extract<Item, { kind: 'dm' }> | null {
+    const last = items.at(-1);
+    return last?.kind === 'dm' && last.streaming ? last : null;
+}
+
+function appendToSegment(items: Item[], field: 'text' | 'thinking', delta: string): Item[] {
+    const open = openSegment(items);
+    if (open) return [...items.slice(0, -1), { ...open, [field]: open[field] + delta }];
+    const fresh: Item = { kind: 'dm', key: nextKey('dm'), text: '', thinking: '', streaming: true, timestamp: Date.now() };
+    return [...items, { ...fresh, [field]: delta }];
+}
+
+function closeSegments(items: Item[]): Item[] {
+    if (!items.some(i => i.kind === 'dm' && i.streaming)) return items;
+    return items
+        .map(i => (i.kind === 'dm' && i.streaming ? { ...i, streaming: false } : i))
+        // A segment that never got any text (e.g. the model went straight to a tool) is noise.
+        .filter(i => i.kind !== 'dm' || i.text.trim() || i.thinking.trim());
+}
+
+/** Apply one live server message to the transcript. Messages that aren't transcript events return the same array. */
+export function applyLive(items: Item[], msg: ServerMessage): Item[] {
+    switch (msg.type) {
+        case 'player_message':
+            return [...closeSegments(items), {
+                kind: 'player', key: nextKey('p'), speaker: msg.speaker, text: msg.text,
+                portraitUrl: msg.portraitUrl, playerId: msg.playerId, timestamp: msg.timestamp,
+            }];
+        case 'text_delta':
+            return appendToSegment(items, 'text', msg.delta);
+        case 'thinking_delta':
+            return appendToSegment(items, 'thinking', msg.delta);
+        case 'tool_start':
+            return [...closeSegments(items), {
+                kind: 'tool', key: msg.id, name: msg.name, args: msg.args, result: null, isError: false,
+                events: [], live: true, timestamp: Date.now(),
+            }];
+        case 'tool_end': {
+            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [] };
+            const at = items.findIndex(i => i.kind === 'tool' && i.key === msg.id);
+            if (at === -1) {
+                // Joined mid-turn and missed the start: show it anyway.
+                return [...closeSegments(items), { kind: 'tool', key: msg.id, name: msg.name, args: undefined, live: true, timestamp: Date.now(), ...done }];
+            }
+            const next = items.slice();
+            next[at] = { ...(items[at] as Extract<Item, { kind: 'tool' }>), ...done };
+            return next;
+        }
+        case 'dm_done':
+            return closeSegments(items);
+        case 'dm_error':
+            return [...closeSegments(items), { kind: 'notice', key: nextKey('n'), tone: 'error', text: msg.error, timestamp: Date.now() }];
+        default:
+            return items;
+    }
+}
+
+/**
+ * Split a model's visible text from reasoning it leaked inline as
+ * <think>…</think> (some local models do this instead of a separate channel).
+ */
+export function splitThink(raw: string): { text: string; thinking: string } {
+    const close = raw.lastIndexOf('</think>');
+    if (close !== -1) {
+        const before = raw.slice(0, close);
+        const open = before.indexOf('<think>');
+        const thinking = (open === -1 ? before : before.slice(open + '<think>'.length)).trim();
+        const lead = open === -1 ? '' : before.slice(0, open);
+        return { text: (lead + raw.slice(close + '</think>'.length)).trim(), thinking };
+    }
+    const open = raw.indexOf('<think>');
+    if (open !== -1) return { text: raw.slice(0, open).trim(), thinking: raw.slice(open + '<think>'.length).trim() };
+    return { text: raw, thinking: '' };
+}

@@ -13,7 +13,7 @@ import {
 } from '@agentic-dnd/engine';
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import { assistantText } from './llm';
+import { assistantText, assistantThinking } from './llm';
 
 export const DM_SYSTEM_PROMPT = `You are the Dungeon Master for a collaborative fantasy tabletop roleplaying game played with 5e rules.
 
@@ -144,7 +144,7 @@ export function playerMessageForModel(speaker: string, text: string, stateNote: 
 
 export type TranscriptEntry =
     | { kind: 'player'; speaker: string; text: string; timestamp: number }
-    | { kind: 'dm'; text: string; timestamp: number }
+    | { kind: 'dm'; text: string; thinking?: string; timestamp: number }
     | { kind: 'tool'; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
 
 const PLAYER_LINE = /^\[([^\]]+)\]: ([\s\S]*)$/;
@@ -162,7 +162,8 @@ export function toTranscript(messages: AgentMessage[]): TranscriptEntry[] {
             out.push({ kind: 'player', speaker: match?.[1] ?? 'Player', text: match?.[2] ?? body, timestamp: m.timestamp });
         } else if (m.role === 'assistant') {
             const text = assistantText(m.content);
-            if (text) out.push({ kind: 'dm', text, timestamp: m.timestamp });
+            const thinking = assistantThinking(m.content);
+            if (text || thinking) out.push({ kind: 'dm', text, ...(thinking ? { thinking } : {}), timestamp: m.timestamp });
             for (const c of m.content) if (c.type === 'toolCall') pendingCalls.set(c.id, { name: c.name, args: c.arguments });
         } else if (m.role === 'toolResult') {
             const call = pendingCalls.get(m.toolCallId);

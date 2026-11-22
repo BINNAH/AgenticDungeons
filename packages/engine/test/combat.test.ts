@@ -39,7 +39,12 @@ describe('unit_action', () => {
         expect(damage).toMatchObject({ amount: 19, killed: true }); // 1d8 max ×2 + STR 3
         expect(result.details.events!.find(e => e.type === 'combat_end')).toMatchObject({ reason: 'victory', xp_total: 50 });
 
-        expect(db.loadGameState(campaignId).combat?.active).toBe(false);
+        const after = db.loadGameState(campaignId);
+        expect(after.combat?.active).toBe(false);
+        // The slain goblin is gone from the scene, so it can't be fought again at full HP.
+        expect(after.enemies).toEqual([]);
+        const again = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(again.text).not.toMatch(/COMBAT BEGINS/);
     });
 
     it('lets the player re-decide when an enemy wins initiative, then allows one action next message', async () => {

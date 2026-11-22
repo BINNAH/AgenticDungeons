@@ -16,3 +16,4 @@ export { createComfyUi, fillWorkflow, DEFAULT_WORKFLOW_PATH, type ImageProvider,
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
 export type { ClientMessage, ServerMessage, PlayerInfo } from './protocol';
+export { describeScene, type SceneView } from './scene';

@@ -1,0 +1,72 @@
+/**
+ * Shapes the client works with. Game and protocol types come straight from
+ * the engine and server packages (type-only imports, erased at build time),
+ * so the client can't drift from what the server sends.
+ */
+import type {
+    Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
+    SrdArmor, SrdSpell, SrdWeapon,
+} from '@agentic-dnd/engine';
+import type { ClientMessage, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dnd/server';
+
+export type {
+    Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, DyingState, Enemy,
+    GameState, PlayerInfo, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, TranscriptEntry, TtsVoice,
+};
+
+/** Characters as the REST API returns them: with a ready-to-use portrait URL. */
+export type WithUrls<T> = T & { portraitUrl: string | null; portraitsGenerating: boolean };
+export type CharacterView = WithUrls<Character>;
+export type PartyMember = WithUrls<CampaignCharacter>;
+
+export interface SessionSummary {
+    id: string;
+    campaign_id: string | null;
+    title: string;
+    created_at: number;
+    updated_at: number;
+    message_count: number;
+    /** Players at this session's table right now. */
+    online?: number;
+}
+
+export interface CampaignListItem extends Campaign {
+    characters: PartyMember[];
+}
+
+export interface CampaignDetail {
+    campaign: Campaign;
+    characters: PartyMember[];
+    sessions: SessionSummary[];
+    gameState: GameState;
+    scene: SceneView | null;
+    tts: { enabled: boolean; dmVoice: string | null };
+}
+
+export interface CampaignTemplate {
+    id: string;
+    name: string;
+    description: string;
+    level_range: [number, number];
+    recommended_players: number | null;
+}
+
+export interface ServerStatus {
+    dm: { ready: true; model: string } | { ready: false; hint: string };
+    tts: { enabled: true; provider: string; defaultVoice: string } | { enabled: false };
+    images: { enabled: true; provider: string } | { enabled: false; hint: string };
+}
+
+export interface PortraitInfo {
+    key: string;
+    label: string;
+    url: string;
+}
+
+export interface SrdData {
+    weapons: SrdWeapon[];
+    armor: SrdArmor[];
+    spells: SrdSpell[];
+}
+
+export type ServerMsg<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>;

@@ -127,3 +127,19 @@ export function assistantText(content: unknown): string {
     const thinkEnd = text.lastIndexOf('</think>');
     return (thinkEnd === -1 ? text : text.slice(thinkEnd + '</think>'.length)).trim();
 }
+
+/** The model's reasoning in an assistant message: thinking blocks plus any <think> text leaked into the reply. */
+export function assistantThinking(content: unknown): string {
+    if (!Array.isArray(content)) return '';
+    const parts: string[] = [];
+    for (const c of content as { type?: string; thinking?: string; text?: string }[]) {
+        if (c?.type === 'thinking' && c.thinking) parts.push(c.thinking);
+    }
+    const text = content
+        .filter((c): c is { type: 'text'; text: string } => c?.type === 'text')
+        .map(c => c.text)
+        .join('\n');
+    const thinkEnd = text.lastIndexOf('</think>');
+    if (thinkEnd !== -1) parts.push(text.slice(0, thinkEnd).replace(/<think>/g, ''));
+    return parts.map(p => p.trim()).filter(Boolean).join('\n\n');
+}

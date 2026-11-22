@@ -95,6 +95,21 @@ describe('toTranscript', () => {
     });
 });
 
+describe('toTranscript thinking', () => {
+    it("keeps the model's reasoning apart from what it said, including leaked <think> text", () => {
+        const messages = [
+            { role: 'assistant', content: [{ type: 'thinking', thinking: 'They want to sneak.' }, { type: 'text', text: 'Roll stealth.' }], timestamp: 1 },
+            { role: 'assistant', content: [{ type: 'text', text: '<think>Goblins are asleep.</think>\n\nThey snore.' }], timestamp: 2 },
+            { role: 'assistant', content: [{ type: 'text', text: 'Plain reply.' }], timestamp: 3 },
+        ] as unknown as AgentMessage[];
+        expect(toTranscript(messages)).toEqual([
+            { kind: 'dm', text: 'Roll stealth.', thinking: 'They want to sneak.', timestamp: 1 },
+            { kind: 'dm', text: 'They snore.', thinking: 'Goblins are asleep.', timestamp: 2 },
+            { kind: 'dm', text: 'Plain reply.', timestamp: 3 },
+        ]);
+    });
+});
+
 describe('matchExpression', () => {
     const all = new Set(['main', 'happy', 'angry', 'scared', 'hurt']);
     it('matches what the player said, preferring "hurt" when badly wounded', () => {
