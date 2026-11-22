@@ -1,0 +1,108 @@
+/**
+ * Portrait generation jobs: one batch at a time, with progress over the
+ * WebSocket and optional hooks around each batch (a host that shares one GPU
+ * between its LLM and ComfyUI unloads the LLM in `before` and reloads it in
+ * `after`).
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { GameDB } from '@agentic-dnd/engine';
+import type { LlmBinding } from '../llm';
+import type { ServerMessage } from '../protocol';
+import type { SessionStore } from '../store';
+import type { ImageProvider } from './comfyui';
+import { EXPRESSION_VARIANTS, MAIN_VARIANT, expandAppearance, pickStyle, portraitPrompt } from './portraits';
+
+export interface ImageHooks {
+    before?(): Promise<void>;
+    after?(): Promise<void>;
+}
+
+export type PortraitMode = 'preview' | 'full';
+
+export interface PortraitServiceDeps {
+    db: GameDB;
+    store: SessionStore;
+    llm: LlmBinding | null;
+    images: ImageProvider | null;
+    hooks?: ImageHooks;
+    /** Folder the PNGs are written to; stored paths are "portraits/<file>". */
+    dir: string;
+    size: number;
+    emit(msg: ServerMessage): void;
+}
+
+export class PortraitService {
+    private chain: Promise<void> = Promise.resolve();
+    private readonly running = new Set<string>();
+
+    constructor(private readonly deps: PortraitServiceDeps) {
+        mkdirSync(deps.dir, { recursive: true });
+    }
+
+    get enabled(): boolean {
+        return !!this.deps.images;
+    }
+
+    isRunning(characterId: string): boolean {
+        return this.running.has(characterId);
+    }
+
+    /**
+     * Check a request and queue it. Throws (with a fix-it message) when it
+     * can't start; otherwise generation continues in the background.
+     */
+    start(characterId: string, mode: PortraitMode): void {
+        const { db, images } = this.deps;
+        if (!images) throw new Error('Image generation is not set up. Point COMFYUI_URL at a running ComfyUI server and restart.');
+        const character = db.getCharacter(characterId);
+        if (!character) throw new Error('Character not found.');
+        if (!character.appearance?.trim()) throw new Error(`Describe what ${character.name} looks like first (the appearance field).`);
+        if (this.running.has(characterId)) throw new Error(`${character.name}'s portraits are already being generated.`);
+
+        this.running.add(characterId);
+        this.chain = this.chain
+            .then(() => this.run(characterId, mode))
+            .catch(err => {
+                console.warn(`[portraits] ${character.name}: ${(err as Error).message}`);
+                this.deps.emit({ type: 'portrait_done', characterId, error: (err as Error).message });
+            })
+            .finally(() => this.running.delete(characterId));
+    }
+
+    private async run(characterId: string, mode: PortraitMode): Promise<void> {
+        const { db, store, llm, images, hooks, dir, size, emit } = this.deps;
+        let character = db.getCharacter(characterId)!;
+
+        // Pin down the full look once (while the LLM is still loaded), so every image is the same person.
+        if (!character.appearance_expanded && llm) {
+            const expanded = await expandAppearance(llm, character);
+            character = db.updateCharacter(characterId, { appearance_expanded: expanded }) ?? character;
+        }
+
+        const variants = mode === 'preview' ? [MAIN_VARIANT] : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
+        const style = pickStyle();
+        store.deletePortraits(characterId);
+
+        await hooks?.before?.();
+        try {
+            for (const [i, variant] of variants.entries()) {
+                emit({ type: 'portrait_progress', characterId, done: i, total: variants.length, variant: variant.key });
+                const png = await images!.generate({ prompt: portraitPrompt(character, variant, style), width: size, height: size });
+                const file = variant.key === 'main' ? `portrait-${characterId}.png` : `portrait-${characterId}-${variant.key}.png`;
+                writeFileSync(join(dir, file), png);
+                const filePath = `portraits/${file}`;
+                store.upsertPortrait({ character_id: characterId, variant_key: variant.key, description: variant.label, file_path: filePath });
+                if (variant.key === 'main') {
+                    const updated = db.updateCharacter(characterId, { portrait: filePath });
+                    if (updated) emit({ type: 'character_updated', character: updated });
+                }
+            }
+        } finally {
+            await images!.release?.();
+            await hooks?.after?.();
+        }
+        emit({ type: 'portrait_progress', characterId, done: variants.length, total: variants.length, variant: 'done' });
+        emit({ type: 'portrait_done', characterId });
+    }
+}

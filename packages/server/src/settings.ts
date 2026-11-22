@@ -1,0 +1,123 @@
+/**
+ * Server settings, read from environment variables (and a .env file when
+ * started via main.ts). Every feature except the DM's model is optional.
+ */
+import { resolve } from 'node:path';
+
+export interface LlmSettings {
+    /**
+     * A pi-ai provider ("anthropic", "openai", "google", "openrouter", ...) or
+     * "openai-compatible" for a local/self-hosted server (llama.cpp, Ollama,
+     * LM Studio, vLLM, ...).
+     */
+    provider: string;
+    /** Model id, e.g. "claude-opus-4-6" or whatever your local server calls it. */
+    model: string;
+    /** Required for openai-compatible, e.g. http://localhost:8080/v1. Overrides a provider's default URL otherwise. */
+    baseUrl?: string;
+    /** Falls back to the provider's usual env var (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...). */
+    apiKey?: string;
+    contextWindow?: number;
+    maxTokens?: number;
+    /** Let reasoning models think before answering. Slower, sometimes smarter. */
+    reasoning?: boolean;
+    /** openai-compatible only: how the server takes thinking on/off ("qwen" for Qwen chat templates). */
+    thinkingFormat?: 'openai' | 'openrouter' | 'deepseek' | 'zai' | 'qwen' | 'qwen-chat-template';
+}
+
+export type TtsSettings =
+    | { provider: 'none' }
+    /** Built-in Kokoro via kokoro-js (CPU, no extra server). */
+    | { provider: 'kokoro'; voice?: string }
+    /** Any OpenAI-style /audio/speech endpoint: Kokoro-FastAPI, OpenAI, ... */
+    | { provider: 'openai-compatible'; baseUrl: string; apiKey?: string; model?: string; voice?: string; voices?: string[] };
+
+export type ImageSettings =
+    | { provider: 'none' }
+    | {
+        provider: 'comfyui';
+        url: string;
+        /** ComfyUI workflow in API format with {{prompt}}/{{seed}}/{{width}}/{{height}} placeholders. Defaults to a basic SDXL workflow. */
+        workflowPath?: string;
+        /** Checkpoint for the default workflow. */
+        checkpoint?: string;
+        /** Ask ComfyUI to free VRAM after each batch (helps when the LLM shares the GPU). */
+        freeAfter?: boolean;
+    };
+
+export interface ServerSettings {
+    dataDir: string;
+    host: string;
+    port: number;
+    llm: LlmSettings | null;
+    tts: TtsSettings;
+    images: ImageSettings;
+    /** Extra folders of campaign JSON files. */
+    campaignDirs: string[];
+}
+
+function num(value: string | undefined): number | undefined {
+    if (!value) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+}
+
+function bool(value: string | undefined): boolean | undefined {
+    if (value === undefined || value === '') return undefined;
+    return /^(1|true|yes|on)$/i.test(value);
+}
+
+export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettings {
+    const llm: LlmSettings | null = env.LLM_PROVIDER && env.LLM_MODEL
+        ? {
+            provider: env.LLM_PROVIDER.trim(),
+            model: env.LLM_MODEL.trim(),
+            baseUrl: env.LLM_BASE_URL?.trim() || undefined,
+            apiKey: env.LLM_API_KEY?.trim() || undefined,
+            contextWindow: num(env.LLM_CONTEXT_WINDOW),
+            maxTokens: num(env.LLM_MAX_TOKENS),
+            reasoning: bool(env.LLM_REASONING),
+            thinkingFormat: (env.LLM_THINKING_FORMAT?.trim() || undefined) as LlmSettings['thinkingFormat'],
+        }
+        : null;
+
+    let tts: TtsSettings;
+    const ttsProvider = (env.TTS_PROVIDER || 'kokoro').trim();
+    if (ttsProvider === 'none') {
+        tts = { provider: 'none' };
+    } else if (ttsProvider === 'openai-compatible') {
+        if (!env.TTS_BASE_URL) throw new Error('TTS_PROVIDER=openai-compatible needs TTS_BASE_URL (e.g. http://localhost:8880/v1)');
+        tts = {
+            provider: 'openai-compatible',
+            baseUrl: env.TTS_BASE_URL.trim(),
+            apiKey: env.TTS_API_KEY?.trim() || undefined,
+            model: env.TTS_MODEL?.trim() || undefined,
+            voice: env.TTS_VOICE?.trim() || undefined,
+            voices: env.TTS_VOICES ? env.TTS_VOICES.split(',').map(v => v.trim()).filter(Boolean) : undefined,
+        };
+    } else if (ttsProvider === 'kokoro') {
+        tts = { provider: 'kokoro', voice: env.TTS_VOICE?.trim() || undefined };
+    } else {
+        throw new Error(`Unknown TTS_PROVIDER "${ttsProvider}". Use kokoro, openai-compatible, or none.`);
+    }
+
+    const images: ImageSettings = env.COMFYUI_URL
+        ? {
+            provider: 'comfyui',
+            url: env.COMFYUI_URL.trim().replace(/\/+$/, ''),
+            workflowPath: env.COMFYUI_WORKFLOW?.trim() || undefined,
+            checkpoint: env.COMFYUI_CHECKPOINT?.trim() || undefined,
+            freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? true,
+        }
+        : { provider: 'none' };
+
+    return {
+        dataDir: resolve(env.AGENTIC_DND_DATA || 'data'),
+        host: env.HOST || '0.0.0.0',
+        port: num(env.PORT) ?? 3500,
+        llm,
+        tts,
+        images,
+        campaignDirs: env.CAMPAIGN_DIRS ? env.CAMPAIGN_DIRS.split(/[;,]/).map(d => d.trim()).filter(Boolean) : [],
+    };
+}

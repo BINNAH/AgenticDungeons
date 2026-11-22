@@ -1,0 +1,277 @@
+/**
+ * End-to-end: a real HTTP + WebSocket server with a scripted model, two
+ * players at one table, voice, and portraits.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express from 'express';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Context } from '@mariozechner/pi-ai';
+import { dmActions } from '@agentic-dnd/engine';
+import { createDndServer, type DndServer } from '../src/app';
+import type { TtsProvider } from '../src/tts';
+import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
+
+const dmScript: Reply[] = [];
+const llm = scriptedLlm((ctx: Context) => {
+    if (ctx.systemPrompt?.includes('appearance designer')) return { text: 'Tall, freckled, copper hair in a braid, green eyes.' };
+    return dmScript.shift() ?? { text: '(the DM script ran out)' };
+});
+
+const tts: TtsProvider = {
+    name: 'fake-tts',
+    defaultVoice: 'narrator',
+    listVoices: async () => [{ id: 'narrator', name: 'Narrator' }],
+    synthesize: async text => ({ data: Buffer.from(`AUDIO:${text}`), extension: 'wav' }),
+};
+const images = { name: 'fake-images', generate: vi.fn(async () => TINY_PNG), release: vi.fn(async () => {}) };
+const imageHooks = { before: vi.fn(async () => {}), after: vi.fn(async () => {}) };
+
+let dataDir: string;
+let dnd: DndServer;
+let server: Server;
+let base: string;
+let wsUrl: string;
+let alice: TestClient;
+let bob: TestClient;
+let campaignId: string;
+let sessionId: string;
+let ariaId: string;
+let bramId: string;
+
+async function api<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
+    const res = await fetch(`${base}/api${path}`, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+    });
+    const type = res.headers.get('content-type') ?? '';
+    return { status: res.status, body: (type.includes('json') ? await res.json() : await res.text()) as T };
+}
+
+beforeAll(async () => {
+    dataDir = mkdtempSync(join(tmpdir(), 'agentic-dnd-server-'));
+    dnd = createDndServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64 });
+    const app = express();
+    app.use('/api', dnd.router);
+    server = createServer(app);
+    dnd.attachWebSocket(server, '/ws');
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    base = `http://127.0.0.1:${port}`;
+    wsUrl = `ws://127.0.0.1:${port}/ws`;
+});
+
+afterAll(async () => {
+    alice?.close();
+    bob?.close();
+    dnd.close();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+});
+
+describe('REST setup', () => {
+    it('creates a template campaign, characters, and a session', async () => {
+        const templates = await api('GET', '/campaign-templates');
+        expect(templates.body.templates.map((t: { id: string }) => t.id)).toContain('goblin_cave');
+
+        const campaign = await api('POST', '/campaigns/from-template', { templateId: 'goblin_cave' });
+        expect(campaign.status).toBe(201);
+        campaignId = campaign.body.campaign.id;
+
+        const aria = await api('POST', '/characters', {
+            name: 'Aria', race: 'human', class: 'fighter', appearance: 'red hair, scar on chin',
+            stats: { str: 16, dex: 14, con: 14, int: 10, wis: 10, cha: 10 },
+        });
+        const bram = await api('POST', '/characters', { name: 'Bram', class: 'wizard', stats: { str: 8, dex: 14, con: 12, int: 16, wis: 12, cha: 10 } });
+        ariaId = aria.body.character.id;
+        bramId = bram.body.character.id;
+        await api('POST', `/campaigns/${campaignId}/characters`, { characterId: ariaId });
+        await api('POST', `/campaigns/${campaignId}/characters`, { characterId: bramId });
+
+        const session = await api('POST', `/campaigns/${campaignId}/sessions`);
+        expect(session.status).toBe(201);
+        sessionId = session.body.session.id;
+
+        const detail = await api('GET', `/campaigns/${campaignId}`);
+        expect(detail.body.characters.map((c: { name: string }) => c.name)).toEqual(['Aria', 'Bram']);
+        expect(detail.body.gameState.currentLocationId).toBe('millhaven');
+        expect(detail.body.sessions).toHaveLength(1);
+    });
+
+    it('rejects bad input with a useful message', async () => {
+        const res = await api('POST', '/characters', { name: 'Bad', stats: { str: 99 } });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toMatch(/stats/);
+        expect((await api('GET', '/campaigns/nope')).status).toBe(404);
+    });
+});
+
+describe('playing at the table', () => {
+    it('requires hello before joining', async () => {
+        const c = await TestClient.connect(wsUrl);
+        c.send({ type: 'join', sessionId: 'x' });
+        expect((await c.waitFor('error')).error).toMatch(/Say hello first/);
+        c.close();
+    });
+
+    it('seats players and lets them claim characters', async () => {
+        alice = await TestClient.connect(wsUrl);
+        bob = await TestClient.connect(wsUrl);
+        alice.send({ type: 'hello', clientId: 'alice-secret-client-id', name: 'Alice' });
+        bob.send({ type: 'hello', clientId: 'bob-secret-client-id', name: 'Bob' });
+        const aliceId = (await alice.waitFor('welcome')).playerId;
+
+        alice.send({ type: 'join', sessionId });
+        const table = await alice.waitFor('table');
+        expect(table.campaignId).toBe(campaignId);
+        bob.send({ type: 'join', sessionId });
+        await bob.waitFor('table');
+
+        alice.send({ type: 'claim', characterId: ariaId });
+        bob.send({ type: 'claim', characterId: bramId });
+        await alice.waitFor('players', m => m.players.some(p => p.id === aliceId && p.characterIds.includes(ariaId)));
+        await alice.waitFor('players', m => m.players.some(p => p.characterIds.includes(bramId)));
+    });
+
+    it("won't let a second player take a character someone is playing", async () => {
+        const since = bob.mark();
+        bob.send({ type: 'claim', characterId: ariaId });
+        expect((await bob.waitFor('error', () => true, since)).error).toMatch(/Aria is already being played by Alice/);
+    });
+
+    it('runs a DM turn: tools change the game, everyone sees the stream, narration is voiced', async () => {
+        dmScript.push(
+            { toolCalls: [{ name: 'move_to', args: { location: 'forest trail' } }] },
+            { text: 'Trees close in. Something watches.' },
+        );
+        const since = bob.mark();
+        const callsBefore = llm.calls.length;
+        alice.send({ type: 'say', text: 'I head down the forest trail.' });
+
+        const said = await bob.waitFor('player_message', () => true, since);
+        expect(said).toMatchObject({ speaker: 'Aria', text: 'I head down the forest trail.' });
+
+        const toolEnd = await bob.waitFor('tool_end', m => m.name === 'move_to', since);
+        expect(toolEnd.result).toMatch(/## Forest Trail/);
+        await bob.waitFor('game_state', m => m.state.currentLocationId === 'forest_trail', since);
+        const done = await bob.waitFor('dm_done', () => true, since);
+        expect(done.contextTokens).toBe(120);
+        expect(bob.all('text_delta', since).map(m => m.delta).join('')).toBe('Trees close in. Something watches.');
+
+        // What the model saw: speaker-tagged message + live state, the DM tools, a fixed system prompt.
+        const firstCall = llm.calls[callsBefore];
+        const userMsg = firstCall.messages.at(-1)!;
+        const userText = typeof userMsg.content === 'string'
+            ? userMsg.content
+            : userMsg.content.map(c => (c.type === 'text' ? c.text : '')).join('');
+        expect(userMsg.role).toBe('user');
+        expect(userText).toMatch(/^\[Aria\]: I head down the forest trail\./);
+        expect(userText).toMatch(/<game-state>[\s\S]*Location: Millhaven \(town\)[\s\S]*Party: Aria 12\/12 HP, Bram 7\/7 HP/);
+        expect(firstCall.tools?.map(t => t.name)).toEqual(dmActions.map(a => a.name));
+        expect(firstCall.systemPrompt).toMatch(/## Quest:/);
+
+        // Voice: the narration arrives as audio the client can fetch.
+        const voiced = await bob.waitFor('tts', () => true, since);
+        expect(voiced.text).toBe('Trees close in. Something watches.');
+        const audio = await fetch(`${base}${voiced.url}`);
+        expect(audio.headers.get('content-type')).toBe('audio/wav');
+        expect(await audio.text()).toBe('AUDIO:Trees close in. Something watches.');
+    });
+
+    it('saves a clean transcript (no hidden game-state)', async () => {
+        const { body } = await api('GET', `/sessions/${sessionId}`);
+        expect(body.transcript.map((e: { kind: string }) => e.kind)).toEqual(['player', 'tool', 'dm']);
+        expect(body.transcript[0]).toMatchObject({ speaker: 'Aria', text: 'I head down the forest trail.' });
+        expect(body.transcript[1]).toMatchObject({ name: 'move_to', args: { location: 'forest trail' }, isError: false });
+        expect(body.transcript[2].text).toBe('Trees close in. Something watches.');
+        expect(JSON.stringify(body.transcript)).not.toMatch(/game-state/);
+    });
+
+    it("stops the DM from acting for a character whose player didn't speak", async () => {
+        dmScript.push(
+            { toolCalls: [{ name: 'unit_action', args: { character_name: 'Aria', action_type: 'dodge' } }] },
+            { text: 'Aria, what do you do?' },
+        );
+        const since = alice.mark();
+        bob.send({ type: 'say', text: 'Aria should dodge!' });
+
+        expect((await alice.waitFor('player_message', () => true, since)).speaker).toBe('Bram');
+        const refused = await alice.waitFor('tool_end', m => m.name === 'unit_action', since);
+        expect(refused.result).toMatch(/Can't act for Aria: this message is from Bram/);
+        await alice.waitFor('dm_done', () => true, since);
+    });
+
+    it('shows the matching portrait expression with a message', async () => {
+        const started = await api('POST', `/characters/${ariaId}/portraits`, { mode: 'full' });
+        expect(started.status).toBe(202);
+        await alice.waitFor('portrait_done', m => m.characterId === ariaId, 0, 10_000);
+
+        expect(imageHooks.before).toHaveBeenCalledOnce();
+        expect(imageHooks.after).toHaveBeenCalledOnce();
+        expect(images.release).toHaveBeenCalledOnce();
+        expect(images.generate).toHaveBeenCalledTimes(5);
+        expect(images.generate.mock.calls[0]).toEqual([expect.objectContaining({ prompt: expect.stringContaining('copper hair'), width: 64, height: 64 })]);
+
+        const { body } = await api('GET', `/characters/${ariaId}`);
+        expect(body.character.appearance_expanded).toMatch(/copper hair/);
+        expect(body.portraits.map((p: { key: string }) => p.key).sort()).toEqual(['angry', 'happy', 'hurt', 'main', 'scared']);
+        const png = await fetch(`${base}${body.character.portraitUrl}`);
+        expect(png.headers.get('content-type')).toBe('image/png');
+
+        dmScript.push({ text: 'The tavern roars with you.' });
+        const since = bob.mark();
+        alice.send({ type: 'say', text: 'I laugh and raise my mug!' });
+        const said = await bob.waitFor('player_message', () => true, since);
+        expect(said.portraitUrl).toMatch(/portrait-.*-happy\.png/);
+        await bob.waitFor('dm_done', () => true, since);
+    });
+
+    it('keeps your seat and claims across a reconnect', async () => {
+        alice.close();
+        const again = await TestClient.connect(wsUrl);
+        again.send({ type: 'hello', clientId: 'alice-secret-client-id', name: 'Alice' });
+        await again.waitFor('welcome');
+        again.send({ type: 'join', sessionId });
+        const table = await again.waitFor('table');
+        expect(table.players.find(p => p.name === 'Alice')?.characterIds).toEqual([ariaId]);
+        alice = again;
+    });
+});
+
+describe('without a model', () => {
+    it('still serves the API, and tells players how to enable the DM', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-nollm-'));
+        const bare = createDndServer({ dataDir: dir, llm: null });
+        try {
+            const app = express();
+            app.use('/api', bare.router);
+            const s = createServer(app);
+            bare.attachWebSocket(s);
+            await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+            const port = (s.address() as AddressInfo).port;
+            const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json() as { dm: { ready: boolean } };
+            expect(status.dm.ready).toBe(false);
+
+            const camp = await (await fetch(`http://127.0.0.1:${port}/api/campaigns`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Solo' }),
+            })).json() as { campaign: { id: string } };
+            const sess = await (await fetch(`http://127.0.0.1:${port}/api/campaigns/${camp.campaign.id}/sessions`, { method: 'POST' })).json() as { session: { id: string } };
+
+            const c = await TestClient.connect(`ws://127.0.0.1:${port}/ws`);
+            c.send({ type: 'hello', clientId: 'solo-client-id', name: 'Solo' });
+            c.send({ type: 'join', sessionId: sess.session.id });
+            await c.waitFor('table');
+            c.send({ type: 'say', text: 'Hello?' });
+            expect((await c.waitFor('dm_error')).error).toMatch(/LLM_PROVIDER/);
+            c.close();
+            await new Promise(resolve => s.close(resolve));
+        } finally {
+            bare.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

@@ -1,0 +1,321 @@
+/**
+ * REST API: campaigns, characters, sessions, reference data, media.
+ * Live play (messages, streaming, claims) goes over the WebSocket; see hub.ts.
+ */
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import {
+    getCampaignTemplate, listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
+    type Character, type CharacterStats, type GameDB, type GameState,
+} from '@agentic-dnd/engine';
+import type { Hub } from './hub';
+import type { PortraitService } from './images/service';
+import { toTranscript } from './prompt';
+import type { SessionStore } from './store';
+import type { AudioCache, TtsProvider } from './tts';
+
+export interface RouteDeps {
+    db: GameDB;
+    store: SessionStore;
+    hub: Hub;
+    portraits: PortraitService;
+    tts: TtsProvider | null;
+    audio: AudioCache;
+    portraitDir: string;
+    portraitUrl(filePath: string, version: number): string;
+    status(): unknown;
+}
+
+class HttpError extends Error {
+    constructor(readonly status: number, message: string) { super(message); }
+}
+
+function requireText(value: unknown, field: string, max = 200): string {
+    if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, `"${field}" is required.`);
+    return value.trim().slice(0, max);
+}
+
+function optionalText(value: unknown, max = 20_000): string | undefined {
+    return typeof value === 'string' ? value.slice(0, max) : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function parseStats(value: unknown): CharacterStats | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const v = value as Record<string, unknown>;
+    const keys = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
+    if (!keys.every(k => typeof v[k] === 'number' && v[k] >= 1 && v[k] <= 30)) {
+        throw new HttpError(400, '"stats" needs str, dex, con, int, wis, and cha, each a number from 1 to 30.');
+    }
+    return Object.fromEntries(keys.map(k => [k, v[k]])) as unknown as CharacterStats;
+}
+
+export function createRoutes(deps: RouteDeps): Router {
+    const { db, store, hub, portraits, tts, audio } = deps;
+    const router = express.Router();
+    router.use(express.json({ limit: '1mb' }));
+
+    const withUrls = (c: Character) => {
+        // Version the URL by when the image was made, so it only reloads when it changes.
+        const main = c.portrait ? store.listPortraits(c.id).find(p => p.variant_key === 'main') : undefined;
+        return {
+            ...c,
+            portraitUrl: c.portrait ? deps.portraitUrl(c.portrait, main?.created_at ?? 0) : null,
+            portraitsGenerating: portraits.isRunning(c.id),
+        };
+    };
+
+    const campaignOr404 = (id: string) => {
+        const campaign = db.getCampaign(id);
+        if (!campaign) throw new HttpError(404, 'Campaign not found.');
+        return campaign;
+    };
+    const characterOr404 = (id: string) => {
+        const character = db.getCharacter(id);
+        if (!character) throw new HttpError(404, 'Character not found.');
+        return character;
+    };
+
+    router.get('/status', (_req, res) => { res.json(deps.status()); });
+
+    // ── Reference data ───────────────────────────────────────────
+
+    router.get('/srd', (_req, res) => {
+        res.json({ weapons: listWeapons(), armor: listArmor(), spells: listSpells(), monsters: listMonsters() });
+    });
+
+    router.get('/campaign-templates', (_req, res) => {
+        res.json({
+            templates: listCampaignTemplates().map(t => ({
+                id: t.id, name: t.name, description: t.description,
+                level_range: t.level_range, recommended_players: t.recommended_players ?? null,
+            })),
+        });
+    });
+
+    // ── Campaigns ────────────────────────────────────────────────
+
+    router.get('/campaigns', (_req, res) => {
+        res.json({ campaigns: db.listCampaignsWithCharacters().map(c => ({ ...c, characters: c.characters.map(withUrls) })) });
+    });
+
+    router.post('/campaigns', (req, res) => {
+        const campaign = db.createCampaign({
+            name: requireText(req.body?.name, 'name'),
+            setting: optionalText(req.body?.setting),
+            dm_notes: optionalText(req.body?.dm_notes),
+        });
+        res.status(201).json({ campaign });
+    });
+
+    router.post('/campaigns/from-template', (req, res) => {
+        const templateId = requireText(req.body?.templateId, 'templateId');
+        const template = getCampaignTemplate(templateId);
+        if (!template) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
+        const campaign = db.createCampaign({ name: template.name, setting: template.setting });
+        const start = template.locations[0];
+        const state: GameState = {
+            combat: null,
+            enemies: [],
+            templateId: template.id,
+            currentLocationId: start?.id,
+            visitedLocations: start ? [start.id] : [],
+        };
+        db.saveGameState(campaign.id, state);
+        res.status(201).json({ campaign });
+    });
+
+    router.get('/campaigns/:id', (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        res.json({
+            campaign,
+            characters: db.getCampaignCharacters(campaign.id).map(withUrls),
+            sessions: store.listSessions(campaign.id),
+            gameState: db.loadGameState(campaign.id),
+            tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getCampaignDmVoice(campaign.id) },
+        });
+    });
+
+    router.put('/campaigns/:id', (req, res) => {
+        campaignOr404(req.params.id);
+        const campaign = db.updateCampaign(req.params.id, {
+            name: typeof req.body?.name === 'string' ? requireText(req.body.name, 'name') : undefined,
+            setting: optionalText(req.body?.setting),
+            dm_notes: optionalText(req.body?.dm_notes),
+        });
+        res.json({ campaign });
+    });
+
+    router.delete('/campaigns/:id', (req, res) => {
+        campaignOr404(req.params.id);
+        for (const s of store.listSessions(req.params.id)) hub.dropTable(s.id);
+        db.deleteCampaign(req.params.id);
+        res.json({ ok: true });
+    });
+
+    router.post('/campaigns/:id/characters', (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        const character = characterOr404(requireText(req.body?.characterId, 'characterId'));
+        db.addCharacterToCampaign(campaign.id, character.id);
+        res.json({ characters: db.getCampaignCharacters(campaign.id).map(withUrls) });
+    });
+
+    router.delete('/campaigns/:id/characters/:characterId', (req, res) => {
+        db.removeCharacterFromCampaign(req.params.id, req.params.characterId);
+        res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
+    });
+
+    /** Make a party member an AI-controlled ally (their combat turns run automatically). */
+    router.put('/campaigns/:id/characters/:characterId/ally', (req, res) => {
+        db.setAutoCombat(req.params.id, req.params.characterId, !!req.body?.enabled);
+        res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
+    });
+
+    router.put('/campaigns/:id/tts', (req, res) => {
+        campaignOr404(req.params.id);
+        if (typeof req.body?.enabled === 'boolean') db.setTtsEnabled(req.params.id, req.body.enabled);
+        if (req.body?.dmVoice !== undefined) db.setCampaignDmVoice(req.params.id, optionalText(req.body.dmVoice, 100) || null);
+        res.json({ enabled: db.isTtsEnabled(req.params.id), dmVoice: db.getCampaignDmVoice(req.params.id) });
+    });
+
+    // ── Sessions ─────────────────────────────────────────────────
+
+    router.get('/campaigns/:id/sessions', (req, res) => {
+        campaignOr404(req.params.id);
+        res.json({ sessions: store.listSessions(req.params.id) });
+    });
+
+    router.post('/campaigns/:id/sessions', (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        const title = optionalText(req.body?.title, 200)?.trim() || `${campaign.name} — ${new Date().toLocaleDateString()}`;
+        const id = store.createSession(campaign.id, title);
+        db.updateCampaign(campaign.id, {}); // bump updated_at
+        res.status(201).json({ session: store.listSessions(campaign.id).find(s => s.id === id) });
+    });
+
+    router.get('/sessions/:id', (req, res) => {
+        const session = store.getSession(req.params.id);
+        if (!session) throw new HttpError(404, 'Session not found.');
+        const { messages, ...summary } = session;
+        res.json({ session: summary, transcript: toTranscript(messages), busy: hub.activeTable(session.id)?.busy ?? false });
+    });
+
+    router.put('/sessions/:id', (req, res) => {
+        if (!store.getSession(req.params.id)) throw new HttpError(404, 'Session not found.');
+        store.renameSession(req.params.id, requireText(req.body?.title, 'title'));
+        res.json({ ok: true });
+    });
+
+    router.delete('/sessions/:id', (req, res) => {
+        hub.dropTable(req.params.id);
+        res.json({ ok: store.deleteSession(req.params.id) });
+    });
+
+    // ── Characters ───────────────────────────────────────────────
+
+    router.get('/characters', (_req, res) => {
+        res.json({ characters: db.listCharacters().map(withUrls) });
+    });
+
+    router.post('/characters', (req, res) => {
+        const b = req.body ?? {};
+        const character = db.createCharacter({
+            name: requireText(b.name, 'name', 60),
+            race: optionalText(b.race, 60),
+            class: optionalText(b.class, 60),
+            level: optionalNumber(b.level),
+            backstory: optionalText(b.backstory),
+            appearance: optionalText(b.appearance, 2000),
+            stats: parseStats(b.stats),
+            hp_max: optionalNumber(b.hp_max),
+            ac: optionalNumber(b.ac),
+        });
+        res.status(201).json({ character: withUrls(character) });
+    });
+
+    router.get('/characters/:id', (req, res) => {
+        const character = characterOr404(req.params.id);
+        res.json({
+            character: withUrls(character),
+            portraits: store.listPortraits(character.id).map(p => ({
+                key: p.variant_key, label: p.description, url: deps.portraitUrl(p.file_path, p.created_at),
+            })),
+        });
+    });
+
+    router.put('/characters/:id', (req, res) => {
+        const existing = characterOr404(req.params.id);
+        const b = req.body ?? {};
+        const appearance = optionalText(b.appearance, 2000);
+        const character = db.updateCharacter(existing.id, {
+            name: typeof b.name === 'string' ? requireText(b.name, 'name', 60) : undefined,
+            race: optionalText(b.race, 60),
+            class: optionalText(b.class, 60),
+            level: optionalNumber(b.level),
+            backstory: optionalText(b.backstory),
+            appearance,
+            // A new description means the pinned-down look is stale.
+            appearance_expanded: appearance !== undefined && appearance !== existing.appearance ? null : undefined,
+            stats: parseStats(b.stats),
+            hp_max: optionalNumber(b.hp_max),
+            ac: optionalNumber(b.ac),
+        });
+        if (character) hub.broadcastAll({ type: 'character_updated', character });
+        res.json({ character: character && withUrls(character) });
+    });
+
+    router.delete('/characters/:id', (req, res) => {
+        characterOr404(req.params.id);
+        db.deleteCharacter(req.params.id);
+        res.json({ ok: true });
+    });
+
+    router.put('/characters/:id/voice', (req, res) => {
+        characterOr404(req.params.id);
+        db.setCharacterVoice(req.params.id, optionalText(req.body?.voice, 100) || null);
+        res.json({ character: withUrls(db.getCharacter(req.params.id)!) });
+    });
+
+    /** Start portrait generation: "preview" = main portrait only, "full" = main + expressions. Progress arrives over the WebSocket. */
+    router.post('/characters/:id/portraits', (req, res) => {
+        const mode = req.body?.mode === 'full' ? 'full' : 'preview';
+        try {
+            portraits.start(req.params.id, mode);
+        } catch (err) {
+            throw new HttpError(400, (err as Error).message);
+        }
+        res.status(202).json({ started: true, mode });
+    });
+
+    // ── Media ────────────────────────────────────────────────────
+
+    router.get('/portraits/:file', (req, res) => {
+        const file = basename(req.params.file);
+        const path = join(deps.portraitDir, file);
+        if (!/^[\w.-]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Portrait not found.');
+        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+    });
+
+    router.get('/voices', async (_req, res) => {
+        if (!tts) return void res.json({ voices: [], enabled: false });
+        res.json({ voices: await tts.listVoices(), defaultVoice: tts.defaultVoice, enabled: true });
+    });
+
+    router.get('/audio/:file', (req, res) => {
+        const hit = audio.read(req.params.file);
+        if (!hit) throw new HttpError(404, 'Audio not found.');
+        res.type(hit.contentType).set('Cache-Control', 'public, max-age=31536000, immutable').send(hit.data);
+    });
+
+    router.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+        const status = err instanceof HttpError ? err.status : 500;
+        if (status === 500) console.error('[api]', err);
+        res.status(status).json({ error: err.message });
+    });
+
+    return router;
+}

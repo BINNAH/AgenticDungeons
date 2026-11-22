@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Message } from '@mariozechner/pi-ai';
+import type { AgentMessage } from '@mariozechner/pi-agent-core';
+import type { CampaignCharacter, Enemy } from '@agentic-dnd/engine';
+import { createCompactor, estimateTokens } from '../src/compaction';
+import { fillWorkflow } from '../src/images/comfyui';
+import { matchExpression } from '../src/images/portraits';
+import { resolveModel } from '../src/llm';
+import { createLlmNpcBrain } from '../src/npc-brain';
+import { toTranscript } from '../src/prompt';
+import { loadSettings } from '../src/settings';
+import { SentenceChunker, speakable } from '../src/tts';
+import { FAKE_MODEL, scriptedLlm } from './helpers';
+
+describe('resolveModel', () => {
+    it('uses the catalog entry for a known model', () => {
+        const m = resolveModel({ provider: 'anthropic', model: 'claude-sonnet-4-6' });
+        expect(m).toMatchObject({ id: 'claude-sonnet-4-6', api: 'anthropic-messages', provider: 'anthropic' });
+    });
+
+    it('supports models newer than the catalog by borrowing the provider settings', () => {
+        const m = resolveModel({ provider: 'anthropic', model: 'claude-opus-5-5', contextWindow: 500_000 });
+        expect(m).toMatchObject({ id: 'claude-opus-5-5', api: 'anthropic-messages', contextWindow: 500_000 });
+        expect(m.baseUrl).toMatch(/anthropic/);
+    });
+
+    it('builds an OpenAI-compatible model for local servers', () => {
+        const m = resolveModel({ provider: 'openai-compatible', model: 'qwen3:8b', baseUrl: 'http://localhost:11434/v1/', thinkingFormat: 'qwen' });
+        expect(m).toMatchObject({ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', reasoning: false });
+        expect(m.compat).toMatchObject({ maxTokensField: 'max_tokens', thinkingFormat: 'qwen' });
+    });
+
+    it('explains what to fix', () => {
+        expect(() => resolveModel({ provider: 'openai-compatible', model: 'x' })).toThrow(/LLM_BASE_URL/);
+        expect(() => resolveModel({ provider: 'nope', model: 'x' })).toThrow(/Unknown LLM_PROVIDER "nope"/);
+    });
+});
+
+describe('loadSettings', () => {
+    it('reads a local setup from the environment', () => {
+        const s = loadSettings({
+            LLM_PROVIDER: 'openai-compatible', LLM_MODEL: 'qwen', LLM_BASE_URL: 'http://localhost:8080/v1',
+            LLM_CONTEXT_WINDOW: '65536', LLM_REASONING: 'true', COMFYUI_URL: 'http://127.0.0.1:8188/', PORT: '4000',
+        });
+        expect(s.llm).toMatchObject({ provider: 'openai-compatible', model: 'qwen', contextWindow: 65536, reasoning: true });
+        expect(s.tts).toEqual({ provider: 'kokoro', voice: undefined });
+        expect(s.images).toMatchObject({ provider: 'comfyui', url: 'http://127.0.0.1:8188', freeAfter: true });
+        expect(s.port).toBe(4000);
+    });
+
+    it('leaves the DM unset when no model is given', () => {
+        expect(loadSettings({}).llm).toBeNull();
+        expect(() => loadSettings({ TTS_PROVIDER: 'openai-compatible' })).toThrow(/TTS_BASE_URL/);
+    });
+});
+
+describe('fillWorkflow', () => {
+    it('fills exact placeholders with typed values and embedded ones as text', () => {
+        const wf = { '3': { inputs: { seed: '{{seed}}', text: 'portrait of {{prompt}}', model: ['4', 0], untouched: '{{other}}' } } };
+        expect(fillWorkflow(wf, { seed: 42, prompt: 'a dwarf' })).toEqual({
+            '3': { inputs: { seed: 42, text: 'portrait of a dwarf', model: ['4', 0], untouched: '{{other}}' } },
+        });
+    });
+});
+
+describe('SentenceChunker', () => {
+    it('starts with a short chunk, then waits for longer ones, and flushes the rest', () => {
+        const chunks: string[] = [];
+        const c = new SentenceChunker(t => chunks.push(t), 6, 12);
+        for (const piece of ['Hello ', 'there. ', 'The goblin ', 'snarls and lunges at you. ', 'It misses. ']) c.push(piece);
+        expect(chunks).toEqual(['Hello there. The goblin snarls and lunges at you.']);
+        c.push('Roll for initiative');
+        c.flush();
+        expect(chunks).toEqual(['Hello there. The goblin snarls and lunges at you.', 'It misses. Roll for initiative']);
+    });
+
+    it('strips markdown before speaking', () => {
+        expect(speakable('**Bold** _move_. See [the map](x.png)\n- one')).toBe('Bold move. See the map one');
+    });
+});
+
+describe('toTranscript', () => {
+    it('separates speaker, hides the state block, and pairs tool calls with results', () => {
+        const messages = [
+            { role: 'user', content: '[Aria]: I open the door.\n\n<game-state>\nLocation: X\n</game-state>', timestamp: 1 },
+            { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'skill_check', arguments: { skill: 'athletics' } }], timestamp: 2 },
+            { role: 'toolResult', toolCallId: 't1', toolName: 'skill_check', content: [{ type: 'text', text: 'PASS' }], isError: false, timestamp: 3 },
+            { role: 'assistant', content: [{ type: 'text', text: 'It swings open.' }], timestamp: 4 },
+        ] as unknown as AgentMessage[];
+        expect(toTranscript(messages)).toEqual([
+            { kind: 'player', speaker: 'Aria', text: 'I open the door.', timestamp: 1 },
+            { kind: 'tool', name: 'skill_check', args: { skill: 'athletics' }, result: 'PASS', isError: false, details: undefined, timestamp: 3 },
+            { kind: 'dm', text: 'It swings open.', timestamp: 4 },
+        ]);
+    });
+});
+
+describe('matchExpression', () => {
+    const all = new Set(['main', 'happy', 'angry', 'scared', 'hurt']);
+    it('matches what the player said, preferring "hurt" when badly wounded', () => {
+        expect(matchExpression('I charge the orc!', all)).toBe('angry');
+        expect(matchExpression('We flee!', all)).toBe('scared');
+        expect(matchExpression('I charge the orc!', all, { current: 3, max: 12 })).toBe('hurt');
+        expect(matchExpression('I look around.', all)).toBeNull();
+        expect(matchExpression('I laugh', new Set(['main']))).toBeNull();
+    });
+});
+
+describe('LLM NPC brain', () => {
+    const enemy: Enemy = { id: 'g1', name: 'Goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25, srd_index: 'goblin' };
+    const pc = { id: 'p1', name: 'Aria', hp_current: 12, hp_max: 12, ac: 18, class: 'fighter' } as CampaignCharacter;
+
+    it('turns a tool call into a decision', async () => {
+        const { binding, calls } = scriptedLlm(() => ({ toolCalls: [{ name: 'take_action', args: { action: 'attack', target: 'Aria', detail: 'Scimitar' } }] }));
+        const brain = createLlmNpcBrain(binding);
+        const decision = await brain.decideEnemyAction({ enemy, livingPCs: [pc], allyEnemies: [], round: 1 });
+        expect(decision).toEqual({ action: 'attack', target: 'Aria', actionName: 'Scimitar', spell: undefined });
+        expect(calls[0].messages[0].content).toMatch(/CREATURE: Goblin/);
+        expect(calls[0].tools?.map(t => t.name)).toEqual(['take_action', 'skip_turn']);
+    });
+
+    it('nudges a model that answers in prose, then gives up to the fallback', async () => {
+        let n = 0;
+        const { binding } = scriptedLlm(() => (++n === 1 ? { text: 'The goblin attacks!' } : { toolCalls: [{ name: 'skip_turn', args: {} }] }));
+        expect(await createLlmNpcBrain(binding).decideEnemyAction({ enemy, livingPCs: [pc], allyEnemies: [], round: 1 })).toEqual({ action: 'skip' });
+
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const chatty = scriptedLlm(() => ({ text: 'I refuse to use tools.' }));
+        expect(await createLlmNpcBrain(chatty.binding, { maxAttempts: 2 }).decideEnemyAction({ enemy, livingPCs: [pc], allyEnemies: [], round: 1 })).toBeNull();
+        expect(chatty.calls).toHaveLength(2);
+        vi.restoreAllMocks();
+    });
+});
+
+describe('compaction', () => {
+    function longSession(turns: number): AgentMessage[] {
+        const out: Message[] = [];
+        for (let i = 0; i < turns; i++) {
+            out.push({ role: 'user', content: `[Aria]: turn ${i} ${'blah '.repeat(60)}`, timestamp: i });
+            out.push({ role: 'assistant', content: [{ type: 'text', text: `reply ${i} ${'words '.repeat(60)}` }], api: 'x', provider: 'x', model: 'x', usage: {} as never, stopReason: 'stop', timestamp: i } as Message);
+        }
+        return out;
+    }
+
+    it('leaves short sessions alone', async () => {
+        const { binding, calls } = scriptedLlm(() => ({ text: 'summary' }));
+        const compact = createCompactor({ llm: binding, getModel: () => FAKE_MODEL, loadSummary: () => null, saveSummary: () => {} });
+        const messages = longSession(3);
+        expect(await compact(messages)).toBe(messages);
+        expect(calls).toHaveLength(0);
+    });
+
+    it('summarizes older messages near the context limit, keeping the recent ones verbatim', async () => {
+        const small = { ...FAKE_MODEL, contextWindow: 2000 };
+        const { binding, calls } = scriptedLlm(() => ({ text: 'The party reached the cave.' }));
+        const saved: unknown[] = [];
+        const compact = createCompactor({ llm: binding, getModel: () => small, loadSummary: () => null, saveSummary: s => saved.push(s) });
+        const messages = longSession(20);
+        expect(estimateTokens(messages)).toBeGreaterThan(2000 * 0.7);
+
+        const sent = await compact(messages) as Message[];
+        expect(calls).toHaveLength(1);
+        expect(sent.length).toBeLessThan(messages.length);
+        expect(sent[0].role).toBe('user');
+        expect(sent[0].content).toMatch(/^\[Story so far[\s\S]*The party reached the cave\.[\s\S]*\[Aria\]: turn \d+/);
+        expect(sent.slice(1)).toEqual(messages.slice(messages.length - sent.length + 1));
+        expect(saved).toHaveLength(1);
+        expect(estimateTokens(sent)).toBeLessThan(estimateTokens(messages));
+    });
+});

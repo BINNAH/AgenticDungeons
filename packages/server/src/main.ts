@@ -1,0 +1,85 @@
+/**
+ * Standalone server: `npm start` from the repo root.
+ * Reads settings from the environment / .env, serves the API under /api,
+ * the WebSocket on /ws, and the web UI (packages/web/dist) when it's built.
+ */
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { createDndServer } from './app';
+import { createComfyUi } from './images/comfyui';
+import { bindingFromSettings, type LlmBinding } from './llm';
+import { loadSettings } from './settings';
+import type { TtsProvider } from './tts';
+import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
+import { createOpenAiTts } from './tts/openai';
+
+try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
+
+const settings = loadSettings();
+
+let llm: LlmBinding | null = null;
+if (settings.llm) {
+    try {
+        llm = bindingFromSettings(settings.llm);
+    } catch (err) {
+        console.error(`✖ DM model: ${(err as Error).message}`);
+        process.exit(1);
+    }
+}
+
+let tts: TtsProvider | null = null;
+if (settings.tts.provider === 'kokoro') {
+    if (await isKokoroAvailable()) tts = createKokoroTts({ voice: settings.tts.voice });
+    else console.warn('! kokoro-js is not installed, so voice is off. `npm install kokoro-js` or set TTS_PROVIDER.');
+} else if (settings.tts.provider === 'openai-compatible') {
+    tts = createOpenAiTts(settings.tts);
+}
+
+const images = settings.images.provider === 'comfyui' ? createComfyUi(settings.images) : null;
+
+const dnd = createDndServer({
+    dataDir: settings.dataDir,
+    llm,
+    tts,
+    images,
+    campaignDirs: settings.campaignDirs,
+    describe: {
+        llm: settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : undefined,
+        tts: settings.tts.provider,
+        images: settings.images.provider === 'comfyui' ? `ComfyUI at ${settings.images.url}` : undefined,
+    },
+});
+
+const app = express();
+app.use('/api', dnd.router);
+
+const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
+if (existsSync(webDist)) {
+    app.use(express.static(webDist));
+    app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile('index.html', { root: webDist }));
+}
+
+const server = createServer(app);
+dnd.attachWebSocket(server, '/ws');
+
+server.listen(settings.port, settings.host, () => {
+    const lines = [
+        `AgenticDnD running at http://localhost:${settings.port}`,
+        `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
+        `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
+        `  Portraits: ${images ? images.name : 'off (COMFYUI_URL)'}`,
+        `  Data     : ${settings.dataDir}`,
+        existsSync(webDist) ? '' : '  (Web UI not built yet; the API is at /api and the WebSocket at /ws.)',
+    ];
+    console.log(lines.filter(Boolean).join('\n'));
+});
+
+const shutdown = () => {
+    dnd.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

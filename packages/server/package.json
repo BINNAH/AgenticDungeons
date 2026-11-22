@@ -1,0 +1,25 @@
+{
+  "name": "@agentic-dnd/server",
+  "version": "0.1.0",
+  "description": "AgenticDnD app server: the AI Dungeon Master agent, model/voice/image providers, REST API, and multiplayer WebSocket.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "workflows"
+  ],
+  "dependencies": {
+    "@agentic-dnd/engine": "0.1.0",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "better-sqlite3": "^12.6.2",
+    "express": "^5.3.0",
+    "ws": "^8.23.0"
+  },
+  "optionalDependencies": {
+    "kokoro-js": "^1.2.1"
+  }
+}

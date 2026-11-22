@@ -1,0 +1,59 @@
+/**
+ * LLM-driven NPC turns: implements the engine's NpcBrain by asking the model
+ * to call take_action / skip_turn. Any failure returns null, and the engine
+ * falls back to its built-in attack, so a slow or flaky model never stalls combat.
+ */
+import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
+import {
+    ALLY_SYSTEM_PROMPT, ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
+    buildAllyPrompt, buildEnemyPrompt, parseNpcDecision, type NpcBrain, type NpcDecision,
+} from '@agentic-dnd/engine';
+import { completeWith, type LlmBinding } from './llm';
+
+export interface NpcBrainOptions {
+    /** Attempts before giving up and letting the engine fall back. */
+    maxAttempts?: number;
+    /** Per-attempt timeout. */
+    timeoutMs?: number;
+}
+
+export function createLlmNpcBrain(llm: LlmBinding, opts: NpcBrainOptions = {}): NpcBrain {
+    const maxAttempts = opts.maxAttempts ?? 3;
+    const timeoutMs = opts.timeoutMs ?? 30_000;
+
+    async function decide(label: string, systemPrompt: string, userPrompt: string): Promise<NpcDecision | null> {
+        // Quick decisions: skip extended thinking even on reasoning models.
+        const model = { ...llm.getModel(), reasoning: false };
+        const messages: Message[] = [{ role: 'user', content: userPrompt, timestamp: Date.now() }];
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            let result: AssistantMessage;
+            try {
+                result = await completeWith(llm, model, { systemPrompt, messages, tools: NPC_DECISION_TOOLS }, {
+                    maxTokens: 500,
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+            } catch (err) {
+                console.warn(`[npc] ${label}: model call failed (${(err as Error).message})`);
+                return null;
+            }
+            if (result.stopReason === 'error' || result.stopReason === 'aborted') {
+                console.warn(`[npc] ${label}: ${result.errorMessage ?? result.stopReason}`);
+                return null;
+            }
+
+            const call = result.content.find(c => c.type === 'toolCall');
+            const decision = call ? parseNpcDecision(call.name, call.arguments) : null;
+            if (decision) return decision;
+
+            // Answered in prose: show it its reply and insist on a tool call.
+            messages.push(result, { role: 'user', content: NPC_RETRY_NUDGE, timestamp: Date.now() });
+        }
+        return null;
+    }
+
+    return {
+        decideEnemyAction: input => decide(input.enemy.name, ENEMY_SYSTEM_PROMPT, buildEnemyPrompt(input)),
+        decideAllyAction: input => decide(`${input.character.name} (ally)`, ALLY_SYSTEM_PROMPT, buildAllyPrompt(input)),
+    };
+}
