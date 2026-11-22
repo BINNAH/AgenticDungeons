@@ -172,6 +172,44 @@ describe('rest', () => {
         expect((await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' })).text).toMatch(/no hit dice left/);
     });
 
+    it('long rest clears dying state so old death-save failures do not come back', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        db.setHpCurrent(aria.id, 0);
+        db.saveGameState(campaignId, { combat: null, enemies: [], dyingPCs: { [aria.id]: { successes: 0, failures: 2, stable: true } } });
+
+        await run(rest, ctx, { rest_type: 'long' });
+        expect(db.getHpCurrent(aria.id)).toBe(12);
+        expect(db.loadGameState(campaignId).dyingPCs?.[aria.id]).toBeUndefined();
+    });
+
+    it('rests do not heal permanently dead characters', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        db.setHpCurrent(aria.id, 0);
+        db.markCharacterDead(aria.id);
+
+        const long = await run(rest, ctx, { rest_type: 'long' });
+        expect(long.text).toMatch(/Aria: dead — rest can't help/);
+        expect(db.getHpCurrent(aria.id)).toBe(0);
+
+        const short = await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' });
+        expect(short.text).toMatch(/Aria is dead/);
+        expect(db.getHpCurrent(aria.id)).toBe(0);
+    });
+
+    it('short rest on a dying character brings them back and clears death saves', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        db.setHpCurrent(aria.id, 0);
+        db.saveGameState(campaignId, { combat: null, enemies: [], dyingPCs: { [aria.id]: { successes: 1, failures: 2, stable: true } } });
+
+        restore = maxRolls();
+        const { text } = await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' });
+        expect(text).toMatch(/regains consciousness/);
+        expect(db.loadGameState(campaignId).dyingPCs?.[aria.id]).toBeUndefined();
+    });
+
     it('is refused during combat', async () => {
         const { db, campaignId, ctx } = setup();
         db.saveGameState(campaignId, { combat: { active: true, round: 1, initiative: [], currentTurn: 0, enemies: [], log: [] }, enemies: [] });

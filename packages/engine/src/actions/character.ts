@@ -356,7 +356,14 @@ export const rest = defineAction({
         // ── Long rest: full HP, spell slots, recover ceil(level/2) hit dice ──
         if (params.rest_type === 'long') {
             const lines: string[] = ['The party takes a long rest. 8 hours pass.'];
+            const dyingPCs = { ...(state.dyingPCs || {}) };
             for (const c of characters) {
+                if (c.died_at != null) {
+                    lines.push(`- ${c.name}: dead — rest can't help (needs revivify)`);
+                    continue;
+                }
+                // Back to full HP, so any dying/stable state ends
+                delete dyingPCs[c.id];
                 if (c.hp_max != null) db.setHpCurrent(c.id, c.hp_max);
                 if (c.spell_state) db.restoreSpellSlots(c.id);
                 const used = hitDiceUsed[c.id] || 0;
@@ -369,7 +376,7 @@ export const rest = defineAction({
                 lines.push(`- ${c.name}: ${hpLine}${slotLine}${diceLine}`);
                 onCharacterUpdated?.(c.id);
             }
-            db.saveGameState(campaignId, { ...state, hitDiceUsed });
+            db.saveGameState(campaignId, { ...state, hitDiceUsed, dyingPCs });
             return textResult(lines.join('\n'));
         }
 
@@ -377,6 +384,7 @@ export const rest = defineAction({
         if (!params.character_name) return textResult('Short rest requires character_name.');
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        if (char.died_at != null) return textResult(`${char.name} is dead. Resting can't help — they need revivify.`);
         if (char.hp_max == null) return textResult(`${char.name} has no HP max set.`);
 
         const used = hitDiceUsed[char.id] || 0;
@@ -390,16 +398,18 @@ export const rest = defineAction({
         const con = getMod(char.stats, 'con');
         const r = roll(`${toSpend}d${die}${con >= 0 ? '+' : ''}${con * toSpend}`, `${char.name} short rest — ${toSpend}× d${die} hit die`);
 
-        // Bad rolls with negative CON still heal at least 1 per die
+        // Bad rolls with negative CON still heal at least 1 per die.
+        // healPC (not a raw HP change) so a dying character's death saves reset.
         const healing = Math.max(toSpend, r.total);
-        const result = db.modifyHp(char.id, healing);
+        const collector = new CombatEventCollector();
+        const result = healPC(char, healing, state, ctx, collector);
         hitDiceUsed[char.id] = used + toSpend;
         db.saveGameState(campaignId, { ...state, hitDiceUsed });
-        onCharacterUpdated?.(char.id);
 
         const rollsLine = r.groups.map(g => `[${g.rolls.join(', ')}]`).join(' ');
         const remaining = char.level - hitDiceUsed[char.id];
-        return textResult(`${char.name} takes a short rest. Spends ${toSpend}× d${die}: ${rollsLine} ${con >= 0 ? '+' : ''}${con * toSpend} CON = ${healing} HP recovered. HP: ${result?.hp}/${result?.hp_max}. Hit dice: ${remaining}/${char.level} remaining.`);
+        const revived = collector.textLines.length ? ` ${collector.textLines.join(' ')}` : '';
+        return textResult(`${char.name} takes a short rest. Spends ${toSpend}× d${die}: ${rollsLine} ${con >= 0 ? '+' : ''}${con * toSpend} CON = ${healing} HP recovered. HP: ${result?.hp}/${result?.hp_max}. Hit dice: ${remaining}/${char.level} remaining.${revived}`);
     },
 });
 
