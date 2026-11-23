@@ -12,7 +12,7 @@ import { autoStartCombat } from '../rules/combat';
 import { getArmor, getMonster, getWeapon } from '../srd';
 import type { CharacterInventory, Enemy, GameState, InventoryItem } from '../types';
 import { findCharacter } from '../util';
-import { checkActor, useAction } from './gates';
+import { checkActor, checkCanAct, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 // ── move_to ──────────────────────────────────────────────────────────
@@ -200,6 +200,8 @@ export const talkToNpc = defineAction({
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
 
         db.saveGameState(campaignId, {
             ...state,
@@ -285,6 +287,8 @@ export const takeItem = defineAction({
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
 
         const availableList = available.map(e => `- ${e.loot.description}`).join('\n');
         const itemQuery = (params.item || '').toLowerCase().trim();

@@ -81,6 +81,12 @@ export class CombatEventCollector {
         this.events.push({ type: 'text', content: line });
     }
 
+    /** Add another collector's events and lines after this one's: consequences after their cause. */
+    append(other: CombatEventCollector): void {
+        this.events.push(...other.events);
+        this.textLines.push(...other.textLines);
+    }
+
     /** True if there are real combat events (not just text messages like errors). */
     hasCombatEvents(): boolean {
         return this.events.some(e => e.type !== 'text');

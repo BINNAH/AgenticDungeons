@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, createPlayerTurn, damagePC, healPC, resolveCast,
-    spawnEnemies, startCombat, unitAction, useConsumable, type CombatEvent, type NpcBrain,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, createPlayerTurn, damagePC, healPC, resolveAttack, resolveCast,
+    setRandomSource, skillCheck, spawnEnemies, startCombat, unitAction, useConsumable, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -75,6 +75,91 @@ describe('unit_action', () => {
         // It's Aria's turn again, but message 2's action is spent: no chaining rounds
         const chained = await run(unitAction, message2, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
         expect(chained.text).toMatch(/already used/);
+    });
+
+    it('a target that matches no one spends nothing: same turn, action still available', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = maxRolls();
+        await run(startCombat, ctx, { enemy_names: [] }); // ties go to PCs: Aria first
+
+        const message = { ...ctx, turn: createPlayerTurn('Aria', [aria.id]) };
+        const typo = await run(unitAction, message, { character_name: 'Aria', action_type: 'attack', target: 'orc' });
+        expect(typo.text).toBe('No target "orc". Enemies still standing: Goblin. Nothing happened; Aria can still act.');
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
+
+        const fixed = await run(unitAction, message, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(fixed.result.details.events!.find(e => e.type === 'attack')).toMatchObject({ attacker: 'Aria', target: 'Goblin' });
+    });
+
+    it('the dead and the unconscious cannot act', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        const bram = addCharacter(db, campaignId, WIZARD);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        db.markCharacterDead(bram.id);
+        db.setHpCurrent(aria.id, 0);
+
+        const dead = await run(unitAction, ctx, { character_name: 'Bram', action_type: 'cast', target: 'goblin', detail: 'Fire Bolt' });
+        expect(dead.text).toMatch(/Bram is dead and can't act/);
+        const down = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(down.text).toMatch(/Aria is unconscious at 0 HP and can't act/);
+        const check = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'perception', dc: 10 });
+        expect(check.text).toMatch(/unconscious/);
+        expect(db.loadGameState(campaignId).combat?.active ?? false).toBe(false); // no fight started
+    });
+
+    it('enemy crits double the dice, not the bonus; the hit is told before what it causes', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 10 } });
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        restore = maxRolls(); // the goblin wins initiative (20+2 vs 20+0) and rolls a natural 20
+        const { result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        const events = result.details.events!;
+        expect(events.find(e => e.type === 'damage')).toMatchObject({ attacker: 'Goblin', target: 'Aria', amount: 14 }); // 6×2 + 2
+
+        const lines = events.flatMap(e => (e.type === 'text' ? [e.content] : []));
+        const hit = lines.findIndex(l => /Goblin attacks Aria.*CRITICAL HIT for 14/.test(l));
+        const drop = lines.findIndex(l => /Aria drops to 0 HP/.test(l));
+        expect(hit).toBeGreaterThanOrEqual(0);
+        expect(drop).toBeGreaterThan(hit);
+        expect(types(events).filter(t => t === 'damage' || t === 'dying_start')).toEqual(['damage', 'dying_start']);
+    });
+
+    it('a natural 20 death save wakes the character in time to take that turn', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        addCharacter(db, campaignId, WIZARD);
+        db.setHpCurrent(aria.id, 0);
+        db.saveGameState(campaignId, { combat: null, enemies: [], dyingPCs: { [aria.id]: { successes: 0, failures: 0, stable: false } } });
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        restore = maxRolls(); // everyone 22 on initiative: Aria, Bram, Goblin; Aria's death save is a 20
+        const { result } = await run(startCombat, ctx, { enemy_names: [] });
+        const events = result.details.events!;
+        expect(events.find(e => e.type === 'death_save')).toMatchObject({ name: 'Aria', result: 'nat_20_revive' });
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
+        expect(db.getCharacter(aria.id)?.hp_current).toBe(1);
+    });
+
+    it('dying AI allies roll death saves on their turn', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const pip = addCharacter(db, campaignId, { ...WIZARD, name: 'Pip' });
+        db.setAutoCombat(campaignId, pip.id, true);
+        db.setHpCurrent(pip.id, 0);
+        db.saveGameState(campaignId, { combat: null, enemies: [], dyingPCs: { [pip.id]: { successes: 0, failures: 0, stable: false } } });
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        restore = setRandomSource(() => 0.5); // every d20 is 11: order Aria, Pip, Goblin
+        await run(startCombat, ctx, { enemy_names: [] });
+        const { result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dodge' });
+        expect(result.details.events!.find(e => e.type === 'death_save')).toMatchObject({ name: 'Pip', result: 'success', successes: 1 });
+        expect(db.loadGameState(campaignId).dyingPCs?.[pip.id]).toMatchObject({ successes: 1, failures: 0 });
     });
 
     it('refuses to act for a character the speaker does not control', async () => {
@@ -222,8 +307,51 @@ describe('spells', () => {
         const [bram] = db.getCampaignCharacters(campaignId);
         db.useSpellSlot(bram.id, 1);
         db.useSpellSlot(bram.id, 1);
+        const state = db.loadGameState(campaignId);
+        state.enemies = [GOBLIN()];
         const c = new CombatEventCollector();
-        resolveCast(bram, 'magic missile', 'goblin', db.loadGameState(campaignId), [bram], ctx, c);
-        expect(c.textLines[0]).toMatch(/no level 1 spell slots remaining/);
+        expect(resolveCast(bram, 'magic missile', 'goblin', state, [bram], ctx, c)).toBe(false);
+        expect(c.textLines[0]).toMatch(/no level 1 spell slots remaining! Nothing happened; Bram can still act/);
+        expect(state.enemies[0].hp).toBe(7);
+    });
+
+    it('checks the target before rolling or spending a slot', () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, WIZARD);
+        const [bram] = db.getCampaignCharacters(campaignId);
+        const state = db.loadGameState(campaignId); // an empty room
+
+        const c = new CombatEventCollector();
+        expect(resolveCast(bram, 'fire bolt', 'lookout', state, [bram], ctx, c)).toBe(false);
+        expect(resolveCast(bram, 'magic missile', 'lookout', state, [bram], ctx, c)).toBe(false);
+        expect(resolveCast(bram, 'burning hands', undefined, state, [bram], ctx, c)).toBe(false);
+        expect(resolveCast(bram, 'cure wounds', 'Zed', state, [bram], ctx, c)).toBe(false);
+
+        expect(types(c.events).filter(t => t !== 'text')).toEqual([]); // no rolls, no damage
+        expect(c.textLines[0]).toBe('No target "lookout". No enemies are standing here. Nothing happened; Bram can still act.');
+        expect(c.textLines[2]).toMatch(/can't cast Burning Hands: no enemies are standing here/);
+        expect(c.textLines[3]).toMatch(/can't cast Cure Wounds on "Zed": no party member by that name/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+    });
+
+    it('a slain enemy is not a target', () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const [aria] = db.getCampaignCharacters(campaignId);
+        const state = db.loadGameState(campaignId);
+        state.enemies = [{ ...GOBLIN(), hp: 0 }, { ...GOBLIN(), id: 'g2', name: 'Goblin Archer' }];
+
+        const c = new CombatEventCollector();
+        expect(resolveAttack(aria, 'goblin', state, [aria], ctx, c)).toBe(true);
+        expect(c.events.find(e => e.type === 'attack')).toMatchObject({ target: 'Goblin Archer' });
+
+        state.enemies[1].hp = 0;
+        const again = new CombatEventCollector();
+        expect(resolveAttack(aria, 'goblin', state, [aria], ctx, again)).toBe(false);
+        expect(again.textLines[0]).toMatch(/No target "goblin". No enemies are standing here/);
     });
 });
+
+function GOBLIN() {
+    return { id: 'g1', name: 'Goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25, srd_index: 'goblin' };
+}

@@ -10,7 +10,7 @@ import { advancePlayerTurn, healPC } from '../rules/combat';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
 import { characterNames, findCharacter } from '../util';
-import { checkActor, checkCombatAction, useAction } from './gates';
+import { checkActor, checkCanAct, checkCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 /** AC from equipped armor and shield, or 10 + DEX when unarmored. */
@@ -143,6 +143,8 @@ export const skillCheck = defineAction({
         const characters = db.getCampaignCharacters(campaignId);
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found. Available: ${characterNames(characters)}`);
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
         if (!char.stats) return textResult(`${char.name} has no ability scores set.`);
 
         const mod = abilityModifier(char.stats[ability]);
@@ -445,6 +447,8 @@ export const useConsumable = defineAction({
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
+        // Unconscious is allowed: out of combat, that's an ally giving them the potion.
+        if (char.died_at != null) return textResult(`${char.name} is dead. A potion can't help; only a revivify spell brings them back.`);
 
         // Drinking a potion is an Action in 5e: in combat it needs the character's turn.
         const state = db.loadGameState(campaignId);
@@ -522,6 +526,8 @@ export const stabilize = defineAction({
         if (healer.id === target.id) return textResult(`${healer.name} can't stabilize themselves while unconscious.`);
         const notTheirs = checkActor(ctx, healer);
         if (notTheirs) return notTheirs;
+        const cannot = checkCanAct(healer);
+        if (cannot) return cannot;
         if (target.died_at != null) return textResult(`${target.name} is dead. Stabilization is too late — they need revivify.`);
 
         const dying = state.dyingPCs?.[target.id];

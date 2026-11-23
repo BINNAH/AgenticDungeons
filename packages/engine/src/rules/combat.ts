@@ -11,7 +11,7 @@ import type {
     Ability, CampaignCharacter, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
-import type { CombatEventCollector, InitiativeEntry, SubRoll } from '../events';
+import { CombatEventCollector, type InitiativeEntry, type SubRoll } from '../events';
 import {
     findSpellByName, getMonster, getProficiencyBonus, getSpellcastingAbility, getWeapon, getWeaponAbility,
     type SrdMonsterAction,
@@ -305,12 +305,13 @@ function resolveNpcAttack(
     const atkRoll = roll('1d20');
     const atkTotal = atkRoll.total + atkBonus;
     const isCrit = atkRoll.total === 20;
-    const hit = atkTotal >= targetAC;
+    const isFumble = atkRoll.total === 1;
+    const hit = isCrit || (!isFumble && atkTotal >= targetAC);
 
     collector.add({
         type: 'attack', attacker: enemy.name, target: target.name,
         roll: atkRoll.total, modifier: atkBonus, total: atkTotal,
-        ac: targetAC, hit, fumble: atkRoll.total === 1, crit: isCrit,
+        ac: targetAC, hit, fumble: isFumble, crit: isCrit,
     });
 
     if (!hit) {
@@ -320,15 +321,22 @@ function resolveNpcAttack(
     }
 
     const dmgRoll = roll(damageDice);
-    const damage = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
-    const result = damagePC(target, damage, isCrit, state, deps, collector);
+    const damage = isCrit ? critDamage(dmgRoll) : dmgRoll.total;
+    const consequences = new CombatEventCollector();
+    const result = damagePC(target, damage, isCrit, state, deps, consequences);
 
     collector.add({
         type: 'damage', attacker: enemy.name, target: target.name,
         amount: damage, formula: damageDice, hp: result.hp, hp_max: target.hp_max ?? 0, killed: result.died,
         subRolls: buildSubRolls(dmgRoll),
     });
-    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. HIT for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+    collector.append(consequences);
+}
+
+/** A critical hit doubles the damage dice, not the flat bonus. */
+function critDamage(dmg: RollResult): number {
+    return dmg.total * 2 - dmg.modifier;
 }
 
 /** Run one enemy turn: ask the brain, fall back to a weapon attack. */
@@ -404,9 +412,9 @@ async function resolveAllyTurn(
     }
     debug(`[npc] ${char.name} (ally) decision: ${decision ? JSON.stringify(decision) : 'fallback'}`);
 
+    // A spell that can't go off (no slot, no such target) falls through to an attack.
     if (decision?.action === 'cast' && decision.spell) {
-        resolveCast(char, decision.spell, decision.target, state, characters, deps, collector);
-        return;
+        if (resolveCast(char, decision.spell, decision.target, state, characters, deps, collector)) return;
     }
     if (decision?.action === 'dodge') {
         collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
@@ -515,6 +523,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
                 collector.text(`${current.name} is dead. Skipping turn.`);
             } else if ((pcChar.hp_current ?? pcChar.hp_max ?? 1) <= 0) {
                 runDyingTurn(pcChar, state, deps, collector);
+                if (isAlive(pcChar)) break; // a natural 20 wakes them at 1 HP, and they take this turn
             } else {
                 break; // active PC — wait for input
             }
@@ -531,8 +540,11 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
             const allyChar = characters.find(c => c.id === current.id);
             if (allyChar && isAlive(allyChar)) {
                 await resolveAllyTurn(allyChar, state, characters, deps, collector);
+            } else if (allyChar && isDead(allyChar)) {
+                collector.text(`${current.name} is dead. Skipping turn.`);
             } else if (allyChar) {
-                collector.text(`${current.name} is down. Skipping turn.`);
+                runDyingTurn(allyChar, state, deps, collector); // AI allies roll death saves too
+                if (isAlive(allyChar)) await resolveAllyTurn(allyChar, state, characters, deps, collector);
             }
         }
 
@@ -597,7 +609,7 @@ function rollInitiative(characters: CampaignCharacter[], enemies: Enemy[]): { or
 
 /**
  * Begin combat against the given enemies: roll initiative, emit the opening
- * events, and run NPC turns if an NPC won initiative. Mutates `state`.
+ * events, and run automatic turns up to the first PC who can act. Mutates `state`.
  * Returns false if there's nothing to fight.
  */
 export async function beginCombat(
@@ -622,9 +634,10 @@ export async function beginCombat(
         enemies: combatEnemies.map(e => ({ name: e.name, hp: e.hp, hp_max: e.hp_max, ac: e.ac })),
     });
 
-    if (order[0]?.type !== 'pc') {
-        await runNpcTurns(state, characters, deps, collector);
-    }
+    // Stops at the first PC who can act. Enemies, allies, and dying or dead PCs
+    // who win initiative resolve here (a dying PC first in line would otherwise
+    // hold up combat: they can't act, and no one else can go).
+    await runNpcTurns(state, characters, deps, collector);
 }
 
 /**
@@ -671,19 +684,39 @@ export async function advancePlayerTurn(
     }
 }
 
-/** Resolve a weapon attack by a party member. */
+/** Living enemies: the combat roster during a fight, otherwise the scene. */
+function enemiesStanding(state: GameState): Enemy[] {
+    return (state.combat?.active ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
+}
+
+/** Refusal for a target that matches no one alive. Says who is there, and that nothing was spent. */
+function noSuchTarget(actor: string, targetName: string, state: GameState): string {
+    const names = enemiesStanding(state).map(e => e.name);
+    const here = names.length ? `Enemies still standing: ${names.join(', ')}.` : 'No enemies are standing here.';
+    return `No target "${targetName}". ${here} Nothing happened; ${actor} can still act.`;
+}
+
+/** Find a living enemy (combat roster first, then the scene) by partial name. */
+function findEnemyTarget(state: GameState, targetName: string): Enemy | null {
+    const alive = (enemies: Enemy[]) => enemies.filter(e => e.hp > 0);
+    return (state.combat ? findByName(alive(state.combat.enemies), targetName) : null)
+        ?? findByName(alive(state.enemies), targetName);
+}
+
+/**
+ * Resolve a weapon attack by a party member. Returns false when nothing happened
+ * (no target, or no one by that name), so the caller doesn't spend the turn.
+ */
 export function resolveAttack(
     attacker: CampaignCharacter, targetName: string | undefined,
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
-): void {
+): boolean {
     if (!targetName) {
         collector.text(`${attacker.name} attacks... nothing? Specify a target.`);
-        return;
+        return false;
     }
 
-    let targetEnemy: Enemy | null = state.combat ? findByName(state.combat.enemies, targetName) : null;
-    if (!targetEnemy && state.enemies.length > 0) targetEnemy = findByName(state.enemies, targetName);
-
+    const targetEnemy = findEnemyTarget(state, targetName);
     let targetChar: CampaignCharacter | null = null;
     let targetAC: number;
     if (targetEnemy) {
@@ -691,8 +724,8 @@ export function resolveAttack(
     } else {
         targetChar = findCharacter(characters, targetName);
         if (!targetChar) {
-            collector.text(`Target "${targetName}" not found.`);
-            return;
+            collector.text(noSuchTarget(attacker.name, targetName, state));
+            return false;
         }
         targetAC = targetChar.ac ?? 10;
     }
@@ -715,7 +748,7 @@ export function resolveAttack(
     if (!hit) {
         collector.add({ type: 'miss', attacker: attacker.name, target: targetDisplayName });
         collector.text(`${rolledLine} MISS.`);
-        return;
+        return true;
     }
 
     const abilityMod = getMod(attacker.stats, atk.ability);
@@ -731,53 +764,73 @@ export function resolveAttack(
         });
         collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
     } else if (targetChar) {
-        const result = damagePC(targetChar, damage, isCrit, state, deps, collector);
+        const consequences = new CombatEventCollector();
+        const result = damagePC(targetChar, damage, isCrit, state, deps, consequences);
         collector.add({
             type: 'damage', attacker: attacker.name, target: targetDisplayName,
             amount: damage, formula: atk.damageDice, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
             subRolls: buildSubRolls(dmgRoll),
         });
         collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${result.hp}/${targetChar.hp_max ?? 0}.`);
+        collector.append(consequences);
     }
+    return true;
 }
 
-/** Find a living combat enemy (or any scene enemy) by partial name. */
-function findSpellTarget(state: GameState, targetName: string): Enemy | null {
-    const tq = targetName.toLowerCase().trim();
-    let enemy: Enemy | null = state.combat?.enemies.find(e => e.name.toLowerCase().includes(tq) && e.hp > 0) || null;
-    if (!enemy && state.enemies.length > 0) enemy = state.enemies.find(e => e.name.toLowerCase().includes(tq)) || null;
-    return enemy;
-}
-
-/** Resolve a spell: healing, utility, auto-hit, attack-roll, and saving-throw spells. */
+/**
+ * Resolve a spell: healing, utility, auto-hit, attack-roll, and saving-throw spells.
+ * The target is checked before a slot is spent. Returns false when nothing happened
+ * (no slot, no such target, nothing to hit), so the caller doesn't spend the turn.
+ */
 export function resolveCast(
     caster: CampaignCharacter, spellName: string, targetName: string | undefined,
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
-): void {
+): boolean {
     const { db, onCharacterUpdated } = deps;
     const spell = findSpellByName(spellName);
     if (!spell) {
         collector.text(`${caster.name} casts ${spellName}. (Spell not in SRD data — DM narrates the effect.)`);
-        return;
+        return true;
+    }
+
+    // Find the target first, so a wrong name or an empty room costs nothing.
+    let healTarget: CampaignCharacter | null = null;
+    let targetEnemy: Enemy | null = null;
+    let targetChar: CampaignCharacter | null = null;
+    if (spell.healing) {
+        healTarget = targetName ? findCharacter(characters, targetName) : caster;
+        if (!healTarget) {
+            collector.text(`${caster.name} can't cast ${spell.name} on "${targetName}": no party member by that name. Nothing happened; ${caster.name} can still act.`);
+            return false;
+        }
+    } else if (spell.damage) {
+        if (targetName) {
+            targetEnemy = findEnemyTarget(state, targetName);
+            targetChar = targetEnemy ? null : findCharacter(characters, targetName);
+            if (!targetEnemy && !targetChar) {
+                collector.text(noSuchTarget(caster.name, targetName, state));
+                return false;
+            }
+        } else if (spell.attack_type) {
+            collector.text(`${caster.name} tries to cast ${spell.name}... at what target? Nothing happened; ${caster.name} can still act.`);
+            return false;
+        } else if (enemiesStanding(state).length === 0) {
+            collector.text(`${caster.name} can't cast ${spell.name}: no enemies are standing here. Nothing happened.`);
+            return false;
+        }
     }
 
     if (spell.level > 0) {
         if (!db.useSpellSlot(caster.id, spell.level)) {
-            collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining!`);
-            return;
+            collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining! Nothing happened; ${caster.name} can still act.`);
+            return false;
         }
         collector.text(`${caster.name} expends a level ${spell.level} spell slot.`);
         onCharacterUpdated?.(caster.id);
     }
 
     // ── Healing ──
-    if (spell.healing) {
-        const healTarget = targetName ? findCharacter(characters, targetName) : caster;
-        if (!healTarget) {
-            collector.text(`${caster.name} casts ${spell.name}... but can't find target "${targetName}".`);
-            return;
-        }
-
+    if (healTarget && spell.healing) {
         if (spell.healing.set_hp != null) {
             // Revivify-style: clear death, set HP to a fixed value
             const healed = spell.healing.set_hp;
@@ -805,13 +858,13 @@ export function resolveCast(
             collector.text(`${caster.name} casts ${spell.name} on ${healTarget.name}, restoring ${healed} HP (${formula} = ${healed}). ${healTarget.name} HP: ${hp}/${hp_max}.`);
         }
         onCharacterUpdated?.(healTarget.id);
-        return;
+        return true;
     }
 
     // ── Utility / buff ──
     if (!spell.damage) {
         collector.text(`${caster.name} casts ${spell.name}. ${spell.desc}`);
-        return;
+        return true;
     }
     const spellDamage = spell.damage;
 
@@ -826,29 +879,21 @@ export function resolveCast(
             subRolls.push({ natural: dmg.groups[0]?.rolls[0] ?? dmg.total, modifier: dmg.modifier, total: dmg.total, formula: spellDamage.damage_dice });
         }
 
-        if (targetName) {
-            const targetEnemy = findSpellTarget(state, targetName);
-            if (targetEnemy) {
-                targetEnemy.hp = Math.max(0, targetEnemy.hp - totalDamage);
-                collector.add({
-                    type: 'damage', attacker: caster.name, target: targetEnemy.name,
-                    amount: totalDamage, formula: `${dartCount}x(${spellDamage.damage_dice})`,
-                    hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0, subRolls,
-                });
-                collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetEnemy.name} for ${totalDamage} ${spellDamage.damage_type} damage. ${targetEnemy.name} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
-                return;
-            }
-
-            const targetChar = findCharacter(characters, targetName);
-            if (targetChar) {
-                damagePC(targetChar, totalDamage, false, state, deps, collector);
-                collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetChar.name} for ${totalDamage} ${spellDamage.damage_type} damage.`);
-                return;
-            }
+        if (targetEnemy) {
+            targetEnemy.hp = Math.max(0, targetEnemy.hp - totalDamage);
+            collector.add({
+                type: 'damage', attacker: caster.name, target: targetEnemy.name,
+                amount: totalDamage, formula: `${dartCount}x(${spellDamage.damage_dice})`,
+                hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0, subRolls,
+            });
+            collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetEnemy.name} for ${totalDamage} ${spellDamage.damage_type} damage. ${targetEnemy.name} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
+        } else if (targetChar) {
+            collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetChar.name} for ${totalDamage} ${spellDamage.damage_type} damage.`);
+            damagePC(targetChar, totalDamage, false, state, deps, collector);
+        } else {
+            collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts deal ${totalDamage} total ${spellDamage.damage_type} damage.`);
         }
-
-        collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts deal ${totalDamage} total ${spellDamage.damage_type} damage.`);
-        return;
+        return true;
     }
 
     const castAbility = getSpellcastingAbility(caster.class || '') || 'int';
@@ -857,16 +902,10 @@ export function resolveCast(
 
     // ── Attack roll (Fire Bolt, Ray of Frost) ──
     if (spell.attack_type) {
-        if (!targetName) {
-            collector.text(`${caster.name} tries to cast ${spell.name}... at what target?`);
-            return;
-        }
-
+        // The checks above guarantee a target here.
         const spellAttackBonus = spellMod + prof;
-        const targetEnemy = findSpellTarget(state, targetName);
-        const targetChar = targetEnemy ? null : findCharacter(characters, targetName);
         const targetAC = targetEnemy?.ac ?? targetChar?.ac ?? 10;
-        const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
+        const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName || 'the target';
 
         const atkRoll = roll('1d20');
         const atkTotal = atkRoll.total + spellAttackBonus;
@@ -883,11 +922,11 @@ export function resolveCast(
         if (!hit) {
             collector.add({ type: 'miss', attacker: caster.name, target: targetDisplayName });
             collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${spellAttackBonus}) vs AC ${targetAC}. MISS.`);
-            return;
+            return true;
         }
 
         const dmgRoll = roll(spellDamage.damage_dice);
-        const damage = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
+        const damage = isCrit ? critDamage(dmgRoll) : dmgRoll.total;
 
         if (targetEnemy) {
             targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
@@ -899,10 +938,10 @@ export function resolveCast(
             });
             collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
         } else if (targetChar) {
-            damagePC(targetChar, damage, isCrit, state, deps, collector);
             collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage.`);
+            damagePC(targetChar, damage, isCrit, state, deps, collector);
         }
-        return;
+        return true;
     }
 
     // ── Saving throw (Burning Hands) — roll damage once, resolve saves per target ──
@@ -942,30 +981,22 @@ export function resolveCast(
             if (finalDamage > 0) damagePC(targetPc, finalDamage, false, state, deps, collector);
         };
 
-        if (targetName) {
-            const targetEnemy = findSpellTarget(state, targetName);
-            if (targetEnemy) {
-                applyToEnemy(targetEnemy);
-                return;
-            }
-            const targetPc = findCharacter(characters, targetName);
-            if (targetPc) {
-                applyToPc(targetPc);
-                return;
-            }
+        if (targetEnemy) {
+            applyToEnemy(targetEnemy);
+            return true;
+        }
+        if (targetChar) {
+            applyToPc(targetChar);
+            return true;
         }
 
-        // No specific target → area effect: every living enemy
-        const livingEnemies = (state.combat ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
-        if (livingEnemies.length === 0) {
-            collector.text('No targets in range.');
-            return;
-        }
-        for (const enemy of livingEnemies) applyToEnemy(enemy);
-        return;
+        // No specific target → area effect: every living enemy (the checks above ensure there's one)
+        for (const enemy of enemiesStanding(state)) applyToEnemy(enemy);
+        return true;
     }
 
     // Fallback: damage spell with neither attack roll nor save
     const dmgRoll = roll(spellDamage.damage_dice);
     collector.text(`${caster.name} casts ${spell.name} for ${dmgRoll.total} ${spellDamage.damage_type} damage. ${spell.desc}`);
+    return true;
 }

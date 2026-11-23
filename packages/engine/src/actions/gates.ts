@@ -14,6 +14,17 @@ export function checkActor(ctx: ActionContext, char: CampaignCharacter): ActionR
     return textResult(`Can't act for ${char.name}: this message is from ${turn.speaker}. A character only acts when their own player says so. Describe the moment, ask ${char.name}'s player what they do, and end your turn.`);
 }
 
+/** The dead and the unconscious can't act. The refusal says what would help. */
+export function checkCanAct(char: CampaignCharacter): ActionResult | null {
+    if (char.died_at != null) {
+        return textResult(`${char.name} is dead and can't act. Only a revivify spell brings them back.`);
+    }
+    if ((char.hp_current ?? char.hp_max ?? 1) <= 0) {
+        return textResult(`${char.name} is unconscious at 0 HP and can't act. Another character can heal or stabilize them.`);
+    }
+    return null;
+}
+
 /**
  * Refuse a turn-consuming combat action that isn't allowed right now: an AI
  * ally's turn, someone else's turn, or the message's action already used.

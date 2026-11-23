@@ -13,7 +13,7 @@ import {
     advancePlayerTurn, autoStartCombat, beginCombat, resolveAttack, resolveCast,
 } from '../rules/combat';
 import { findByName, findCharacter } from '../util';
-import { checkActor, checkCombatAction, useAction } from './gates';
+import { checkActor, checkCanAct, checkCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionContext } from './types';
 
 export const startCombat = defineAction({
@@ -88,6 +88,8 @@ export const unitAction = defineAction({
 
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
 
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
         const collector = new CombatEventCollector();
@@ -119,16 +121,17 @@ export const unitAction = defineAction({
         if (inCombat) {
             const refused = checkCombatAction(ctx, state, char);
             if (refused) return refused;
-            useAction(ctx);
         }
 
-        await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
+        // A refused action (wrong target, no slot) spends nothing: same turn, action still available.
+        const acted = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
+        if (acted && inCombat) useAction(ctx);
         db.saveGameState(campaignId, state);
         return collectorResult(collector);
     },
 });
 
-/** Resolve the action, then advance the turn if in combat. */
+/** Resolve the action, then advance the turn if in combat. Returns false if nothing happened. */
 async function resolveUnitAction(
     ctx: ActionContext,
     char: CampaignCharacter,
@@ -137,19 +140,21 @@ async function resolveUnitAction(
     characters: CampaignCharacter[],
     inCombat: boolean,
     collector: CombatEventCollector,
-): Promise<void> {
+): Promise<boolean> {
     const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
 
+    let acted = true;
     switch (actionType) {
         case 'attack':
-            resolveAttack(char, params.target, state, characters, ctx, collector);
+            acted = resolveAttack(char, params.target, state, characters, ctx, collector);
             break;
         case 'cast':
             if (!params.detail) {
                 collector.text(`${char.name} tries to cast... what spell? Specify spell name in detail.`);
+                acted = false;
                 break;
             }
-            resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
+            acted = resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
             break;
         case 'dodge':
             collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
@@ -168,7 +173,8 @@ async function resolveUnitAction(
             break;
     }
 
-    if (inCombat && state.combat?.active) {
+    if (acted && inCombat && state.combat?.active) {
         await advancePlayerTurn(state, characters, ctx, collector);
     }
+    return acted;
 }
