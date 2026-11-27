@@ -3,6 +3,10 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Python (packages/server/kokoro-gpu)
+.venv/
+__pycache__/
+
 # Runtime data (campaign databases, generated portraits, TTS cache)
 data/
 *.db

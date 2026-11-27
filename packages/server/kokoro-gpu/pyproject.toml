@@ -1,0 +1,29 @@
+[project]
+name = "agentic-dnd-kokoro-gpu"
+version = "0.1.0"
+description = "Kokoro text-to-speech on an NVIDIA GPU for AgenticDnD, behind an OpenAI-style /v1/audio/speech endpoint."
+requires-python = ">=3.10,<3.13" # kokoro and misaki don't support 3.13 yet
+dependencies = [
+    "kokoro>=0.9.4",
+    "torch>=2.7",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "soundfile>=0.12",
+    "numpy",
+    # misaki's English G2P needs this spaCy model. Without it, misaki tries
+    # `pip install` at runtime, which fails in a uv venv (no pip).
+    "en-core-web-sm",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+# CUDA 12.8 wheels (RTX 20xx through 50xx) on Windows and Linux; PyPI's CPU/MPS build elsewhere.
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

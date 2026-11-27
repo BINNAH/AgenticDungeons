@@ -29,7 +29,7 @@ npm start                # http://localhost:3500 — API at /api, WebSocket at /
 | Feature | Default | To change |
 |---|---|---|
 | DM model | none: set one | `LLM_PROVIDER` + `LLM_MODEL` (+ key, or `LLM_BASE_URL` for local) |
-| Voice | Kokoro, built in, on the CPU | `TTS_PROVIDER=openai-compatible` for a GPU Kokoro server or OpenAI; `none` to turn off |
+| Voice | Kokoro, built in, on the CPU | `TTS_PROVIDER=kokoro-gpu` for Kokoro on an NVIDIA GPU; `openai-compatible` for another TTS server or OpenAI; `none` to turn off |
 | Portraits | off | `COMFYUI_URL` pointing at a running ComfyUI |
 
 Everything optional degrades gracefully: no ComfyUI means no portraits, no
@@ -39,6 +39,17 @@ The built-in voice uses [kokoro-js](https://www.npmjs.com/package/kokoro-js),
 an optional dependency that pulls in an ML runtime (a few hundred MB). The
 model itself (~90 MB) downloads on first use. Skip it with
 `npm install --omit=optional` if you use an external TTS server or no voice.
+
+### Voice on an NVIDIA GPU
+
+`TTS_PROVIDER=kokoro-gpu` runs the same Kokoro voices on the GPU, around 100×
+faster than real time (a 12-second line in about 0.1 s on an RTX 4090), against
+roughly 1.5× for the CPU voice. The server starts a small Python server for it
+(`packages/server/kokoro-gpu`) with [uv](https://docs.astral.sh/uv/), which you
+need installed. The first start installs PyTorch with CUDA into that folder's
+`.venv` (about 4–5 GB, a few minutes); after that it's ready in seconds. It uses
+about 1 GB of VRAM, listens on `127.0.0.1:3501` (`TTS_GPU_PORT`), and stops when
+the server does. If it can't start, narration falls back to the CPU voice.
 
 ## Layout
 

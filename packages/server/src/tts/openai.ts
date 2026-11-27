@@ -13,6 +13,17 @@ export interface OpenAiTtsOptions {
     voice?: string;
     /** Fixed voice list; otherwise asks the server (Kokoro-FastAPI) or uses OpenAI's voices. */
     voices?: string[];
+    /** Audio format to ask for (default mp3). The response's Content-Type decides how it's saved. */
+    format?: 'mp3' | 'wav';
+}
+
+type VoiceEntry = string | { id?: string; name?: string; gender?: string; accent?: string };
+
+function toVoice(v: VoiceEntry): TtsVoice | null {
+    if (typeof v === 'string') return v ? { id: v, name: v } : null;
+    const id = v.id ?? v.name;
+    if (!id) return null;
+    return { id, name: v.name ?? id, gender: v.gender, accent: v.accent };
 }
 
 export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
@@ -26,17 +37,18 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
         defaultVoice: opts.voice ?? (isOpenAi ? 'fable' : 'af_heart'),
 
         async listVoices(): Promise<TtsVoice[]> {
-            let ids = opts.voices;
-            if (!ids && !isOpenAi) {
+            if (opts.voices?.length) return opts.voices.map(id => ({ id, name: id }));
+            if (!isOpenAi) {
                 try {
                     const res = await fetch(`${baseUrl}/audio/voices`, { headers, signal: AbortSignal.timeout(5000) });
                     if (res.ok) {
-                        const body = await res.json() as { voices?: (string | { id?: string; name?: string })[] };
-                        ids = (body.voices ?? []).map(v => (typeof v === 'string' ? v : v.id ?? v.name ?? '')).filter(Boolean);
+                        const body = await res.json() as { voices?: VoiceEntry[] };
+                        const voices = (body.voices ?? []).map(toVoice).filter((v): v is TtsVoice => v !== null);
+                        if (voices.length) return voices;
                     }
                 } catch { /* fall through to defaults */ }
             }
-            return (ids?.length ? ids : OPENAI_VOICES).map(id => ({ id, name: id }));
+            return OPENAI_VOICES.map(id => ({ id, name: id }));
         },
 
         async synthesize(text, voice) {
@@ -47,7 +59,7 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
                     model: opts.model ?? (isOpenAi ? 'gpt-4o-mini-tts' : 'kokoro'),
                     input: text,
                     voice,
-                    response_format: 'mp3',
+                    response_format: opts.format ?? 'mp3',
                 }),
                 signal: AbortSignal.timeout(60_000),
             });
@@ -55,7 +67,8 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
                 const detail = await res.text().catch(() => '');
                 throw new Error(`TTS ${res.status} from ${baseUrl}/audio/speech: ${detail.slice(0, 200)}`);
             }
-            return { data: Buffer.from(await res.arrayBuffer()), extension: 'mp3' };
+            const wav = /wav/i.test(res.headers.get('content-type') ?? '');
+            return { data: Buffer.from(await res.arrayBuffer()), extension: wav ? 'wav' : 'mp3' };
         },
     };
 }

@@ -13,6 +13,7 @@ import { bindingFromSettings, type LlmBinding } from './llm';
 import { loadSettings } from './settings';
 import type { TtsProvider } from './tts';
 import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
+import { createKokoroGpuTts, type KokoroGpuTts } from './tts/kokoro-gpu';
 import { createOpenAiTts } from './tts/openai';
 
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
@@ -30,9 +31,14 @@ if (settings.llm) {
 }
 
 let tts: TtsProvider | null = null;
+let gpuTts: KokoroGpuTts | null = null;
 if (settings.tts.provider === 'kokoro') {
     if (await isKokoroAvailable()) tts = createKokoroTts({ voice: settings.tts.voice });
     else console.warn('! kokoro-js is not installed, so voice is off. `npm install kokoro-js` or set TTS_PROVIDER.');
+} else if (settings.tts.provider === 'kokoro-gpu') {
+    const fallback = (await isKokoroAvailable()) ? createKokoroTts({ voice: settings.tts.voice }) : null;
+    tts = gpuTts = createKokoroGpuTts({ port: settings.tts.port, voice: settings.tts.voice, fallback });
+    void gpuTts.ready().catch(() => {}); // start it now so it's warm by the first player message
 } else if (settings.tts.provider === 'openai-compatible') {
     tts = createOpenAiTts(settings.tts);
 }
@@ -77,9 +83,11 @@ server.listen(settings.port, settings.host, () => {
 });
 
 const shutdown = () => {
+    gpuTts?.close();
     dnd.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('exit', () => gpuTts?.close());

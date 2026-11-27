@@ -119,6 +119,22 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - `kokoro-js` is an optional dependency (heavy ML runtime). Code must still
   work when it's absent (`isKokoroAvailable()`).
 
+## GPU voice (packages/server/kokoro-gpu)
+
+- `TTS_PROVIDER=kokoro-gpu`: `tts/kokoro-gpu.ts` runs `uv run server.py` there
+  (FastAPI + PyTorch Kokoro, OpenAI-style `/v1/audio/speech`) and talks to it
+  with the openai-compatible client. The only Python in the repo; uv-managed,
+  `uv.lock` committed, `.venv` ignored.
+- kokoro/misaki need Python ≤ 3.12 (`.python-version` pins 3.12). Torch comes
+  from the cu128 index on Windows/Linux. `en-core-web-sm` is a direct
+  dependency because misaki otherwise `pip install`s it at runtime, which
+  fails in a uv venv.
+- The child exits when its stdin closes (`--exit-with-stdin`), so it can't
+  outlive the Node process. A Kokoro GPU server already on the port is reused.
+- kokoro-js on the GPU isn't an option on Windows: onnxruntime-node has no CUDA
+  build there, and DirectML was slower than the CPU for Kokoro. CPU kokoro-js
+  is the fallback.
+
 ## Git
 
 Commit at milestones with clear messages; never push or add a remote without

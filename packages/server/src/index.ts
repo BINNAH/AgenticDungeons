@@ -11,6 +11,7 @@ export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, 
 export { createLlmNpcBrain } from './npc-brain';
 export { AudioCache, SentenceChunker, speakable, type TtsProvider, type TtsVoice } from './tts';
 export { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
+export { createKokoroGpuTts, KOKORO_GPU_DIR, type KokoroGpuOptions, type KokoroGpuTts } from './tts/kokoro-gpu';
 export { createOpenAiTts } from './tts/openai';
 export { createComfyUi, fillWorkflow, DEFAULT_WORKFLOW_PATH, type ImageProvider, type ImageRequest } from './images/comfyui';
 export type { ImageHooks } from './images/service';

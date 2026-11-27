@@ -52,6 +52,13 @@ describe('loadSettings', () => {
         expect(loadSettings({}).llm).toBeNull();
         expect(() => loadSettings({ TTS_PROVIDER: 'openai-compatible' })).toThrow(/TTS_BASE_URL/);
     });
+
+    it('reads the GPU voice settings', () => {
+        expect(loadSettings({ TTS_PROVIDER: 'kokoro-gpu' }).tts).toEqual({ provider: 'kokoro-gpu', voice: undefined, port: 3501 });
+        expect(loadSettings({ TTS_PROVIDER: 'kokoro-gpu', TTS_GPU_PORT: '3600', TTS_VOICE: 'bm_fable' }).tts)
+            .toEqual({ provider: 'kokoro-gpu', voice: 'bm_fable', port: 3600 });
+        expect(() => loadSettings({ TTS_PROVIDER: 'gpu' })).toThrow(/kokoro-gpu/);
+    });
 });
 
 describe('fillWorkflow', () => {
