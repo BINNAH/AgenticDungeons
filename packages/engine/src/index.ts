@@ -16,9 +16,9 @@ export {
     type CombatDeps,
     damagePC, healPC, rollPcSave, getAttackDetails,
     getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
-    beginCombat, autoStartCombat, advancePlayerTurn, resolveAttack, resolveCast,
+    beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, resolveAttack, resolveCast,
 } from './rules/combat';
 export * from './npc/brain';
 export * from './actions';
 export * from './dm';
-export { findCharacter } from './util';
+export { findCharacter, samePlayer } from './util';

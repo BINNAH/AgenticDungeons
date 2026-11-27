@@ -28,7 +28,24 @@ describe('GameDB characters', () => {
         expect(member.name).toBe('Aria');
         expect(member.auto_combat).toBe(true);
         expect(member.is_active).toBe(true);
+        expect(member.player).toBeNull();
         expect(member).not.toHaveProperty('deleted_at');
+    });
+
+    it('records who plays each party member, per campaign', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        const other = db.createCampaign({ name: 'Other' }).id;
+        db.addCharacterToCampaign(other, c.id);
+
+        db.setCharacterPlayer(campaignId, c.id, 'Sam');
+        expect(db.getCampaignCharacters(campaignId)[0].player).toBe('Sam');
+        expect(db.getCampaignCharacters(other)[0].player).toBeNull();
+        expect(db.listCampaignsWithCharacters().find(x => x.id === campaignId)?.characters[0].player).toBe('Sam');
+        expect(db.getCharacter(c.id)).not.toHaveProperty('player');
+
+        db.setCharacterPlayer(campaignId, c.id, null);
+        expect(db.getCampaignCharacters(campaignId)[0].player).toBeNull();
     });
 
     it('clamps HP changes to [0, max]', () => {
@@ -86,6 +103,7 @@ describe('GameDB schema compatibility', () => {
         const [hero] = db.getCampaignCharacters('c1');
         expect(hero.name).toBe('Old Hero');
         expect(hero.auto_combat).toBe(false);
+        expect(hero.player).toBeNull();
         expect(db.isTtsEnabled('c1')).toBe(true);
         expect(db.getHpCurrent('p1')).toBe(15); // hp_current falls back to hp_max
 

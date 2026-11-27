@@ -223,7 +223,9 @@ function MemberCard({ c, holder, mine, dying, onOpen, onClaim, onRelease }: {
             </div>
             <div className="flex items-center gap-2 mt-1.5 min-h-6">
                 {dying ? <span className="text-[11px] text-red-300 inline-flex items-center gap-1.5">{dying.stable ? 'Unconscious' : 'Dying'} <DeathSaves state={dying} /></span>
-                    : <span className="text-[11px] text-dim truncate">{mine ? 'You' : holder ? `${holder.name}${holder.online ? '' : ' (away)'}` : c.auto_combat ? 'Runs itself in combat' : 'Unclaimed'}</span>}
+                    : <span className="text-[11px] text-dim truncate" title={!mine && !holder?.online && !c.auto_combat ? 'Nobody here is playing them: the engine plays their combat turns.' : undefined}>
+                        {mine ? 'You' : holder ? `${holder.name}${holder.online ? '' : ' (away · autopilot)'}` : c.auto_combat ? 'Runs itself in combat' : 'Unclaimed · autopilot'}
+                    </span>}
                 <span className="flex-1" />
                 {mine
                     ? <button type="button" onClick={onRelease} className="text-[11px] text-dim hover:text-red-300 px-1.5 py-0.5 rounded">Release</button>

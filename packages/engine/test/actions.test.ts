@@ -292,6 +292,17 @@ describe('NPC conversations', () => {
         await run(endConversation, ctx, {});
         expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
     });
+
+    it("won't start a conversation for a character whose player didn't speak", async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        addCharacter(db, campaignId, FIGHTER);
+        const bram = addCharacter(db, campaignId, WIZARD);
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        const talk = await run(talkToNpc, { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) }, { character_name: 'Aria', npc: 'maren' });
+        expect(talk.text).toMatch(/Can't act for Aria: this message is from Bram/);
+        expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
+    });
 });
 
 describe('encounters', () => {

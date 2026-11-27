@@ -10,7 +10,7 @@ import { advancePlayerTurn, healPC } from '../rules/combat';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
 import { characterNames, findCharacter } from '../util';
-import { checkActor, checkCanAct, checkCombatAction, useAction } from './gates';
+import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 /** AC from equipped armor and shield, or 10 + DEX when unarmored. */
@@ -450,14 +450,6 @@ export const useConsumable = defineAction({
         // Unconscious is allowed: out of combat, that's an ally giving them the potion.
         if (char.died_at != null) return textResult(`${char.name} is dead. A potion can't help; only a revivify spell brings them back.`);
 
-        // Drinking a potion is an Action in 5e: in combat it needs the character's turn.
-        const state = db.loadGameState(campaignId);
-        const inCombat = state.combat?.active ?? false;
-        if (inCombat) {
-            const refused = checkCombatAction(ctx, state, char);
-            if (refused) return refused;
-        }
-
         const inv = char.inventory;
         if (!inv || inv.items.length === 0) return textResult(`${char.name} has no items to use.`);
 
@@ -470,8 +462,15 @@ export const useConsumable = defineAction({
         const effect = CONSUMABLE_EFFECTS[item.index];
         if (!effect) return textResult(`${item.name} isn't a known consumable. The server doesn't have an effect defined for it.`);
 
-        if (inCombat) useAction(ctx);
+        // Drinking a potion is an Action in 5e: in combat it needs the character's turn.
+        const state = db.loadGameState(campaignId);
         const collector = new CombatEventCollector();
+        const inCombat = state.combat?.active ?? false;
+        if (inCombat) {
+            const refused = await readyCombatAction(ctx, state, characters, char, collector);
+            if (refused) return refused;
+            useAction(ctx);
+        }
         let resultText: string;
 
         if (effect.kind === 'heal') {
@@ -530,19 +529,23 @@ export const stabilize = defineAction({
         if (cannot) return cannot;
         if (target.died_at != null) return textResult(`${target.name} is dead. Stabilization is too late — they need revivify.`);
 
-        const dying = state.dyingPCs?.[target.id];
-        if (!dying) return textResult(`${target.name} isn't dying — no need to stabilize.`);
-        if (dying.stable) return textResult(`${target.name} is already stable.`);
+        if (!state.dyingPCs?.[target.id]) return textResult(`${target.name} isn't dying — no need to stabilize.`);
+        if (state.dyingPCs[target.id].stable) return textResult(`${target.name} is already stable.`);
 
         // Stabilizing takes the healer's action: in combat it needs their turn.
+        const collector = new CombatEventCollector();
         const inCombat = state.combat?.active ?? false;
         if (inCombat) {
-            const refused = checkCombatAction(ctx, state, healer);
+            const refused = await readyCombatAction(ctx, state, characters, healer, collector);
             if (refused) return refused;
-            useAction(ctx);
         }
+        // Turns the engine just played (see readyCombatAction) may have settled it.
+        const dying = state.dyingPCs?.[target.id];
+        if (target.died_at != null || !dying || dying.stable) {
+            return collectorResult(collector, `${target.name} no longer needs stabilizing.`);
+        }
+        if (inCombat) useAction(ctx);
 
-        const collector = new CombatEventCollector();
         let success: boolean;
 
         if (healer.spell_state?.cantrips?.includes('spare-the-dying')) {

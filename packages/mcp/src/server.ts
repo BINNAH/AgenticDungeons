@@ -5,21 +5,26 @@
  * tools (the same ones the chat app's DM calls), plus setup tools for
  * campaigns and characters, and a `play` prompt with the full DM brief.
  *
- * One server instance is one table: it remembers the open campaign and the
- * current player turn in memory. Game state lives in the database, so it
- * survives restarts and is shared with the web app when both use the same file.
+ * One server instance is one table: it remembers the open campaign and who is
+ * at the keyboard (see seat.ts) in memory. Game state lives in the database,
+ * so it survives restarts and is shared with the web app when both use the
+ * same file.
  */
 import {
-    CLASS_ABILITY_PRIORITY, allActions, buildStateNote, createPlayerTurn, formatRoll, getCampaignTemplate,
+    CLASS_ABILITY_PRIORITY, allActions, buildStateNote, formatRoll, getCampaignTemplate,
     listCampaignTemplates, roll, startCampaignFromTemplate, suggestStats,
     type ActionContext, type Campaign, type CampaignCharacter, type Character, type CharacterStats,
-    type GameAction, type GameDB, type NpcBrain, type PlayerTurn,
+    type GameAction, type GameDB, type NpcBrain,
 } from '@agentic-dnd/engine';
-import { McpServer, fromJsonSchema, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server';
+import {
+    CLIENT_CAPABILITIES_META_KEY, McpServer, fromJsonSchema, inputRequired, inputResponse,
+    type CallToolResult, type ClientCapabilities, type InputRequiredResult, type ServerContext, type ToolAnnotations,
+} from '@modelcontextprotocol/server';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import pkg from '../package.json' with { type: 'json' };
-import { SERVER_INSTRUCTIONS, describeGame, describeTurn, playBrief } from './briefing';
+import { SERVER_INSTRUCTIONS, describeGame, playBrief } from './briefing';
 import { errorResult, textResult, toToolResult } from './results';
+import { SEAT_KEY, awayFor, partyPlayers, seatFromAnswer, seatQuestion, turnFor, type Seat } from './seat';
 
 export interface DndMcpOptions {
     db: GameDB;
@@ -112,10 +117,6 @@ const PartyAdd = Type.Object({
 const PartyRemove = Type.Object({
     character: Type.String({ description: 'Name or id of a character in the party' }),
 });
-const BeginTurn = Type.Object({
-    characters: Type.Array(Type.String(), { minItems: 1, description: 'The character(s) the speaking player controls' }),
-    player: Type.Optional(Type.String({ description: 'The player\'s name, for refusal messages. Defaults to the character names.' })),
-});
 const RollDice = Type.Object({
     formula: Type.String({ description: 'Dice notation, e.g. "1d20", "2d6+3", "4d6kh3" (keep highest 3)' }),
     reason: Type.Optional(Type.String({ description: 'What the roll is for' })),
@@ -123,6 +124,9 @@ const RollDice = Type.Object({
 const PlayArgs = Type.Object({
     campaign: Type.Optional(Type.String({ description: 'Campaign to open (name or id). Omit to use the open one.' })),
 });
+
+/** A tool handler's answer: a result, or a question for the person (see settleSeat). */
+type ToolReturn = CallToolResult | InputRequiredResult;
 
 /** TypeBox schemas carry symbol keys; hand the SDK plain JSON Schema. */
 function jsonSchema<S extends TSchema>(schema: S) {
@@ -138,9 +142,9 @@ export function createDndMcpServer(options: DndMcpOptions): McpServer {
         { instructions: SERVER_INSTRUCTIONS },
     );
 
-    /** The table: which campaign is open, and the current player message's allowance. */
+    /** The table: which campaign is open, and who is at the keyboard (null until settled). */
     let campaignId: string | null = null;
-    let turn: PlayerTurn | null = null;
+    let seat: Seat | null = null;
 
     function openCampaign(): Campaign | null {
         if (!campaignId) return null;
@@ -148,14 +152,60 @@ export function createDndMcpServer(options: DndMcpOptions): McpServer {
         if (!campaign) {
             // Deleted elsewhere (e.g. in the web app).
             campaignId = null;
-            turn = null;
+            seat = null;
         }
         return campaign;
     }
 
     function setCampaign(campaign: Campaign): void {
         campaignId = campaign.id;
-        turn = null;
+        seat = null;
+    }
+
+    /** Can this client show the person a form? (Declared per request on the 2026 protocol, per connection before.) */
+    function canAsk(ctx: ServerContext): boolean {
+        const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+        const caps = (envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined)
+            ?? server.server.getClientCapabilities();
+        const elicitation = caps?.elicitation;
+        return !!elicitation && (!!elicitation.form || !elicitation.url);
+    }
+
+    /**
+     * Settle who is at the keyboard for the open campaign. If the party names
+     * its players, ask the person (an elicitation the client answers on a
+     * retry of this same call). Returns null once settled, the question to
+     * send, or why the call can't go ahead.
+     */
+    function settleSeat(campaign: Campaign, ctx: ServerContext): { ask: InputRequiredResult } | { stop: string } | null {
+        if (seat) return null;
+        const players = partyPlayers(party(campaign.id));
+        if (players.length === 0) {
+            seat = { kind: 'everyone' };
+            return null;
+        }
+        const answer = inputResponse(ctx.mcpReq.inputResponses, SEAT_KEY);
+        let retry: string | undefined;
+        if (answer.kind === 'elicit') {
+            if (answer.action !== 'accept') return { stop: 'Nobody said who is playing. The next game tool asks again.' };
+            const read = seatFromAnswer(answer.content, players);
+            if ('seat' in read) {
+                seat = read.seat;
+                return null;
+            }
+            retry = read.retry;
+        } else if (!canAsk(ctx)) {
+            seat = { kind: 'unasked' };
+            return null;
+        }
+        return { ask: inputRequired({ inputRequests: { [SEAT_KEY]: inputRequired.elicit(seatQuestion(campaign.name, players, retry)) } }) };
+    }
+
+    /** Settle the seat before a game tool runs: null to go ahead, or what to return instead. */
+    function seated(campaign: Campaign, ctx: ServerContext): ToolReturn | null {
+        const settled = settleSeat(campaign, ctx);
+        if (!settled) return null;
+        return 'ask' in settled ? settled.ask : errorResult(settled.stop);
     }
 
     const findCampaign = (query: string) =>
@@ -168,16 +218,16 @@ export function createDndMcpServer(options: DndMcpOptions): McpServer {
     function tool<S extends TSchema>(
         name: string,
         config: { title: string; description: string; input: S; annotations: ToolAnnotations },
-        handler: (args: Static<S>) => CallToolResult | Promise<CallToolResult>,
+        handler: (args: Static<S>, ctx: ServerContext) => ToolReturn | Promise<ToolReturn>,
     ): void {
         server.registerTool(name, {
             title: config.title,
             description: config.description,
             inputSchema: jsonSchema(config.input),
             annotations: config.annotations,
-        }, async args => {
+        }, async (args, ctx) => {
             try {
-                return await handler(args);
+                return await handler(args, ctx);
             } catch (err) {
                 return errorResult(`${name} failed: ${err instanceof Error ? err.message : String(err)}`);
             }
@@ -217,7 +267,7 @@ export function createDndMcpServer(options: DndMcpOptions): McpServer {
             const where = template
                 ? `${template.name}, at ${template.locations.find(l => l.id === state.currentLocationId)?.name ?? 'the start'}`
                 : 'freeform';
-            const members = c.characters.filter(m => m.is_active).map(m => m.name);
+            const members = c.characters.filter(m => m.is_active).map(m => (m.player ? `${m.name} (${m.player})` : m.name));
             const combat = state.combat?.active ? ', IN COMBAT' : '';
             const open = c.id === campaignId ? ' (open)' : '';
             return `- ${c.name} [${c.id}]${open}: ${where}${combat}. Party: ${members.join(', ') || 'none'}.`;
@@ -241,34 +291,40 @@ export function createDndMcpServer(options: DndMcpOptions): McpServer {
             campaign = db.createCampaign({ name: name.trim(), setting: setting?.trim() || undefined });
         }
         setCampaign(campaign);
+        seat = { kind: 'everyone' }; // nobody has a character in it yet
         return textResult(`Started "${campaign.name}" [${campaign.id}] and opened it.
 
-${describeGame(db, campaign, turn)}
+${describeGame(db, campaign, seat)}
 
 Next: create_character (or add_to_party for existing characters), then use the "play" prompt or set the scene.`);
     });
 
     tool('open_campaign', {
         title: 'Open campaign',
-        description: 'Open a saved campaign for play. Returns where things stand.',
+        description: 'Open a saved campaign for play. If its party names players, the person at this keyboard is asked who they are; opening again asks again. Returns where things stand.',
         input: CampaignRef,
         annotations: WRITE,
-    }, ({ campaign: query }) => {
+    }, ({ campaign: query }, ctx) => {
         const found = findCampaign(query);
         if (!found.item) return errorResult(found.error);
         setCampaign(found.item);
-        return textResult(describeGame(db, found.item, turn));
+        const settled = settleSeat(found.item, ctx);
+        if (settled && 'ask' in settled) return settled.ask;
+        const note = settled ? `\n\n${settled.stop}` : '';
+        return textResult(describeGame(db, found.item, seat) + note);
     });
 
     tool('get_game_state', {
         title: 'Game state',
-        description: 'Where things stand in the open campaign: location and exits, NPCs, loot, combat and turn order, party HP, the DM-only description of the current location, and the player turn.',
+        description: 'Where things stand in the open campaign: location and exits, NPCs, loot, combat and turn order, party HP, the DM-only description of the current location, and which characters the person at this keyboard plays.',
         input: Empty,
         annotations: READ,
-    }, () => {
+    }, (_args, ctx) => {
         const campaign = openCampaign();
         if (!campaign) return NO_CAMPAIGN;
-        return textResult(describeGame(db, campaign, turn));
+        const settled = settleSeat(campaign, ctx);
+        if (settled && 'ask' in settled) return settled.ask;
+        return textResult(describeGame(db, campaign, seat));
     });
 
     // ── Characters and the party ─────────────────────────────────────
@@ -321,9 +377,12 @@ Next: create_character (or add_to_party for existing characters), then use the "
             backstory: args.backstory?.trim() || undefined,
         });
         if (join) db.addCharacterToCampaign(campaign!.id, created.id);
+        // You made them, you play them.
+        const player = join && seat?.kind === 'player' ? seat.name : null;
+        if (player) db.setCharacterPlayer(campaign!.id, created.id, player);
 
         const joined = join
-            ? `Joined the party of "${campaign!.name}".`
+            ? `Joined the party of "${campaign!.name}"${player ? `, played by ${player}` : ''}.`
             : campaign ? 'Not added to a party (join_party was false).' : 'No campaign is open, so they\'re not in a party yet: use add_to_party after opening one.';
         return textResult(`Created ${describeCharacter(created)} [${created.id}].\n${formatStats(created.stats)}\n${joined}`);
     });
@@ -348,7 +407,9 @@ Next: create_character (or add_to_party for existing characters), then use the "
                 return errorResult(`The party already has a character named ${c.name}. Two would make every tool call ambiguous.`);
             }
             db.addCharacterToCampaign(campaign.id, c.id);
-            lines.push(`${c.name} joined the party of "${campaign.name}".`);
+            const player = seat?.kind === 'player' && ai_ally !== true ? seat.name : null;
+            if (player) db.setCharacterPlayer(campaign.id, c.id, player);
+            lines.push(`${c.name} joined the party of "${campaign.name}"${player ? `, played by ${player}` : ''}.`);
         } else if (ai_ally === undefined) {
             lines.push(`${c.name} is already in the party.`);
         }
@@ -372,44 +433,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
         const found = pick(party(campaign.id), character, 'party member', 'get_game_state lists the party.');
         if (!found.item) return errorResult(found.error);
         db.removeCharacterFromCampaign(campaign.id, found.item.id);
-        if (turn) turn.characterIds = turn.characterIds.filter(id => id !== found.item.id);
         return textResult(`${found.item.name} left the party of "${campaign.name}".`);
-    });
-
-    // ── Player turns ─────────────────────────────────────────────────
-
-    tool('begin_player_turn', {
-        title: 'Begin player turn',
-        description: 'Apply the multiplayer table rules to one player message, the way the chat app does: tools act only for this player\'s characters, allow one combat action (on that character\'s initiative turn) and one move. Call it again for each new message; end_player_turn returns to GM mode.',
-        input: BeginTurn,
-        annotations: WRITE,
-    }, ({ characters, player }) => {
-        const campaign = openCampaign();
-        if (!campaign) return NO_CAMPAIGN;
-        const members = party(campaign.id);
-        const ids: string[] = [];
-        for (const query of characters) {
-            const found = pick(members, query, 'party member', `The party: ${members.map(m => m.name).join(', ') || 'nobody yet'}.`);
-            if (!found.item) return errorResult(found.error);
-            if (!ids.includes(found.item.id)) ids.push(found.item.id);
-        }
-        const names = ids.map(id => members.find(m => m.id === id)!.name);
-        turn = createPlayerTurn(player?.trim() || names.join(' & '), ids);
-
-        const state = db.loadGameState(campaign.id);
-        const current = state.combat?.active ? state.combat.initiative[state.combat.currentTurn] : undefined;
-        const combat = current ? `\nIn combat, it's ${current.name}'s turn.` : '';
-        return textResult(`${describeTurn(db, turn)}${combat}`);
-    });
-
-    tool('end_player_turn', {
-        title: 'End player turn',
-        description: 'Back to GM mode: tools can act for any character, with no per-message limits.',
-        input: Empty,
-        annotations: WRITE,
-    }, () => {
-        turn = null;
-        return textResult(describeTurn(db, null));
     });
 
     // ── Dice ─────────────────────────────────────────────────────────
@@ -436,12 +460,16 @@ Next: create_character (or add_to_party for existing characters), then use the "
             description: action.description,
             input: action.parameters,
             annotations: READ_ONLY_ACTIONS.has(action.name) ? READ : WRITE,
-        }, async params => {
+        }, async (params, mcpCtx) => {
             const campaign = openCampaign();
             if (!campaign) return NO_CAMPAIGN;
-            const ctx: ActionContext = { db, campaignId: campaign.id, turn: turn ?? undefined, npcBrain };
+            const wait = seated(campaign, mcpCtx);
+            if (wait) return wait;
+            const members = party(campaign.id);
+            const playerAway = awayFor(seat!, members);
+            const ctx: ActionContext = { db, campaignId: campaign.id, turn: turnFor(seat!, members), npcBrain, playerAway };
             const result = await action.execute(ctx, params);
-            return toToolResult(result, NO_STATE_NOTE.has(action.name) ? undefined : buildStateNote(db, campaign.id));
+            return toToolResult(result, NO_STATE_NOTE.has(action.name) ? undefined : buildStateNote(db, campaign.id, playerAway));
         });
     }
 
@@ -451,16 +479,22 @@ Next: create_character (or add_to_party for existing characters), then use the "
         title: 'Play: be the Dungeon Master',
         description: 'The DM rules, the adventure, the party, and where things stand. Optionally opens a campaign first.',
         argsSchema: jsonSchema(PlayArgs),
-    }, ({ campaign: query }) => {
+    }, ({ campaign: query }, ctx) => {
         let note = '';
         if (query?.trim()) {
             const found = findCampaign(query);
             if (found.item) setCampaign(found.item);
             else note = `\n\n(Couldn't open "${query}": ${found.error})`;
         }
+        const campaign = openCampaign();
+        if (campaign) {
+            const settled = settleSeat(campaign, ctx);
+            if (settled && 'ask' in settled) return settled.ask;
+            if (settled) note += `\n\n${settled.stop}`;
+        }
         return {
             description: 'Dungeon Master brief',
-            messages: [{ role: 'user', content: { type: 'text', text: playBrief(db, openCampaign(), turn) + note } }],
+            messages: [{ role: 'user', content: { type: 'text', text: playBrief(db, campaign, seat) + note } }],
         };
     });
 

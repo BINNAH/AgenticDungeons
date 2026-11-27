@@ -148,6 +148,7 @@ export class GameDB {
 
         const ccCols = columnNames('campaign_characters');
         addColumn('campaign_characters', ccCols, 'auto_combat', 'INTEGER NOT NULL DEFAULT 0');
+        addColumn('campaign_characters', ccCols, 'player', 'TEXT');
     }
 
     // ── Campaign CRUD ────────────────────────────────────────────
@@ -189,7 +190,7 @@ export class GameDB {
         const ids = campaigns.map(c => c.id);
         const placeholders = ids.map(() => '?').join(',');
         const rows = this.db.prepare(`
-            SELECT c.*, cc.campaign_id, cc.is_active, cc.joined_at, cc.auto_combat
+            SELECT c.*, cc.campaign_id, cc.is_active, cc.joined_at, cc.auto_combat, cc.player
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
             WHERE cc.campaign_id IN (${placeholders}) AND c.deleted_at IS NULL
@@ -275,7 +276,7 @@ export class GameDB {
     }
 
     private parseCharacterRow(row: any): Character {
-        const { deleted_at: _deleted, campaign_id: _campaign, is_active: _active, joined_at: _joined, auto_combat: _auto, ...rest } = row;
+        const { deleted_at: _deleted, campaign_id: _campaign, is_active: _active, joined_at: _joined, auto_combat: _auto, player: _player, ...rest } = row;
         return {
             ...rest,
             stats: row.stats ? JSON.parse(row.stats) : null,
@@ -289,6 +290,7 @@ export class GameDB {
             ...this.parseCharacterRow(row),
             is_active: !!row.is_active,
             auto_combat: !!row.auto_combat,
+            player: row.player ?? null,
             joined_at: row.joined_at,
         };
     }
@@ -404,9 +406,16 @@ export class GameDB {
         ).run(enabled ? 1 : 0, campaignId, characterId);
     }
 
+    /** Record who plays a party member (a player's name), or null for nobody. */
+    setCharacterPlayer(campaignId: string, characterId: string, player: string | null): void {
+        this.db.prepare(
+            'UPDATE campaign_characters SET player = ? WHERE campaign_id = ? AND character_id = ?'
+        ).run(player, campaignId, characterId);
+    }
+
     getCampaignCharacters(campaignId: string): CampaignCharacter[] {
         const rows = this.db.prepare(`
-            SELECT c.*, cc.is_active, cc.joined_at, cc.auto_combat
+            SELECT c.*, cc.is_active, cc.joined_at, cc.auto_combat, cc.player
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
             WHERE cc.campaign_id = ? AND c.deleted_at IS NULL

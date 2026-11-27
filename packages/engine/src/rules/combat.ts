@@ -25,6 +25,8 @@ export interface CombatDeps {
     db: GameDB;
     npcBrain?: NpcBrain;
     onCharacterUpdated?: (characterId: string) => void;
+    /** True when this player character's player isn't here. See autopilotIds. */
+    playerAway?: (characterId: string) => boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -506,16 +508,39 @@ function finishCombat(state: GameState): void {
     state.enemies = combat.enemies.filter(e => e.hp > 0).map(e => ({ ...e }));
 }
 
-/** Run NPC/ally/dying turns until it's an active PC's turn or combat ends. */
+/**
+ * Player characters in this fight whose player isn't here (`playerAway`). The
+ * engine plays their turns the way it plays an AI ally's, so one absent player
+ * doesn't stall everyone. Only while someone else is here: if every player
+ * character's player is away, nobody is on autopilot and combat waits as usual.
+ */
+export function autopilotIds(combat: CombatState, characters: CampaignCharacter[], playerAway?: (characterId: string) => boolean): Set<string> {
+    if (!playerAway) return new Set();
+    const pcs = combat.initiative
+        .filter(e => e.type === 'pc')
+        .map(e => characters.find(c => c.id === e.id))
+        .filter((c): c is CampaignCharacter => c !== undefined && !isDead(c));
+    const away = pcs.filter(c => playerAway(c.id));
+    return away.length < pcs.length ? new Set(away.map(c => c.id)) : new Set();
+}
+
+/** A player character whose player isn't here takes their turn as an AI ally would. */
+async function runAutopilotTurn(char: CampaignCharacter, state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector): Promise<void> {
+    collector.text(`${char.name}'s player isn't here, so ${char.name} fights on autopilot.`);
+    await resolveAllyTurn(char, state, characters, deps, collector);
+}
+
+/** Run NPC/ally/dying/autopilot turns until it's an active PC's turn or combat ends. */
 async function runNpcTurns(state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector): Promise<void> {
     const combat = state.combat!;
     debug(`[npc] runNpcTurns round=${combat.round} turn=${combat.currentTurn}`);
+    const autopilot = autopilotIds(combat, characters, deps.playerAway);
 
     while (true) {
         const current = combat.initiative[combat.currentTurn];
         if (!current) break;
 
-        // Dying/dead PCs are auto-resolved, not prompted. Only stop for an ACTIVE PC.
+        // Dying/dead PCs are auto-resolved, not prompted. Only stop for an ACTIVE PC whose player is here.
         if (current.type === 'pc') {
             const pcChar = characters.find(c => c.id === current.id);
             if (!pcChar) break;
@@ -523,7 +548,13 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
                 collector.text(`${current.name} is dead. Skipping turn.`);
             } else if ((pcChar.hp_current ?? pcChar.hp_max ?? 1) <= 0) {
                 runDyingTurn(pcChar, state, deps, collector);
-                if (isAlive(pcChar)) break; // a natural 20 wakes them at 1 HP, and they take this turn
+                if (isAlive(pcChar)) {
+                    // A natural 20 wakes them at 1 HP, and they take this turn.
+                    if (!autopilot.has(pcChar.id)) break;
+                    await runAutopilotTurn(pcChar, state, characters, deps, collector);
+                }
+            } else if (autopilot.has(pcChar.id)) {
+                await runAutopilotTurn(pcChar, state, characters, deps, collector);
             } else {
                 break; // active PC — wait for input
             }
@@ -682,6 +713,22 @@ export async function advancePlayerTurn(
         collector.add({ type: 'turn_prompt', name: next.name, characterType: next.type });
         collector.text(`${next.name}'s turn. What do you do?`);
     }
+}
+
+/**
+ * Combat is waiting on a character whose player isn't here (they left on
+ * their own turn): play that turn now, and the automatic turns after it, up
+ * to the next player who is here. Returns true if anything ran.
+ */
+export async function runAutopilotTurns(
+    state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+): Promise<boolean> {
+    const combat = state.combat;
+    if (!combat?.active) return false;
+    const current = combat.initiative[combat.currentTurn];
+    if (!current || !autopilotIds(combat, characters, deps.playerAway).has(current.id)) return false;
+    await runNpcTurns(state, characters, deps, collector);
+    return true;
 }
 
 /** Living enemies: the combat roster during a fight, otherwise the scene. */

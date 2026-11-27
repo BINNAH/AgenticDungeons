@@ -20,6 +20,11 @@ export function findByName<T extends { name: string }>(items: T[], query: string
     return items.find(e => e.name.toLowerCase() === q || e.name.toLowerCase().includes(q)) || null;
 }
 
+/** Whether two player names (CampaignCharacter.player) are the same person: case and spacing don't count. */
+export function samePlayer(a: string, b: string): boolean {
+    return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 export function characterNames(characters: CampaignCharacter[]): string {
     return characters.map(c => c.name).join(', ');
 }

@@ -4,8 +4,10 @@
  * Every refusal tells the DM what to do instead, so a refused call becomes
  * "narrate and wait" rather than a retry loop.
  */
+import type { CombatEventCollector } from '../events';
+import { runAutopilotTurns } from '../rules/combat';
 import type { CampaignCharacter, GameState } from '../types';
-import { textResult, type ActionContext, type ActionResult } from './types';
+import { collectorResult, textResult, type ActionContext, type ActionResult } from './types';
 
 /** Refuse if the speaking player doesn't control this character. */
 export function checkActor(ctx: ActionContext, char: CampaignCharacter): ActionResult | null {
@@ -44,6 +46,25 @@ export function checkCombatAction(ctx: ActionContext, state: GameState, char: Ca
         return textResult(`${char.name}'s action for this message is already used. Narrate the outcome and end your turn; ${char.name}'s player chooses their next action in their next message.`);
     }
     return null;
+}
+
+/**
+ * checkCombatAction, after catching up: if combat is waiting on someone whose
+ * player isn't here, the engine plays those turns first, into `collector`
+ * (and saves). A refusal then carries what just happened, so the DM can
+ * narrate it. Call only while combat is active.
+ */
+export async function readyCombatAction(
+    ctx: ActionContext, state: GameState, characters: CampaignCharacter[], char: CampaignCharacter, collector: CombatEventCollector,
+): Promise<ActionResult | null> {
+    const caughtUp = await runAutopilotTurns(state, characters, ctx, collector);
+    if (caughtUp) {
+        ctx.db.saveGameState(ctx.campaignId!, state);
+        if (!state.combat?.active) return collectorResult(collector, `The fight ended before ${char.name}'s turn came up.`);
+    }
+    const refused = checkCombatAction(ctx, state, char);
+    if (!refused || !caughtUp) return refused;
+    return collectorResult(collector, refused.content[0].text);
 }
 
 /** Record that this message's combat action is spent. */

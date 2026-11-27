@@ -11,8 +11,7 @@ import { createDndMcpServer, type DndMcpOptions } from '../src';
 
 const SETUP_TOOLS = [
     'list_adventures', 'list_campaigns', 'new_campaign', 'open_campaign', 'get_game_state',
-    'list_characters', 'create_character', 'add_to_party', 'remove_from_party',
-    'begin_player_turn', 'end_player_turn', 'roll_dice',
+    'list_characters', 'create_character', 'add_to_party', 'remove_from_party', 'roll_dice',
 ];
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -20,13 +19,34 @@ afterEach(async () => {
     while (cleanups.length) await cleanups.pop()!();
 });
 
+/** What the person answers when the server asks them something (an elicitation). */
+interface Question {
+    message: string;
+    requestedSchema: { properties: Record<string, { enum?: string[] }> };
+}
+type Answer = { action: 'accept'; content: Record<string, string> } | { action: 'decline' | 'cancel' };
+
+interface ConnectOptions extends Partial<DndMcpOptions> {
+    /** Answers the server's questions; without it, the client can't be asked anything. */
+    ask?: (question: Question) => Answer;
+    /** 'auto' negotiates the 2026 protocol (questions ride on retried calls); default is the 2025 handshake. */
+    protocol?: 'legacy' | 'auto';
+}
+
 /** An MCP client connected in memory to a server over a fresh database. */
-async function connect(options: Partial<DndMcpOptions> = {}) {
-    const db = options.db ?? new GameDB(':memory:');
-    const server = createDndMcpServer({ ...options, db });
+async function connect(options: ConnectOptions = {}) {
+    const { ask, protocol, ...serverOptions } = options;
+    const db = serverOptions.db ?? new GameDB(':memory:');
+    const server = createDndMcpServer({ ...serverOptions, db });
     const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
-    const client = new Client({ name: 'test', version: '0' });
+    const client = new Client({ name: 'test', version: '0' }, {
+        capabilities: ask ? { elicitation: {} } : {},
+        versionNegotiation: { mode: protocol ?? 'legacy' },
+    });
+    if (ask) {
+        client.setRequestHandler('elicitation/create', async request => ask(request.params as unknown as Question));
+    }
     await client.connect(clientSide);
     cleanups.push(async () => {
         await client.close();
@@ -43,12 +63,32 @@ async function connect(options: Partial<DndMcpOptions> = {}) {
 }
 
 /** A goblin-cave campaign with Aria (fighter) and Bram (wizard) in the party. */
-async function goblinCave() {
-    const t = await connect();
+async function goblinCave(options: ConnectOptions = {}) {
+    const t = await connect(options);
     await t.call('new_campaign', { adventure: 'goblin' });
     await t.call('create_character', { name: 'Aria', class: 'fighter', race: 'Human' });
     await t.call('create_character', { name: 'Bram', class: 'wizard', race: 'Elf' });
     return t;
+}
+
+/** The goblin cave as the web app left it: Alice plays Aria, Bob plays Bram. Not yet reopened. */
+async function sharedCave(options: ConnectOptions = {}) {
+    const t = await goblinCave(options);
+    const campaignId = t.db.listCampaigns()[0].id;
+    const [aria, bram] = t.db.getCampaignCharacters(campaignId);
+    t.db.setCharacterPlayer(campaignId, aria.id, 'Alice');
+    t.db.setCharacterPlayer(campaignId, bram.id, 'Bob');
+    return { ...t, campaignId, aria, bram };
+}
+
+/** Answers every question with this choice (and name), counting the questions. */
+function answering(player: string, name?: string) {
+    const asked: Question[] = [];
+    const ask = (q: Question): Answer => {
+        asked.push(q);
+        return { action: 'accept', content: name ? { player, name } : { player } };
+    };
+    return { asked, ask };
 }
 
 describe('MCP server', () => {
@@ -116,27 +156,92 @@ describe('MCP server', () => {
         expect(r.text).toMatch(/COMBAT, round \d+\. Turn: /);
     });
 
-    it('applies table rules for a player turn, and GM mode lifts them', async () => {
-        const { call } = await goblinCave();
-        const begun = await call('begin_player_turn', { characters: ['aria'], player: 'Sam' });
-        expect(begun.text).toContain('Player turn: Sam, playing Aria');
-
-        const other = await call('unit_action', { character_name: 'Bram', action_type: 'dodge' });
-        expect(other.text).toContain("Can't act for Bram: this message is from Sam");
-
-        expect((await call('move_to', { location: 'forest_trail' })).text).toContain('Location: Forest Trail');
-        expect((await call('move_to', { location: 'cave_entrance' })).text).toContain('already moved once');
-        expect((await call('get_game_state')).text).toContain('move used');
-
-        await call('end_player_turn');
+    it('lets one person play everyone when the party names no players, without asking', async () => {
+        const { asked, ask } = answering('Game master (every character)');
+        const { call } = await goblinCave({ ask });
+        expect((await call('get_game_state')).text).toContain('Players: the person at this keyboard plays every character.');
+        expect((await call('unit_action', { character_name: 'Bram', action_type: 'dodge' })).text).toContain('Bram takes the Dodge action');
+        // No per-message limits over MCP: the server can't see where messages end.
+        await call('move_to', { location: 'forest_trail' });
         expect((await call('move_to', { location: 'cave_entrance' })).text).toContain('Location: Cave Entrance');
+        expect(asked).toHaveLength(0);
     });
 
-    it('names the party when a player turn names someone else', async () => {
-        const { call } = await goblinCave();
-        const r = await call('begin_player_turn', { characters: ['Nobody'] });
-        expect(r.isError).toBe(true);
-        expect(r.text).toContain('The party: Aria, Bram');
+    for (const protocol of ['legacy', 'auto'] as const) {
+        it(`asks who is playing when the party names players, and holds them to their own characters (${protocol} protocol)`, async () => {
+            const { asked, ask } = answering('Alice (Aria)');
+            const { call } = await sharedCave({ ask, protocol });
+
+            const opened = await call('open_campaign', { campaign: 'goblin' });
+            expect(asked).toHaveLength(1);
+            expect(asked[0].message).toContain('Who\'s playing "The Goblin Cave" here?');
+            expect(asked[0].requestedSchema.properties.player.enum).toEqual(['Alice (Aria)', 'Bob (Bram)', 'Someone new', 'Game master (every character)']);
+            expect(opened.text).toContain('Players: Alice is at this keyboard, playing Aria. Bob plays Bram: tools won\'t act for them');
+
+            const refused = await call('unit_action', { character_name: 'Bram', action_type: 'dodge' });
+            expect(refused.text).toContain("Can't act for Bram: this message is from Alice");
+            expect((await call('talk_to_npc', { character_name: 'Bram', npc: 'maren' })).text).toContain("Can't act for Bram");
+            expect((await call('unit_action', { character_name: 'Aria', action_type: 'dodge' })).text).toContain('Aria takes the Dodge action');
+            expect(asked).toHaveLength(1); // settled until the campaign is opened again
+        });
+    }
+
+    it('in combat, the engine plays the turns of players who are not here', async () => {
+        const { ask } = answering('Alice (Aria)');
+        const { call } = await sharedCave({ ask });
+        await call('open_campaign', { campaign: 'goblin' });
+        const restore = setRandomSource(() => 0); // every d20 rolls 1: initiative goes by DEX, goblin first
+        cleanups.push(restore);
+        await call('spawn_enemies', { enemies: [{ name: 'goblin' }] });
+        await call('start_combat', { enemy_names: [] });
+        expect((await call('get_game_state')).text).toContain('Turn: Aria. Order: Goblin → Aria → Bram (player away: autopilot).');
+
+        const r = await call('unit_action', { character_name: 'Aria', action_type: 'dodge' });
+        expect(r.text).toContain("Bram's player isn't here, so Bram fights on autopilot.");
+        expect(r.text).toContain("Aria's turn. What do you do?");
+    });
+
+    it('lets a game master act for everyone', async () => {
+        const { ask } = answering('Game master (every character)');
+        const { call } = await sharedCave({ ask });
+        expect((await call('open_campaign', { campaign: 'goblin' })).text).toContain('Players: the person at this keyboard is the game master');
+        expect((await call('unit_action', { character_name: 'Bram', action_type: 'dodge' })).text).toContain('Bram takes the Dodge action');
+    });
+
+    it('seats someone new under their name: their new characters are theirs', async () => {
+        const answers: Answer[] = [
+            { action: 'accept', content: { player: 'Someone new' } }, // forgot the name
+            { action: 'accept', content: { player: 'Someone new', name: 'Cara' } },
+        ];
+        const asked: Question[] = [];
+        const { call, db, campaignId } = await sharedCave({ ask: q => { asked.push(q); return answers.shift()!; } });
+
+        const opened = await call('open_campaign', { campaign: 'goblin' });
+        expect(asked).toHaveLength(2);
+        expect(asked[1].message).toMatch(/^Type your name to join as someone new\./);
+        expect(opened.text).toContain('Players: Cara is at this keyboard, playing nobody yet');
+
+        const made = await call('create_character', { name: 'Cora', class: 'cleric' });
+        expect(made.text).toContain('played by Cara');
+        expect(db.getCampaignCharacters(campaignId).find(c => c.name === 'Cora')?.player).toBe('Cara');
+        expect((await call('unit_action', { character_name: 'Aria', action_type: 'dodge' })).text).toContain("Can't act for Aria");
+    });
+
+    it('does nothing when the person declines to say, and asks again on the next game tool', async () => {
+        const answers: Answer[] = [{ action: 'decline' }, { action: 'accept', content: { player: 'Bob (Bram)' } }];
+        const { call } = await sharedCave({ ask: () => answers.shift()! });
+
+        const opened = await call('open_campaign', { campaign: 'goblin' });
+        expect(opened.text).toContain('Nobody said who is playing. The next game tool asks again.');
+        expect((await call('unit_action', { character_name: 'Bram', action_type: 'dodge' })).text).toContain('Bram takes the Dodge action');
+        expect(answers).toHaveLength(0);
+    });
+
+    it('acts for everyone when the client cannot ask, and tells the DM whose characters are whose', async () => {
+        const { call } = await sharedCave();
+        const r = await call('open_campaign', { campaign: 'goblin' });
+        expect(r.text).toContain("Players: this client can't ask who is playing, so tools act for every character. Alice plays Aria; Bob plays Bram");
+        expect((await call('list_campaigns')).text).toContain('Party: Aria (Alice), Bram (Bob).');
     });
 
     it('adds library characters to the party and toggles AI allies', async () => {

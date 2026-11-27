@@ -13,7 +13,7 @@ import {
     advancePlayerTurn, autoStartCombat, beginCombat, resolveAttack, resolveCast,
 } from '../rules/combat';
 import { findByName, findCharacter } from '../util';
-import { checkActor, checkCanAct, checkCombatAction, useAction } from './gates';
+import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionContext } from './types';
 
 export const startCombat = defineAction({
@@ -119,7 +119,7 @@ export const unitAction = defineAction({
 
         const inCombat = state.combat?.active ?? false;
         if (inCombat) {
-            const refused = checkCombatAction(ctx, state, char);
+            const refused = await readyCombatAction(ctx, state, characters, char, collector);
             if (refused) return refused;
         }
 

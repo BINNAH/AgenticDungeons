@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@mariozechner/pi-ai';
-import { dmActions } from '@agentic-dnd/engine';
+import { dmActions, setRandomSource, spawnEnemies } from '@agentic-dnd/engine';
 import { createDndServer, type DndServer } from '../src/app';
 import type { TtsProvider } from '../src/tts';
 import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
@@ -255,6 +255,83 @@ describe('playing at the table', () => {
         const table = await again.waitFor('table');
         expect(table.players.find(p => p.name === 'Alice')?.characterIds).toEqual([ariaId]);
         alice = again;
+    });
+
+    it('saves who plays whom in the party data', async () => {
+        const { body } = await api('GET', `/campaigns/${campaignId}`);
+        const playerOf = (id: string) => body.characters.find((c: { id: string }) => c.id === id).player;
+        expect(playerOf(ariaId)).toBe('Alice');
+        expect(playerOf(bramId)).toBe('Bob');
+    });
+
+    it('gives a returning player their characters back by name, even from another device', async () => {
+        alice.close();
+        const laptop = await TestClient.connect(wsUrl);
+        laptop.send({ type: 'hello', clientId: 'alice-laptop-client-id', name: 'Alice' });
+        const { playerId } = await laptop.waitFor('welcome');
+        laptop.send({ type: 'join', sessionId });
+        const table = await laptop.waitFor('table');
+        expect(table.players.find(p => p.id === playerId)?.characterIds).toEqual([ariaId]);
+        alice = laptop;
+    });
+
+    it("plays an away player's character in combat, so the fight doesn't wait for them", async () => {
+        const since = bob.mark();
+        alice.close();
+        await bob.waitFor('players', m => !m.players.some(p => p.name === 'Alice' && p.online), since);
+
+        await spawnEnemies.execute({ db: dnd.db, campaignId }, { enemies: [{ name: 'goblin' }] });
+        const restore = setRandomSource(() => 0); // every d20 rolls 1: all tie at 3 initiative, PCs first in party order
+        try {
+            dmScript.push(
+                { toolCalls: [{ name: 'unit_action', args: { character_name: 'Bram', action_type: 'attack', target: 'goblin' } }] },
+                { text: 'Steel rings out.' },
+            );
+            bob.send({ type: 'say', text: 'I attack the goblin!' });
+            const started = await bob.waitFor('tool_end', m => m.name === 'unit_action', since);
+            expect(started.result).toContain("Aria's player isn't here, so Aria fights on autopilot.");
+            const state = await bob.waitFor('game_state', m => !!m.state.combat?.active, since);
+            const combat = state.state.combat!;
+            expect(combat.initiative[combat.currentTurn].name).toBe('Bram'); // Aria's turn ran itself; now Bob's
+            await bob.waitFor('dm_done', () => true, since);
+        } finally {
+            restore();
+        }
+    });
+});
+
+describe('after a restart', () => {
+    it('shows players from the party data who are not back yet, and gives them their characters when they are', async () => {
+        const restarted = createDndServer({ dataDir, llm: null });
+        const app = express();
+        app.use('/api', restarted.router);
+        const s = createServer(app);
+        restarted.attachWebSocket(s);
+        await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+        const url = `ws://127.0.0.1:${(s.address() as AddressInfo).port}/ws`;
+        const clients: TestClient[] = [];
+        try {
+            const bobAgain = await TestClient.connect(url);
+            clients.push(bobAgain);
+            bobAgain.send({ type: 'hello', clientId: 'bob-secret-client-id', name: 'Bob' });
+            bobAgain.send({ type: 'join', sessionId });
+            const table = await bobAgain.waitFor('table');
+            expect(table.players).toEqual(expect.arrayContaining([
+                expect.objectContaining({ name: 'Bob', online: true, characterIds: [bramId] }),
+                expect.objectContaining({ name: 'Alice', online: false, characterIds: [ariaId] }),
+            ]));
+
+            const aliceAgain = await TestClient.connect(url);
+            clients.push(aliceAgain);
+            aliceAgain.send({ type: 'hello', clientId: 'alice-secret-client-id', name: 'Alice' });
+            aliceAgain.send({ type: 'join', sessionId });
+            const seated = await bobAgain.waitFor('players', m => m.players.some(p => p.name === 'Alice' && p.online));
+            expect(seated.players.filter(p => p.name === 'Alice')).toEqual([expect.objectContaining({ online: true, characterIds: [ariaId] })]);
+        } finally {
+            for (const c of clients) c.close();
+            restarted.close();
+            await new Promise(resolve => s.close(resolve));
+        }
     });
 });
 

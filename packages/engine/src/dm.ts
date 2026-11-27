@@ -8,7 +8,7 @@
  * rides along as a compact <game-state> block instead.
  */
 import { getCampaignTemplate } from './campaigns';
-import { getEffectiveHp, getEffectiveHpMax } from './rules/combat';
+import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
 import type { GameDB } from './db';
 import type { Campaign, CampaignCharacter } from './types';
 
@@ -103,8 +103,9 @@ export function buildSystemPrompt(
 }
 
 /** A compact snapshot of the live game for the DM, appended to each player message. */
-export function buildStateNote(db: GameDB, campaignId: string): string {
+export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (characterId: string) => boolean): string {
     const state = db.loadGameState(campaignId);
+    const party = db.getCampaignCharacters(campaignId).filter(c => c.is_active);
     const lines: string[] = [];
 
     const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
@@ -126,14 +127,15 @@ export function buildStateNote(db: GameDB, campaignId: string): string {
     if (state.combat?.active) {
         const c = state.combat;
         const current = c.initiative[c.currentTurn];
-        const order = c.initiative.map(e => e.name).join(' → ');
+        // Player characters whose player isn't here: the engine plays their turns.
+        const autopilot = autopilotIds(c, party, playerAway);
+        const order = c.initiative.map(e => (autopilot.has(e.id) ? `${e.name} (player away: autopilot)` : e.name)).join(' → ');
         lines.push(`COMBAT, round ${c.round}. Turn: ${current?.name ?? '?'}. Order: ${order}.`);
         lines.push(`Enemies: ${c.enemies.map(e => `${e.name} ${e.hp}/${e.hp_max} HP${e.hp <= 0 ? ' (down)' : ''}`).join(', ')}.`);
     } else if (state.enemies.length) {
         lines.push(`Enemies present (not fighting yet): ${state.enemies.map(e => `${e.name} ${e.hp}/${e.hp_max} HP`).join(', ')}.`);
     }
 
-    const party = db.getCampaignCharacters(campaignId).filter(c => c.is_active);
     if (party.length) {
         const status = party.map(c => {
             if (c.died_at != null) return `${c.name} DEAD`;

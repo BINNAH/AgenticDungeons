@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, createPlayerTurn, damagePC, healPC, resolveAttack, resolveCast,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, resolveAttack, resolveCast,
     setRandomSource, skillCheck, spawnEnemies, startCombat, unitAction, useConsumable, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
@@ -208,6 +208,58 @@ describe('unit_action', () => {
         const { text } = await run(useConsumable, { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) }, { character_name: 'Bram', item: 'potion' });
         expect(text).toMatch(/It's not Bram's turn — it's Aria's/);
         expect(db.getCharacter(bram.id)?.inventory?.items).toHaveLength(1); // not consumed
+    });
+});
+
+describe('players who are away', () => {
+    /** Aria and Bram (and Cora, if asked) vs one goblin. With minRolls everyone ties at 3: PCs first, in party order. */
+    async function fight(withCora = false) {
+        const s = setup();
+        const aria = addCharacter(s.db, s.campaignId, FIGHTER);
+        const bram = addCharacter(s.db, s.campaignId, WIZARD);
+        const cora = withCora ? addCharacter(s.db, s.campaignId, { ...FIGHTER, name: 'Cora' }) : undefined;
+        await run(spawnEnemies, s.ctx, { enemies: [{ name: 'goblin' }] });
+        restore = minRolls();
+        return { ...s, aria, bram, cora };
+    }
+
+    it('the engine plays an away player\'s turns, and combat stops for the player who is here', async () => {
+        const { db, campaignId, ctx, aria, bram } = await fight();
+        const away = { ...ctx, playerAway: (id: string) => id === bram.id };
+        await run(startCombat, away, { enemy_names: [] });
+        expect(buildStateNote(db, campaignId, away.playerAway)).toContain('Order: Aria → Bram (player away: autopilot) → Goblin.');
+
+        const { text } = await run(unitAction, { ...away, turn: createPlayerTurn('Aria', [aria.id]) }, { character_name: 'Aria', action_type: 'dodge' });
+        expect(text).toContain("Bram's player isn't here, so Bram fights on autopilot.");
+        expect(text).toContain('Bram attacks Goblin');
+        expect(text).toContain("Aria's turn. What do you do?");
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
+        expect(combat.round).toBe(2);
+    });
+
+    it('waits for players as usual when nobody is here', async () => {
+        const { db, campaignId, ctx } = await fight();
+        const { text } = await run(startCombat, { ...ctx, playerAway: () => true }, { enemy_names: [] });
+        expect(text).not.toContain('autopilot');
+        expect(buildStateNote(db, campaignId, () => true)).not.toContain('autopilot');
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
+    });
+
+    it('a player who left on their own turn: the next action plays that turn first, and a refusal says what happened', async () => {
+        const { db, campaignId, ctx, aria, bram } = await fight(true);
+        await run(startCombat, ctx, { enemy_names: [] });
+        await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dodge' }); // now it's Bram's turn
+        expect(db.loadGameState(campaignId).combat!.currentTurn).toBe(1);
+
+        // Bram's player leaves. Aria's player tries to act out of turn.
+        const away = { ...ctx, playerAway: (id: string) => id === bram.id, turn: createPlayerTurn('Aria', [aria.id]) };
+        const { text } = await run(unitAction, away, { character_name: 'Aria', action_type: 'dodge' });
+        expect(text).toMatch(/^It's not Aria's turn — it's Cora's\./);
+        expect(text).toContain('Bram fights on autopilot');
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Cora'); // Bram's turn was played and saved
     });
 });
 

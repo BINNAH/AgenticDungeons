@@ -6,11 +6,17 @@
  * claimed characters become that turn's PlayerTurn, so the DM can only act
  * for the person who actually spoke. The identity comes from the server-side
  * connection, never from anything the client or the model asserts.
+ *
+ * Claims live here, by connection. Who plays whom is also saved in the party
+ * data by player name, so a returning player gets their characters back after
+ * a restart, and the MCP server knows whose characters are whose. A player
+ * character nobody here is playing runs on autopilot in combat (the engine
+ * plays their turns), so one absent player doesn't stall the fight.
  */
 import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions,
+    createPlayerTurn, dmActions, samePlayer,
     type ActionContext, type CombatEvent, type GameDB, type NpcBrain, type PlayerTurn,
 } from '@agentic-dnd/engine';
 import type { WebSocket } from 'ws';
@@ -76,9 +82,11 @@ export class Table {
 
     sit(playerId: string, name: string, ws: WebSocket): void {
         const seat = this.seats.get(playerId) ?? { id: playerId, name, sockets: new Set<WebSocket>() };
+        const renamed = seat.name !== name;
         seat.name = name;
         seat.sockets.add(ws);
         this.seats.set(playerId, seat);
+        this.restoreClaims(seat, renamed);
         const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
@@ -98,28 +106,67 @@ export class Table {
         this.broadcast({ type: 'players', players: this.players() });
     }
 
+    /**
+     * Everyone at the table: the seats, plus players the party data names who
+     * haven't sat down since the server started (offline, holding their characters).
+     */
     players(): PlayerInfo[] {
-        return [...this.seats.values()].map(s => ({
+        const seated: PlayerInfo[] = [...this.seats.values()].map(s => ({
             id: s.id,
             name: s.name,
             online: s.sockets.size > 0,
             characterIds: this.characterIdsOf(s.id),
         }));
+        const absent = new Map<string, PlayerInfo>();
+        for (const c of this.party()) {
+            if (!c.player || this.claims.has(c.id) || seated.some(p => samePlayer(p.name, c.player!))) continue;
+            const key = c.player.toLowerCase();
+            const entry = absent.get(key) ?? { id: `saved:${key}`, name: c.player, online: false, characterIds: [] };
+            entry.characterIds.push(c.id);
+            absent.set(key, entry);
+        }
+        return [...seated, ...absent.values()];
     }
 
     private characterIdsOf(playerId: string): string[] {
         return [...this.claims].filter(([, pid]) => pid === playerId).map(([cid]) => cid);
     }
 
+    private party() {
+        return this.deps.db.getCampaignCharacters(this.campaignId).filter(c => c.is_active);
+    }
+
+    private isOnline(playerId: string | undefined): boolean {
+        return !!playerId && (this.seats.get(playerId)?.sockets.size ?? 0) > 0;
+    }
+
+    /**
+     * A player sat down: give them back the characters the party data says
+     * they play, unless someone here has taken them since. A renamed player's
+     * characters are saved under the new name.
+     */
+    private restoreClaims(seat: Seat, renamed: boolean): void {
+        for (const c of this.party()) {
+            const holder = this.claims.get(c.id);
+            if (holder === seat.id) {
+                if (renamed) this.deps.db.setCharacterPlayer(this.campaignId, c.id, seat.name);
+            } else if (c.player && samePlayer(c.player, seat.name) && !this.isOnline(holder)) {
+                this.claims.set(c.id, seat.id);
+            }
+        }
+    }
+
     /** Claim a character. Returns an error message, or null on success. */
     claim(playerId: string, characterId: string): string | null {
-        const member = this.deps.db.getCampaignCharacters(this.campaignId).find(c => c.id === characterId);
+        const member = this.party().find(c => c.id === characterId);
         if (!member) return 'That character is not in this campaign.';
         const holder = this.claims.get(characterId);
-        if (holder && holder !== playerId && (this.seats.get(holder)?.sockets.size ?? 0) > 0) {
+        if (holder && holder !== playerId && this.isOnline(holder)) {
             return `${member.name} is already being played by ${this.seats.get(holder)?.name ?? 'someone else'}.`;
         }
         this.claims.set(characterId, playerId);
+        const name = this.seats.get(playerId)?.name;
+        if (name) this.deps.db.setCharacterPlayer(this.campaignId, characterId, name);
         this.broadcast({ type: 'players', players: this.players() });
         return null;
     }
@@ -127,8 +174,18 @@ export class Table {
     release(playerId: string, characterId: string): void {
         if (this.claims.get(characterId) === playerId) {
             this.claims.delete(characterId);
+            this.deps.db.setCharacterPlayer(this.campaignId, characterId, null);
             this.broadcast({ type: 'players', players: this.players() });
         }
+    }
+
+    /**
+     * A player character nobody here is playing: their player is offline, or
+     * nobody has taken them. In combat the engine plays their turns (while
+     * someone else is here to play; see autopilotIds in the engine).
+     */
+    private playerAway(characterId: string): boolean {
+        return !this.isOnline(this.claims.get(characterId));
     }
 
     // ── Messaging ────────────────────────────────────────────────
@@ -179,6 +236,7 @@ export class Table {
                 const character = db.getCharacter(id);
                 if (character) this.deps.broadcastAll({ type: 'character_updated', character });
             },
+            playerAway: id => this.playerAway(id),
         });
 
         const getApiKey = async (provider: string) => (await llm.getApiKey?.(provider)) ?? 'none';
@@ -265,7 +323,7 @@ export class Table {
 
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, tts.chunker));
         try {
-            await agent.prompt(playerMessageForModel(speaker, text, buildStateNote(db, this.campaignId)));
+            await agent.prompt(playerMessageForModel(speaker, text, buildStateNote(db, this.campaignId, id => this.playerAway(id))));
         } catch (err) {
             this.broadcast({ type: 'dm_error', error: (err as Error).message });
         } finally {

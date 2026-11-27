@@ -144,10 +144,13 @@ What the client gets:
   `open_campaign`, `create_character` (stats default to the standard array
   arranged for the class), `add_to_party` (including AI-controlled allies),
   `remove_from_party`, `list_characters`, `get_game_state`, `roll_dice`.
-- **Table rules on demand**: `begin_player_turn` applies the multiplayer rules
-  to one player message (only their characters act, one combat action, one
-  move); `end_player_turn` returns to GM mode, where anything goes. Handy for
-  testing the rules engine by hand.
+- **Who's playing**: the party data records who plays each character (the web
+  app saves it when a player takes one). If the party names players, opening a
+  campaign asks you, in the client rather than through the model, which one you
+  are, or whether you're the game master. Tools then act only for your
+  characters, and in combat the engine plays the others' turns while their
+  players are away. With no players named, you play everyone. Clients that
+  can't ask questions act for everyone.
 - **A `play` prompt**: the DM rules, the adventure, the party, and where things
   stand.
 

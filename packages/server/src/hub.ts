@@ -29,6 +29,8 @@ export class Hub {
     private readonly tables = new Map<string, Table>();
     private readonly idleTimers = new Map<string, NodeJS.Timeout>();
     private readonly heartbeat: NodeJS.Timeout;
+    /** Shutting down: sockets closing now have no table to leave (the database may already be closed). */
+    private closed = false;
 
     constructor(private readonly deps: Omit<TableDeps, 'broadcastAll'>) {
         this.heartbeat = setInterval(() => {
@@ -61,7 +63,7 @@ export class Hub {
         });
         ws.on('close', () => {
             this.conns.delete(ws);
-            if (conn.table && conn.playerId) this.leaveTable(conn);
+            if (conn.table && conn.playerId && !this.closed) this.leaveTable(conn);
         });
         ws.on('error', () => ws.terminate());
     }
@@ -77,6 +79,7 @@ export class Hub {
     }
 
     close(): void {
+        this.closed = true;
         clearInterval(this.heartbeat);
         for (const timer of this.idleTimers.values()) clearTimeout(timer);
         for (const { ws } of this.conns.values()) ws.terminate();

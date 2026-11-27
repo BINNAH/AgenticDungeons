@@ -54,8 +54,15 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   in `ActionContext.turn` for that whole DM turn. It's never persisted. It
   limits character-committing actions to the speaker's characters, allows one
   turn-consuming combat action per message (on that character's initiative
-  turn), and one move per message. No `turn` = ungated (tests, MCP GM mode). Over
-  MCP, `begin_player_turn` sets one until the next call; `end_player_turn` clears it.
+  turn), and one move per message. No `turn` = ungated (tests, an MCP game master).
+- **Who plays whom** is saved per party member (`campaign_characters.player`, a
+  player's name). The web table sets it on claim/release and restores claims by
+  name when a player sits down. MCP can't see the chat, so it settles a seat once
+  per opened campaign: from that data, asking the person by elicitation (never the
+  model) when the party names players, and builds a fresh PlayerTurn per tool call
+  (who-acts only; no per-message limits). Hosts pass `ActionContext.playerAway`;
+  the engine plays those characters' combat turns like an AI ally's
+  (`autopilotIds`), unless nobody is here at all.
 - **Refusals say what to do instead.** Tool results are for the model:
   "Can't act for X … ask X's player and end your turn" beats "Error". Same
   for REST errors: tell the user which setting to change.

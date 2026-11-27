@@ -88,6 +88,8 @@ export interface CampaignCharacter extends Character {
     joined_at: number;
     /** When true the character is an AI-controlled party ally in combat. */
     auto_combat: boolean;
+    /** Who plays this character: the name of the last player who took them. Null = nobody yet. */
+    player: string | null;
 }
 
 // ── Game State ──────────────────────────────────────────────────────

@@ -200,6 +200,8 @@ export const talkToNpc = defineAction({
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
         const cannot = checkCanAct(char);
         if (cannot) return cannot;
 

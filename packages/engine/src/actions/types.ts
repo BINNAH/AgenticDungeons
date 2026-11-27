@@ -23,15 +23,17 @@ import { CombatEventCollector } from '../events';
  * actually sent it (never from model output), and passes it in ActionContext
  * for that whole DM turn. It is never saved. Rules it enforces:
  *
- * - Actions that commit a character (attack, cast, drink, equip, give, ...)
- *   only work for characters the speaker controls.
+ * - Actions that commit a character (attack, cast, drink, equip, give, talk,
+ *   ...) only work for characters the speaker controls.
  * - In combat, at most one turn-consuming action per message, and only on
  *   that character's initiative turn. Starting combat also uses it up, so
  *   players choose their first combat action in their next message.
  * - At most one location change per message.
  *
+ * A host that can't see message boundaries (MCP) makes a fresh PlayerTurn per
+ * tool call instead: that keeps the first rule and drops the per-message limits.
  * Without a PlayerTurn in the context, actions are ungated (tests, scripts,
- * single-user MCP play).
+ * an MCP game master).
  */
 export interface PlayerTurn {
     /** Who sent the message, for refusal messages (e.g. their character's name). */
@@ -58,6 +60,12 @@ export interface ActionContext {
     npcBrain?: NpcBrain;
     /** Called whenever a character's sheet changes (HP, inventory, slots). */
     onCharacterUpdated?: (characterId: string) => void;
+    /**
+     * True when this player character's player isn't here. The engine then
+     * plays their combat turns like an AI ally's (see autopilotIds). Without
+     * it, combat waits for every player.
+     */
+    playerAway?: (characterId: string) => boolean;
 }
 
 export interface ActionResult {

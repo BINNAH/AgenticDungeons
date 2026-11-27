@@ -105,7 +105,7 @@ function MemberRow({ c, onAlly, onRemove }: { c: PartyMember; onAlly: (v: boolea
                         <span className="text-sm font-semibold text-ink truncate">{c.name}</span>
                         {c.died_at != null && <Badge tone="red">Dead</Badge>}
                     </div>
-                    <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')} · AC {c.ac ?? '—'}</div>
+                    <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`, c.player && `played by ${c.player}`].filter(Boolean).join(' · ')} · AC {c.ac ?? '—'}</div>
                     <div className="flex items-center gap-2 mt-1">
                         <HpBar hp={hp} max={max} className="w-24" />
                         <span className="text-[10px] font-mono text-dim">{hp}/{max}</span>
