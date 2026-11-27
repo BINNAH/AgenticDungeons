@@ -4,7 +4,7 @@
  */
 import type {
     CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView,
-    PartyMember, PortraitInfo, ServerStatus, SessionSummary, SrdData, TranscriptEntry, TtsVoice,
+    NarrationClip, PartyMember, PortraitInfo, ServerStatus, SessionSummary, SrdData, TranscriptEntry, TtsVoice,
 } from './types';
 import type { Campaign } from './types';
 
@@ -14,20 +14,48 @@ export class ApiError extends Error {
     }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     let res: Response;
     try {
         res = await fetch(`/api${path}`, {
             method,
             headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
             body: body === undefined ? undefined : JSON.stringify(body),
+            signal,
         });
-    } catch {
+    } catch (err) {
+        if (signal?.aborted) throw err;
         throw new ApiError(0, "Can't reach the game server. Is it running (npm start)?");
     }
-    const data = (res.headers.get('content-type') ?? '').includes('json') ? await res.json() : null;
-    if (!res.ok) throw new ApiError(res.status, data?.error ?? `The server answered ${res.status}.`);
-    return data as T;
+    if (!res.ok) {
+        const data = (res.headers.get('content-type') ?? '').includes('json') ? await res.json().catch(() => null) : null;
+        throw new ApiError(res.status, data?.error ?? `The server answered ${res.status}.`);
+    }
+    return res;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await send(method, path, body);
+    return ((res.headers.get('content-type') ?? '').includes('json') ? await res.json() : null) as T;
+}
+
+/** Voice a DM message again. The server streams one JSON line per clip as each is ready. */
+async function narrate(campaignId: string, text: string, onClip: (clip: NarrationClip) => void, signal?: AbortSignal): Promise<void> {
+    const res = await send('POST', `/campaigns/${campaignId}/narration`, { text }, signal);
+    if (!res.body) return;
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += value;
+        let nl: number;
+        while ((nl = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (line) onClip(JSON.parse(line) as NarrationClip);
+        }
+    }
 }
 
 export interface CharacterInput {
@@ -65,6 +93,7 @@ export const api = {
         request<{ characters: PartyMember[] }>('PUT', `/campaigns/${campaignId}/characters/${characterId}/ally`, { enabled }).then(r => r.characters),
     setCampaignTts: (id: string, input: { enabled?: boolean; dmVoice?: string | null }) =>
         request<{ enabled: boolean; dmVoice: string | null }>('PUT', `/campaigns/${id}/tts`, input),
+    narrate,
 
     createSession: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),

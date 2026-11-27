@@ -7,11 +7,11 @@ import type {
     Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
     SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
-import type { ClientMessage, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
+import type { ClientMessage, NarrationClip, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 
 export type {
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, DyingState, Enemy,
-    GameState, PlayerInfo, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, TranscriptEntry, TtsVoice,
+    GameState, NarrationClip, PlayerInfo, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, TranscriptEntry, TtsVoice,
 };
 
 /** Characters as the REST API returns them: with a ready-to-use portrait URL. */

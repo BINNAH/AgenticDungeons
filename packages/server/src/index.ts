@@ -16,5 +16,5 @@ export { createOpenAiTts } from './tts/openai';
 export { createComfyUi, fillWorkflow, DEFAULT_WORKFLOW_PATH, type ImageProvider, type ImageRequest } from './images/comfyui';
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
-export type { ClientMessage, ServerMessage, PlayerInfo } from './protocol';
+export type { ClientMessage, NarrationClip, ServerMessage, PlayerInfo } from './protocol';
 export { describeScene, type SceneView } from './scene';

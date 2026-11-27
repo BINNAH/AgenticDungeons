@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Narration, type ClipPlayer } from '../src/audio/narration';
+import { Narration, type ClipPlayer, type NarrationState } from '../src/audio/narration';
 
 /** A fake player: records what's played; `finish()` ends the current clip. */
 function fakePlayer() {
@@ -23,15 +23,23 @@ function fakeTimers() {
     };
 }
 
+function setup() {
+    const p = fakePlayer();
+    const t = fakeTimers();
+    const states: NarrationState[] = [];
+    const n = new Narration({ player: p.player, onChange: s => states.push(s), ...t });
+    return { p, t, n, states };
+}
+
 describe('Narration', () => {
     it('plays clips in index order even when they arrive out of order', () => {
-        const p = fakePlayer();
-        const n = new Narration({ player: p.player, ...fakeTimers() });
-        n.push(1, 'b');
+        const { p, n } = setup();
+        const turn = n.start();
+        n.push(turn, 1, 'b', 'm1');
         expect(p.played).toEqual([]);
-        n.push(0, 'a');
+        n.push(turn, 0, 'a', 'm1');
         expect(p.played).toEqual(['a']);
-        n.push(2, 'c');
+        n.push(turn, 2, 'c', 'm1');
         p.finish();
         expect(p.played).toEqual(['a', 'b']);
         p.finish();
@@ -39,35 +47,90 @@ describe('Narration', () => {
     });
 
     it('skips a clip that never arrives instead of stalling', () => {
-        const p = fakePlayer();
-        const t = fakeTimers();
-        const n = new Narration({ player: p.player, ...t });
-        n.push(0, 'a');
+        const { p, t, n } = setup();
+        const turn = n.start();
+        n.push(turn, 0, 'a', 'm1');
         p.finish();
-        n.push(2, 'c'); // 1 failed on the server
+        n.push(turn, 2, 'c', 'm1'); // 1 failed on the server
         expect(p.played).toEqual(['a']);
         t.fire();
         expect(p.played).toEqual(['a', 'c']);
     });
 
-    it('starts over on a new turn, ignoring the old clip finishing late', () => {
-        const p = fakePlayer();
-        const n = new Narration({ player: p.player, ...fakeTimers() });
-        n.push(0, 'old-0');
-        n.push(1, 'old-1');
-        n.reset();
+    it('starts over on a new turn, ignoring the old clip finishing late and old clips arriving late', () => {
+        const { p, n } = setup();
+        const old = n.start();
+        n.push(old, 0, 'old-0', 'm1');
+        n.push(old, 1, 'old-1', 'm1');
+        const turn = n.start();
         expect(p.stops()).toBe(1);
-        n.push(0, 'new-0');
+        n.push(old, 2, 'old-2', 'm1');
+        n.push(turn, 0, 'new-0', 'm2');
         expect(p.played).toEqual(['old-0', 'new-0']);
         p.finish();
-        expect(p.played).toEqual(['old-0', 'new-0']); // old-1 was dropped
+        expect(p.played).toEqual(['old-0', 'new-0']); // old-1 and old-2 were dropped
     });
 
-    it('does nothing when voice is off on this device', () => {
-        const p = fakePlayer();
-        const n = new Narration({ player: p.player, ...fakeTimers() });
-        n.enabled = false;
-        n.push(0, 'a');
-        expect(p.played).toEqual([]);
+    it('tracks which message is being read: during a live turn, only while a clip plays', () => {
+        const { p, n } = setup();
+        const turn = n.start();
+        expect(n.state).toEqual({ key: null, playing: false });
+        n.push(turn, 0, 'a', 'm1');
+        expect(n.state).toEqual({ key: 'm1', playing: true });
+        n.push(turn, 1, 'b', 'm2'); // the text after a tool call
+        p.finish();
+        expect(n.state).toEqual({ key: 'm2', playing: true });
+        p.finish();
+        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.idle).toBe(true);
+    });
+
+    it('stops on request and stays quiet for the rest of that run', () => {
+        const { p, n, states } = setup();
+        const turn = n.start();
+        n.push(turn, 0, 'a', 'm1');
+        n.stop();
+        expect(p.stops()).toBe(1);
+        expect(states.at(-1)).toEqual({ key: null, playing: false });
+        n.push(turn, 1, 'b', 'm1');
+        expect(p.played).toEqual(['a']);
+    });
+
+    it('replays a message: loading until the first clip, then reading until the last clip has played', () => {
+        const { p, n } = setup();
+        const replay = n.start({ key: 'm1' });
+        expect(n.state).toEqual({ key: 'm1', playing: false }); // loading
+        n.push(replay, 0, 'a', 'm1');
+        expect(n.state).toEqual({ key: 'm1', playing: true });
+        p.finish();
+        expect(n.state).toEqual({ key: 'm1', playing: false }); // waiting for the next clip
+        n.push(replay, 1, 'b', 'm1');
+        n.end(replay);
+        expect(n.state).toEqual({ key: 'm1', playing: true });
+        p.finish();
+        expect(n.state).toEqual({ key: null, playing: false });
+        expect(p.played).toEqual(['a', 'b']);
+    });
+
+    it('cancels a replay that gets stopped or replaced, but not one that finished', () => {
+        const { n } = setup();
+        let cancelled = 0;
+        n.start({ key: 'm1', onCancel: () => cancelled++ });
+        n.start({ key: 'm2', onCancel: () => cancelled++ });
+        expect(cancelled).toBe(1);
+        n.stop();
+        expect(cancelled).toBe(2);
+        const done = n.start({ key: 'm3', onCancel: () => cancelled++ });
+        n.end(done);
+        expect(n.idle).toBe(true);
+        n.stop();
+        expect(cancelled).toBe(2);
+    });
+
+    it('joins a turn partway through without waiting for the clips it missed', () => {
+        const { p, n } = setup();
+        const turn = n.start({ from: 3 });
+        n.push(turn, 3, 'd', 'm1');
+        expect(p.played).toEqual(['d']);
     });
 });

@@ -317,11 +317,11 @@ export class Table {
             return;
         }
 
-        const tts = this.startNarration();
+        const narration = this.startNarration();
         this.turn = createPlayerTurn(speaker, characterIds);
         this.broadcast({ type: 'dm_start' });
 
-        const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, tts.chunker));
+        const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
             await agent.prompt(playerMessageForModel(speaker, text, buildStateNote(db, this.campaignId, id => this.playerAway(id))));
         } catch (err) {
@@ -329,7 +329,7 @@ export class Table {
         } finally {
             unsubscribe();
             this.turn = undefined;
-            tts.chunker?.flush();
+            narration?.flush();
             store.saveMessages(this.sessionId, agent.state.messages);
         }
 
@@ -347,12 +347,12 @@ export class Table {
         // Narration audio keeps arriving after dm_done; the next turn doesn't wait for it.
     }
 
-    private onAgentEvent(event: AgentEvent, chunker: SentenceChunker | null): void {
+    private onAgentEvent(event: AgentEvent, narration: TurnNarration | null): void {
         switch (event.type) {
             case 'message_update': {
                 const e = event.assistantMessageEvent;
                 if (e.type === 'text_delta') {
-                    chunker?.push(e.delta);
+                    narration?.push(e.delta);
                     this.broadcast({ type: 'text_delta', delta: e.delta });
                 } else if (e.type === 'thinking_delta') {
                     this.broadcast({ type: 'thinking_delta', delta: e.delta });
@@ -360,7 +360,7 @@ export class Table {
                 break;
             }
             case 'tool_execution_start':
-                chunker?.flush(); // a tool call is a natural pause in the narration
+                narration?.toolCall();
                 this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args });
                 break;
             case 'tool_execution_end': {
@@ -385,27 +385,38 @@ export class Table {
         }
     }
 
-    /** Sentence-chunked TTS of the DM's narration, delivered in order. */
-    private startNarration(): { chunker: SentenceChunker | null } {
+    /** Sentence-chunked TTS of the DM's narration, delivered in order. Null when voice is off. */
+    private startNarration(): TurnNarration | null {
         const { tts, audio, db } = this.deps;
-        if (!tts || !db.isTtsEnabled(this.campaignId)) return { chunker: null };
+        if (!tts || !db.isTtsEnabled(this.campaignId)) return null;
 
         const voice = db.getCampaignDmVoice(this.campaignId) ?? tts.defaultVoice;
         let index = 0;
+        let segment = 0;
         let chain: Promise<void> = Promise.resolve();
         const chunker = new SentenceChunker(text => {
-            const i = index++;
+            const clip = { index: index++, segment };
             chain = chain.then(async () => {
-                let file: string;
-                try {
-                    file = await audio.get(tts, text, voice);
-                } catch (err) {
-                    if (voice === tts.defaultVoice) throw err;
-                    file = await audio.get(tts, text, tts.defaultVoice); // saved voice may be from another provider
-                }
-                this.broadcast({ type: 'tts', index: i, text, url: this.deps.audioUrl(file) });
+                const file = await audio.narrate(tts, text, voice);
+                this.broadcast({ type: 'tts', ...clip, text, url: this.deps.audioUrl(file) });
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
         });
-        return { chunker };
+        return {
+            push: delta => chunker.push(delta),
+            toolCall: () => {
+                chunker.flush(); // a tool call is a natural pause in the narration
+                segment++;
+            },
+            flush: () => chunker.flush(),
+        };
     }
+}
+
+/** Voicing one DM turn as it streams. */
+interface TurnNarration {
+    push(delta: string): void;
+    /** Speak what's buffered; text after the tool call is the turn's next segment. */
+    toolCall(): void;
+    /** End of the turn: speak what's left. */
+    flush(): void;
 }

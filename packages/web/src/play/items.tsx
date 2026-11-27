@@ -7,9 +7,11 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CombatEvents, hasCombatEvents, type CombatCast } from '../components/combat/CombatEvents';
 import { InlineDie } from '../components/combat/DiceAnimation';
-import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin } from '../components/icons';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { finishAnimation, hasAnimated, useAnimations } from '../store/animation';
+import { useApp } from '../store/app';
+import { useNarration, usePlay } from '../store/play';
 import { splitThink, type Item } from './transcript';
 
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
@@ -66,6 +68,29 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
     );
 }
 
+/** Read this message aloud, or stop. Shown when the campaign's narration is on. */
+function VoiceButton({ itemKey, text, streaming }: { itemKey: string; text: string; streaming: boolean }) {
+    const serverVoice = useApp(s => !!s.status?.tts.enabled);
+    const campaignVoice = usePlay(s => s.ttsEnabled);
+    const narrate = usePlay(s => s.narrate);
+    const stop = usePlay(s => s.stopNarration);
+    const state = useNarration(s => (s.key !== itemKey ? 'idle' : s.playing ? 'playing' : 'loading'));
+    if (!serverVoice || !campaignVoice || !text.trim()) return null;
+    // The live narration can start before the message has finished streaming: it can be stopped, not replayed yet.
+    if (state === 'idle' && streaming) return null;
+    const label = state === 'idle' ? 'Read aloud' : 'Stop reading';
+    return (
+        <button type="button" aria-label={label} title={label}
+            onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
+            className={cx(
+                'ml-auto -my-2 -mr-2 inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors',
+                state === 'idle' ? 'text-dim hover:text-ink hover:bg-surface2' : 'text-gold bg-surface2/60 hover:bg-surface2',
+            )}>
+            {state === 'idle' ? <IconPlay size={15} /> : state === 'loading' ? <Spinner size={15} /> : <IconStop size={15} />}
+        </button>
+    );
+}
+
 export const DmMessage = memo(function DmMessage({ item }: { item: Extract<Item, { kind: 'dm' }> }) {
     const inline = splitThink(item.text);
     const thinking = [item.thinking, inline.thinking].filter(Boolean).join('\n\n');
@@ -75,6 +100,7 @@ export const DmMessage = memo(function DmMessage({ item }: { item: Extract<Item,
         <div className="rounded-2xl bg-surface border border-line px-4 py-3.5">
             <div className="flex items-center gap-2 mb-1.5">
                 <span className="font-display text-[13px] tracking-wide text-gold">Dungeon Master</span>
+                <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />
             </div>
             {thinking && <Thinking text={thinking} live={stillThinking} />}
             {text

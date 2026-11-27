@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
@@ -9,7 +12,7 @@ import { resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
 import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
-import { SentenceChunker, speakable } from '../src/tts';
+import { AudioCache, narrationChunks, SentenceChunker, speakable } from '../src/tts';
 import { FAKE_MODEL, scriptedLlm } from './helpers';
 
 describe('resolveModel', () => {
@@ -83,6 +86,53 @@ describe('SentenceChunker', () => {
 
     it('strips markdown before speaking', () => {
         expect(speakable('**Bold** _move_. See [the map](x.png)\n- one')).toBe('Bold move. See the map one');
+    });
+
+    it('cuts a finished message the way it cut the stream, so a replay finds the cached audio', () => {
+        const text = 'Maren leans on her walking stick, squinting at you with her one good eye.\n\n'
+            + '"Figured you\'d show. Those green-skinned devils took my best dairy cow last night — third raid this month. We need someone to go to the source."\n\n'
+            + '"50 gold to clear the cave northeast, past the old mill. Follow the creek upstream. You\'ll smell them before you see the entrance."\n\n'
+            + 'She spits in the dirt. "Well? You in?"';
+        const streamed: string[] = [];
+        const live = new SentenceChunker(t => streamed.push(t));
+        // Model-style deltas: a few characters at a time, whitespace leading the next token.
+        for (const token of text.match(/\s*[^\s]{1,4}/g)!) live.push(token);
+        live.flush();
+        expect(streamed.length).toBeGreaterThan(1);
+        expect(narrationChunks(text)).toEqual(streamed);
+    });
+});
+
+describe('AudioCache', () => {
+    it('synthesizes a line once, even when it is asked for again while still in progress', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-audio-'));
+        try {
+            const cache = new AudioCache(dir);
+            const synthesize = vi.fn(async (text: string) => ({ data: Buffer.from(text), extension: 'wav' as const }));
+            const provider = { name: 'fake', defaultVoice: 'a', listVoices: async () => [], synthesize };
+            const [one, two] = await Promise.all([cache.get(provider, 'Hello.', 'a'), cache.get(provider, 'Hello.', 'a')]);
+            expect(one).toBe(two);
+            expect(await cache.get(provider, 'Hello.', 'a')).toBe(one);
+            expect(synthesize).toHaveBeenCalledOnce();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it("falls back to the provider's default voice for narration in a voice it doesn't have", async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-audio-'));
+        try {
+            const cache = new AudioCache(dir);
+            const synthesize = vi.fn(async (text: string, voice: string) => {
+                if (voice !== 'a') throw new Error(`Unknown voice ${voice}`);
+                return { data: Buffer.from(text), extension: 'wav' as const };
+            });
+            const provider = { name: 'fake', defaultVoice: 'a', listVoices: async () => [], synthesize };
+            expect(await cache.narrate(provider, 'Hi.', 'other')).toBe(await cache.get(provider, 'Hi.', 'a'));
+            await expect(cache.narrate(provider, 'Hi.', 'a')).resolves.toBeTruthy();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 

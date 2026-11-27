@@ -25,6 +25,13 @@ export interface PlayerInfo {
     characterIds: string[];
 }
 
+/** One voiced piece of DM narration, in playing order (`index`). */
+export interface NarrationClip {
+    index: number;
+    text: string;
+    url: string;
+}
+
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
     | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null }
@@ -48,7 +55,14 @@ export type ServerMessage =
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }
     | { type: 'character_updated'; character: Character }
-    | { type: 'tts'; index: number; text: string; url: string }
+    | ({
+        type: 'tts';
+        /**
+         * Which text segment of the DM's turn the clip voices: how many tool
+         * calls came before it (each tool call ends a segment).
+         */
+        segment: number;
+    } & NarrationClip)
     | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string }
     | { type: 'portrait_done'; characterId: string; error?: string }
     | { type: 'error'; error: string };

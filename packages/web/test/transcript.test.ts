@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerMessage } from '../src/lib/types';
-import { applyLive, fromTranscript, splitThink, type Item } from '../src/play/transcript';
+import { applyLive, fromTranscript, segmentKey, splitThink, type Item } from '../src/play/transcript';
 
 const play = (msgs: ServerMessage[], start: Item[] = []) => msgs.reduce(applyLive, start);
 const shape = (items: Item[]) => items.map(i =>
@@ -57,6 +57,26 @@ describe('live DM turns', () => {
             { type: 'dm_error', error: 'The model timed out.' },
         ]);
         expect(shape(items)).toEqual(['dm:Half a', 'notice:The model timed out.']);
+    });
+});
+
+describe('segmentKey', () => {
+    it("finds the message a narration clip voices: the current turn's text after that many tool calls", () => {
+        const items = play([
+            { type: 'player_message', playerId: 'p1', speaker: 'Aria', text: 'Hi', portraitUrl: null, timestamp: 1 },
+            { type: 'text_delta', delta: 'Old turn.' },
+            { type: 'player_message', playerId: 'p1', speaker: 'Aria', text: 'I head out.', portraitUrl: null, timestamp: 2 },
+            { type: 'text_delta', delta: 'You set off.' },
+            { type: 'tool_start', id: 't1', name: 'move_to', args: {} },
+            { type: 'tool_end', id: 't1', name: 'move_to', isError: false, result: '## Forest Trail' },
+            { type: 'tool_start', id: 't2', name: 'skill_check', args: {} },
+            { type: 'tool_end', id: 't2', name: 'skill_check', isError: false, result: 'PASS' },
+            { type: 'text_delta', delta: 'Trees close in.' },
+        ]);
+        const key = (text: string) => items.find(i => i.kind === 'dm' && i.text === text)!.key;
+        expect(segmentKey(items, 0)).toBe(key('You set off.'));
+        expect(segmentKey(items, 2)).toBe(key('Trees close in.'));
+        expect(segmentKey(items, 1)).toBeNull();
     });
 });
 

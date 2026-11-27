@@ -1,11 +1,16 @@
 /**
- * Plays the DM's narration clips (`tts` messages) in order.
+ * Plays the DM's narration clips in order: a live DM turn (`tts` messages),
+ * or a replay of one message (the play button).
  *
- * Clips are synthesized one sentence at a time and can arrive out of order
- * or not at all (a failed sentence is skipped by the server), so they are
+ * Each run of clips starts with `start()`, which stops whatever was playing
+ * and returns a ticket; clips and `end()` for any other ticket are ignored, so
+ * a late clip from a stopped turn or an abandoned replay never plays.
+ *
+ * Clips are synthesized one sentence at a time and can arrive out of order or
+ * not at all (a failed sentence is skipped by the server), so they are
  * buffered by `index` and played in sequence. If the next clip is missing
  * while later ones are waiting, it's skipped after a short wait instead of
- * stalling the queue. `reset()` on each `dm_start` drops the previous turn.
+ * stalling the queue.
  */
 
 export interface ClipPlayer {
@@ -14,61 +19,137 @@ export interface ClipPlayer {
     stop(): void;
 }
 
+export interface NarrationState {
+    /** The DM message being voiced, or about to be (a replay that's loading). */
+    key: string | null;
+    /** Sound is coming out right now. */
+    playing: boolean;
+}
+
 export interface NarrationOptions {
     player: ClipPlayer;
+    onChange?: (state: NarrationState) => void;
     /** How long to wait for a missing clip before skipping it. */
     gapMs?: number;
     setTimer?: (fn: () => void, ms: number) => unknown;
     clearTimer?: (t: unknown) => void;
 }
 
+export interface StartOptions {
+    /** A replay of this message: it counts as being voiced until the replay ends or is stopped. */
+    key?: string;
+    /** The first clip index to expect (joining a turn partway through). */
+    from?: number;
+    /** Called if this run is stopped or replaced before it ends. */
+    onCancel?: () => void;
+}
+
+interface Clip {
+    url: string;
+    key: string | null;
+}
+
 export class Narration {
+    private ticket = 0;
     private expected = 0;
-    private waiting = new Map<number, string>();
+    private waiting = new Map<number, Clip>();
     private playing = false;
+    /** No more clips are coming for this ticket. */
+    private ended = true;
+    /** A replay: keep `key` set between clips until it ends. */
+    private replay = false;
+    private key: string | null = null;
+    private onCancel: (() => void) | null = null;
     private gapTimer: unknown = null;
-    private generation = 0;
-    enabled = true;
+    private last: NarrationState = { key: null, playing: false };
 
     constructor(private readonly opts: NarrationOptions) {}
 
-    get isPlaying(): boolean {
-        return this.playing;
+    get state(): NarrationState {
+        return { key: this.key, playing: this.playing };
     }
 
-    /** A new DM turn: stop what's playing and forget queued clips. */
-    reset(): void {
-        this.generation++;
-        this.expected = 0;
-        this.waiting.clear();
+    /** Nothing playing, queued, or loading. */
+    get idle(): boolean {
+        return !this.playing && this.waiting.size === 0 && this.key === null;
+    }
+
+    /** Begin a new run of clips, stopping whatever was playing. Pass the ticket to `push` and `end`. */
+    start(opts: StartOptions = {}): number {
+        this.drop();
+        this.ticket++;
+        this.expected = opts.from ?? 0;
+        this.ended = false;
+        this.replay = opts.key !== undefined;
+        this.key = opts.key ?? null;
+        this.onCancel = opts.onCancel ?? null;
+        this.notify();
+        return this.ticket;
+    }
+
+    /** Go quiet. Clips still arriving for what was playing are ignored. */
+    stop(): void {
+        this.drop();
+        this.ticket++;
+        this.ended = true;
+        this.key = null;
+        this.notify();
+    }
+
+    /** A clip for this ticket; `key` is the DM message it voices. */
+    push(ticket: number, index: number, url: string, key: string | null): void {
+        if (ticket !== this.ticket || index < this.expected) return;
+        this.waiting.set(index, { url, key });
+        this.pump();
+    }
+
+    /** No more clips are coming for this ticket. */
+    end(ticket: number): void {
+        if (ticket !== this.ticket) return;
+        this.ended = true;
+        this.onCancel = null;
+        this.pump();
+    }
+
+    private drop(): void {
         this.clearGap();
+        this.waiting.clear();
         if (this.playing) this.opts.player.stop();
         this.playing = false;
-    }
-
-    push(index: number, url: string): void {
-        if (!this.enabled || index < this.expected) return;
-        this.waiting.set(index, url);
-        this.pump();
+        const cancel = this.onCancel;
+        this.onCancel = null;
+        cancel?.();
     }
 
     private pump(): void {
         if (this.playing) return;
-        const url = this.waiting.get(this.expected);
-        if (url === undefined) {
+        const clip = this.waiting.get(this.expected);
+        if (!clip) {
             if (this.waiting.size > 0) this.armGap();
+            // A live turn shows a message as voiced only while it plays; more may never come.
+            else if (this.ended || !this.replay) this.key = null;
+            this.notify();
             return;
         }
         this.clearGap();
         this.waiting.delete(this.expected);
         this.expected++;
         this.playing = true;
-        const gen = this.generation;
-        this.opts.player.play(url, () => {
-            if (gen !== this.generation) return; // finished after a reset
+        this.key = clip.key;
+        this.notify();
+        const ticket = this.ticket;
+        this.opts.player.play(clip.url, () => {
+            if (ticket !== this.ticket) return; // finished after a stop or a restart
             this.playing = false;
             this.pump();
         });
+    }
+
+    private notify(): void {
+        const { key, playing } = this;
+        if (key === this.last.key && playing === this.last.playing) return;
+        this.last = { key, playing };
+        this.opts.onChange?.(this.last);
     }
 
     private armGap(): void {
@@ -97,23 +178,24 @@ export class Narration {
 export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     let audio: HTMLAudioElement | null = null;
     const el = () => (audio ??= new Audio());
-    let finish: (() => void) | null = null;
-    const end = () => {
-        const f = finish;
-        finish = null;
-        f?.();
-    };
+    /** Ends the clip playing now. A clip that was cut off can still reject its play() later; that must not end the next one. */
+    let current: (() => void) | null = null;
     return {
         play(url, done) {
             const a = el();
-            finish = done;
+            const end = () => {
+                if (current !== end) return;
+                current = null;
+                done();
+            };
+            current = end;
             a.onended = end;
             a.onerror = end;
             a.src = url;
             a.play().catch(end);
         },
         stop() {
-            finish = null;
+            current = null;
             const a = el();
             a.pause();
             a.onended = null;

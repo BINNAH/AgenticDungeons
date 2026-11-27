@@ -8,22 +8,29 @@
  * reloaded once that turn ends, so nobody ends up with half a turn.
  */
 import { create } from 'zustand';
-import { createBrowserPlayer, Narration } from '../audio/narration';
+import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { GameState, PartyMember, PlayerInfo, SceneView, ServerMessage } from '../lib/types';
-import { applyLive, fromTranscript, type Item } from '../play/transcript';
+import { applyLive, fromTranscript, segmentKey, type Item } from '../play/transcript';
 import { enqueueAnimation, resetAnimations } from './animation';
 import { useSettings } from './settings';
 
+/** Which DM message is being read aloud, for its play/stop button. */
+export const useNarration = create<NarrationState>(() => ({ key: null, playing: false }));
+
 export const browserPlayer = createBrowserPlayer();
-export const narration = new Narration({ player: browserPlayer });
-narration.enabled = useSettings.getState().voice;
-useSettings.subscribe(s => {
-    narration.enabled = s.voice;
-    if (!s.voice) narration.reset();
+const narration = new Narration({ player: browserPlayer, onChange: state => useNarration.setState(state) });
+useSettings.subscribe((s, prev) => {
+    if (prev.voice && !s.voice) narration.stop();
 });
+
+/**
+ * The live DM turn's narration run. Null means none yet: clips of a turn
+ * already under way when we joined (or turned voice on) start it then.
+ */
+let liveTicket: number | null = null;
 
 interface PlayState {
     sessionId: string | null;
@@ -53,6 +60,10 @@ interface PlayState {
     claim(characterId: string): void;
     release(characterId: string): void;
     abort(): void;
+    /** Read a DM message aloud (again), stopping whatever was playing. */
+    narrate(key: string, text: string): void;
+    /** Stop reading aloud. */
+    stopNarration(): void;
     dismissNotice(): void;
     refreshParty(): Promise<void>;
 }
@@ -133,7 +144,8 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (!msg.busy && resyncAfterTurn) void resync();
                 return;
             case 'dm_start':
-                narration.reset();
+                // A new turn takes over from whatever was playing (unless voice is off here: then a replay keeps going).
+                liveTicket = useSettings.getState().voice ? narration.start() : null;
                 set({ dmActive: true });
                 return;
             case 'dm_done':
@@ -177,7 +189,9 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (state.party.some(c => c.id === msg.characterId)) void get().refreshParty();
                 return;
             case 'tts':
-                narration.push(msg.index, msg.url);
+                if (!useSettings.getState().voice) return;
+                if (liveTicket === null && narration.idle) liveTicket = narration.start({ from: msg.index });
+                if (liveTicket !== null) narration.push(liveTicket, msg.index, msg.url, segmentKey(state.items, msg.segment));
                 return;
             case 'error':
                 set({ notice: msg.error });
@@ -192,7 +206,8 @@ export const usePlay = create<PlayState>((set, get) => {
 
         async open(sessionId) {
             if (get().sessionId === sessionId) return;
-            narration.reset();
+            narration.stop();
+            liveTicket = null;
             resetAnimations();
             tablesSeen = 0;
             resyncAfterTurn = false;
@@ -209,7 +224,8 @@ export const usePlay = create<PlayState>((set, get) => {
 
         close() {
             socket.leave();
-            narration.reset();
+            narration.stop();
+            liveTicket = null;
             resetAnimations();
             set({ ...empty });
         },
@@ -229,7 +245,21 @@ export const usePlay = create<PlayState>((set, get) => {
 
         abort() {
             socket.send({ type: 'abort' });
-            narration.reset();
+            narration.stop();
+        },
+
+        narrate(key, text) {
+            const campaignId = get().campaignId;
+            if (!campaignId) return;
+            const request = new AbortController();
+            const ticket = narration.start({ key, onCancel: () => request.abort() });
+            api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key), request.signal)
+                .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
+                .finally(() => narration.end(ticket));
+        },
+
+        stopNarration() {
+            narration.stop();
         },
 
         dismissNotice() {

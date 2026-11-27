@@ -113,6 +113,22 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
 }
 
 /**
+ * The DM message a live narration clip voices. The server numbers the text
+ * segments of a turn by how many tool calls came before them; the current
+ * turn is everything after the last player message.
+ */
+export function segmentKey(items: Item[], segment: number): string | null {
+    let start = items.length;
+    while (start > 0 && items[start - 1].kind !== 'player') start--;
+    let tools = 0;
+    for (const item of items.slice(start)) {
+        if (item.kind === 'tool') tools++;
+        else if (item.kind === 'dm' && tools === segment) return item.key;
+    }
+    return null;
+}
+
+/**
  * Split a model's visible text from reasoning it leaked inline as
  * <think>…</think> (some local models do this instead of a separate channel).
  */

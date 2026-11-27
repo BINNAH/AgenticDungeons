@@ -26,6 +26,9 @@ export interface TtsProvider {
  * ever synthesized once and can be served by URL.
  */
 export class AudioCache {
+    /** Lines being synthesized right now, so a replay of a line still being voiced waits for it instead of doing it twice. */
+    private pending = new Map<string, Promise<string>>();
+
     constructor(private readonly dir: string) {
         mkdirSync(dir, { recursive: true });
     }
@@ -36,10 +39,25 @@ export class AudioCache {
         for (const ext of ['wav', 'mp3']) {
             if (existsSync(join(this.dir, `${hash}.${ext}`))) return `${hash}.${ext}`;
         }
-        const { data, extension } = await provider.synthesize(text, voice);
-        const file = `${hash}.${extension}`;
-        writeFileSync(join(this.dir, file), data);
-        return file;
+        const running = this.pending.get(hash);
+        if (running) return running;
+        const job = provider.synthesize(text, voice).then(({ data, extension }) => {
+            const file = `${hash}.${extension}`;
+            writeFileSync(join(this.dir, file), data);
+            return file;
+        }).finally(() => this.pending.delete(hash));
+        this.pending.set(hash, job);
+        return job;
+    }
+
+    /** Voice a line of narration. A saved voice the provider doesn't know (set under another provider) falls back to its default. */
+    async narrate(provider: TtsProvider, text: string, voice: string): Promise<string> {
+        try {
+            return await this.get(provider, text, voice);
+        } catch (err) {
+            if (voice === provider.defaultVoice) throw err;
+            return this.get(provider, text, provider.defaultVoice);
+        }
     }
 
     /** Read a cached file by name; null for unknown or unsafe names. */
@@ -96,6 +114,19 @@ export class SentenceChunker {
         this.emitted++;
         this.onChunk(clean);
     }
+}
+
+/**
+ * A finished message cut into the same chunks live narration made of it while
+ * it streamed, so replaying it reuses the cached audio. The text goes in a
+ * word at a time, the way a model's deltas arrive.
+ */
+export function narrationChunks(text: string): string[] {
+    const chunks: string[] = [];
+    const chunker = new SentenceChunker(chunk => chunks.push(chunk));
+    for (const piece of text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
+    chunker.flush();
+    return chunks;
 }
 
 function wordCount(s: string): number {

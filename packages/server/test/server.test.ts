@@ -21,11 +21,12 @@ const llm = scriptedLlm((ctx: Context) => {
     return dmScript.shift() ?? { text: '(the DM script ran out)' };
 });
 
+const synthesize = vi.fn(async (text: string) => ({ data: Buffer.from(`AUDIO:${text}`), extension: 'wav' as const }));
 const tts: TtsProvider = {
     name: 'fake-tts',
     defaultVoice: 'narrator',
     listVoices: async () => [{ id: 'narrator', name: 'Narrator' }],
-    synthesize: async text => ({ data: Buffer.from(`AUDIO:${text}`), extension: 'wav' }),
+    synthesize,
 };
 const images = { name: 'fake-images', generate: vi.fn(async () => TINY_PNG), release: vi.fn(async () => {}) };
 const imageHooks = { before: vi.fn(async () => {}), after: vi.fn(async () => {}) };
@@ -193,9 +194,33 @@ describe('playing at the table', () => {
         // Voice: the narration arrives as audio the client can fetch.
         const voiced = await bob.waitFor('tts', () => true, since);
         expect(voiced.text).toBe('Trees close in. Something watches.');
+        expect(voiced.segment).toBe(1); // the text after the move_to call
         const audio = await fetch(`${base}${voiced.url}`);
         expect(audio.headers.get('content-type')).toBe('audio/wav');
         expect(await audio.text()).toBe('AUDIO:Trees close in. Something watches.');
+    });
+
+    it('voices a message again on request, reusing the audio the live narration made', async () => {
+        const live = bob.all('tts').at(-1)!;
+        const synthesized = synthesize.mock.calls.length;
+        const res = await fetch(`${base}/api/campaigns/${campaignId}/narration`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: 'Trees close in. Something watches.' }),
+        });
+        expect(res.headers.get('content-type')).toMatch(/ndjson/);
+        const clips = (await res.text()).trim().split('\n').map(line => JSON.parse(line));
+        expect(clips).toEqual([{ index: 0, text: 'Trees close in. Something watches.', url: live.url }]);
+        expect(synthesize.mock.calls.length).toBe(synthesized);
+
+        const fresh = await fetch(`${base}/api/campaigns/${campaignId}/narration`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: 'A **crow** caws. It circles twice, then lands on a branch above you. Its eyes are wrong.' }),
+        });
+        const lines = (await fresh.text()).trim().split('\n').map(line => JSON.parse(line));
+        expect(lines.map(c => c.index)).toEqual([0, 1]);
+        expect(lines.map(c => c.text)).toEqual(['A crow caws. It circles twice, then lands on a branch above you.', 'Its eyes are wrong.']);
+
+        expect((await api('POST', `/campaigns/${campaignId}/narration`, {})).body.error).toMatch(/"text" is required/);
     });
 
     it('saves a clean transcript (no hidden game-state)', async () => {

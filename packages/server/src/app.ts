@@ -75,12 +75,9 @@ export function createGameServer(opts: GameServerOptions): GameServer {
 
     const portraitUrl = (filePath: string, version: number) =>
         `${mountPath}/portraits/${encodeURIComponent(basename(filePath))}${version ? `?v=${version}` : ''}`;
+    const audioUrl = (file: string) => `${mountPath}/audio/${file}`;
 
-    const hub = new Hub({
-        db, store, llm, npcBrain, tts, audio,
-        audioUrl: file => `${mountPath}/audio/${file}`,
-        portraitUrl,
-    });
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl });
 
     const portraits = new PortraitService({
         db, store, llm,
@@ -92,7 +89,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     });
 
     const router = createRoutes({
-        db, store, hub, portraits, tts, audio, portraitDir, portraitUrl,
+        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },

@@ -12,9 +12,10 @@ import {
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import { toTranscript } from './prompt';
+import type { NarrationClip } from './protocol';
 import { describeScene } from './scene';
 import type { SessionStore } from './store';
-import type { AudioCache, TtsProvider } from './tts';
+import { narrationChunks, type AudioCache, type TtsProvider } from './tts';
 
 export interface RouteDeps {
     db: GameDB;
@@ -23,6 +24,7 @@ export interface RouteDeps {
     portraits: PortraitService;
     tts: TtsProvider | null;
     audio: AudioCache;
+    audioUrl(file: string): string;
     portraitDir: string;
     portraitUrl(filePath: string, version: number): string;
     status(): unknown;
@@ -177,6 +179,39 @@ export function createRoutes(deps: RouteDeps): Router {
         if (typeof req.body?.enabled === 'boolean') db.setTtsEnabled(req.params.id, req.body.enabled);
         if (req.body?.dmVoice !== undefined) db.setCampaignDmVoice(req.params.id, optionalText(req.body.dmVoice, 100) || null);
         res.json({ enabled: db.isTtsEnabled(req.params.id), dmVoice: db.getCampaignDmVoice(req.params.id) });
+    });
+
+    /**
+     * Voice a DM message again (the play button on a message), in the
+     * campaign's narrator voice. Answers with one JSON line per clip
+     * (`NarrationClip`) as soon as each is ready, so playback can start before
+     * the whole message is done. Clips the live narration already made come
+     * from the cache. Stops synthesizing if the client hangs up.
+     */
+    router.post('/campaigns/:id/narration', async (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
+        const chunks = narrationChunks(requireText(req.body?.text, 'text', 20_000));
+        const voice = db.getCampaignDmVoice(campaign.id) ?? tts.defaultVoice;
+
+        let gone = false;
+        res.on('close', () => { gone = true; });
+        let index = 0;
+        let failure: Error | null = null;
+        for (const text of chunks) {
+            if (gone) return;
+            try {
+                const file = await audio.narrate(tts, text, voice);
+                const clip: NarrationClip = { index: index++, text, url: deps.audioUrl(file) };
+                if (!res.headersSent) res.type('application/x-ndjson').set('Cache-Control', 'no-store');
+                res.write(`${JSON.stringify(clip)}\n`);
+            } catch (err) {
+                failure = err as Error;
+                console.warn(`[tts] replay chunk failed: ${failure.message}`);
+            }
+        }
+        if (!res.headersSent && failure) throw new HttpError(502, `The voice couldn't read that: ${failure.message}`);
+        res.end();
     });
 
     // ── Sessions ─────────────────────────────────────────────────
