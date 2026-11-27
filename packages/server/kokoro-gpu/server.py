@@ -55,6 +55,15 @@ VOICES = [
     "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
 ]
 
+def say(line: str) -> None:
+    """Log a line to the launcher. Best effort: once the launcher is gone, stdout
+    is a dead pipe and writing to it raises."""
+    try:
+        print(line)
+    except Exception:
+        pass
+
+
 app = FastAPI(title="AgenticDungeons Kokoro (GPU)")
 pipelines: dict[str, KPipeline] = {}
 device = "cpu"
@@ -103,7 +112,7 @@ def speech(req: SpeechRequest):
     except ValueError as err:
         return JSONResponse({"error": str(err)}, status_code=400)
     elapsed = time.perf_counter() - started
-    print(f"[kokoro-gpu] {seconds:.1f}s of audio in {elapsed:.2f}s ({req.voice}, {len(text)} chars)")
+    say(f"[kokoro-gpu] {seconds:.1f}s of audio in {elapsed:.2f}s ({req.voice}, {len(text)} chars)")
     return Response(wav, media_type="audio/wav", headers={"X-Generation-Time": f"{elapsed:.3f}"})
 
 
@@ -129,14 +138,15 @@ def health():
 
 
 def exit_when_stdin_closes() -> None:
-    """The parent holds our stdin open; EOF means it's gone, so go too."""
+    """The parent holds our stdin open; EOF means it's gone, so go too.
+    Nothing here may raise before os._exit: the parent's stdout pipe is dead by now."""
+    import os
     try:
         while sys.stdin.buffer.read(1024):
             pass
     except Exception:
         pass
-    print("[kokoro-gpu] parent process gone, exiting")
-    import os
+    say("[kokoro-gpu] parent process gone, exiting")
     os._exit(0)
 
 
