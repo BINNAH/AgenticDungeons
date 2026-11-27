@@ -22,6 +22,8 @@ npm start            # standalone server on :3500 (reads .env; see .env.example)
 npm run dev          # same, with reload
 npm run dev:web      # web UI with hot reload, proxying to the server
 npm run mcp          # MCP server on stdio (.mcp.json registers it for Claude Code)
+npm run log          # latest play session as text: DM thinking, tool calls, results
+                     #   (-- 80 | -- all | -- list | -- <id prefix>); read-only, safe while serving
 ```
 
 Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
@@ -63,6 +65,13 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   (who-acts only; no per-message limits). Hosts pass `ActionContext.playerAway`;
   the engine plays those characters' combat turns like an AI ally's
   (`autopilotIds`), unless nobody is here at all.
+- **One DM toolset.** `dmActions` in the engine is the DM's tool list for every
+  host. Hosts may add tools that aren't game actions (MCP's campaign setup) but
+  never take a subset, so the app's DM and an MCP DM can't drift apart.
+- **Every lasting change has a tool.** If the story can change something, the
+  DM needs a way to record it: a rules action (`drop_item`, `move_to`, ...)
+  or, for facts the rules don't model, `scene_note`. A DM that can't record a
+  change narrates state the engine doesn't have.
 - **Refusals say what to do instead.** Tool results are for the model:
   "Can't act for X … ask X's player and end your turn" beats "Error". Same
   for REST errors: tell the user which setting to change.

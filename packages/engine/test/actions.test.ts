@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-    addCampaignDir, allActions, createPlayerTurn, dmActions, endConversation, equipItem, getCampaignTemplate,
-    giveItem, listCampaignTemplates, loadEncounter, moveTo, parseNpcDecision, readCharacter, rest, skillCheck,
-    stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
+    addCampaignDir, buildStateNote, createPlayerTurn, dmActions, dropItem, endConversation, equipItem, getCampaignTemplate,
+    giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
+    sceneNote, skillCheck, stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -23,15 +23,16 @@ function inGoblinCave() {
 
 describe('action definitions', () => {
     it('have unique names and object parameter schemas (usable as MCP tools)', () => {
-        const names = allActions.map(a => a.name);
+        const names = dmActions.map(a => a.name);
         expect(new Set(names).size).toBe(names.length);
-        for (const a of allActions) {
+        for (const a of dmActions) {
             expect(a.parameters.type).toBe('object');
             expect(a.description.length).toBeGreaterThan(20);
         }
         expect(dmActions.map(a => a.name)).toEqual([
-            'read_character', 'skill_check', 'move_to', 'unit_action', 'equip_item', 'take_item',
-            'give_item', 'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation',
+            'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'start_combat',
+            'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
+            'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation', 'scene_note',
         ]);
     });
 });
@@ -185,6 +186,53 @@ describe('loot and inventory', () => {
         expect(db.getCharacter(bram.id)?.inventory?.equipped.weapon).toBeUndefined();
     });
 
+    it('drops gear where the story put it, and it stays there until someone takes it', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+        await run(moveTo, ctx, { location: 'forest_trail' });
+
+        // Throwing the sword into the bushes: out of her hands and her inventory, onto the trail.
+        const { text } = await run(dropItem, ctx, { character_name: 'Aria', item: 'longsword', where: 'in the blackberry bushes' });
+        expect(text).toBe('Aria drops Longsword in the blackberry bushes. (Longsword unequipped) It stays here until someone takes it.');
+        const inv = db.getCharacter(aria.id)!.inventory!;
+        expect(inv.equipped.weapon).toBeUndefined();
+        expect(inv.items.find(i => i.index === 'longsword')).toBeUndefined();
+        expect(buildStateNote(db, campaignId)).toContain('Loot here: Longsword (in the blackberry bushes).');
+
+        // It stays on the trail: gone from the state in town, listed again on return.
+        await run(moveTo, ctx, { location: 'millhaven' });
+        expect(buildStateNote(db, campaignId)).not.toContain('Longsword');
+        expect((await run(moveTo, ctx, { location: 'forest_trail' })).text).toContain('- Longsword (in the blackberry bushes)');
+
+        expect((await run(takeItem, ctx, { character_name: 'Aria', item: 'sword' })).text).toBe('Aria takes Longsword.\nNothing else to take here.');
+        expect(db.getCharacter(aria.id)!.inventory!.items.find(i => i.index === 'longsword')?.quantity).toBe(1);
+        expect(buildStateNote(db, campaignId)).not.toContain('Loot here');
+    });
+
+    it('drops one at a time, never gold, only for the speaker, and works without a map', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, {
+            ...FIGHTER,
+            inventory: { equipped: {}, items: [{ index: 'dagger', name: 'Dagger', quantity: 3, type: 'weapon' }], gold: 10 },
+        });
+        const bram = addCharacter(db, campaignId, WIZARD);
+        const bramSpeaks: ActionContext = { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) };
+
+        expect((await run(dropItem, ctx, { character_name: 'Aria', item: 'dagger' })).text).toBe('Aria drops Dagger. It stays here until someone takes it.');
+        await run(dropItem, ctx, { character_name: 'Aria', item: 'dagger' });
+        expect(db.getCharacter(aria.id)!.inventory!.items[0].quantity).toBe(1);
+        expect(buildStateNote(db, campaignId)).toContain('Loot here: Dagger ×2.');
+
+        expect((await run(dropItem, ctx, { character_name: 'Aria', item: 'gold' })).text).toMatch(/Gold can't be dropped/);
+        expect((await run(dropItem, ctx, { character_name: 'Aria', item: 'dagger', quantity: 5 })).text).toMatch(/only has 1 Dagger/);
+        expect((await run(dropItem, bramSpeaks, { character_name: 'Aria', item: 'dagger' })).text).toMatch(/Can't act for Aria/);
+
+        // Anyone can pick up what's on the ground.
+        expect((await run(takeItem, bramSpeaks, { character_name: 'Bram', item: 'Dagger ×2' })).text).toBe('Bram takes 2× Dagger.\nNothing else to take here.');
+        expect(db.getCharacter(bram.id)!.inventory!.items.find(i => i.index === 'dagger')?.quantity).toBe(3);
+    });
+
     it('drinks a potion: heals and uses it up', async () => {
         const { db, campaignId, ctx } = setup();
         const aria = addCharacter(db, campaignId, {
@@ -196,6 +244,50 @@ describe('loot and inventory', () => {
         const { text } = await run(useConsumable, ctx, { character_name: 'Aria', item: 'potion' });
         expect(text).toMatch(/10 HP recovered. HP: 11\/12/);
         expect(db.getCharacter(aria.id)?.inventory?.items).toHaveLength(0);
+    });
+});
+
+describe('scene notes', () => {
+    it('records lasting facts for a location or everywhere, and removes them when untrue', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        expect((await run(sceneNote, ctx, { add: 'The well rope is cut' })).text).toBe('Noted #1 (here, at Millhaven): The well rope is cut.');
+        expect((await run(sceneNote, ctx, { add: 'Elder Maren owes Aria a favor.', everywhere: true })).text).toBe('Noted #2 (everywhere): Elder Maren owes Aria a favor.');
+        let note = buildStateNote(db, campaignId);
+        expect(note).toContain('Notes here: #1 The well rope is cut.');
+        expect(note).toContain('Notes: #2 Elder Maren owes Aria a favor.');
+
+        // Location notes stay behind; notes for everywhere travel with the party.
+        await run(moveTo, ctx, { location: 'forest_trail' });
+        note = buildStateNote(db, campaignId);
+        expect(note).not.toContain('well rope');
+        expect(note).toContain('Notes: #2 Elder Maren');
+        expect((await run(moveTo, ctx, { location: 'millhaven' })).text).toContain('**Notes here:** #1 The well rope is cut.');
+
+        // Remove and replace in one call; ids aren't reused.
+        expect((await run(sceneNote, ctx, { remove: [1, 9], add: 'The well rope is mended.' })).text)
+            .toBe('Removed #1. No note #9. Noted #3 (here, at Millhaven): The well rope is mended.');
+        expect(buildStateNote(db, campaignId)).toContain('Notes here: #3 The well rope is mended.');
+    });
+
+    it('keeps notes short and few, and lists them when asked', async () => {
+        const { ctx } = setup();
+        expect((await run(sceneNote, ctx, { add: 'x'.repeat(201) })).text).toMatch(/one short sentence/);
+        for (let i = 0; i < MAX_NOTES; i++) await run(sceneNote, ctx, { add: `Fact ${i}` });
+        expect((await run(sceneNote, ctx, { add: 'One too many' })).text).toMatch(/already 12 notes here\. Remove ones/);
+        expect((await run(sceneNote, ctx, { add: 'Still fine', everywhere: true })).text).toBe('Noted #13 (everywhere): Still fine.');
+        expect((await run(sceneNote, ctx, {})).text).toMatch(/^Notes: #1 Fact 0\. #2 Fact 1\./);
+    });
+});
+
+describe('roll_dice', () => {
+    it('rolls free dice and explains bad notation', async () => {
+        const { ctx } = setup();
+        restore = maxRolls();
+        expect((await run(rollDice, ctx, { formula: '2d6+3', reason: 'wandering monsters' })).text).toMatch(/wandering monsters[\s\S]*Total: 15/);
+        expect((await run(rollDice, ctx, { formula: 'banana' })).text).toContain('Use dice notation like 1d20');
     });
 });
 

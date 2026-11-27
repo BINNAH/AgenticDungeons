@@ -18,7 +18,8 @@
     "start": "tsx packages/server/src/main.ts",
     "dev": "tsx watch packages/server/src/main.ts",
     "dev:web": "npm run dev -w @agentic-dungeons/web",
-    "mcp": "node packages/mcp/bin/agentic-dungeons-mcp.mjs"
+    "mcp": "node packages/mcp/bin/agentic-dungeons-mcp.mjs",
+    "log": "tsx packages/server/src/session-log.ts"
   },
   "overrides": {
     "basic-ftp": "^6.2.6",

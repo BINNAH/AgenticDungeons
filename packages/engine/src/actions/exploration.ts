@@ -1,16 +1,18 @@
 /**
  * Exploration actions: move_to, talk_to_npc, end_conversation, take_item.
  *
- * All of these work on a campaign template (structured locations, NPCs, and
- * loot). The template id lives in GameState.templateId.
+ * These work on a campaign template (structured locations, NPCs, and loot);
+ * the template id lives in GameState.templateId. take_item also picks up
+ * items dropped at the scene, with or without a template.
  */
 import { Type } from '@sinclair/typebox';
 import { randomUUID } from 'node:crypto';
 import { getCampaignTemplate } from '../campaigns';
 import { CombatEventCollector } from '../events';
 import { autoStartCombat } from '../rules/combat';
+import { formatGroundItem, formatNotes, lootAt, notesAt, removeGroundItem, sceneKey } from '../rules/scene';
 import { getArmor, getMonster, getWeapon } from '../srd';
-import type { CharacterInventory, Enemy, GameState, InventoryItem } from '../types';
+import type { CharacterInventory, Enemy, GameState, GroundItem, InventoryItem } from '../types';
 import { findCharacter } from '../util';
 import { checkActor, checkCanAct, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
@@ -137,10 +139,14 @@ export const moveTo = defineAction({
             lines.push('', '*Enemies are present but not yet hostile. The player can choose how to approach.*');
         }
 
-        if (target.loot && target.loot.length > 0) {
+        const loot = lootAt(state, target);
+        if (loot.placed.length + loot.ground.length > 0) {
             lines.push('', '**Loot available:**');
-            for (const l of target.loot) lines.push(`- ${l.description}${l.gold ? ` (${l.gold}gp)` : ''}`);
+            for (const { loot: l } of loot.placed) lines.push(`- ${l.description}${l.gold ? ` (${l.gold}gp)` : ''}`);
+            for (const g of loot.ground) lines.push(`- ${formatGroundItem(g)}`);
         }
+        const notes = notesAt(state, target.id).here;
+        if (notes.length) lines.push('', `**Notes here:** ${formatNotes(notes)}`);
 
         if (target.dm_notes) lines.push('', `**DM Notes:** ${target.dm_notes}`);
 
@@ -260,29 +266,27 @@ function classifyItem(slug: string): { type: InventoryItem['type']; name: string
 export const takeItem = defineAction({
     name: 'take_item',
     label: 'Take Item',
-    description: 'Pick up loot from the current location into a character\'s inventory. Only items defined in the location\'s loot pile can be taken. Each loot entry can only be taken once. Use the description from the "Loot available" list shown by move_to.',
+    description: 'Pick up loot at the current location into a character\'s inventory: the location\'s own loot (each entry once) or anything dropped or left here. Only items in the "Loot here" list can be taken; use its wording.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character taking the item' }),
-        item: Type.String({ description: 'Loot description or item slug to take (fuzzy match against the current location\'s loot list)' }),
+        item: Type.String({ description: 'Loot description or item name to take (fuzzy match against the loot here)' }),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
 
         const state = db.loadGameState(campaignId);
-        const locId = state.currentLocationId;
-        if (!locId || !state.templateId) return textResult('No current location. Use move_to first.');
+        const location = state.templateId
+            ? getCampaignTemplate(state.templateId)?.locations.find(l => l.id === state.currentLocationId)
+            : undefined;
+        const key = sceneKey(state);
 
-        const location = getCampaignTemplate(state.templateId)?.locations.find(l => l.id === locId);
-        if (!location) return textResult(`Current location "${locId}" not found in template.`);
-
-        // The template is the authority on what exists; the DM can't invent items.
-        const allLoot = location.loot || [];
-        const takenIdx = state.takenLoot?.[locId] || [];
-        const available = allLoot.map((loot, idx) => ({ loot, idx })).filter(e => !takenIdx.includes(e.idx));
-
-        if (available.length === 0) {
-            return textResult(allLoot.length === 0 ? `There's nothing to take at ${location.name}.` : 'Everything here has already been taken.');
+        // The template and the ground are the authority on what exists; the DM can't invent items.
+        const { placed, ground } = lootAt(state, location, key);
+        const available = placed.length + ground.length;
+        if (available === 0) {
+            const hadLoot = (location?.loot?.length ?? 0) > 0;
+            return textResult(hadLoot ? 'Everything here has already been taken.' : `There's nothing to take ${location ? `at ${location.name}` : 'here'}.`);
         }
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
@@ -292,43 +296,63 @@ export const takeItem = defineAction({
         const cannot = checkCanAct(char);
         if (cannot) return cannot;
 
-        const availableList = available.map(e => `- ${e.loot.description}`).join('\n');
-        const itemQuery = (params.item || '').toLowerCase().trim();
-        if (!itemQuery) return textResult(`Specify what to take. Available:\n${availableList}`);
+        const availableList = [
+            ...placed.map(e => `- ${e.loot.description}`),
+            ...ground.map(g => `- ${formatGroundItem(g)}`),
+        ].join('\n');
+        const q = (params.item || '').toLowerCase().trim();
+        if (!q) return textResult(`Specify what to take. Available:\n${availableList}`);
 
-        const match = available.find(e => e.loot.description.toLowerCase() === itemQuery || e.loot.item === itemQuery)
-            || available.find(e => e.loot.description.toLowerCase().includes(itemQuery) || (e.loot.item || '').toLowerCase().includes(itemQuery));
-        if (!match) return textResult(`"${params.item}" isn't in the loot here. Available:\n${availableList}`);
+        // Exact matches first (either kind), then partial ones.
+        const groundName = (g: GroundItem) => g.name.toLowerCase();
+        const exactPlaced = placed.find(e => e.loot.description.toLowerCase() === q || e.loot.item === q);
+        const exactGround = ground.find(g => groundName(g) === q || g.index === q || formatGroundItem(g).toLowerCase() === q);
+        const partialPlaced = placed.find(e => e.loot.description.toLowerCase().includes(q) || (e.loot.item || '').toLowerCase().includes(q));
+        const partialGround = ground.find(g => groundName(g).includes(q) || q.includes(groundName(g)));
+        const pickedPlaced = exactPlaced ?? (exactGround ? undefined : partialPlaced);
+        const pickedGround = pickedPlaced ? undefined : (exactGround ?? partialGround);
+        if (!pickedPlaced && !pickedGround) return textResult(`"${params.item}" isn't in the loot here. Available:\n${availableList}`);
 
         const inv: CharacterInventory = char.inventory
-            ? { ...char.inventory, items: [...char.inventory.items], equipped: { ...char.inventory.equipped } }
+            ? { ...char.inventory, items: char.inventory.items.map(i => ({ ...i })), equipped: { ...char.inventory.equipped } }
             : { equipped: {}, items: [], gold: 0 };
+        const addItem = (index: string, name: string, type: InventoryItem['type'], quantity: number) => {
+            const existing = inv.items.find(i => i.index === index);
+            if (existing) existing.quantity += quantity;
+            else inv.items.push({ index, name, quantity, type });
+        };
 
-        const changes: string[] = [];
-        if (match.loot.gold && match.loot.gold > 0) {
-            inv.gold += match.loot.gold;
-            changes.push(`+${match.loot.gold}gp`);
-        }
-        if (match.loot.item) {
-            const { type, name } = classifyItem(match.loot.item);
-            const existing = inv.items.find(i => i.index === match.loot.item);
-            if (existing) existing.quantity += 1;
-            else inv.items.push({ index: match.loot.item, name, quantity: 1, type });
-            changes.push(name);
+        let taken: string;
+        if (pickedPlaced) {
+            const { loot, idx } = pickedPlaced;
+            const changes: string[] = [];
+            if (loot.gold && loot.gold > 0) {
+                inv.gold += loot.gold;
+                changes.push(`+${loot.gold}gp`);
+            }
+            if (loot.item) {
+                const { type, name } = classifyItem(loot.item);
+                addItem(loot.item, name, type, 1);
+                changes.push(name);
+            }
+            const locId = location!.id;
+            state.takenLoot = { ...(state.takenLoot || {}), [locId]: [...(state.takenLoot?.[locId] ?? []), idx] };
+            taken = `${changes.length > 0 ? changes.join(', ') : loot.description} (${loot.description})`;
+        } else {
+            const g = pickedGround!;
+            addItem(g.index, g.name, g.type, g.quantity);
+            removeGroundItem(state, key, g);
+            taken = g.quantity > 1 ? `${g.quantity}× ${g.name}` : g.name;
         }
 
         db.updateCharacter(char.id, { inventory: inv });
         ctx.onCharacterUpdated?.(char.id);
-        db.saveGameState(campaignId, {
-            ...state,
-            takenLoot: { ...(state.takenLoot || {}), [locId]: [...takenIdx, match.idx] },
-        });
+        db.saveGameState(campaignId, state);
 
-        const summary = changes.length > 0 ? changes.join(', ') : match.loot.description;
-        const remaining = available.length - 1;
+        const remaining = available - 1;
         const remainingLine = remaining > 0
             ? `\n${remaining} item${remaining === 1 ? '' : 's'} of loot remain${remaining === 1 ? 's' : ''} here.`
             : '\nNothing else to take here.';
-        return textResult(`${char.name} takes ${summary} (${match.loot.description}).${remainingLine}`);
+        return textResult(`${char.name} takes ${taken}.${remainingLine}`);
     },
 });

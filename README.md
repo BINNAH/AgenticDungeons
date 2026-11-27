@@ -154,7 +154,7 @@ What the client gets:
 - **Setup tools**: `list_adventures`, `new_campaign`, `list_campaigns`,
   `open_campaign`, `create_character` (stats default to the standard array
   arranged for the class), `add_to_party` (including AI-controlled allies),
-  `remove_from_party`, `list_characters`, `get_game_state`, `roll_dice`.
+  `remove_from_party`, `list_characters`, `get_game_state`.
 - **Who's playing**: the party data records who plays each character (the web
   app saves it when a player takes one). If the party names players, opening a
   campaign asks you, in the client rather than through the model, which one you

@@ -154,6 +154,33 @@ export interface GameState {
      * static JSON so voices can't be persisted there; this map is the backing store.
      */
     npcVoices?: Record<string, string>;
+    /**
+     * Items lying at a location (dropped, thrown, left behind): scene key →
+     * items. `take_item` picks them up. See `sceneKey()` in rules/scene.
+     */
+    groundItems?: Record<string, GroundItem[]>;
+    /** Facts the DM recorded with `scene_note` that no other state tracks. */
+    notes?: SceneNote[];
+    /** The id the next scene note gets. */
+    nextNoteId?: number;
+}
+
+/** An item lying somewhere in the world rather than in someone's inventory. */
+export interface GroundItem {
+    index: string;
+    name: string;
+    type: InventoryItem['type'];
+    quantity: number;
+    /** Where it ended up, in the DM's words: "in the blackberry bushes". */
+    where?: string;
+}
+
+/** A lasting fact recorded by the DM: a barred door, an NPC's grudge, a promise. */
+export interface SceneNote {
+    id: number;
+    text: string;
+    /** The scene it belongs to (see `sceneKey()`); absent = true everywhere. */
+    scene?: string;
 }
 
 export function emptyGameState(): GameState {

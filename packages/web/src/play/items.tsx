@@ -90,6 +90,7 @@ const TOOL_ICONS: Record<string, string> = {
     read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     talk_to_npc: '💬', end_conversation: '👋', spawn_enemies: '👹', load_encounter: '👹',
+    drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲',
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -97,6 +98,7 @@ const TOOL_LABELS: Record<string, string> = {
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest', talk_to_npc: 'Conversation',
     end_conversation: 'End conversation', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
+    drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll',
 };
 
 const MARKER = '<!--COMBAT_EVENTS-->';

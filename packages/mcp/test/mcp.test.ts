@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GameDB, allActions, setRandomSource } from '@agentic-dungeons/engine';
+import { GameDB, dmActions, setRandomSource } from '@agentic-dungeons/engine';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -11,7 +11,7 @@ import { createGameMcpServer, type GameMcpOptions } from '../src';
 
 const SETUP_TOOLS = [
     'list_adventures', 'list_campaigns', 'new_campaign', 'open_campaign', 'get_game_state',
-    'list_characters', 'create_character', 'add_to_party', 'remove_from_party', 'roll_dice',
+    'list_characters', 'create_character', 'add_to_party', 'remove_from_party',
 ];
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -92,12 +92,12 @@ function answering(player: string, name?: string) {
 }
 
 describe('MCP server', () => {
-    it('offers every engine action plus the setup tools, with plain JSON Schema inputs', async () => {
+    it('offers the DM tools the app gets plus the setup tools, with plain JSON Schema inputs', async () => {
         const { client } = await connect();
         const { tools } = await client.listTools();
         const names = tools.map(t => t.name);
-        expect(names).toEqual(expect.arrayContaining([...SETUP_TOOLS, ...allActions.map(a => a.name)]));
-        expect(names).toHaveLength(SETUP_TOOLS.length + allActions.length);
+        expect(names).toEqual(expect.arrayContaining([...SETUP_TOOLS, ...dmActions.map(a => a.name)]));
+        expect(names).toHaveLength(SETUP_TOOLS.length + dmActions.length);
         for (const tool of tools) expect(tool.inputSchema.type).toBe('object');
         expect(tools.find(t => t.name === 'read_character')?.annotations?.readOnlyHint).toBe(true);
         expect(client.getInstructions()).toContain('You are the Dungeon Master');
@@ -278,11 +278,11 @@ describe('MCP server', () => {
     });
 
     it('rolls free dice and explains bad notation', async () => {
-        const { call } = await connect();
-        expect((await call('roll_dice', { formula: '2d6+3' })).text).toMatch(/Total: \d+/);
-        const bad = await call('roll_dice', { formula: 'banana' });
-        expect(bad.isError).toBe(true);
-        expect(bad.text).toContain('2d6+3');
+        const { call } = await goblinCave();
+        const rolled = await call('roll_dice', { formula: '2d6+3' });
+        expect(rolled.text).toMatch(/Total: \d+/);
+        expect(rolled.text).not.toContain('<game-state>');
+        expect((await call('roll_dice', { formula: 'banana' })).text).toContain('2d6+3');
     });
 
     it('opens the startup campaign from options', async () => {
@@ -331,7 +331,7 @@ describe('stdio entry point', () => {
         try {
             await client.connect(transport);
             const { tools } = await client.listTools();
-            expect(tools).toHaveLength(SETUP_TOOLS.length + allActions.length);
+            expect(tools).toHaveLength(SETUP_TOOLS.length + dmActions.length);
 
             // Debug logging is on: engine logs must go to stderr, not into the protocol stream.
             await client.callTool({ name: 'new_campaign', arguments: { adventure: 'goblin' } });

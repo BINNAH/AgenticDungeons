@@ -11,8 +11,8 @@
  * same file.
  */
 import {
-    CLASS_ABILITY_PRIORITY, allActions, buildStateNote, formatRoll, getCampaignTemplate,
-    listCampaignTemplates, roll, startCampaignFromTemplate, suggestStats,
+    CLASS_ABILITY_PRIORITY, buildStateNote, dmActions, getCampaignTemplate,
+    listCampaignTemplates, startCampaignFromTemplate, suggestStats,
     type ActionContext, type Campaign, type CampaignCharacter, type Character, type CharacterStats,
     type GameAction, type GameDB, type NpcBrain,
 } from '@agentic-dungeons/engine';
@@ -38,8 +38,8 @@ const READ: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
 /** Engine actions whose results don't need the <game-state> note (they change nothing on the map). */
-const NO_STATE_NOTE = new Set(['read_character', 'skill_check']);
-const READ_ONLY_ACTIONS = new Set(['read_character']);
+const NO_STATE_NOTE = new Set(['read_character', 'skill_check', 'roll_dice']);
+const READ_ONLY_ACTIONS = new Set(['read_character', 'roll_dice']);
 
 const CLASSES = Object.keys(CLASS_ABILITY_PRIORITY);
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
@@ -116,10 +116,6 @@ const PartyAdd = Type.Object({
 });
 const PartyRemove = Type.Object({
     character: Type.String({ description: 'Name or id of a character in the party' }),
-});
-const RollDice = Type.Object({
-    formula: Type.String({ description: 'Dice notation, e.g. "1d20", "2d6+3", "4d6kh3" (keep highest 3)' }),
-    reason: Type.Optional(Type.String({ description: 'What the roll is for' })),
 });
 const PlayArgs = Type.Object({
     campaign: Type.Optional(Type.String({ description: 'Campaign to open (name or id). Omit to use the open one.' })),
@@ -436,25 +432,9 @@ Next: create_character (or add_to_party for existing characters), then use the "
         return textResult(`${found.item.name} left the party of "${campaign.name}".`);
     });
 
-    // ── Dice ─────────────────────────────────────────────────────────
+    // ── The DM's tools: the engine's list, the same one the app's DM gets ──
 
-    tool('roll_dice', {
-        title: 'Roll dice',
-        description: 'Roll dice for anything no other tool covers (random tables, a wandering monster check). Attacks, spells, saves, and skill checks have their own tools.',
-        input: RollDice,
-        annotations: { ...WRITE, readOnlyHint: true },
-    }, ({ formula, reason }) => {
-        try {
-            return textResult(formatRoll(roll(formula, reason)));
-        } catch (err) {
-            const why = err instanceof Error ? `${err.message}. ` : '';
-            return errorResult(`${why}Use dice notation like 1d20, 2d6+3, or 4d6kh3 (keep the highest 3).`);
-        }
-    });
-
-    // ── The engine's actions ─────────────────────────────────────────
-
-    for (const action of allActions as GameAction<TSchema>[]) {
+    for (const action of dmActions as GameAction<TSchema>[]) {
         tool(action.name, {
             title: action.label,
             description: action.description,

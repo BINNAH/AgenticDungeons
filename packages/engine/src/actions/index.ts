@@ -1,46 +1,43 @@
 import type { GameAction } from './types';
 import { startCombat, unitAction } from './combat';
 import { endConversation, moveTo, takeItem, talkToNpc } from './exploration';
-import { equipItem, giveItem, readCharacter, rest, skillCheck, stabilize, useConsumable } from './character';
+import { dropItem, equipItem, giveItem, readCharacter, rest, skillCheck, stabilize, useConsumable } from './character';
 import { loadEncounter, spawnEnemies } from './encounters';
+import { sceneNote } from './notes';
+import { rollDice } from './roll';
 
 export * from './types';
+export { MAX_NOTES } from './notes';
 export {
     startCombat, unitAction,
     moveTo, talkToNpc, endConversation, takeItem,
-    readCharacter, skillCheck, equipItem, giveItem, rest, useConsumable, stabilize,
-    spawnEnemies, loadEncounter,
+    readCharacter, skillCheck, equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
+    spawnEnemies, loadEncounter, sceneNote, rollDice,
 };
 
 /**
- * The Dungeon Master's default toolset for template campaigns (the set the
- * original app registered). Combat starts automatically via `unit_action`
- * and aggro encounters in `move_to`.
+ * The Dungeon Master's tools: one list for every host (the app's agent, the
+ * MCP server). Hosts may add tools that aren't game actions (MCP's campaign
+ * setup) but never pick a subset, so a tool or fix can't reach one DM and
+ * miss the other.
  */
 export const dmActions: GameAction<any>[] = [
     readCharacter,
     skillCheck,
+    rollDice,
     moveTo,
     unitAction,
+    startCombat,
+    loadEncounter,
+    spawnEnemies,
     equipItem,
     takeItem,
     giveItem,
+    dropItem,
     rest,
     useConsumable,
     stabilize,
     talkToNpc,
     endConversation,
+    sceneNote,
 ];
-
-/**
- * Extra actions for freeform (non-template) play and testing: put enemies in
- * the scene by name, load a canned encounter, or start combat explicitly.
- */
-export const freeformActions: GameAction<any>[] = [
-    spawnEnemies,
-    loadEncounter,
-    startCombat,
-];
-
-/** Every action the engine provides. */
-export const allActions: GameAction<any>[] = [...dmActions, ...freeformActions];

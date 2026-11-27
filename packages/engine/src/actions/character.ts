@@ -1,12 +1,13 @@
 /**
  * Character actions: read_character, skill_check, equip_item, give_item,
- * rest, use_consumable, stabilize.
+ * drop_item, rest, use_consumable, stabilize.
  */
 import { Type } from '@sinclair/typebox';
 import { roll } from '../dice';
 import { CombatEventCollector } from '../events';
 import { abilityModifier, getMod, hitDieSize } from '../rules/character';
 import { advancePlayerTurn, healPC } from '../rules/combat';
+import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
 import { characterNames, findCharacter } from '../util';
@@ -30,6 +31,29 @@ function findItem(items: InventoryItem[], query: string): InventoryItem | undefi
     const q = query.toLowerCase().trim();
     return items.find(i => i.name.toLowerCase() === q || i.index.toLowerCase() === q)
         || items.find(i => i.name.toLowerCase().includes(q) || i.index.toLowerCase().includes(q));
+}
+
+/**
+ * Take `qty` of an item (an entry of `inv.items`) out of `inv`, unequipping it
+ * when the last one leaves. Returns a note for the result, e.g. " (Longsword unequipped)".
+ */
+function removeFromInventory(inv: CharacterInventory, item: InventoryItem, qty: number): string {
+    item.quantity -= qty;
+    if (item.quantity > 0) return '';
+    inv.items.splice(inv.items.indexOf(item), 1);
+    if (item.type === 'weapon' && inv.equipped.weapon === item.index) {
+        inv.equipped.weapon = undefined;
+        return ` (${item.name} unequipped)`;
+    }
+    if (item.type === 'armor' && inv.equipped.armor === item.index) {
+        inv.equipped.armor = undefined;
+        return ` (${item.name} removed)`;
+    }
+    if (item.type === 'shield' && inv.equipped.shield) {
+        inv.equipped.shield = false;
+        return ' (shield lowered)';
+    }
+    return '';
 }
 
 function signed(n: number): string {
@@ -303,22 +327,7 @@ export const giveItem = defineAction({
         if (qty <= 0) return textResult('Quantity must be positive.');
         if (qty > sourceItem.quantity) return textResult(`${giver.name} only has ${sourceItem.quantity} ${sourceItem.name}, can't give ${qty}.`);
 
-        sourceItem.quantity -= qty;
-        let unequippedMsg = '';
-        if (sourceItem.quantity === 0) {
-            giverInv.items.splice(giverInv.items.indexOf(sourceItem), 1);
-            // Unequip if this was the equipped item for its slot
-            if (sourceItem.type === 'weapon' && giverInv.equipped.weapon === sourceItem.index) {
-                giverInv.equipped.weapon = undefined;
-                unequippedMsg = ` (${sourceItem.name} unequipped)`;
-            } else if (sourceItem.type === 'armor' && giverInv.equipped.armor === sourceItem.index) {
-                giverInv.equipped.armor = undefined;
-                unequippedMsg = ` (${sourceItem.name} removed)`;
-            } else if (sourceItem.type === 'shield' && giverInv.equipped.shield) {
-                giverInv.equipped.shield = false;
-                unequippedMsg = ' (shield lowered)';
-            }
-        }
+        const unequippedMsg = removeFromInventory(giverInv, sourceItem, qty);
 
         const destItem = receiverInv.items.find(i => i.index === sourceItem.index);
         if (destItem) destItem.quantity += qty;
@@ -334,6 +343,57 @@ export const giveItem = defineAction({
         const acNote = acChanged ? ` (${giver.name}'s AC: ${giverAcAfter})` : '';
         const qtyLabel = qty === 1 ? sourceItem.name : `${qty}× ${sourceItem.name}`;
         return textResult(`${giver.name} gives ${qtyLabel} to ${receiver.name}.${unequippedMsg}${acNote}`);
+    },
+});
+
+// ── drop_item ────────────────────────────────────────────────────────
+
+export const dropItem = defineAction({
+    name: 'drop_item',
+    label: 'Drop Item',
+    description: 'A character drops, throws, or leaves an item at the current location. It leaves their inventory (unequipped if they were using it) and stays here as loot until someone picks it up with take_item. Call it whenever the story parts a character from an item: tossed aside, thrown, left behind, hidden, knocked away. Not for attacking with a thrown weapon (unit_action), handing gear to a party member (give_item), or gold.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character parting with the item' }),
+        item: Type.String({ description: 'Item name from their inventory' }),
+        quantity: Type.Optional(Type.Integer({ description: 'How many. Defaults to 1.' })),
+        where: Type.Optional(Type.String({ description: 'Where it ends up, in a few words: "in the blackberry bushes", "at the bottom of the well"' })),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
+
+        const itemQ = (params.item || '').toLowerCase().trim();
+        if (itemQ === 'gold' || itemQ === 'gp' || itemQ === 'coins') {
+            return textResult('Gold can\'t be dropped. give_item moves gold between party members.');
+        }
+        const inv = cloneInv(char.inventory);
+        const item = findItem(inv.items, itemQ);
+        if (!item) {
+            const list = inv.items.map(i => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(', ') || 'none';
+            return textResult(`${char.name} doesn't have "${params.item}". Inventory: ${list}`);
+        }
+        const qty = params.quantity ?? 1;
+        if (qty <= 0) return textResult('Quantity must be positive.');
+        if (qty > item.quantity) return textResult(`${char.name} only has ${item.quantity} ${item.name}, can't drop ${qty}.`);
+
+        const unequipped = removeFromInventory(inv, item, qty);
+        const ac = recalcAc(char, inv);
+        db.updateCharacter(char.id, ac !== char.ac ? { inventory: inv, ac } : { inventory: inv });
+        ctx.onCharacterUpdated?.(char.id);
+
+        const state = db.loadGameState(campaignId);
+        const where = params.where?.trim() || undefined;
+        addGroundItem(state, sceneKey(state), { index: item.index, name: item.name, type: item.type, quantity: qty, ...(where ? { where } : {}) });
+        db.saveGameState(campaignId, state);
+
+        const label = qty === 1 ? item.name : `${qty}× ${item.name}`;
+        const acNote = ac !== char.ac ? ` AC is now ${ac}.` : '';
+        return textResult(`${char.name} drops ${label}${where ? ` ${where}` : ''}.${unequipped}${acNote} It stays here until someone takes it.`);
     },
 });
 

@@ -9,6 +9,7 @@
  */
 import { getCampaignTemplate } from './campaigns';
 import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
+import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
 import type { GameDB } from './db';
 import type { Campaign, CampaignCharacter } from './types';
 
@@ -35,18 +36,22 @@ const DM_RULES = `## Tools
 You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healing, loot, and movement go through tools.
 - **read_character**: a character's full sheet (stats, gear, spells, backstory).
 - **skill_check**: when a character attempts something uncertain. You pick the skill and DC; the tool rolls.
+- **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
 - **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy outside combat starts combat.
+- **load_encounter** / **spawn_enemies**: bring enemies into the scene when the adventure's notes or the story call for them (a prepared encounter by id, or monsters by name). **start_combat** if they attack first.
 - **equip_item**, **take_item**, **give_item**: gear and loot. Only items listed as loot at the location can be taken.
+- **drop_item**: a character drops, throws, or leaves an item behind. It stays at the location as loot until someone takes it.
 - **use_consumable**: potions and other consumables. Never narrate healing from a potion without it.
 - **stabilize**: help a dying ally at 0 HP.
 - **rest**: short (one character spends hit dice) or long (whole party recovers). Not during combat.
 - **talk_to_npc** / **end_conversation**: start and end a conversation with an NPC at the current location.
+- **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
 
 Tools only act for the player who is speaking, and in combat only on that character's turn, once per message. If a tool refuses, do what it says: narrate and let the right player decide.
 
 ## Combat
-Combat starts on its own (an ambush on arrival, or a player attacking). The tools roll initiative, run enemy turns, and tell you whose turn it is.
+Combat starts on its own (an ambush on arrival, or a player attacking), or with start_combat when enemies you brought in strike first. The tools roll initiative, run enemy turns, and tell you whose turn it is.
 - When it's a character's turn, ask that player what they do, then end your message.
 - Use exact enemy names from the game state ("Goblin 2", not "the closest goblin").
 - Combat ends on its own when one side falls.
@@ -57,6 +62,7 @@ At 0 HP a character falls unconscious; the tools roll their death saves on their
 
 ## Never
 - Never invent dice results, HP changes, or items. If a tool didn't do it, it didn't happen.
+- Anything you narrate that should still be true next turn goes through a tool: the one that covers it, otherwise scene_note.
 - Never decide what a player character says, does, or feels. Describe the world and ask.`;
 
 /** The DM rules, with a host-specific section on how players talk to the DM. */
@@ -115,13 +121,18 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
         lines.push(`Location: ${location.name} (${location.type}). Exits: ${exits || 'none'}.`);
         const npcs = (location.npcs ?? []).map(id => template.npcs.find(n => n.id === id)).filter(n => n !== undefined);
         if (npcs.length) lines.push(`NPCs here: ${npcs.map(n => `${n.name} (${n.role})`).join('; ')}.`);
-        const taken = new Set(state.takenLoot?.[location.id] ?? []);
-        const loot = (location.loot ?? []).filter((_, i) => !taken.has(i)).map(l => l.description);
-        if (loot.length) lines.push(`Loot here: ${loot.join('; ')}.`);
-        if (state.engagedNpc) {
-            const npc = template.npcs.find(n => n.id === state.engagedNpc!.npcId);
-            if (npc) lines.push(`In conversation with ${npc.name}.`);
-        }
+    }
+
+    const loot = lootAt(state, location);
+    const lootNames = [...loot.placed.map(e => e.loot.description), ...loot.ground.map(formatGroundItem)];
+    if (lootNames.length) lines.push(`Loot here: ${lootNames.join('; ')}.`);
+    const notes = notesAt(state, sceneKey(state));
+    if (notes.here.length) lines.push(`Notes here: ${formatNotes(notes.here)}`);
+    if (notes.everywhere.length) lines.push(`Notes: ${formatNotes(notes.everywhere)}`);
+
+    if (template && state.engagedNpc) {
+        const npc = template.npcs.find(n => n.id === state.engagedNpc!.npcId);
+        if (npc) lines.push(`In conversation with ${npc.name}.`);
     }
 
     if (state.combat?.active) {
