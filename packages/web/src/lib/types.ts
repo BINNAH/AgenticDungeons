@@ -6,8 +6,8 @@
 import type {
     Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
     SrdArmor, SrdSpell, SrdWeapon,
-} from '@agentic-dnd/engine';
-import type { ClientMessage, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dnd/server';
+} from '@agentic-dungeons/engine';
+import type { ClientMessage, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 
 export type {
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, DyingState, Enemy,

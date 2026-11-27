@@ -17,7 +17,7 @@ interface Settings {
     set(patch: Partial<Omit<Settings, 'set'>>): void;
 }
 
-const KEY = 'agentic-dnd.settings';
+const KEY = 'agentic-dungeons.settings';
 const defaults = { voice: true, sfx: true, dice: 'full' as DiceMode, autoRoll: false };
 
 function load(): typeof defaults {

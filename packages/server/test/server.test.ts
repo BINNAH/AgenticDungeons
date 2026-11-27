@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@mariozechner/pi-ai';
-import { dmActions, setRandomSource, spawnEnemies } from '@agentic-dnd/engine';
-import { createDndServer, type DndServer } from '../src/app';
+import { dmActions, setRandomSource, spawnEnemies } from '@agentic-dungeons/engine';
+import { createGameServer, type GameServer } from '../src/app';
 import type { TtsProvider } from '../src/tts';
 import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
 
@@ -31,7 +31,7 @@ const images = { name: 'fake-images', generate: vi.fn(async () => TINY_PNG), rel
 const imageHooks = { before: vi.fn(async () => {}), after: vi.fn(async () => {}) };
 
 let dataDir: string;
-let dnd: DndServer;
+let game: GameServer;
 let server: Server;
 let base: string;
 let wsUrl: string;
@@ -53,12 +53,12 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
 }
 
 beforeAll(async () => {
-    dataDir = mkdtempSync(join(tmpdir(), 'agentic-dnd-server-'));
-    dnd = createDndServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64 });
+    dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-server-'));
+    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64 });
     const app = express();
-    app.use('/api', dnd.router);
+    app.use('/api', game.router);
     server = createServer(app);
-    dnd.attachWebSocket(server, '/ws');
+    game.attachWebSocket(server, '/ws');
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
     base = `http://127.0.0.1:${port}`;
@@ -68,7 +68,7 @@ beforeAll(async () => {
 afterAll(async () => {
     alice?.close();
     bob?.close();
-    dnd.close();
+    game.close();
     await new Promise(resolve => server.close(resolve));
     rmSync(dataDir, { recursive: true, force: true });
 });
@@ -280,7 +280,7 @@ describe('playing at the table', () => {
         alice.close();
         await bob.waitFor('players', m => !m.players.some(p => p.name === 'Alice' && p.online), since);
 
-        await spawnEnemies.execute({ db: dnd.db, campaignId }, { enemies: [{ name: 'goblin' }] });
+        await spawnEnemies.execute({ db: game.db, campaignId }, { enemies: [{ name: 'goblin' }] });
         const restore = setRandomSource(() => 0); // every d20 rolls 1: all tie at 3 initiative, PCs first in party order
         try {
             dmScript.push(
@@ -302,7 +302,7 @@ describe('playing at the table', () => {
 
 describe('after a restart', () => {
     it('shows players from the party data who are not back yet, and gives them their characters when they are', async () => {
-        const restarted = createDndServer({ dataDir, llm: null });
+        const restarted = createGameServer({ dataDir, llm: null });
         const app = express();
         app.use('/api', restarted.router);
         const s = createServer(app);
@@ -337,8 +337,8 @@ describe('after a restart', () => {
 
 describe('without a model', () => {
     it('still serves the API, and tells players how to enable the DM', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-nollm-'));
-        const bare = createDndServer({ dataDir: dir, llm: null });
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-nollm-'));
+        const bare = createGameServer({ dataDir: dir, llm: null });
         try {
             const app = express();
             app.use('/api', bare.router);

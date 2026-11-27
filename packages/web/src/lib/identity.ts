@@ -2,8 +2,8 @@
  * Who this device is: a private clientId (kept in local storage, sent in
  * `hello`, so a reconnect keeps your seat and characters) and a display name.
  */
-const CLIENT_KEY = 'agentic-dnd.clientId';
-const NAME_KEY = 'agentic-dnd.playerName';
+const CLIENT_KEY = 'agentic-dungeons.clientId';
+const NAME_KEY = 'agentic-dungeons.playerName';
 
 function safeGet(key: string): string | null {
     try { return localStorage.getItem(key); } catch { return null; }

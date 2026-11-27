@@ -6,7 +6,7 @@
  * than real time on a recent GPU, against roughly 1.5x for kokoro-js on a CPU.
  *
  * A Kokoro GPU server already answering on the port is reused (one started by
- * hand, or by another AgenticDnD). The child gets a pipe on stdin and exits
+ * hand, or by another AgenticDungeons). The child gets a pipe on stdin and exits
  * when it closes, so it never outlives this process, even after a crash.
  * If the server can't start (no uv, no install), narration uses `fallback`.
  */
@@ -17,7 +17,7 @@ import { createOpenAiTts } from './openai';
 
 /** The Python project: server.py, pyproject.toml, uv.lock. */
 export const KOKORO_GPU_DIR = fileURLToPath(new URL('../../kokoro-gpu', import.meta.url));
-const SERVICE = 'agentic-dnd-kokoro';
+const SERVICE = 'agentic-dungeons-kokoro';
 /** Harmless startup chatter from torch on Windows. */
 const NOISE = /Redirects are currently not supported/;
 

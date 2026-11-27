@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 
 // In dev, the game server runs separately (`npm run dev` at the repo root, port 3500)
 // and Vite proxies the API and the WebSocket to it.
-const server = process.env.AGENTIC_DND_SERVER ?? 'http://localhost:3500';
+const server = process.env.AGENTIC_DUNGEONS_SERVER ?? 'http://localhost:3500';
 
 export default defineConfig({
     plugins: [react(), tailwindcss()],

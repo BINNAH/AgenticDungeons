@@ -10,10 +10,10 @@
 import {
     buildStateNote, buildSystemPrompt, dmRules, getCampaignTemplate,
     type Campaign, type GameDB,
-} from '@agentic-dnd/engine';
+} from '@agentic-dungeons/engine';
 import { awayFor, describeSeat, type Seat } from './seat';
 
-export const SERVER_INSTRUCTIONS = `AgenticDnD: a 5e tabletop rules engine. You are the Dungeon Master; the engine is the source of truth for dice, HP, loot, movement, and enemy turns.
+export const SERVER_INSTRUCTIONS = `AgenticDungeons: a 5e tabletop rules engine. You are the Dungeon Master; the engine is the source of truth for dice, HP, loot, movement, and enemy turns.
 - Setup: list_campaigns then open_campaign, or list_adventures then new_campaign. Then create_character or add_to_party.
 - To run a game, use the "play" prompt: it holds the DM rules, the adventure, and the party. get_game_state shows where things stand.
 - Never invent dice results, damage, HP, or items: call the tool. Game tool results end with a <game-state> block; trust it over your memory.

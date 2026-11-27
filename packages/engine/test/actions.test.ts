@@ -90,7 +90,7 @@ describe('move_to and the campaign map', () => {
     });
 
     it('walking into an ambush uses up the message\'s action', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-ambush-'));
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-ambush-'));
         try {
             writeFileSync(join(dir, 'ambush.json'), JSON.stringify({
                 id: 'ambush_test', name: 'Ambush', description: 'A test.', level_range: [1, 1], setting: 'A road',
@@ -320,7 +320,7 @@ describe('campaign templates', () => {
     });
 
     it('picks up campaigns from extra folders', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'agentic-dnd-campaigns-'));
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-campaigns-'));
         try {
             writeFileSync(join(dir, 'tiny.json'), JSON.stringify({
                 id: 'tiny_test', name: 'Tiny', description: 'A test.', level_range: [1, 1], setting: 'Nowhere',

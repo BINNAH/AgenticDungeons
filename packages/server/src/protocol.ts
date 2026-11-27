@@ -6,7 +6,7 @@
  * character(s) it plays, and sends what its character says or does. Everyone
  * at the table receives the DM's streamed reply.
  */
-import type { Character, CombatEvent, GameState } from '@agentic-dnd/engine';
+import type { Character, CombatEvent, GameState } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
 
 export type ClientMessage =

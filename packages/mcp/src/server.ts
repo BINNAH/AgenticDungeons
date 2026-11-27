@@ -1,5 +1,5 @@
 /**
- * The AgenticDnD MCP server.
+ * The AgenticDungeons MCP server.
  *
  * The client's model is the Dungeon Master. It gets the engine's actions as
  * tools (the same ones the chat app's DM calls), plus setup tools for
@@ -15,7 +15,7 @@ import {
     listCampaignTemplates, roll, startCampaignFromTemplate, suggestStats,
     type ActionContext, type Campaign, type CampaignCharacter, type Character, type CharacterStats,
     type GameAction, type GameDB, type NpcBrain,
-} from '@agentic-dnd/engine';
+} from '@agentic-dungeons/engine';
 import {
     CLIENT_CAPABILITIES_META_KEY, McpServer, fromJsonSchema, inputRequired, inputResponse,
     type CallToolResult, type ClientCapabilities, type InputRequiredResult, type ServerContext, type ToolAnnotations,
@@ -26,7 +26,7 @@ import { SERVER_INSTRUCTIONS, describeGame, playBrief } from './briefing';
 import { errorResult, textResult, toToolResult } from './results';
 import { SEAT_KEY, awayFor, partyPlayers, seatFromAnswer, seatQuestion, turnFor, type Seat } from './seat';
 
-export interface DndMcpOptions {
+export interface GameMcpOptions {
     db: GameDB;
     /** Decides enemy and ally turns. Without one, NPCs use the engine's built-in fallback attack. */
     npcBrain?: NpcBrain;
@@ -135,10 +135,10 @@ function jsonSchema<S extends TSchema>(schema: S) {
 
 // ── The server ───────────────────────────────────────────────────────
 
-export function createDndMcpServer(options: DndMcpOptions): McpServer {
+export function createGameMcpServer(options: GameMcpOptions): McpServer {
     const { db, npcBrain } = options;
     const server = new McpServer(
-        { name: 'agentic-dnd', title: 'AgenticDnD', version: pkg.version },
+        { name: 'agentic-dungeons', title: 'AgenticDungeons', version: pkg.version },
         { instructions: SERVER_INSTRUCTIONS },
     );
 
@@ -501,7 +501,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
     if (options.campaign) {
         const found = findCampaign(options.campaign);
         if (found.item) setCampaign(found.item);
-        else console.error(`[agentic-dnd-mcp] ${found.error}`);
+        else console.error(`[agentic-dungeons-mcp] ${found.error}`);
     }
 
     return server;

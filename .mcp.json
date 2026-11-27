@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "agentic-dnd": {
+    "agentic-dungeons": {
       "command": "node",
-      "args": ["packages/mcp/bin/agentic-dnd-mcp.mjs"]
+      "args": ["packages/mcp/bin/agentic-dungeons-mcp.mjs"]
     }
   }
 }

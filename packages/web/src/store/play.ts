@@ -66,7 +66,7 @@ const empty = {
 let tablesSeen = 0;
 let resyncAfterTurn = false;
 
-const claimsKey = (sessionId: string) => `agentic-dnd.claims.${sessionId}`;
+const claimsKey = (sessionId: string) => `agentic-dungeons.claims.${sessionId}`;
 function savedClaims(sessionId: string): string[] {
     try { return JSON.parse(localStorage.getItem(claimsKey(sessionId)) ?? '[]'); } catch { return []; }
 }

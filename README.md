@@ -1,4 +1,4 @@
-# AgenticDnD
+# AgenticDungeons
 
 An AI Dungeon Master for 5e-compatible tabletop campaigns. 1–4 players join
 from any device; the DM narrates, voices the story, and runs combat, while a
@@ -98,7 +98,7 @@ Every DM action is a plain object with a JSON Schema for its parameters and an
 `execute(ctx, params)` function, so anything that hosts tools can drive it.
 
 ```ts
-import { GameDB, dmActions, createPlayerTurn } from '@agentic-dnd/engine';
+import { GameDB, dmActions, createPlayerTurn } from '@agentic-dungeons/engine';
 
 const db = new GameDB('data/game.db');
 const turn = createPlayerTurn('Aria', [ariaId]);   // from the real sender, never from model output
@@ -120,16 +120,16 @@ Master and the engine rolls the dice, so no model settings are needed on this
 side.
 
 **In this repo**, `.mcp.json` already registers it. Run `claude` here,
-approve the `agentic-dnd` server, then run the `/mcp__agentic-dnd__play`
+approve the `agentic-dungeons` server, then run the `/mcp__agentic-dungeons__play`
 prompt or just ask: "let's start the goblin cave".
 
-**From anywhere**, register it for your user. Point `AGENTIC_DND_DATA` at the
+**From anywhere**, register it for your user. Point `AGENTIC_DUNGEONS_DATA` at the
 repo's `data` folder to share campaigns with the web app:
 
 ```bash
-claude mcp add agentic-dnd --scope user \
-  -e AGENTIC_DND_DATA=/path/to/AgenticDnD/data \
-  -- node /path/to/AgenticDnD/packages/mcp/bin/agentic-dnd-mcp.mjs
+claude mcp add agentic-dungeons --scope user \
+  -e AGENTIC_DUNGEONS_DATA=/path/to/AgenticDungeons/data \
+  -- node /path/to/AgenticDungeons/packages/mcp/bin/agentic-dungeons-mcp.mjs
 ```
 
 For Claude Desktop and other clients, the same command goes in their config:
@@ -137,10 +137,10 @@ For Claude Desktop and other clients, the same command goes in their config:
 ```json
 {
   "mcpServers": {
-    "agentic-dnd": {
+    "agentic-dungeons": {
       "command": "node",
-      "args": ["/path/to/AgenticDnD/packages/mcp/bin/agentic-dnd-mcp.mjs"],
-      "env": { "AGENTIC_DND_DATA": "/path/to/AgenticDnD/data" }
+      "args": ["/path/to/AgenticDungeons/packages/mcp/bin/agentic-dungeons-mcp.mjs"],
+      "env": { "AGENTIC_DUNGEONS_DATA": "/path/to/AgenticDungeons/data" }
     }
   }
 }
@@ -169,24 +169,24 @@ Campaigns and characters live in the same database as the web app's, so
 either can pick up where the other left off. The web UI doesn't refresh live
 on changes made over MCP. Enemy turns use the engine's built-in tactics.
 
-To host it in your own app, `createDndMcpServer({ db })` from
-`@agentic-dnd/mcp` returns an `McpServer` for any transport.
+To host it in your own app, `createGameMcpServer({ db })` from
+`@agentic-dungeons/mcp` returns an `McpServer` for any transport.
 
 ## Embedding the server in another app
 
 ```ts
-import { createDndServer } from '@agentic-dnd/server';
+import { createGameServer } from '@agentic-dungeons/server';
 
-const dnd = createDndServer({
-    dataDir: 'data/dnd',
+const game = createGameServer({
+    dataDir: 'data/game',
     llm: { getModel: () => myModel, ensureReady: () => reloadIfNeeded() },
     tts: myTtsProvider,           // optional
     images: myImageProvider,      // optional
     imageHooks: { before: unloadLlm, after: reloadLlm },  // share one GPU
-    mountPath: '/api/dnd',
+    mountPath: '/api/game',
 });
-app.use('/api/dnd', dnd.router);
-// on WebSocket upgrade for your chosen path: dnd.handleWebSocket(ws)
+app.use('/api/game', game.router);
+// on WebSocket upgrade for your chosen path: game.handleWebSocket(ws)
 ```
 
 ## Campaigns

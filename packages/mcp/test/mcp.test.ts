@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GameDB, allActions, setRandomSource } from '@agentic-dnd/engine';
+import { GameDB, allActions, setRandomSource } from '@agentic-dungeons/engine';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { createDndMcpServer, type DndMcpOptions } from '../src';
+import { createGameMcpServer, type GameMcpOptions } from '../src';
 
 const SETUP_TOOLS = [
     'list_adventures', 'list_campaigns', 'new_campaign', 'open_campaign', 'get_game_state',
@@ -26,7 +26,7 @@ interface Question {
 }
 type Answer = { action: 'accept'; content: Record<string, string> } | { action: 'decline' | 'cancel' };
 
-interface ConnectOptions extends Partial<DndMcpOptions> {
+interface ConnectOptions extends Partial<GameMcpOptions> {
     /** Answers the server's questions; without it, the client can't be asked anything. */
     ask?: (question: Question) => Answer;
     /** 'auto' negotiates the 2026 protocol (questions ride on retried calls); default is the 2025 handshake. */
@@ -37,7 +37,7 @@ interface ConnectOptions extends Partial<DndMcpOptions> {
 async function connect(options: ConnectOptions = {}) {
     const { ask, protocol, ...serverOptions } = options;
     const db = serverOptions.db ?? new GameDB(':memory:');
-    const server = createDndMcpServer({ ...serverOptions, db });
+    const server = createGameMcpServer({ ...serverOptions, db });
     const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
     const client = new Client({ name: 'test', version: '0' }, {
@@ -316,13 +316,13 @@ describe('MCP server', () => {
 
 describe('stdio entry point', () => {
     it('runs from any working directory and keeps stdout for the protocol', async () => {
-        const dataDir = mkdtempSync(join(tmpdir(), 'agentic-dnd-mcp-'));
-        const launcher = fileURLToPath(new URL('../bin/agentic-dnd-mcp.mjs', import.meta.url));
+        const dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-mcp-'));
+        const launcher = fileURLToPath(new URL('../bin/agentic-dungeons-mcp.mjs', import.meta.url));
         const transport = new StdioClientTransport({
             command: process.execPath,
             args: [launcher],
             cwd: dataDir,
-            env: { ...process.env, AGENTIC_DND_DATA: dataDir, AGENTIC_DND_DEBUG: '1' } as Record<string, string>,
+            env: { ...process.env, AGENTIC_DUNGEONS_DATA: dataDir, AGENTIC_DUNGEONS_DEBUG: '1' } as Record<string, string>,
             stderr: 'pipe',
         });
         const client = new Client({ name: 'stdio-test', version: '0' });

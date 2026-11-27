@@ -29,8 +29,8 @@ export function characterNames(characters: CampaignCharacter[]): string {
     return characters.map(c => c.name).join(', ');
 }
 
-/** Debug logging, enabled with AGENTIC_DND_DEBUG=1. */
+/** Debug logging, enabled with AGENTIC_DUNGEONS_DEBUG=1. */
 export function debug(...args: unknown[]): void {
     // stderr, never stdout: stdout carries the protocol when an MCP host runs over stdio.
-    if (process.env.AGENTIC_DND_DEBUG) console.error(...args);
+    if (process.env.AGENTIC_DUNGEONS_DEBUG) console.error(...args);
 }

@@ -4,7 +4,7 @@ Guidance for Claude Code (and humans) working in this repo.
 
 ## What this is
 
-AgenticDnD: an AI Dungeon Master for 5e-compatible tabletop campaigns.
+AgenticDungeons: an AI Dungeon Master for 5e-compatible tabletop campaigns.
 Multiplayer over WebSocket, any LLM (cloud API key or local
 OpenAI-compatible server), optional voice (Kokoro) and portraits (ComfyUI).
 Meant to be public on GitHub eventually: no personal paths, names, or secrets
@@ -29,18 +29,18 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 
 ## Layout
 
-- `packages/engine` (`@agentic-dnd/engine`): pure rules and state. Dice, SRD 5.1
+- `packages/engine` (`@agentic-dungeons/engine`): pure rules and state. Dice, SRD 5.1
   data, characters, combat, campaign templates, `GameDB` (SQLite), the
   `GameAction`s the DM calls, and what the DM is told (`dm.ts`: the DM rules,
   system prompt, and `<game-state>` note). **No LLM, no HTTP.**
-- `packages/server` (`@agentic-dnd/server`): `createDndServer()` returns a router
+- `packages/server` (`@agentic-dungeons/server`): `createGameServer()` returns a router
   and a WebSocket handler (mountable in another app); `main.ts` is the
   standalone entry. DM agent, tables, providers, REST, WS protocol.
 - `packages/web`: the web UI (React 19, Vite, Tailwind 4, zustand). `main.ts` serves
   `packages/web/dist` when it exists.
-- `packages/mcp` (`@agentic-dnd/mcp`): the engine as an MCP server; the client's model
-  is the DM. `createDndMcpServer({ db })` returns an `McpServer`; `main.ts` runs it on
-  stdio, launched by `bin/agentic-dnd-mcp.mjs` (registers tsx, so it works from any
+- `packages/mcp` (`@agentic-dungeons/mcp`): the engine as an MCP server; the client's model
+  is the DM. `createGameMcpServer({ db })` returns an `McpServer`; `main.ts` runs it on
+  stdio, launched by `bin/agentic-dungeons-mcp.mjs` (registers tsx, so it works from any
   cwd). Depends on the engine only.
 
 ## Architecture rules

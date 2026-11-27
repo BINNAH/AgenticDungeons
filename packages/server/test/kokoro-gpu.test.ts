@@ -8,7 +8,7 @@ import { createKokoroGpuTts, type KokoroGpuOptions } from '../src/tts/kokoro-gpu
 
 const FAKE = fileURLToPath(new URL('./fake-kokoro-gpu.mjs', import.meta.url));
 const fakeCommand = (port: number) => ({ cmd: process.execPath, args: [FAKE, String(port), '--exit-with-stdin'], cwd: process.cwd() });
-const missingCommand = () => ({ cmd: 'no-such-command-for-agentic-dnd', args: [], cwd: process.cwd() });
+const missingCommand = () => ({ cmd: 'no-such-command-for-agentic-dungeons', args: [], cwd: process.cwd() });
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -41,7 +41,7 @@ async function waitFor(check: () => Promise<boolean>, ms = 5000): Promise<void> 
     }
 }
 
-/** A fake GPU server not started by the provider (by hand, or another AgenticDnD). */
+/** A fake GPU server not started by the provider (by hand, or another AgenticDungeons). */
 async function startExternal(port: number) {
     const proc = spawn(process.execPath, [FAKE, String(port)], { stdio: 'ignore' });
     cleanup.push(() => proc.kill());

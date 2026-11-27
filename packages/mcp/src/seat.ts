@@ -9,7 +9,7 @@
  * party names players, the person is asked directly (an elicitation, which the
  * model can't answer); if not, one person plays everyone.
  */
-import { createPlayerTurn, samePlayer, type CampaignCharacter, type PlayerTurn } from '@agentic-dnd/engine';
+import { createPlayerTurn, samePlayer, type CampaignCharacter, type PlayerTurn } from '@agentic-dungeons/engine';
 
 export type Seat =
     /** Nobody has a character by name, so the person here plays every character. */

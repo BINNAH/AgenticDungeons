@@ -116,7 +116,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         : { provider: 'none' };
 
     return {
-        dataDir: resolve(env.AGENTIC_DND_DATA || 'data'),
+        dataDir: resolve(env.AGENTIC_DUNGEONS_DATA || 'data'),
         host: env.HOST || '0.0.0.0',
         port: num(env.PORT) ?? 3500,
         llm,

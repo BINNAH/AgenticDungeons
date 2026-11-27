@@ -1,11 +1,11 @@
 /**
- * @agentic-dnd/server — the AI Dungeon Master as a mountable server.
+ * @agentic-dungeons/server — the AI Dungeon Master as a mountable server.
  *
- *   const dnd = createDndServer({ dataDir, llm, tts, images });
- *   app.use('/api/dnd', dnd.router);
- *   // WebSocket upgrades on your chosen path → dnd.handleWebSocket(ws)
+ *   const game = createGameServer({ dataDir, llm, tts, images });
+ *   app.use('/api/game', game.router);
+ *   // WebSocket upgrades on your chosen path → game.handleWebSocket(ws)
  */
-export { createDndServer, type DndServer, type DndServerOptions } from './app';
+export { createGameServer, type GameServer, type GameServerOptions } from './app';
 export { bindingFromSettings, resolveApiKey, resolveModel, OPENAI_COMPATIBLE, type LlmBinding } from './llm';
 export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings } from './settings';
 export { createLlmNpcBrain } from './npc-brain';

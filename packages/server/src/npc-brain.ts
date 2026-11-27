@@ -7,7 +7,7 @@ import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     ALLY_SYSTEM_PROMPT, ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
     buildAllyPrompt, buildEnemyPrompt, parseNpcDecision, type NpcBrain, type NpcDecision,
-} from '@agentic-dnd/engine';
+} from '@agentic-dungeons/engine';
 import { completeWith, type LlmBinding } from './llm';
 
 export interface NpcBrainOptions {

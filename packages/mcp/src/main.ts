@@ -3,16 +3,16 @@
  * other MCP client.
  *
  * Settings (environment, or a .env in the working directory):
- *   AGENTIC_DND_DATA      data folder, shared with the web app (default ./data)
- *   AGENTIC_DND_DB        database file (default <data>/game.db)
- *   AGENTIC_DND_CAMPAIGN  campaign to open at startup (name or id)
+ *   AGENTIC_DUNGEONS_DATA      data folder, shared with the web app (default ./data)
+ *   AGENTIC_DUNGEONS_DB        database file (default <data>/game.db)
+ *   AGENTIC_DUNGEONS_CAMPAIGN  campaign to open at startup (name or id)
  *   CAMPAIGN_DIRS         extra folders of adventure JSON files (; or , separated)
  */
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { GameDB, addCampaignDir } from '@agentic-dnd/engine';
+import { GameDB, addCampaignDir } from '@agentic-dungeons/engine';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { createDndMcpServer } from './server';
+import { createGameMcpServer } from './server';
 
 // stdout carries the protocol. Anything that logs goes to stderr instead.
 console.log = console.error;
@@ -26,8 +26,8 @@ try {
 }
 
 const env = process.env;
-const dataDir = resolve(env.AGENTIC_DND_DATA || 'data');
-const dbPath = env.AGENTIC_DND_DB ? resolve(env.AGENTIC_DND_DB) : join(dataDir, 'game.db');
+const dataDir = resolve(env.AGENTIC_DUNGEONS_DATA || 'data');
+const dbPath = env.AGENTIC_DUNGEONS_DB ? resolve(env.AGENTIC_DUNGEONS_DB) : join(dataDir, 'game.db');
 mkdirSync(dirname(dbPath), { recursive: true });
 
 for (const dir of (env.CAMPAIGN_DIRS ?? '').split(/[;,]/).map(d => d.trim()).filter(Boolean)) {
@@ -35,7 +35,7 @@ for (const dir of (env.CAMPAIGN_DIRS ?? '').split(/[;,]/).map(d => d.trim()).fil
 }
 
 const db = new GameDB(dbPath);
-const server = createDndMcpServer({ db, campaign: env.AGENTIC_DND_CAMPAIGN });
+const server = createGameMcpServer({ db, campaign: env.AGENTIC_DUNGEONS_CAMPAIGN });
 
 let closed = false;
 async function shutdown(): Promise<void> {
@@ -50,4 +50,4 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 await server.connect(new StdioServerTransport());
-console.error(`[agentic-dnd-mcp] ready. Database: ${dbPath}`);
+console.error(`[agentic-dungeons-mcp] ready. Database: ${dbPath}`);

@@ -18,7 +18,7 @@ import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     createPlayerTurn, dmActions, samePlayer,
     type ActionContext, type CombatEvent, type GameDB, type NpcBrain, type PlayerTurn,
-} from '@agentic-dnd/engine';
+} from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';

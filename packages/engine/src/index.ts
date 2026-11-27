@@ -1,5 +1,5 @@
 /**
- * @agentic-dnd/engine — the rules engine.
+ * @agentic-dungeons/engine — the rules engine.
  *
  * Pure game logic and state: dice, SRD data, combat, characters, campaign
  * templates, and the actions an AI Dungeon Master calls. No LLM, no HTTP.

@@ -1,13 +1,13 @@
 """
-Kokoro text-to-speech on the GPU for AgenticDnD.
+Kokoro text-to-speech on the GPU for AgenticDungeons.
 
 Speaks the OpenAI audio API, so the server's openai-compatible TTS client
 talks to it unchanged:
     POST /v1/audio/speech   {"input": "...", "voice": "af_heart", "speed": 1.0}  -> audio/wav
     GET  /v1/audio/voices   -> {"voices": [{"id", "name", "gender", "accent"}]}
-    GET  /health            -> {"status": "ok", "service": "agentic-dnd-kokoro", "device": ...}
+    GET  /health            -> {"status": "ok", "service": "agentic-dungeons-kokoro", "device": ...}
 
-The AgenticDnD server starts this itself when TTS_PROVIDER=kokoro-gpu. To run
+The AgenticDungeons server starts this itself when TTS_PROVIDER=kokoro-gpu. To run
 it by hand:
     uv run server.py --port 3501
 """
@@ -43,7 +43,7 @@ from kokoro import KModel, KPipeline  # noqa: E402  (after the logger is quieted
 
 REPO = "hexgrad/Kokoro-82M"
 SAMPLE_RATE = 24000
-SERVICE = "agentic-dnd-kokoro"
+SERVICE = "agentic-dungeons-kokoro"
 
 # The English voices, same ids as kokoro-js, so a campaign's saved voice works on either.
 VOICES = [
@@ -55,7 +55,7 @@ VOICES = [
     "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
 ]
 
-app = FastAPI(title="AgenticDnD Kokoro (GPU)")
+app = FastAPI(title="AgenticDungeons Kokoro (GPU)")
 pipelines: dict[str, KPipeline] = {}
 device = "cpu"
 gpu_name: str | None = None
@@ -142,7 +142,7 @@ def exit_when_stdin_closes() -> None:
 
 def main() -> None:
     global device, gpu_name
-    parser = argparse.ArgumentParser(description="Kokoro TTS on the GPU for AgenticDnD")
+    parser = argparse.ArgumentParser(description="Kokoro TTS on the GPU for AgenticDungeons")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3501)
     parser.add_argument("--device", default="auto", help="auto, cuda, or cpu")

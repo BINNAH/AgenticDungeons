@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import {
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons, startCampaignFromTemplate,
     type Character, type CharacterStats, type GameDB,
-} from '@agentic-dnd/engine';
+} from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import { toTranscript } from './prompt';

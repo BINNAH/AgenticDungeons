@@ -8,7 +8,7 @@ import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { assistantText, assistantThinking } from './llm';
 
-export { DM_SYSTEM_PROMPT, buildStateNote, buildSystemPrompt } from '@agentic-dnd/engine';
+export { DM_SYSTEM_PROMPT, buildStateNote, buildSystemPrompt } from '@agentic-dungeons/engine';
 
 /** The text the model receives for a player message. */
 export function playerMessageForModel(speaker: string, text: string, stateNote: string): string {

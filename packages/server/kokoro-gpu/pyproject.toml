@@ -1,7 +1,7 @@
 [project]
-name = "agentic-dnd-kokoro-gpu"
+name = "agentic-dungeons-kokoro-gpu"
 version = "0.1.0"
-description = "Kokoro text-to-speech on an NVIDIA GPU for AgenticDnD, behind an OpenAI-style /v1/audio/speech endpoint."
+description = "Kokoro text-to-speech on an NVIDIA GPU for AgenticDungeons, behind an OpenAI-style /v1/audio/speech endpoint."
 requires-python = ">=3.10,<3.13" # kokoro and misaki don't support 3.13 yet
 dependencies = [
     "kokoro>=0.9.4",

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import type { CampaignCharacter, Enemy } from '@agentic-dnd/engine';
+import type { CampaignCharacter, Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { fillWorkflow } from '../src/images/comfyui';
 import { matchExpression } from '../src/images/portraits';

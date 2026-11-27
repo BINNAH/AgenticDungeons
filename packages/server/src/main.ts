@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createDndServer } from './app';
+import { createGameServer } from './app';
 import { createComfyUi } from './images/comfyui';
 import { bindingFromSettings, type LlmBinding } from './llm';
 import { loadSettings } from './settings';
@@ -45,7 +45,7 @@ if (settings.tts.provider === 'kokoro') {
 
 const images = settings.images.provider === 'comfyui' ? createComfyUi(settings.images) : null;
 
-const dnd = createDndServer({
+const game = createGameServer({
     dataDir: settings.dataDir,
     llm,
     tts,
@@ -59,7 +59,7 @@ const dnd = createDndServer({
 });
 
 const app = express();
-app.use('/api', dnd.router);
+app.use('/api', game.router);
 
 const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 if (existsSync(webDist)) {
@@ -68,11 +68,11 @@ if (existsSync(webDist)) {
 }
 
 const server = createServer(app);
-dnd.attachWebSocket(server, '/ws');
+game.attachWebSocket(server, '/ws');
 
 server.listen(settings.port, settings.host, () => {
     const lines = [
-        `AgenticDnD running at http://localhost:${settings.port}`,
+        `AgenticDungeons running at http://localhost:${settings.port}`,
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
         `  Portraits: ${images ? images.name : 'off (COMFYUI_URL)'}`,
@@ -84,7 +84,7 @@ server.listen(settings.port, settings.host, () => {
 
 const shutdown = () => {
     gpuTts?.close();
-    dnd.close();
+    game.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
 };

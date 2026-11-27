@@ -6,7 +6,7 @@
  * leaves out the DM-only parts of a template (notes, encounters, loot, NPC
  * dialogue), so it is safe to send to every player.
  */
-import { getCampaignTemplate, type GameState } from '@agentic-dnd/engine';
+import { getCampaignTemplate, type GameState } from '@agentic-dungeons/engine';
 
 export interface SceneView {
     /** The adventure (campaign template) name. */

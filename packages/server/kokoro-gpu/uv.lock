@@ -20,7 +20,7 @@ wheels = [
 ]
 
 [[package]]
-name = "agentic-dnd-kokoro-gpu"
+name = "agentic-dungeons-kokoro-gpu"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

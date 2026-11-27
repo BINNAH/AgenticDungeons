@@ -6,7 +6,7 @@
  * that animate dice. An MCP client's model only needs the readable summary
  * that rides along in that payload, so that's what it gets.
  */
-import { COMBAT_EVENTS_MARKER, decodeCombatEvents, type ActionResult } from '@agentic-dnd/engine';
+import { COMBAT_EVENTS_MARKER, decodeCombatEvents, type ActionResult } from '@agentic-dungeons/engine';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 
 /** The readable part of an engine result's text: any prefix, plus the combat summary instead of the event JSON. */

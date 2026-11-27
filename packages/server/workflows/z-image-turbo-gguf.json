@@ -50,6 +50,6 @@
   },
   "70": {
     "class_type": "SaveImage",
-    "inputs": { "filename_prefix": "agentic-dnd", "images": ["60", 0] }
+    "inputs": { "filename_prefix": "agentic-dungeons", "images": ["60", 0] }
   }
 }

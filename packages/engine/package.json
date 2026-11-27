@@ -1,7 +1,7 @@
 {
-  "name": "@agentic-dnd/engine",
+  "name": "@agentic-dungeons/engine",
   "version": "0.1.0",
-  "description": "Rules engine for AgenticDnD: dice, SRD 5.1 data, combat, characters, campaigns, and the actions an AI Dungeon Master calls. No LLM, no HTTP.",
+  "description": "Rules engine for AgenticDungeons: dice, SRD 5.1 data, combat, characters, campaigns, and the actions an AI Dungeon Master calls. No LLM, no HTTP.",
   "license": "MIT",
   "type": "module",
   "exports": {

@@ -23,7 +23,7 @@ export function AppHeader({ title, back, actions }: { title?: ReactNode; back?: 
                         <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={17} /></span>
                     </Link>
                 )}
-                <div className="flex-1 min-w-0 font-display text-lg text-ink truncate">{title ?? 'AgenticDnD'}</div>
+                <div className="flex-1 min-w-0 font-display text-lg text-ink truncate">{title ?? 'AgenticDungeons'}</div>
                 {actions}
                 <button type="button" onClick={() => setRenaming(true)} title="Your name at the table"
                     className="inline-flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-36">
@@ -57,7 +57,7 @@ export function NameGate({ children }: { children: ReactNode }) {
             <form className="w-full max-w-sm text-center space-y-5" onSubmit={e => { e.preventDefault(); submit(); }}>
                 <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={30} /></div>
                 <div>
-                    <h1 className="font-display text-3xl text-ink">AgenticDnD</h1>
+                    <h1 className="font-display text-3xl text-ink">AgenticDungeons</h1>
                     <p className="text-sm text-dim mt-1">An AI Dungeon Master for your table.</p>
                 </div>
                 <input className={cx(inputClass, 'text-center')} placeholder="Your name" value={name} onChange={e => setName(e.target.value)} maxLength={30} autoFocus />

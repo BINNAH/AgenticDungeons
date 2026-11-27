@@ -4,7 +4,7 @@
  * handful of expressions. During play, a player's message picks the matching
  * expression by keyword (no embedding model needed).
  */
-import type { Character } from '@agentic-dnd/engine';
+import type { Character } from '@agentic-dungeons/engine';
 import { randomInt } from 'node:crypto';
 import { assistantText, completeWith, type LlmBinding } from '../llm';
 

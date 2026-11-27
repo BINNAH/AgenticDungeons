@@ -1,5 +1,5 @@
 {
-  "name": "agentic-dnd",
+  "name": "agentic-dungeons",
   "private": true,
   "description": "An AI Dungeon Master for 5e-compatible tabletop campaigns. Bring your own LLM: a cloud API key or a local OpenAI-compatible server.",
   "license": "MIT",
@@ -14,11 +14,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p packages/engine && tsc -p packages/server && tsc -p packages/mcp && tsc -p packages/web",
-    "build": "npm run build -w @agentic-dnd/web",
+    "build": "npm run build -w @agentic-dungeons/web",
     "start": "tsx packages/server/src/main.ts",
     "dev": "tsx watch packages/server/src/main.ts",
-    "dev:web": "npm run dev -w @agentic-dnd/web",
-    "mcp": "node packages/mcp/bin/agentic-dnd-mcp.mjs"
+    "dev:web": "npm run dev -w @agentic-dungeons/web",
+    "mcp": "node packages/mcp/bin/agentic-dungeons-mcp.mjs"
   },
   "overrides": {
     "basic-ftp": "^6.2.6",

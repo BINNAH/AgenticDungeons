@@ -6,7 +6,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { GameDB } from '@agentic-dnd/engine';
+import type { GameDB } from '@agentic-dungeons/engine';
 import type { LlmBinding } from '../llm';
 import type { ServerMessage } from '../protocol';
 import type { SessionStore } from '../store';

@@ -10,7 +10,7 @@ const server = createServer((req, res) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(body));
     };
-    if (req.url === '/health') return json(200, { status: 'ok', service: 'agentic-dnd-kokoro', device: 'cuda', gpu: 'Fake GPU' });
+    if (req.url === '/health') return json(200, { status: 'ok', service: 'agentic-dungeons-kokoro', device: 'cuda', gpu: 'Fake GPU' });
     if (req.url === '/v1/audio/voices') {
         return json(200, { voices: [{ id: 'af_heart', name: 'Heart', gender: 'Female', accent: 'American' }, { id: 'bm_fable', name: 'Fable', gender: 'Male', accent: 'British' }] });
     }

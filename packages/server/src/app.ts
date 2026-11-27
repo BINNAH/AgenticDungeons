@@ -1,5 +1,5 @@
 /**
- * createDndServer: everything the game needs, as a router + WebSocket handler
+ * createGameServer: everything the game needs, as a router + WebSocket handler
  * a host can mount anywhere.
  *
  * Standalone, main.ts builds the options from environment settings. A host
@@ -13,7 +13,7 @@ import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Router } from 'express';
-import { addCampaignDir, GameDB, type NpcBrain } from '@agentic-dnd/engine';
+import { addCampaignDir, GameDB, type NpcBrain } from '@agentic-dungeons/engine';
 import { Hub } from './hub';
 import type { ImageProvider } from './images/comfyui';
 import { PortraitService, type ImageHooks } from './images/service';
@@ -23,7 +23,7 @@ import { createRoutes } from './routes';
 import { SessionStore } from './store';
 import { AudioCache, type TtsProvider } from './tts';
 
-export interface DndServerOptions {
+export interface GameServerOptions {
     /** Folder for the database, portraits, and cached audio. */
     dataDir: string;
     /** SQLite file. Defaults to <dataDir>/game.db. */
@@ -46,7 +46,7 @@ export interface DndServerOptions {
     describe?: { llm?: string; tts?: string; images?: string };
 }
 
-export interface DndServer {
+export interface GameServer {
     router: Router;
     /** Take a WebSocket that the host already upgraded. */
     handleWebSocket(ws: WebSocket): void;
@@ -57,7 +57,7 @@ export interface DndServer {
     close(): void;
 }
 
-export function createDndServer(opts: DndServerOptions): DndServer {
+export function createGameServer(opts: GameServerOptions): GameServer {
     mkdirSync(opts.dataDir, { recursive: true });
     for (const dir of opts.campaignDirs ?? []) addCampaignDir(dir);
 
