@@ -1,0 +1,162 @@
+/**
+ * Single-instance graceful handoff: PID file helpers, token checks, and a real
+ * two-process test launching `main.ts` twice on the same port and data dir.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+    clearInstance, isLoopback, loopbackHostFor, pidFilePath, readInstance,
+    SHUTDOWN_HEADER, SHUTDOWN_PATH, stopPreviousInstance, verifyShutdownToken, writeInstance,
+} from '../src/instance';
+
+const MAIN_TS = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const TSX_LOADER = pathToFileURL(join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+
+const children: ChildProcess[] = [];
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-instance-'));
+    tempDirs.push(dir);
+    return dir;
+}
+
+async function freePort(): Promise<number> {
+    const s = createServer();
+    await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+    const addr = s.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    await new Promise<void>(resolve => s.close(() => resolve()));
+    return port;
+}
+
+function startMain(dataDir: string, port: number): { child: ChildProcess; stdout: () => string; stderr: () => string; ready: Promise<void>; exited: Promise<number | null> } {
+    const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        AGENTIC_DUNGEONS_DATA: dataDir,
+        HOST: '127.0.0.1',
+        PORT: String(port),
+        LLM_PROVIDER: '',
+        LLM_MODEL: '',
+        TTS_PROVIDER: 'none',
+        COMFYUI_URL: '',
+    };
+    const child = spawn(process.execPath, ['--import', TSX_LOADER, MAIN_TS], { cwd: dataDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.push(child);
+    let out = '';
+    let err = '';
+    let resolveReady!: () => void;
+    let rejectReady!: (e: Error) => void;
+    const ready = new Promise<void>((res, rej) => { resolveReady = res; rejectReady = rej; });
+    child.stdout?.on('data', chunk => {
+        out += chunk.toString();
+        if (out.includes('AgenticDungeons running at')) resolveReady();
+    });
+    child.stderr?.on('data', chunk => { err += chunk.toString(); });
+    const exited = new Promise<number | null>(resolve => {
+        child.on('exit', code => {
+            rejectReady(new Error(`server exited early (${code}): ${err || out}`));
+            resolve(code);
+        });
+    });
+    return { child, stdout: () => out, stderr: () => err, ready, exited };
+}
+
+afterEach(async () => {
+    for (const dir of tempDirs) {
+        await stopPreviousInstance(dir, { log: () => {} }).catch(() => {});
+    }
+    while (children.length) {
+        const c = children.pop()!;
+        if (c.exitCode === null) {
+            try { c.kill('SIGKILL'); } catch { /* gone */ }
+        }
+    }
+    while (tempDirs.length) {
+        rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+});
+
+describe('instance helpers', () => {
+    it('writes, reads, and only clears its own PID file', () => {
+        const dir = makeTempDir();
+        writeInstance(dir, { pid: 111, port: 3500, host: '127.0.0.1', token: 'secret-a' });
+        expect(readInstance(dir)).toEqual({ pid: 111, port: 3500, host: '127.0.0.1', token: 'secret-a' });
+
+        // Another PID must not clear PID 111's record.
+        clearInstance(dir, 222);
+        expect(existsSync(pidFilePath(dir))).toBe(true);
+
+        clearInstance(dir, 111);
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    });
+
+    it('cleans up stale PID files without error', async () => {
+        const dir = makeTempDir();
+        writeInstance(dir, { pid: 999999, port: 3500, host: '127.0.0.1', token: 'stale' });
+        expect(await stopPreviousInstance(dir)).toBe(false);
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    });
+
+    it('checks loopback addresses and tokens strictly', () => {
+        expect(isLoopback('127.0.0.1')).toBe(true);
+        expect(isLoopback('::1')).toBe(true);
+        expect(isLoopback('::ffff:127.0.0.1')).toBe(true);
+        expect(isLoopback('192.168.1.5')).toBe(false);
+        expect(isLoopback(undefined)).toBe(false);
+
+        expect(loopbackHostFor('0.0.0.0')).toBe('127.0.0.1');
+        expect(loopbackHostFor('::')).toBe('[::1]');
+        expect(loopbackHostFor('127.0.0.1')).toBe('127.0.0.1');
+
+        expect(verifyShutdownToken('abc123', 'abc123')).toBe(true);
+        expect(verifyShutdownToken('abc123', 'abc124')).toBe(false);
+        expect(verifyShutdownToken('abc123', 'short')).toBe(false);
+        expect(verifyShutdownToken('abc123', undefined)).toBe(false);
+    });
+});
+
+describe('graceful server replacement', () => {
+    it('gracefully shuts down an existing server when a second instance starts on the same port', async () => {
+        const dir = makeTempDir();
+        const port = await freePort();
+
+        const first = startMain(dir, port);
+        await first.ready;
+
+        const info1 = readInstance(dir);
+        expect(info1?.pid).toBe(first.child.pid);
+        expect(info1?.port).toBe(port);
+
+        // Unauthorized shutdown attempts must be rejected and leave the server running.
+        const bad = await fetch(`http://127.0.0.1:${port}${SHUTDOWN_PATH}`, {
+            method: 'POST',
+            headers: { [SHUTDOWN_HEADER]: 'wrong-token' },
+        });
+        expect(bad.status).toBe(403);
+        expect((await fetch(`http://127.0.0.1:${port}/api/status`)).status).toBe(200);
+
+        // Starting a second instance stops the first gracefully and takes over the port.
+        const second = startMain(dir, port);
+        const [firstExit] = await Promise.all([first.exited, second.ready]);
+        expect(firstExit).toBe(0);
+        expect(first.stdout()).toContain('replaced by a new instance');
+        expect(second.stdout()).toContain('stopped previous instance');
+
+        const info2 = readInstance(dir);
+        expect(info2?.pid).toBe(second.child.pid);
+        expect(info2?.pid).not.toBe(first.child.pid);
+        expect((await fetch(`http://127.0.0.1:${port}/api/status`)).status).toBe(200);
+
+        // Stopping the second instance via stopPreviousInstance shuts it down gracefully and clears the PID file.
+        expect(await stopPreviousInstance(dir, { log: () => {} })).toBe(true);
+        expect(await second.exited).toBe(0);
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    }, 20_000);
+});

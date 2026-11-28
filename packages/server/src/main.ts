@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createGameServer } from './app';
 import { createComfyUi } from './images/comfyui';
+import {
+    clearInstance, createShutdownToken, isLoopback, loopbackHostFor, SHUTDOWN_HEADER, SHUTDOWN_PATH,
+    stopPreviousInstance, verifyShutdownToken, writeInstance,
+} from './instance';
 import { bindingFromSettings, type LlmBinding } from './llm';
 import { loadSettings } from './settings';
 import type { TtsProvider } from './tts';
@@ -19,6 +23,7 @@ import { createOpenAiTts } from './tts/openai';
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
 
 const settings = loadSettings();
+await stopPreviousInstance(settings.dataDir);
 
 let llm: LlmBinding | null = null;
 if (settings.llm) {
@@ -67,8 +72,19 @@ const game = createGameServer({
     },
 });
 
+const shutdownToken = createShutdownToken();
 const app = express();
 app.use('/api', game.router);
+
+app.post(SHUTDOWN_PATH, (req, res) => {
+    if (!isLoopback(req.socket.remoteAddress) || !verifyShutdownToken(shutdownToken, req.header(SHUTDOWN_HEADER))) {
+        res.status(403).end();
+        return;
+    }
+    res.setHeader('Connection', 'close');
+    res.status(202).json({ ok: true });
+    res.on('finish', () => shutdown('replaced by a new instance'));
+});
 
 const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 if (existsSync(webDist)) {
@@ -80,8 +96,16 @@ const server = createServer(app);
 game.attachWebSocket(server, '/ws');
 
 server.listen(settings.port, settings.host, () => {
+    const addr = server.address();
+    const boundPort = typeof addr === 'object' && addr ? addr.port : settings.port;
+    writeInstance(settings.dataDir, {
+        pid: process.pid,
+        port: boundPort,
+        host: loopbackHostFor(settings.host),
+        token: shutdownToken,
+    });
     const lines = [
-        `AgenticDungeons running at http://localhost:${settings.port}`,
+        `AgenticDungeons running at http://localhost:${boundPort}`,
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
         `  Pictures : ${images ? `${images.name}${settings.images.provider === 'comfyui' && settings.images.freeAfter ? ' (freed after each batch)' : ' (kept loaded)'}` : 'off (COMFYUI_URL)'}`,
@@ -91,12 +115,24 @@ server.listen(settings.port, settings.host, () => {
     console.log(lines.filter(Boolean).join('\n'));
 });
 
-const shutdown = () => {
+let shuttingDown = false;
+const shutdown = (reason?: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (reason) console.log(`[server] shutting down (${reason})...`);
+    clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
     game.close();
     server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 2000).unref();
+    server.closeIdleConnections?.();
+    setTimeout(() => {
+        server.closeAllConnections?.();
+        process.exit(0);
+    }, 2000).unref();
 };
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
-process.on('exit', () => gpuTts?.close());
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('exit', () => {
+    clearInstance(settings.dataDir, process.pid);
+    gpuTts?.close();
+});
