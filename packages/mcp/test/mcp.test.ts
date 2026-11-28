@@ -134,7 +134,33 @@ describe('MCP server', () => {
 
         const bad = await call('create_character', { name: 'Zed', class: 'witch' });
         expect(bad.isError).toBe(true);
-        expect(bad.text).toContain('Classes: Barbarian');
+        expect(bad.text).toContain('Fighter, Rogue, Wizard, Cleric');
+    });
+
+    it('offers only the focused creation roster and refuses other classes without changing the party', async () => {
+        const { call, client, db } = await connect();
+        await call('new_campaign', { adventure: 'goblin' });
+        const campaign = db.listCampaigns()[0];
+        const { tools } = await client.listTools();
+        const creation = tools.find(t => t.name === 'create_character')!;
+        expect(creation.inputSchema.required).toContain('class');
+        expect(JSON.stringify(creation.inputSchema.properties?.class)).toContain('Fighter, Rogue, Wizard, Cleric');
+        expect(JSON.stringify(creation.inputSchema.properties?.class)).not.toContain('Barbarian');
+
+        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric']) {
+            const made = await call('create_character', { name: `Roster ${cls}`, class: ` ${cls.toUpperCase()} ` });
+            expect(made.isError).toBe(false);
+            expect(made.text).toContain(`level 1 ${cls}`);
+        }
+        const before = db.getCampaignCharacters(campaign.id);
+        for (const cls of ['Barbarian', 'Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '']) {
+            const refused = await call('create_character', { name: 'Unavailable hero', class: cls });
+            expect(refused.isError).toBe(true);
+            expect(refused.text).toContain('Fighter, Rogue, Wizard, Cleric');
+        }
+        expect((await call('create_character', { name: 'Classless hero' })).isError).toBe(true);
+        expect(db.listCharacters()).toHaveLength(4);
+        expect(db.getCampaignCharacters(campaign.id)).toEqual(before);
     });
 
     it('moves the party and appends the game state to game tool results', async () => {

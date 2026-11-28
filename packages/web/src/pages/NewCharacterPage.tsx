@@ -5,6 +5,7 @@
  * (adding a companion), they join its party.
  */
 import { useEffect, useState } from 'react';
+import { CHARACTER_CREATION_NOTE, getCreationClass } from '@agentic-dungeons/engine/character-options';
 import { IconBack, IconChevronRight, IconSparkle } from '../components/icons';
 import { AbilityPicker, type Method } from '../components/sheet/Abilities';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
@@ -31,10 +32,11 @@ function Steps({ at }: { at: number }) {
     );
 }
 
-function Choice({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+function Choice({ selected, onClick, children, disabled = false }: { selected: boolean; onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
     return (
-        <button type="button" onClick={onClick} aria-pressed={selected}
-            className={cx('text-left px-3 py-2.5 rounded-xl border transition-colors', selected ? 'bg-violet-500/15 border-violet-400/60' : 'bg-surface border-line hover:border-dim/50')}>
+        <button type="button" onClick={onClick} aria-pressed={selected} disabled={disabled}
+            title={disabled ? CHARACTER_CREATION_NOTE : undefined} aria-describedby={disabled ? 'class-availability' : undefined}
+            className={cx('text-left px-3 py-2.5 rounded-xl border transition-colors disabled:opacity-45 disabled:cursor-not-allowed', selected ? 'bg-violet-500/15 border-violet-400/60' : 'bg-surface border-line enabled:hover:border-dim/50')}>
             {children}
         </button>
     );
@@ -64,12 +66,13 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
         if (createdId && version) api.character(createdId).then(r => setCreated(r.character)).catch(() => {});
     }, [createdId, version]);
     const pickClass = (name: string) => {
+        if (!getCreationClass(name)) return;
         setCls(name);
         if (method === 'standard') setStats(suggestStats(name));
         if (method === 'roll' && rolled) setStats(suggestStats(name, rolled.map(r => r.total)));
     };
 
-    const canNext = [name.trim() && race && cls, true, true, true][step];
+    const canNext = [name.trim() && race && getCreationClass(cls), true, true, true][step];
 
     const create = async () => {
         setBusy(true);
@@ -134,12 +137,14 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                         </div>
                         <div>
                             <div className="text-[11px] font-semibold text-dim uppercase tracking-wider mb-2">Class</div>
+                            <p id="class-availability" className="text-xs text-dim mb-3">{CHARACTER_CREATION_NOTE}</p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 {CLASSES.map(c => (
-                                    <Choice key={c.name} selected={cls === c.name} onClick={() => pickClass(c.name)}>
+                                    <Choice key={c.name} selected={cls === c.name} onClick={() => pickClass(c.name)} disabled={!getCreationClass(c.name)}>
                                         <div className="flex items-center gap-2">
                                             <span className="text-lg">{c.icon}</span>
                                             <span className="text-sm font-medium text-ink">{c.name}</span>
+                                            {!getCreationClass(c.name) && <span className="text-[10px] text-dim">Not yet</span>}
                                             <span className="ml-auto text-[10px] text-dim font-mono">d{c.hitDie}</span>
                                         </div>
                                         <div className="text-[11px] text-dim leading-snug mt-0.5">{c.role}</div>

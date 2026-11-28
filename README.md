@@ -15,6 +15,10 @@ Desktop, or any MCP client can run a campaign with real rules.
 > portraits), web UI, and MCP server are done and tested, but haven't seen
 > many real players or models yet.
 
+Character creation currently offers **Fighter, Rogue, Wizard, and Cleric** as
+we focus on the first mini campaign. Other classes are shown as unavailable;
+existing characters can keep their class.
+
 ## Quick start
 
 Requires Node 22+.

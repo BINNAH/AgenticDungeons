@@ -6,6 +6,7 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
+    CHARACTER_CREATION_NOTE, getCreationClass,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons, startCampaignFromTemplate,
     type Character, type CharacterStats, type GameDB,
 } from '@agentic-dungeons/engine';
@@ -259,10 +260,12 @@ export function createRoutes(deps: RouteDeps): Router {
 
     router.post('/characters', (req, res) => {
         const b = req.body ?? {};
+        const charClass = getCreationClass(b.class);
+        if (!charClass) throw new HttpError(400, CHARACTER_CREATION_NOTE);
         const character = db.createCharacter({
             name: requireText(b.name, 'name', 60),
             race: optionalText(b.race, 60),
-            class: optionalText(b.class, 60),
+            class: charClass,
             level: optionalNumber(b.level),
             backstory: optionalText(b.backstory),
             appearance: optionalText(b.appearance, 2000),
@@ -287,10 +290,15 @@ export function createRoutes(deps: RouteDeps): Router {
         const existing = characterOr404(req.params.id);
         const b = req.body ?? {};
         const appearance = optionalText(b.appearance, 2000);
+        const charClass = b.class === undefined ? undefined : getCreationClass(b.class);
+        // Preserve legacy classes on ordinary edits, but don't introduce a new
+        // unsupported class through the edit form or a direct API request.
+        const sameClass = typeof b.class === 'string' && b.class.trim().toLowerCase() === (existing.class ?? '').trim().toLowerCase();
+        if (b.class !== undefined && !sameClass && !charClass) throw new HttpError(400, CHARACTER_CREATION_NOTE);
         const character = db.updateCharacter(existing.id, {
             name: typeof b.name === 'string' ? requireText(b.name, 'name', 60) : undefined,
             race: optionalText(b.race, 60),
-            class: optionalText(b.class, 60),
+            class: sameClass ? undefined : charClass,
             level: optionalNumber(b.level),
             backstory: optionalText(b.backstory),
             appearance,

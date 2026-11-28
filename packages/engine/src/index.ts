@@ -6,6 +6,7 @@
  * Hosts (the app server, an MCP server, tests) supply an `ActionContext`.
  */
 export * from './types';
+export * from './character-options';
 export { GameDB, type CreateCharacterInput, type UpdateCharacterInput } from './db';
 export * from './dice';
 export * from './events';

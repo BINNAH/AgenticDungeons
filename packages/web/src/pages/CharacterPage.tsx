@@ -3,6 +3,7 @@
  * voice, and delete.
  */
 import { useEffect, useState } from 'react';
+import { CHARACTER_CREATION_NOTE, getCreationClass } from '@agentic-dungeons/engine/character-options';
 import { IconEdit, IconTrash } from '../components/icons';
 import { AbilityEditor } from '../components/sheet/Abilities';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
@@ -23,7 +24,7 @@ function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () 
     const [backstory, setBackstory] = useState(c.backstory ?? '');
     const [busy, setBusy] = useState(false);
     const races = RACES.some(r => r.name === race) || !race ? RACES.map(r => r.name) : [race, ...RACES.map(r => r.name)];
-    const classes = CLASSES.some(k => k.name === cls) || !cls ? CLASSES.map(k => k.name) : [cls, ...CLASSES.map(k => k.name)];
+    const classes = CLASSES.some(k => k.name === c.class) || !c.class ? CLASSES.map(k => k.name) : [c.class, ...CLASSES.map(k => k.name)];
 
     const save = async () => {
         setBusy(true);
@@ -46,7 +47,11 @@ function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () 
                     </Field>
                     <Field label="Class">
                         <select className={inputClass} value={cls} onChange={e => setCls(e.target.value)}>
-                            <option value="">—</option>{classes.map(k => <option key={k}>{k}</option>)}
+                            <option value="" disabled={!!c.class}>—</option>{classes.map(k => (
+                                <option key={k} value={k} disabled={!getCreationClass(k) && k !== c.class}>
+                                    {k}{!getCreationClass(k) && k !== c.class ? ' (not yet available)' : ''}
+                                </option>
+                            ))}
                         </select>
                     </Field>
                     <Field label="Level">
@@ -55,6 +60,7 @@ function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () 
                         </select>
                     </Field>
                 </div>
+                <p className="text-[11px] text-dim">{CHARACTER_CREATION_NOTE} Existing characters can keep their class.</p>
                 {(cls !== (c.class ?? '') || level !== c.level) && (
                     <p className="text-[11px] text-amber-200/80">HP is recalculated (and refilled) for the new class or level. Gear and spells stay as they are.</p>
                 )}

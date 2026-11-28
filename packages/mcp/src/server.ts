@@ -11,7 +11,7 @@
  * same file.
  */
 import {
-    CLASS_ABILITY_PRIORITY, buildStateNote, dmActions, getCampaignTemplate,
+    CHARACTER_CREATION_CLASSES, CHARACTER_CREATION_NOTE, getCreationClass, buildStateNote, dmActions, getCampaignTemplate,
     listCampaignTemplates, startCampaignFromTemplate, suggestStats,
     type ActionContext, type Campaign, type CampaignCharacter, type Character, type CharacterStats,
     type GameAction, type GameDB, type NpcBrain,
@@ -40,9 +40,6 @@ const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, id
 /** Engine actions whose results don't need the <game-state> note (they change nothing on the map). */
 const NO_STATE_NOTE = new Set(['read_character', 'skill_check', 'roll_dice']);
 const READ_ONLY_ACTIONS = new Set(['read_character', 'roll_dice']);
-
-const CLASSES = Object.keys(CLASS_ABILITY_PRIORITY);
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
 // ── Name lookups ─────────────────────────────────────────────────────
 
@@ -99,7 +96,7 @@ const NewCampaign = Type.Object({
 const Score = (ability: string) => Type.Integer({ minimum: 1, maximum: 30, description: ability });
 const NewCharacter = Type.Object({
     name: Type.String({ minLength: 1, description: 'Character name' }),
-    class: Type.Optional(Type.String({ description: `One of: ${CLASSES.map(titleCase).join(', ')}` })),
+    class: Type.String({ description: `Choose one of: ${CHARACTER_CREATION_CLASSES.join(', ')}. Other classes are not available yet.` }),
     race: Type.Optional(Type.String({ description: 'e.g. Human, Elf, Dwarf, Halfling, Half-Orc, Tiefling' })),
     level: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: 'Default 1' })),
     stats: Type.Optional(Type.Object({
@@ -353,10 +350,8 @@ Next: create_character (or add_to_party for existing characters), then use the "
         annotations: WRITE,
     }, args => {
         const name = args.name.trim();
-        const charClass = args.class?.trim().toLowerCase();
-        if (charClass && !CLASS_ABILITY_PRIORITY[charClass]) {
-            return errorResult(`Unknown class "${args.class}". Classes: ${CLASSES.map(titleCase).join(', ')}.`);
-        }
+        const charClass = getCreationClass(args.class);
+        if (!charClass) return errorResult(CHARACTER_CREATION_NOTE);
         const campaign = openCampaign();
         const join = args.join_party !== false && campaign !== null;
         if (join && party(campaign!.id).some(c => c.name.toLowerCase() === name.toLowerCase())) {
@@ -365,7 +360,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
 
         const created = db.createCharacter({
             name,
-            class: charClass ? titleCase(charClass) : undefined,
+            class: charClass,
             race: args.race?.trim() || undefined,
             level: args.level ?? 1,
             stats: args.stats ?? suggestStats(charClass),

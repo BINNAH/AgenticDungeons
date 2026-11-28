@@ -105,10 +105,48 @@ describe('REST setup', () => {
     });
 
     it('rejects bad input with a useful message', async () => {
-        const res = await api('POST', '/characters', { name: 'Bad', stats: { str: 99 } });
+        const res = await api('POST', '/characters', { name: 'Bad', class: 'fighter', stats: { str: 99 } });
         expect(res.status).toBe(400);
         expect(res.body.error).toMatch(/stats/);
         expect((await api('GET', '/campaigns/nope')).status).toBe(404);
+    });
+
+    it('creates the focused roster and rejects unavailable or missing classes without saving a character', async () => {
+        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric']) {
+            const res = await api('POST', '/characters', { name: `Roster ${cls}`, class: ` ${cls.toUpperCase()} ` });
+            expect(res.status).toBe(201);
+            expect(res.body.character.class).toBe(cls);
+            expect(res.body.character.hp_max).toBeGreaterThan(0);
+            expect(res.body.character.inventory.items.length).toBeGreaterThan(0);
+        }
+        const before = game.db.listCharacters();
+        for (const cls of ['Barbarian', 'Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '', undefined, null]) {
+            const res = await api('POST', '/characters', { name: 'Unavailable hero', class: cls });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toContain('Fighter, Rogue, Wizard, Cleric');
+        }
+        expect(game.db.listCharacters()).toEqual(before);
+    });
+
+    it('preserves legacy characters while limiting class changes to the focused roster', async () => {
+        const legacy = game.db.createCharacter({ name: 'Legacy Bard', class: 'bard' });
+        const renamed = await api('PUT', `/characters/${legacy.id}`, { name: 'Retired Bard', class: ' Bard ' });
+        expect(renamed.status).toBe(200);
+        expect(renamed.body.character.class).toBe('bard');
+        const story = await api('PUT', `/characters/${legacy.id}`, { backstory: 'Keeps the old songs.' });
+        expect(story.status).toBe(200);
+        expect(story.body.character.class).toBe('bard');
+
+        for (const cls of ['Druid', '', null]) {
+            const refused = await api('PUT', `/characters/${legacy.id}`, { name: 'Must not change', class: cls });
+            expect(refused.status).toBe(400);
+            expect(game.db.getCharacter(legacy.id)?.name).toBe('Retired Bard');
+            expect(game.db.getCharacter(legacy.id)?.class).toBe('bard');
+        }
+        const changed = await api('PUT', `/characters/${legacy.id}`, { class: ' rogue ' });
+        expect(changed.status).toBe(200);
+        expect(changed.body.character.class).toBe('Rogue');
+        expect((await api('PUT', `/characters/${legacy.id}`, { class: 'Bard' })).status).toBe(400);
     });
 });
 
