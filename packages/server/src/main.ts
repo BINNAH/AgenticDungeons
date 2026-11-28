@@ -44,6 +44,14 @@ if (settings.tts.provider === 'kokoro') {
 }
 
 const images = settings.images.provider === 'comfyui' ? createComfyUi(settings.images) : null;
+if (images && settings.images.provider === 'comfyui' && !settings.images.freeAfter) {
+    // The GPU is ours (the DM model runs elsewhere): load the image model now and
+    // keep it loaded, so the first portrait or location picture comes quickly.
+    const started = Date.now();
+    images.generate({ prompt: 'a brass lantern on a wooden tavern table, fantasy painting', width: 512, height: 512 })
+        .then(() => console.log(`[images] image model loaded and warm (${((Date.now() - started) / 1000).toFixed(1)}s)`))
+        .catch(err => console.warn(`! ComfyUI warm-up failed: ${(err as Error).message} Pictures will try again when they're needed.`));
+}
 
 const game = createGameServer({
     dataDir: settings.dataDir,
@@ -75,7 +83,7 @@ server.listen(settings.port, settings.host, () => {
         `AgenticDungeons running at http://localhost:${settings.port}`,
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
-        `  Portraits: ${images ? images.name : 'off (COMFYUI_URL)'}`,
+        `  Pictures : ${images ? `${images.name}${settings.images.provider === 'comfyui' && settings.images.freeAfter ? ' (freed after each batch)' : ' (kept loaded)'}` : 'off (COMFYUI_URL)'}`,
         `  Data     : ${settings.dataDir}`,
         existsSync(webDist) ? '' : '  (Web UI not built yet; the API is at /api and the WebSocket at /ws.)',
     ];

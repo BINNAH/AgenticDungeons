@@ -16,6 +16,7 @@ import type { Router } from 'express';
 import { addCampaignDir, GameDB, type NpcBrain } from '@agentic-dungeons/engine';
 import { Hub } from './hub';
 import type { ImageProvider } from './images/comfyui';
+import { LocationPictures } from './images/locations';
 import { PortraitService, type ImageHooks } from './images/service';
 import type { LlmBinding } from './llm';
 import { createLlmNpcBrain } from './npc-brain';
@@ -24,7 +25,7 @@ import { SessionStore } from './store';
 import { AudioCache, type TtsProvider } from './tts';
 
 export interface GameServerOptions {
-    /** Folder for the database, portraits, and cached audio. */
+    /** Folder for the database, portraits, location pictures, and cached audio. */
     dataDir: string;
     /** SQLite file. Defaults to <dataDir>/game.db. */
     dbPath?: string;
@@ -34,10 +35,14 @@ export interface GameServerOptions {
     npcBrain?: NpcBrain | null;
     tts?: TtsProvider | null;
     images?: ImageProvider | null;
-    /** Called around each portrait batch, e.g. to free a shared GPU for the image model. */
+    /** Called around each batch of pictures, e.g. to free a shared GPU for the image model. */
     imageHooks?: ImageHooks;
     /** Portrait width/height in pixels. */
     portraitSize?: number;
+    /** Paint the adventure's locations as the party explores (needs `images`). Default true. */
+    locationPictures?: boolean;
+    /** Location picture size in pixels. Default 1344×768. */
+    locationPictureSize?: { width: number; height: number };
     /** Extra folders of campaign JSON files. */
     campaignDirs?: string[];
     /** Where `router` is mounted, for the audio and portrait links sent to clients. Default "/api". */
@@ -68,6 +73,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
 
     const mountPath = (opts.mountPath ?? '/api').replace(/\/+$/, '');
     const portraitDir = join(opts.dataDir, 'portraits');
+    const pictureDir = join(opts.dataDir, 'locations');
     const audio = new AudioCache(join(opts.dataDir, 'tts'));
     const llm = opts.llm;
     const tts = opts.tts ?? null;
@@ -77,7 +83,20 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         `${mountPath}/portraits/${encodeURIComponent(basename(filePath))}${version ? `?v=${version}` : ''}`;
     const audioUrl = (file: string) => `${mountPath}/audio/${file}`;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl });
+    const locationPictures = opts.images && opts.locationPictures !== false
+        ? new LocationPictures({
+            images: opts.images,
+            llm,
+            hooks: opts.imageHooks,
+            dir: pictureDir,
+            width: opts.locationPictureSize?.width ?? 1344,
+            height: opts.locationPictureSize?.height ?? 768,
+            urlFor: file => `${mountPath}/locations/${file}`,
+            onReady: (templateId, locationId, url) => hub.locationPictureReady(templateId, locationId, url),
+        })
+        : null;
+
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures });
 
     const portraits = new PortraitService({
         db, store, llm,
@@ -89,11 +108,12 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     });
 
     const router = createRoutes({
-        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl,
+        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir,
+        pictureUrl: locationPictures?.url,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
-            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits.' },
+            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits and location pictures.' },
         }),
     });
 

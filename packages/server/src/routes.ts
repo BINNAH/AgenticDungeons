@@ -13,7 +13,7 @@ import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
-import { describeScene } from './scene';
+import { describeScene, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
 import { narrationChunks, type AudioCache, type TtsProvider } from './tts';
 
@@ -27,6 +27,10 @@ export interface RouteDeps {
     audioUrl(file: string): string;
     portraitDir: string;
     portraitUrl(filePath: string, version: number): string;
+    /** Folder of location pictures. */
+    pictureDir: string;
+    /** A location's picture, when location pictures are on. */
+    pictureUrl?: PictureUrl;
     status(): unknown;
 }
 
@@ -134,7 +138,7 @@ export function createRoutes(deps: RouteDeps): Router {
             characters: db.getCampaignCharacters(campaign.id).map(withUrls),
             sessions: sessionsOf(campaign.id),
             gameState,
-            scene: describeScene(gameState),
+            scene: describeScene(gameState, deps.pictureUrl),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getCampaignDmVoice(campaign.id) },
         });
     });
@@ -329,6 +333,14 @@ export function createRoutes(deps: RouteDeps): Router {
         const file = basename(req.params.file);
         const path = join(deps.portraitDir, file);
         if (!/^[\w.-]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Portrait not found.');
+        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+    });
+
+    router.get('/locations/:file', (req, res) => {
+        const file = basename(req.params.file);
+        const path = join(deps.pictureDir, file);
+        if (!/^location-[0-9a-f]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Picture not found.');
+        // The name is a hash of what was painted, so it never changes.
         res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
     });
 

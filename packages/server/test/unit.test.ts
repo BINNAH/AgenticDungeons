@@ -6,7 +6,7 @@ import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import type { CampaignCharacter, Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
-import { fillWorkflow } from '../src/images/comfyui';
+import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
 import { matchExpression } from '../src/images/portraits';
 import { resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
@@ -47,7 +47,8 @@ describe('loadSettings', () => {
         });
         expect(s.llm).toMatchObject({ provider: 'openai-compatible', model: 'qwen', contextWindow: 65536, reasoning: true });
         expect(s.tts).toEqual({ provider: 'kokoro', voice: undefined });
-        expect(s.images).toMatchObject({ provider: 'comfyui', url: 'http://127.0.0.1:8188', freeAfter: true });
+        expect(s.images).toMatchObject({ provider: 'comfyui', url: 'http://127.0.0.1:8188', freeAfter: false });
+        expect(loadSettings({ COMFYUI_URL: 'http://x', COMFYUI_FREE_AFTER: 'true' }).images).toMatchObject({ freeAfter: true });
         expect(s.port).toBe(4000);
     });
 
@@ -70,6 +71,18 @@ describe('fillWorkflow', () => {
         expect(fillWorkflow(wf, { seed: 42, prompt: 'a dwarf' })).toEqual({
             '3': { inputs: { seed: 42, text: 'portrait of a dwarf', model: ['4', 0], untouched: '{{other}}' } },
         });
+    });
+});
+
+describe('describeComfyError', () => {
+    it('names the failing node and exception instead of the routine log entries', () => {
+        const messages = [
+            ['execution_start', { prompt_id: 'p', timestamp: 1 }],
+            ['execution_cached', { nodes: [], prompt_id: 'p', timestamp: 2 }],
+            ['execution_error', { prompt_id: 'p', node_id: '55', node_type: 'SamplerCustomAdvanced', exception_type: 'OSError', exception_message: '[Errno 22] Invalid argument\n', traceback: ['...'] }],
+        ];
+        expect(describeComfyError(messages)).toBe('SamplerCustomAdvanced #55 raised OSError: [Errno 22] Invalid argument');
+        expect(describeComfyError(undefined)).toBe('[]');
     });
 });
 

@@ -100,7 +100,9 @@ export function CharacterPage({ id }: { id: string }) {
                     <span className="flex-1" />
                     <Button tone="danger" size="sm" onClick={async () => {
                         if (!await confirmDialog(<>Delete <b>{c.name}</b>? They'll leave every party they're in.</>, { confirmLabel: 'Delete', danger: true })) return;
-                        if (await attempt(() => api.deleteCharacter(c.id))) navigate('/');
+                        if (!await attempt(() => api.deleteCharacter(c.id))) return;
+                        if (c.id === useApp.getState().me?.id) useApp.getState().forgetCharacter();
+                        navigate('/');
                     }}><IconTrash size={13} /> Delete</Button>
                 </div>
             </main>

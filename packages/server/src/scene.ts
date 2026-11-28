@@ -16,10 +16,18 @@ export interface SceneView {
     npcs: { id: string; name: string; role: string }[];
     /** The NPC the party is talking to, if any. */
     talkingTo: string | null;
+    /**
+     * Pictures of the places the party has been (and is), by location name.
+     * Never places ahead: those may already be painted, but they'd spoil the way.
+     */
+    pictures: Record<string, string>;
 }
 
+/** Where a location's picture is served from, or null when it has none (yet). */
+export type PictureUrl = (templateId: string, locationId: string) => string | null;
+
 /** The scene for a game state, or null when the campaign has no template location. */
-export function describeScene(state: GameState): SceneView | null {
+export function describeScene(state: GameState, pictureUrl?: PictureUrl): SceneView | null {
     const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
     const location = template?.locations.find(l => l.id === state.currentLocationId);
     if (!template || !location) return null;
@@ -32,6 +40,14 @@ export function describeScene(state: GameState): SceneView | null {
     const talkingTo = state.engagedNpc
         ? template.npcs.find(n => n.id === state.engagedNpc!.npcId)?.name ?? null
         : null;
+    const pictures: Record<string, string> = {};
+    if (pictureUrl) {
+        for (const place of template.locations) {
+            if (place.id !== location.id && !visited.has(place.id)) continue;
+            const url = pictureUrl(template.id, place.id);
+            if (url) pictures[place.name] = url;
+        }
+    }
 
     return {
         adventure: template.name,
@@ -43,5 +59,6 @@ export function describeScene(state: GameState): SceneView | null {
         })),
         npcs,
         talkingTo,
+        pictures,
     };
 }

@@ -7,17 +7,18 @@
  * for the person who actually spoke. The identity comes from the server-side
  * connection, never from anything the client or the model asserts.
  *
- * Claims live here, by connection. Who plays whom is also saved in the party
- * data by player name, so a returning player gets their characters back after
- * a restart, and the MCP server knows whose characters are whose. A player
+ * A player sits down as their character (the web app has no other player
+ * name), so that character's name is the seat's. Claims live here, by
+ * connection. Who plays whom is also saved in the party data by player name,
+ * so the MCP server knows whose characters are whose. A player
  * character nobody here is playing runs on autopilot in combat (the engine
  * plays their turns), so one absent player doesn't stall the fight.
  */
 import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions, samePlayer,
-    type ActionContext, type CombatEvent, type GameDB, type NpcBrain, type PlayerTurn,
+    createPlayerTurn, dmActions, getCampaignTemplate, samePlayer,
+    type ActionContext, type CombatEvent, type GameDB, type GameState, type NpcBrain, type PlayerTurn,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { createCompactor } from './compaction';
@@ -25,7 +26,7 @@ import { matchExpression } from './images/portraits';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
-import { describeScene } from './scene';
+import { describeScene, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
 import { SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 
@@ -38,8 +39,16 @@ export interface TableDeps {
     audio: AudioCache;
     audioUrl(file: string): string;
     portraitUrl(filePath: string, version: number): string;
+    /** Pictures of the adventure's locations. Null when image generation is off. */
+    locationPictures: LocationPictureSource | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
+}
+
+export interface LocationPictureSource {
+    url: PictureUrl;
+    /** Paint these locations if they have no picture yet, the first one first. */
+    prefetch(templateId: string, locationIds: string[]): void;
 }
 
 interface Seat {
@@ -80,13 +89,24 @@ export class Table {
 
     // ── Seating ──────────────────────────────────────────────────
 
-    sit(playerId: string, name: string, ws: WebSocket): void {
+    /**
+     * A socket sat down, as `characterId` when given (see `playAs`). Returns
+     * why they couldn't play that character, if they couldn't; they're seated
+     * anyway, watching.
+     */
+    sit(playerId: string, name: string, ws: WebSocket, characterId?: string): string | null {
         const seat = this.seats.get(playerId) ?? { id: playerId, name, sockets: new Set<WebSocket>() };
-        const renamed = seat.name !== name;
-        seat.name = name;
         seat.sockets.add(ws);
         this.seats.set(playerId, seat);
-        this.restoreClaims(seat, renamed);
+        let error: string | null = null;
+        if (characterId) {
+            error = this.playAs(seat, characterId);
+            if (error) seat.name = name;
+        } else {
+            const renamed = seat.name !== name;
+            seat.name = name;
+            this.restoreClaims(seat, renamed);
+        }
         const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
@@ -95,9 +115,40 @@ export class Table {
             players: this.players(),
             busy: this.busy,
             gameState,
-            scene: describeScene(gameState),
+            scene: this.scene(gameState),
         });
+        this.paintAhead(gameState);
         this.broadcast({ type: 'players', players: this.players() });
+        return error;
+    }
+
+    /**
+     * This seat plays `characterId` and nobody else: any other character it
+     * held is let go. The character joins the party if they aren't in it, and
+     * stops being an AI ally (someone's playing them now). Returns why not,
+     * when they can't be played here.
+     */
+    private playAs(seat: Seat, characterId: string): string | null {
+        const { db } = this.deps;
+        for (const id of this.characterIdsOf(seat.id)) {
+            if (id === characterId) continue;
+            this.claims.delete(id);
+            db.setCharacterPlayer(this.campaignId, id, null);
+        }
+        const character = db.getCharacter(characterId);
+        if (!character) return 'That character no longer exists. Choose another character.';
+        if (character.died_at != null) return `${character.name} has died. Choose another character (or make a new one).`;
+        const holder = this.claims.get(characterId);
+        if (holder && holder !== seat.id && this.isOnline(holder)) {
+            return `${character.name} is already being played at this table, on another device. Choose another character.`;
+        }
+        const member = db.getCampaignCharacters(this.campaignId).find(c => c.id === characterId);
+        if (!member?.is_active) db.addCharacterToCampaign(this.campaignId, characterId);
+        else if (member.auto_combat) db.setAutoCombat(this.campaignId, characterId, false);
+        seat.name = character.name;
+        this.claims.set(characterId, seat.id);
+        db.setCharacterPlayer(this.campaignId, characterId, character.name);
+        return null;
     }
 
     /** A socket left. The seat (and its claims) stays, so a reconnect picks up where it was. */
@@ -186,6 +237,32 @@ export class Table {
      */
     private playerAway(characterId: string): boolean {
         return !this.isOnline(this.claims.get(characterId));
+    }
+
+    // ── Pictures ─────────────────────────────────────────────────
+
+    private scene(state: GameState): SceneView | null {
+        return describeScene(state, this.deps.locationPictures?.url);
+    }
+
+    /**
+     * Ask for pictures of where the party is and where they can go next.
+     * Cheap when they're painted already, so it runs after every tool call.
+     */
+    private paintAhead(state: GameState): void {
+        const pictures = this.deps.locationPictures;
+        if (!pictures || !state.templateId || !state.currentLocationId) return;
+        const here = getCampaignTemplate(state.templateId)?.locations.find(l => l.id === state.currentLocationId);
+        pictures.prefetch(state.templateId, [state.currentLocationId, ...(here?.connections ?? [])]);
+    }
+
+    /** A location picture is ready: show it if this party has been there. */
+    locationPictureReady(templateId: string, locationId: string, url: string): void {
+        const state = this.deps.db.loadGameState(this.campaignId);
+        if (state.templateId !== templateId) return;
+        if (state.currentLocationId !== locationId && !state.visitedLocations?.includes(locationId)) return;
+        const location = getCampaignTemplate(templateId)?.locations.find(l => l.id === locationId);
+        if (location) this.broadcast({ type: 'location_picture', location: location.name, url });
     }
 
     // ── Messaging ────────────────────────────────────────────────
@@ -375,7 +452,8 @@ export class Table {
                     events: result?.details?.events,
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
-                this.broadcast({ type: 'game_state', state, scene: describeScene(state) });
+                this.broadcast({ type: 'game_state', state, scene: this.scene(state) });
+                this.paintAhead(state);
                 break;
             }
             case 'turn_end':

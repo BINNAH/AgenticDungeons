@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { NameGate, Toasts } from './components/shell';
+import { Toasts } from './components/shell';
 import { ConfirmHost, Spinner } from './components/ui';
 import { socket } from './lib/socket';
 import { CampaignPage } from './pages/CampaignPage';
+import { CampaignsPage } from './pages/CampaignsPage';
 import { CharacterPage } from './pages/CharacterPage';
-import { HomePage } from './pages/HomePage';
+import { ChooseCharacterPage } from './pages/ChooseCharacterPage';
 import { NewCharacterPage } from './pages/NewCharacterPage';
 import { match, useLocation } from './router';
 import { useApp } from './store/app';
@@ -19,31 +20,37 @@ function Loading() {
 
 function Routes() {
     const { path, query } = useLocation();
+    const me = useApp(s => s.me);
+    const meLoading = useApp(s => s.meLoading);
     let m: Record<string, string> | null;
-    if ((m = match('/play/:id', path))) return <Suspense fallback={<Loading />}><PlayPage key={m.id} sessionId={m.id} /></Suspense>;
-    if ((m = match('/campaigns/:id', path))) return <CampaignPage key={m.id} id={m.id} />;
     if (match('/characters/new', path)) return <NewCharacterPage campaignId={query.get('campaign')} />;
     if ((m = match('/characters/:id', path))) return <CharacterPage key={m.id} id={m.id} />;
-    return <HomePage />;
+    // Everything past the first screen is played as someone: choose first, then carry on.
+    if (path === '/' || (!me && !meLoading)) return <ChooseCharacterPage />;
+    if (!me) return <Loading />;
+    if ((m = match('/play/:id', path))) return <Suspense fallback={<Loading />}><PlayPage key={`${m.id}:${me.id}`} sessionId={m.id} /></Suspense>;
+    if ((m = match('/campaigns/:id', path))) return <CampaignPage key={m.id} id={m.id} />;
+    if (match('/campaigns', path)) return <CampaignsPage />;
+    return <ChooseCharacterPage />;
 }
 
 export function App() {
     const loadStatus = useApp(s => s.loadStatus);
+    const loadMe = useApp(s => s.loadMe);
 
     useEffect(() => {
         socket.connect();
         void loadStatus();
+        void loadMe();
         // Phones only allow sound after a tap; use the first one to unlock narration playback.
         const unlock = () => browserPlayer.unlock();
         window.addEventListener('pointerdown', unlock, { once: true });
         window.addEventListener('keydown', unlock, { once: true });
-    }, [loadStatus]);
+    }, [loadStatus, loadMe]);
 
     return (
         <>
-            <NameGate>
-                <Routes />
-            </NameGate>
+            <Routes />
             <Toasts />
             <ConfirmHost />
         </>

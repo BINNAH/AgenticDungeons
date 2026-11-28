@@ -1,7 +1,8 @@
 /**
  * Character creation, one step at a time: who they are, ability scores,
  * their story, a final check, then (optionally) a portrait and a voice.
- * Coming from a campaign, the new character joins its party.
+ * From the first screen, you can then play as them; coming from a campaign
+ * (adding a companion), they join its party.
  */
 import { useEffect, useState } from 'react';
 import { IconBack, IconChevronRight, IconSparkle } from '../components/icons';
@@ -53,6 +54,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     const [created, setCreated] = useState<CharacterView | null>(null);
     const [busy, setBusy] = useState(false);
     const portraitsOn = useApp(s => s.status?.images.enabled);
+    const chooseCharacter = useApp(s => s.chooseCharacter);
 
     const back = campaignId ? `/campaigns/${campaignId}` : '/';
     const createdId = created?.id;
@@ -98,7 +100,9 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                     </div>
                     <div className="flex gap-2">
                         <Button className="flex-1" onClick={() => navigate(`/characters/${created.id}`)}>Open sheet</Button>
-                        <Button tone="violet" className="flex-1" onClick={() => navigate(back)}>Done</Button>
+                        {campaignId
+                            ? <Button tone="violet" className="flex-1" onClick={() => navigate(back)}>Done</Button>
+                            : <Button tone="violet" className="flex-1" onClick={() => { chooseCharacter(created); navigate('/campaigns'); }}>Play as {created.name}</Button>}
                     </div>
                 </main>
             </div>

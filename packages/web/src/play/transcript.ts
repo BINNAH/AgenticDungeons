@@ -129,6 +129,27 @@ export function segmentKey(items: Item[], segment: number): string | null {
 }
 
 /**
+ * Where the transcript stops for now: the first combat card still rolling
+ * its dice (`animating` holds their keys). It shows; everything after it
+ * waits, so the DM's narration doesn't spoil the dice. -1: nothing waits.
+ */
+export function holdIndex(items: Item[], animating: readonly string[]): number {
+    return animating.length ? items.findIndex(i => animating.includes(i.key)) : -1;
+}
+
+/**
+ * The message `key` is still hidden behind a rolling combat card, so its
+ * narration should wait. A message that can't be placed waits too while
+ * anything is rolling: better late than a spoiler.
+ */
+export function isHeldBack(items: Item[], animating: readonly string[], key: string | null): boolean {
+    const hold = holdIndex(items, animating);
+    if (hold === -1) return false;
+    const at = key === null ? -1 : items.findIndex(i => i.key === key);
+    return at === -1 || at > hold;
+}
+
+/**
  * Split a model's visible text from reasoning it leaked inline as
  * <think>…</think> (some local models do this instead of a separate channel).
  */

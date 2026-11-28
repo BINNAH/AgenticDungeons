@@ -127,6 +127,29 @@ describe('Narration', () => {
         expect(cancelled).toBe(2);
     });
 
+    it("holds a clip until its message is on screen, keeping order, and doesn't skip it as missing", () => {
+        const p = fakePlayer();
+        const t = fakeTimers();
+        const hidden = new Set(['m2']);
+        const n = new Narration({ player: p.player, held: key => key !== null && hidden.has(key), ...t });
+        const turn = n.start();
+        n.push(turn, 0, 'a', 'm1');
+        n.push(turn, 1, 'b', 'm2'); // after a combat card that's still rolling
+        n.push(turn, 2, 'c', 'm2');
+        p.finish();
+        expect(p.played).toEqual(['a']);
+        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.idle).toBe(false);
+        t.fire(); // no gap timer may skip a held clip
+        n.resume();
+        expect(p.played).toEqual(['a']);
+        hidden.clear(); // the dice finished
+        n.resume();
+        expect(p.played).toEqual(['a', 'b']);
+        p.finish();
+        expect(p.played).toEqual(['a', 'b', 'c']);
+    });
+
     it('joins a turn partway through without waiting for the clips it missed', () => {
         const { p, n } = setup();
         const turn = n.start({ from: 3 });

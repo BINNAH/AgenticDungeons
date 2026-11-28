@@ -1,69 +1,36 @@
 /**
- * Pieces every screen shares: the top bar, the "who are you?" prompt, the
+ * Pieces every screen shares: the top bar (with the character you play), the
  * server status banner, and toasts.
  */
-import { useState, type ReactNode } from 'react';
-import { getPlayerName, setPlayerName } from '../lib/identity';
-import { socket } from '../lib/socket';
-import { Link, navigate } from '../router';
+import type { ReactNode } from 'react';
+import { Link, navigate, useLocation } from '../router';
 import { useApp } from '../store/app';
-import { IconAlert, IconBack, IconLayers, IconUser, IconX } from './icons';
-import { Button, cx, IconButton, inputClass, Modal } from './ui';
+import { IconAlert, IconBack, IconLayers, IconX } from './icons';
+import { Avatar, cx, IconButton } from './ui';
 
 export function AppHeader({ title, back, actions }: { title?: ReactNode; back?: string; actions?: ReactNode }) {
-    const [renaming, setRenaming] = useState(false);
-    const [name, setName] = useState(getPlayerName() ?? '');
+    const me = useApp(s => s.me);
+    const { path } = useLocation();
     return (
         <header className="sticky top-0 z-30 bg-bg/90 backdrop-blur border-b border-line safe-top">
             <div className="max-w-5xl mx-auto flex items-center gap-2 px-3 h-14">
                 {back ? (
                     <IconButton label="Back" onClick={() => navigate(back)}><IconBack size={18} /></IconButton>
                 ) : (
-                    <Link to="/" className="flex items-center gap-2 pr-1">
+                    <Link to={me ? '/campaigns' : '/'} className="flex items-center gap-2 pr-1">
                         <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={17} /></span>
                     </Link>
                 )}
                 <div className="flex-1 min-w-0 font-display text-lg text-ink truncate">{title ?? 'AgenticDungeons'}</div>
                 {actions}
-                <button type="button" onClick={() => setRenaming(true)} title="Your name at the table"
-                    className="inline-flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-36">
-                    <IconUser size={14} /><span className="truncate">{getPlayerName() ?? 'Player'}</span>
-                </button>
+                {me && path !== '/' && (
+                    <Link to="/" title="You play this character. Tap to choose another."
+                        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-40">
+                        <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} /><span className="truncate">{me.name}</span>
+                    </Link>
+                )}
             </div>
-            {renaming && (
-                <Modal title="Your name" onClose={() => setRenaming(false)}
-                    footer={<Button tone="blue" disabled={!name.trim()} onClick={() => { setPlayerName(name); socket.rename(name.trim()); setRenaming(false); }}>Save</Button>}>
-                    <p className="text-sm text-dim mb-3">What other players see next to your messages.</p>
-                    <input className={inputClass} value={name} onChange={e => setName(e.target.value)} maxLength={30} autoFocus />
-                </Modal>
-            )}
         </header>
-    );
-}
-
-/** First visit: ask for a name before anything else. */
-export function NameGate({ children }: { children: ReactNode }) {
-    const [name, setName] = useState('');
-    const [done, setDone] = useState(!!getPlayerName());
-    if (done) return <>{children}</>;
-    const submit = () => {
-        if (!name.trim()) return;
-        setPlayerName(name);
-        socket.rename(name.trim());
-        setDone(true);
-    };
-    return (
-        <div className="flex-1 flex items-center justify-center p-6">
-            <form className="w-full max-w-sm text-center space-y-5" onSubmit={e => { e.preventDefault(); submit(); }}>
-                <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={30} /></div>
-                <div>
-                    <h1 className="font-display text-3xl text-ink">AgenticDungeons</h1>
-                    <p className="text-sm text-dim mt-1">An AI Dungeon Master for your table.</p>
-                </div>
-                <input className={cx(inputClass, 'text-center')} placeholder="Your name" value={name} onChange={e => setName(e.target.value)} maxLength={30} autoFocus />
-                <Button tone="red" size="lg" className="w-full" type="submit" disabled={!name.trim()}>Enter</Button>
-            </form>
-        </div>
     );
 }
 

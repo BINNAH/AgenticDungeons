@@ -58,8 +58,9 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   turn-consuming combat action per message (on that character's initiative
   turn), and one move per message. No `turn` = ungated (tests, an MCP game master).
 - **Who plays whom** is saved per party member (`campaign_characters.player`, a
-  player's name). The web table sets it on claim/release and restores claims by
-  name when a player sits down. MCP can't see the chat, so it settles a seat once
+  player's name). Web players have no name of their own: they choose a character
+  on the first screen and `join` a table as it (it joins the party if needed, and
+  the seat and `player` take its name). MCP can't see the chat, so it settles a seat once
   per opened campaign: from that data, asking the person by elicitation (never the
   model) when the party names players, and builds a fresh PlayerTurn per tool call
   (who-acts only; no per-message limits). Hosts pass `ActionContext.playerAway`;
@@ -146,5 +147,6 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 
 ## Git
 
-Commit at milestones with clear messages; never push or add a remote without
-the owner's say-so.
+Follow the end-of-turn commit policy in `AGENTS.md`: commit completed repository
+changes before the final reply of every turn, with a clear message. No empty
+commits are needed. Never push or add a remote without the owner's say-so.

@@ -12,7 +12,7 @@ import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
 import { DmMessage, Notice, PlayerLine, ToolCard } from './items';
-import type { Item } from './transcript';
+import { holdIndex, type Item } from './transcript';
 
 interface FooterContext {
     thinking: boolean;
@@ -72,7 +72,7 @@ export function Transcript() {
     }, []);
 
     // Everything after the first still-animating combat card waits for it.
-    const holdAt = queue.length ? items.findIndex(i => queue.includes(i.key)) : -1;
+    const holdAt = holdIndex(items, queue);
     const visible = holdAt === -1 ? items : items.slice(0, holdAt + 1);
 
     const myNames = useMemo(() => {

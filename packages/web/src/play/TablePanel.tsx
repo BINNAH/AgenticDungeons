@@ -8,6 +8,7 @@ import { IconBot, IconChevronDown, IconDoor, IconMap, IconPin, IconShield, IconS
 import { Avatar, Badge, cx, HpBar, SectionTitle } from '../components/ui';
 import type { CombatantEntry, DyingState, Enemy, PartyMember, PlayerInfo } from '../lib/types';
 import { myCharacterIds, usePlay } from '../store/play';
+import { LocationPicture } from './LocationPicture';
 
 export const hpOf = (c: PartyMember) => ({ hp: c.hp_current ?? c.hp_max ?? 0, max: c.hp_max ?? 0 });
 
@@ -22,6 +23,7 @@ const LOCATION_ICONS: Record<string, string> = { town: '🏘️', wilderness: '�
 function SceneCard() {
     const scene = usePlay(s => s.scene);
     const campaignName = usePlay(s => s.campaignName);
+    const picture = usePlay(s => (s.scene ? s.pictures[s.scene.location.name] : undefined));
     if (!scene) {
         return (
             <Card>
@@ -32,6 +34,7 @@ function SceneCard() {
     }
     return (
         <Card>
+            {picture && <LocationPicture name={scene.location.name} url={picture} className="mb-3 anim-fade-in" />}
             <div className="text-[10px] uppercase tracking-wider text-dim font-semibold mb-1">{scene.adventure}</div>
             <div className="flex items-center gap-2">
                 <span className="text-lg" aria-hidden>{LOCATION_ICONS[scene.location.type] ?? '📍'}</span>
@@ -104,7 +107,6 @@ function CombatCard() {
     if (!combat) return null;
     const mine = new Set(myCharacterIds(players));
     const now = combat.rows[combat.current];
-    const nowPlayer = now && players.find(p => p.characterIds.includes(now.entry.id));
     return (
         <Card className="border-red-500/25 bg-gradient-to-b from-red-500/[0.06] to-surface">
             <SectionTitle action={<Badge tone="red">Round {combat.round}</Badge>}>
@@ -116,7 +118,7 @@ function CombatCard() {
                     {mine.has(now.entry.id)
                         ? <>Your turn: tell the DM what <b>{now.entry.name}</b> does.</>
                         : now.entry.type === 'pc'
-                            ? <><b className="text-ink">{now.entry.name}</b>'s turn{nowPlayer ? ` (${nowPlayer.name})` : ''}</>
+                            ? <><b className="text-ink">{now.entry.name}</b>'s turn</>
                             : <><b className="text-ink">{now.entry.name}</b> is acting…</>}
                 </div>
             )}
@@ -187,14 +189,20 @@ export function DeathSaves({ state }: { state: DyingState }) {
     );
 }
 
-function MemberCard({ c, holder, mine, dying, onOpen, onClaim, onRelease }: {
+/** Who's behind a party member, in a few words. Players go by their character's name, so it's about whether they're here. */
+function seatLabel(c: PartyMember, mine: boolean, holder?: PlayerInfo): string {
+    if (mine) return 'You';
+    if (holder?.online) return 'At the table';
+    if (c.auto_combat) return 'AI ally · runs itself in combat';
+    return holder ? 'Away · autopilot in combat' : 'No player · autopilot in combat';
+}
+
+function MemberCard({ c, holder, mine, dying, onOpen }: {
     c: PartyMember;
     holder?: PlayerInfo;
     mine: boolean;
     dying?: DyingState;
     onOpen: () => void;
-    onClaim: () => void;
-    onRelease: () => void;
 }) {
     const { hp, max } = hpOf(c);
     const dead = c.died_at != null;
@@ -221,15 +229,12 @@ function MemberCard({ c, holder, mine, dying, onOpen, onClaim, onRelease }: {
                 <HpBar hp={hp} max={max} className="flex-1" height="h-2" />
                 <span className="text-[11px] font-mono text-dim w-12 text-right">{hp}/{max}</span>
             </div>
-            <div className="flex items-center gap-2 mt-1.5 min-h-6">
+            <div className="flex items-center gap-2 mt-1.5 min-h-5">
                 {dying ? <span className="text-[11px] text-red-300 inline-flex items-center gap-1.5">{dying.stable ? 'Unconscious' : 'Dying'} <DeathSaves state={dying} /></span>
-                    : <span className="text-[11px] text-dim truncate" title={!mine && !holder?.online && !c.auto_combat ? 'Nobody here is playing them: the engine plays their combat turns.' : undefined}>
-                        {mine ? 'You' : holder ? `${holder.name}${holder.online ? '' : ' (away · autopilot)'}` : c.auto_combat ? 'Runs itself in combat' : 'Unclaimed · autopilot'}
+                    : !dead && <span className={cx('text-[11px] truncate', mine ? 'text-sky-300' : 'text-dim')}
+                        title={!mine && !holder?.online && !c.auto_combat ? 'Nobody here is playing them: the engine plays their combat turns.' : undefined}>
+                        {seatLabel(c, mine, holder)}
                     </span>}
-                <span className="flex-1" />
-                {mine
-                    ? <button type="button" onClick={onRelease} className="text-[11px] text-dim hover:text-red-300 px-1.5 py-0.5 rounded">Release</button>
-                    : !(holder?.online) && !dead && <button type="button" onClick={onClaim} className="text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/15 px-2 py-0.5 rounded-md">Play</button>}
             </div>
         </div>
     );
@@ -239,25 +244,19 @@ function PartyCard({ onOpenCharacter }: { onOpenCharacter: (id: string) => void 
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const dyingPCs = usePlay(s => s.gameState?.dyingPCs);
-    const claim = usePlay(s => s.claim);
-    const release = usePlay(s => s.release);
     const mine = new Set(myCharacterIds(players));
-    const watchers = players.filter(p => p.online && p.characterIds.length === 0);
+    const watchers = players.filter(p => p.online && p.characterIds.length === 0).length;
     return (
         <Card>
             <SectionTitle><span className="inline-flex items-center gap-1.5"><IconUsers size={13} /> Party</span></SectionTitle>
             <div className="space-y-2">
                 {party.map(c => (
                     <MemberCard key={c.id} c={c} mine={mine.has(c.id)} holder={players.find(p => p.characterIds.includes(c.id))}
-                        dying={dyingPCs?.[c.id]} onOpen={() => onOpenCharacter(c.id)} onClaim={() => claim(c.id)} onRelease={() => release(c.id)} />
+                        dying={dyingPCs?.[c.id]} onOpen={() => onOpenCharacter(c.id)} />
                 ))}
                 {party.length === 0 && <p className="text-xs text-dim">No characters in this campaign yet.</p>}
             </div>
-            {watchers.length > 0 && (
-                <div className="mt-3 text-[11px] text-dim">
-                    Watching: {watchers.map(p => p.name).join(', ')}
-                </div>
-            )}
+            {watchers > 0 && <div className="mt-3 text-[11px] text-dim">{watchers} watching</div>}
         </Card>
     );
 }

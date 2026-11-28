@@ -73,6 +73,11 @@ export class Hub {
         for (const { ws } of this.conns.values()) if (ws.readyState === ws.OPEN) ws.send(payload);
     }
 
+    /** A location picture finished: each table whose party has been there shows it. */
+    locationPictureReady(templateId: string, locationId: string, url: string): void {
+        for (const table of this.tables.values()) table.locationPictureReady(templateId, locationId, url);
+    }
+
     /** The live table for a session, if anyone has joined it. */
     activeTable(sessionId: string): Table | undefined {
         return this.tables.get(sessionId);
@@ -115,7 +120,8 @@ export class Hub {
                 if (conn.table && conn.table !== table) this.leaveTable(conn);
                 conn.table = table;
                 this.cancelIdle(table.sessionId);
-                table.sit(playerId, conn.name, conn.ws);
+                const error = table.sit(playerId, conn.name, conn.ws, msg.characterId ? String(msg.characterId) : undefined);
+                if (error) this.send(conn.ws, { type: 'error', error });
                 return;
             }
             case 'leave':

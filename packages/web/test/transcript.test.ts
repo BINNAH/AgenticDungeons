@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerMessage } from '../src/lib/types';
-import { applyLive, fromTranscript, segmentKey, splitThink, type Item } from '../src/play/transcript';
+import { applyLive, fromTranscript, holdIndex, isHeldBack, segmentKey, splitThink, type Item } from '../src/play/transcript';
 
 const play = (msgs: ServerMessage[], start: Item[] = []) => msgs.reduce(applyLive, start);
 const shape = (items: Item[]) => items.map(i =>
@@ -77,6 +77,26 @@ describe('segmentKey', () => {
         expect(segmentKey(items, 0)).toBe(key('You set off.'));
         expect(segmentKey(items, 2)).toBe(key('Trees close in.'));
         expect(segmentKey(items, 1)).toBeNull();
+    });
+});
+
+describe('isHeldBack', () => {
+    it('holds the DM text after a combat card that is still rolling, but not the text before it', () => {
+        const items = play([
+            { type: 'player_message', playerId: 'p1', speaker: 'Grimm', text: 'I attack the wolf.', portraitUrl: null, timestamp: 1 },
+            { type: 'text_delta', delta: 'You swing.' },
+            { type: 'tool_start', id: 't1', name: 'unit_action', args: {} },
+            { type: 'tool_end', id: 't1', name: 'unit_action', isError: false, result: 'x', events: [{ type: 'round', number: 2 }] },
+            { type: 'text_delta', delta: 'The wolf yelps!' },
+        ]);
+        const before = segmentKey(items, 0);
+        const after = segmentKey(items, 1);
+        expect(holdIndex(items, ['t1'])).toBe(2);
+        expect(isHeldBack(items, ['t1'], before)).toBe(false);
+        expect(isHeldBack(items, ['t1'], after)).toBe(true);
+        expect(isHeldBack(items, ['t1'], null)).toBe(true); // can't place it: wait
+        expect(isHeldBack(items, [], after)).toBe(false); // the dice are done
+        expect(isHeldBack(items, [], null)).toBe(false);
     });
 });
 

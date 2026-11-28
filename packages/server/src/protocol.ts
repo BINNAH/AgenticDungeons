@@ -2,17 +2,24 @@
  * The WebSocket protocol between game clients and the server.
  *
  * A client says hello (with a clientId it keeps in local storage, so a
- * reconnect is the same player), joins a session's table, claims the
- * character(s) it plays, and sends what its character says or does. Everyone
- * at the table receives the DM's streamed reply.
+ * reconnect is the same player), joins a session's table as the character it
+ * plays, and sends what its character says or does. Everyone at the table
+ * receives the DM's streamed reply.
  */
 import type { Character, CombatEvent, GameState } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
 
 export type ClientMessage =
-    | { type: 'hello'; clientId: string; name: string }
-    | { type: 'join'; sessionId: string }
+    /** `name` only shows for a seat without a character: a player goes by their character's name. */
+    | { type: 'hello'; clientId: string; name?: string }
+    /**
+     * Sit at a session's table. With `characterId`, as that character: they
+     * join the party if they aren't in it yet, and they're the one character
+     * this seat plays. Without it, the seat keeps what it had (or just watches).
+     */
+    | { type: 'join'; sessionId: string; characterId?: string }
     | { type: 'leave' }
+    /** Take or let go of more characters (one person running several). The web app sits as one character instead. */
     | { type: 'claim'; characterId: string }
     | { type: 'release'; characterId: string }
     | { type: 'say'; text: string }
@@ -54,6 +61,8 @@ export type ServerMessage =
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }
+    /** A picture of a place the party has been finished painting (it joins `scene.pictures`). */
+    | { type: 'location_picture'; location: string; url: string }
     | { type: 'character_updated'; character: Character }
     | ({
         type: 'tts';

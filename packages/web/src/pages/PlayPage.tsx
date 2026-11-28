@@ -4,10 +4,10 @@
  */
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconBack, IconMusic, IconMute, IconSettings, IconUsers, IconVolume, IconX } from '../components/icons';
+import { IconBack, IconMusic, IconMute, IconSettings, IconVolume, IconX } from '../components/icons';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { Button, cx, Drawer, IconButton, Modal, Spinner, Toggle } from '../components/ui';
-import { ClaimBar, ClaimDialog, Composer } from '../play/Composer';
+import { Composer, SeatBar } from '../play/Composer';
 import { PhoneStrip, TablePanel } from '../play/TablePanel';
 import { SessionIntro, Transcript } from '../play/ChatView';
 import { Link, navigate } from '../router';
@@ -126,7 +126,6 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
     const [sheet, setSheet] = useState(false);
     const [settings, setSettingsOpen] = useState(false);
-    const [claims, setClaims] = useState(false);
     const [characterId, setCharacterId] = useState<string | null>(null);
 
     useEffect(() => {
@@ -147,7 +146,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
         return (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
                 <p className="text-sm text-red-300">{loadError}</p>
-                <Button onClick={() => navigate('/')}>Back to campaigns</Button>
+                <Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>
             </div>
         );
     }
@@ -155,14 +154,13 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
             <header className="flex items-center gap-1.5 px-2 h-12 border-b border-line bg-bg shrink-0 safe-top">
-                <IconButton label="Back to the campaign" onClick={() => navigate(campaignId ? `/campaigns/${campaignId}` : '/')}><IconBack size={18} /></IconButton>
+                <IconButton label="Back to the campaign" onClick={() => navigate(campaignId ? `/campaigns/${campaignId}` : '/campaigns')}><IconBack size={18} /></IconButton>
                 <div className="flex-1 min-w-0 leading-tight">
                     <div className="font-display text-[15px] text-ink truncate">{campaignName || title || 'Session'}</div>
                     {campaignName && title && <div className="text-[11px] text-dim truncate">{sessionLabel(title, campaignName)}</div>}
                 </div>
                 <ContextMeter />
                 <ConnectionDot />
-                <IconButton label="Your characters" onClick={() => setClaims(true)}><IconUsers size={17} /></IconButton>
                 {ttsServer && ttsEnabled && (
                     <IconButton label={voice ? 'Mute the DM voice' : 'Hear the DM voice'} active={voice}
                         onClick={() => { setSettings({ voice: !voice }); if (!voice) browserPlayer.unlock(); }}>
@@ -187,8 +185,8 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                     ) : (
                         <Transcript />
                     )}
-                    <ClaimBar />
-                    <Composer onOpenClaims={() => setClaims(true)} />
+                    <SeatBar />
+                    <Composer />
                 </main>
                 <aside className="hidden lg:block w-[360px] xl:w-[400px] shrink-0 border-l border-line overflow-y-auto p-3 bg-bg">
                     <TablePanel onOpenCharacter={openCharacter} />
@@ -197,7 +195,6 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
             {sheet && <PanelSheet onClose={() => setSheet(false)} onOpenCharacter={openCharacter} />}
             {settings && <TableSettings onClose={() => setSettingsOpen(false)} />}
-            {claims && <ClaimDialog onClose={() => setClaims(false)} />}
             {character && (
                 <Drawer label={`${character.name}'s character sheet`} onClose={() => setCharacterId(null)}>
                     <div className="flex items-center gap-2 px-3 h-12 border-b border-line shrink-0">

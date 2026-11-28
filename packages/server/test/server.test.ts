@@ -55,7 +55,8 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
 
 beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-server-'));
-    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64 });
+    // Location pictures have their own server below, so the portrait counts here stay exact.
+    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64, locationPictures: false });
     const app = express();
     app.use('/api', game.router);
     server = createServer(app);
@@ -356,6 +357,115 @@ describe('after a restart', () => {
             for (const c of clients) c.close();
             restarted.close();
             await new Promise(resolve => s.close(resolve));
+        }
+    });
+});
+
+describe('sitting down as a character', () => {
+    it("joins the party, names the seat after them, and keeps them from a second device", async () => {
+        const campaign = (await api('POST', '/campaigns', { name: 'Character First' })).body.campaign;
+        const cora = (await api('POST', '/characters', { name: 'Cora', class: 'rogue' })).body.character;
+        const dax = (await api('POST', '/characters', { name: 'Dax', class: 'cleric' })).body.character;
+        await api('POST', `/campaigns/${campaign.id}/characters`, { characterId: dax.id });
+        await api('PUT', `/campaigns/${campaign.id}/characters/${dax.id}/ally`, { enabled: true });
+        const session = (await api('POST', `/campaigns/${campaign.id}/sessions`)).body.session;
+        const party = async () => (await api('GET', `/campaigns/${campaign.id}`)).body.characters as { id: string; player: string | null; auto_combat: boolean }[];
+
+        const phone = await TestClient.connect(wsUrl);
+        const other = await TestClient.connect(wsUrl);
+        try {
+            phone.send({ type: 'hello', clientId: 'cora-phone-client-id' });
+            const { playerId } = await phone.waitFor('welcome');
+            phone.send({ type: 'join', sessionId: session.id, characterId: cora.id });
+            const table = await phone.waitFor('table');
+            expect(table.players.find(p => p.id === playerId)).toMatchObject({ name: 'Cora', characterIds: [cora.id] });
+            expect((await party()).find(c => c.id === cora.id)).toMatchObject({ player: 'Cora' });
+
+            // Choosing another character lets go of the first; someone's playing Dax now, so Dax is no AI ally.
+            let since = phone.mark();
+            phone.send({ type: 'join', sessionId: session.id, characterId: dax.id });
+            const switched = await phone.waitFor('table', () => true, since);
+            expect(switched.players.find(p => p.id === playerId)).toMatchObject({ name: 'Dax', characterIds: [dax.id] });
+            const members = await party();
+            expect(members.find(c => c.id === cora.id)).toMatchObject({ player: null });
+            expect(members.find(c => c.id === dax.id)).toMatchObject({ player: 'Dax', auto_combat: false });
+
+            other.send({ type: 'hello', clientId: 'dax-laptop-client-id' });
+            const otherId = (await other.waitFor('welcome')).playerId;
+            since = other.mark();
+            other.send({ type: 'join', sessionId: session.id, characterId: dax.id });
+            expect((await other.waitFor('error', () => true, since)).error).toMatch(/Dax is already being played at this table.*Choose another character/);
+            const watching = await other.waitFor('table', () => true, since);
+            expect(watching.players.find(p => p.id === otherId)).toMatchObject({ name: 'Player', characterIds: [] });
+        } finally {
+            phone.close();
+            other.close();
+        }
+    });
+});
+
+describe('location pictures', () => {
+    it('paints where the party is and where they can go, and shows only places they have been', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-pictures-'));
+        const painter = { name: 'fake-images', generate: vi.fn(async (_req: { prompt: string; width: number; height: number }) => TINY_PNG) };
+        const dm = scriptedLlm(ctx => {
+            if (ctx.systemPrompt?.includes('establishing shots')) {
+                const place = JSON.stringify(ctx.messages).match(/(Millhaven|Forest Trail|Cave Entrance)/)?.[1];
+                return { text: `Brief for ${place}.` };
+            }
+            return ctx.messages.at(-1)?.role === 'toolResult'
+                ? { text: 'The trees close in around you.' }
+                : { toolCalls: [{ name: 'move_to', args: { location: 'Forest Trail' } }] };
+        });
+        const pics = createGameServer({ dataDir: dir, llm: dm.binding, npcBrain: null, images: painter, locationPictureSize: { width: 96, height: 64 } });
+        const app = express();
+        app.use('/api', pics.router);
+        const s = createServer(app);
+        pics.attachWebSocket(s);
+        await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+        const http = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+        const post = async (path: string, body?: unknown) => (await fetch(`${http}/api${path}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}),
+        })).json() as Promise<any>;
+        let c: TestClient | undefined;
+        try {
+            const { campaign } = await post('/campaigns/from-template', { templateId: 'goblin_cave' });
+            const { session } = await post(`/campaigns/${campaign.id}/sessions`);
+
+            c = await TestClient.connect(`ws://127.0.0.1:${(s.address() as AddressInfo).port}/ws`);
+            c.send({ type: 'hello', clientId: 'painter-client-id', name: 'Pat' });
+            c.send({ type: 'join', sessionId: session.id });
+            expect((await c.waitFor('table')).scene?.pictures).toEqual({});
+
+            // The village first, then the trail out of it (painted, but not shown: nobody has been there).
+            const village = await c.waitFor('location_picture');
+            expect(village).toMatchObject({ location: 'Millhaven', url: expect.stringMatching(/^\/api\/locations\/location-[0-9a-f]+\.png$/) });
+            await vi.waitFor(() => expect(painter.generate).toHaveBeenCalledTimes(2));
+            expect(painter.generate.mock.calls.map(([req]) => /Brief for (.+?)\./.exec(req.prompt)?.[1]))
+                .toEqual(['Millhaven', 'Forest Trail']);
+            expect(painter.generate.mock.calls[0]).toEqual([expect.objectContaining({ width: 96, height: 64 })]);
+            const png = await fetch(`${http}${village.url}`);
+            expect(png.headers.get('content-type')).toBe('image/png');
+            expect(Buffer.from(await png.arrayBuffer())).toEqual(TINY_PNG);
+            expect((await fetch(`${http}/api/locations/..%2Fgame.db`)).status).toBe(404);
+
+            const detail = await (await fetch(`${http}/api/campaigns/${campaign.id}`)).json() as any;
+            expect(detail.scene.pictures).toEqual({ Millhaven: village.url });
+
+            // Walking to the trail: its picture is ready on arrival, and the cave ahead gets painted.
+            const since = c.mark();
+            c.send({ type: 'say', text: 'We head out along the creek.' });
+            const arrived = await c.waitFor('game_state', m => m.state.currentLocationId === 'forest_trail', since);
+            expect(Object.keys(arrived.scene!.pictures).sort()).toEqual(['Forest Trail', 'Millhaven']);
+            await vi.waitFor(() => expect(painter.generate).toHaveBeenCalledTimes(3));
+            expect(painter.generate.mock.calls[2]?.[0].prompt).toContain('Brief for Cave Entrance.');
+            await c.waitFor('dm_done', () => true, since);
+            expect(c.all('location_picture').map(m => m.location)).toEqual(['Millhaven']);
+        } finally {
+            c?.close();
+            pics.close();
+            await new Promise(resolve => s.close(resolve));
+            rmSync(dir, { recursive: true, force: true });
         }
     });
 });

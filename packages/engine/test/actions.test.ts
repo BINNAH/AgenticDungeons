@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     addCampaignDir, buildStateNote, createPlayerTurn, dmActions, dropItem, endConversation, equipItem, getCampaignTemplate,
     giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
-    sceneNote, skillCheck, stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
+    sceneNote, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -398,6 +398,41 @@ describe('NPC conversations', () => {
 });
 
 describe('encounters', () => {
+    it.each([
+        { action: spawnEnemies, params: { enemies: [{ name: 'Wolf' }] }, enemy: 'Wolf' },
+        { action: loadEncounter, params: { encounter_id: 'skeleton_guard' }, enemy: 'Skeleton' },
+    ])('$action.name refuses during combat and works again once it ends', async ({ action, params, enemy }) => {
+        const { db, campaignId, ctx } = setup();
+        try {
+            const aria = addCharacter(db, campaignId, FIGHTER);
+            await run(loadEncounter, ctx, { encounter_id: 'goblin_ambush' });
+            const state = db.loadGameState(campaignId);
+            const goblin = { ...state.enemies[0], hp: 1 };
+            state.combat = {
+                active: true, round: 3, currentTurn: 1,
+                initiative: [
+                    { id: aria.id, name: aria.name, type: 'pc', initiative: 20 },
+                    { id: goblin.id, name: goblin.name, type: 'npc', initiative: 10 },
+                ],
+                enemies: [goblin], log: ['The goblin is wounded.'],
+            };
+            db.saveGameState(campaignId, state);
+
+            // No PlayerTurn: the protection also applies to MCP game masters.
+            const blocked = await run(action, ctx, params);
+            expect(blocked.text).toMatch(/can't .* while combat is active/i);
+            expect(blocked.text).toMatch(/wait until combat ends/i);
+            expect(db.loadGameState(campaignId)).toEqual(state);
+
+            state.combat.active = false;
+            db.saveGameState(campaignId, state);
+            await run(action, ctx, params);
+            expect(db.loadGameState(campaignId).enemies[0].name).toBe(enemy);
+        } finally {
+            db.close();
+        }
+    });
+
     it('lists and loads canned encounters with SRD stats', async () => {
         const { db, campaignId, ctx } = setup();
         expect((await run(loadEncounter, ctx, { encounter_id: 'list' })).text).toMatch(/goblin_ambush/);

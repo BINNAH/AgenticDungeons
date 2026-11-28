@@ -12,6 +12,7 @@ import { Avatar, cx, Spinner } from '../components/ui';
 import { finishAnimation, hasAnimated, useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
+import { LocationPicture } from './LocationPicture';
 import { splitThink, type Item } from './transcript';
 
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
@@ -207,14 +208,17 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
 
 function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const result = item.result ?? '';
-    const heading = /^##\s+(.+)$/m.exec(result)?.[1];
+    const heading = /^##\s+(.+)$/m.exec(result)?.[1]?.trim();
+    const picture = usePlay(s => (heading ? s.pictures[heading] : undefined));
     if (!heading || item.isError) return <GenericTool item={item} />;
     return (
         <ToolShell
             icon={<IconPin size={14} className="text-gold inline" />}
             title={<span>Arrived at <span className="text-gold font-display text-[14px]">{heading}</span></span>}
             details={<MarkdownText text={result.replace(/^##\s+.+\n?/m, '')} className="text-[13px] text-dim" />}
-        />
+        >
+            {picture && <LocationPicture name={heading} url={picture} className="max-w-xl anim-fade-in" />}
+        </ToolShell>
     );
 }
 
@@ -243,12 +247,14 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
 export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<Item, { kind: 'tool' }>; cast: CombatCast }) {
     // The log is the outcome in words: keep it hidden until the dice have rolled.
     const animating = useAnimations(s => s.queue.includes(item.key));
+    const revealHp = usePlay(s => s.revealHp);
     if (item.result !== null && hasCombatEvents(item.events)) {
         const animate = item.live && !hasAnimated(item.key);
         const summary = readableResult(item.result);
         return (
             <div className="rounded-2xl border border-red-500/15 bg-gradient-to-b from-red-500/[0.05] to-transparent px-3 py-3">
-                <CombatEvents events={item.events} cast={cast} animate={animate} onFinished={() => finishAnimation(item.key)} />
+                <CombatEvents events={item.events} cast={cast} animate={animate} onFinished={() => finishAnimation(item.key)}
+                    onHp={animating ? revealHp : undefined} />
                 {summary && !animating && (
                     <details className="mt-2 text-[11px] text-dim">
                         <summary className="select-none hover:text-ink">Log</summary>

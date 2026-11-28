@@ -4,8 +4,9 @@
  * The MCP server never sees the chat, so it can't tell who typed a message,
  * and the model's word for it would be no check at all. Instead the server
  * settles, once per opened campaign, which characters the person here plays.
- * That comes from who plays whom in the party data (a player's name is saved
- * when they take a character in the web app, or create one here). If the
+ * That comes from who plays whom in the party data (saved when someone sits
+ * down as a character in the web app, under that character's name, or creates
+ * one here). If the
  * party names players, the person is asked directly (an elicitation, which the
  * model can't answer); if not, one person plays everyone.
  */
@@ -92,9 +93,14 @@ export const SEAT_KEY = 'seat';
 export const GM_CHOICE = 'Game master (every character)';
 export const NEW_CHOICE = 'Someone new';
 
+/** "Alice (Aria)", or just "Aria" for a player who goes by their character's name (as web app players do). */
+function choiceLabel(p: PartyPlayer): string {
+    return p.characters.length === 1 && samePlayer(p.characters[0], p.name) ? p.name : `${p.name} (${p.characters.join(', ')})`;
+}
+
 /** The elicitation form asking who's at the keyboard. */
 export function seatQuestion(campaignName: string, players: PartyPlayer[], retry?: string) {
-    const choices = [...players.map(p => `${p.name} (${p.characters.join(', ')})`), NEW_CHOICE, GM_CHOICE];
+    const choices = [...players.map(choiceLabel), NEW_CHOICE, GM_CHOICE];
     return {
         message: `${retry ? `${retry} ` : ''}Who's playing "${campaignName}" here? You'll act for your own characters; the engine plays the others' turns in combat while their players are away.`,
         requestedSchema: {
@@ -118,6 +124,6 @@ export function seatFromAnswer(content: Record<string, unknown> | undefined, pla
         const known = players.find(p => samePlayer(p.name, name));
         return { seat: { kind: 'player', name: known?.name ?? name } };
     }
-    const picked = players.find(p => choice === `${p.name} (${p.characters.join(', ')})`);
+    const picked = players.find(p => choice === choiceLabel(p));
     return picked ? { seat: { kind: 'player', name: picked.name } } : { retry: 'Pick one of the choices.' };
 }

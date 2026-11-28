@@ -62,6 +62,18 @@ interface HistoryEntry {
     status?: { status_str?: string; completed?: boolean; messages?: unknown[] };
 }
 
+/** The useful part of a failed run: which node broke and why (the log starts with routine entries). */
+export function describeComfyError(messages: unknown[] | undefined): string {
+    for (const m of messages ?? []) {
+        if (!Array.isArray(m) || m[0] !== 'execution_error' || !m[1] || typeof m[1] !== 'object') continue;
+        const e = m[1] as { node_id?: string; node_type?: string; exception_type?: string; exception_message?: string };
+        const node = [e.node_type, e.node_id && `#${e.node_id}`].filter(Boolean).join(' ');
+        const why = [e.exception_type, e.exception_message?.trim()].filter(Boolean).join(': ');
+        return `${node || 'a node'} raised ${why || 'an error'}`.slice(0, 500);
+    }
+    return JSON.stringify(messages ?? []).slice(-300);
+}
+
 export function createComfyUi(opts: ComfyOptions): ImageProvider {
     const url = opts.url.replace(/\/+$/, '');
     const workflowPath = opts.workflowPath ?? DEFAULT_WORKFLOW_PATH;
@@ -117,7 +129,7 @@ export function createComfyUi(opts: ComfyOptions): ImageProvider {
                 const entry = (await res.json() as Record<string, HistoryEntry>)[submitted.prompt_id];
                 if (!entry) continue;
                 if (entry.status?.status_str === 'error') {
-                    throw new Error(`ComfyUI failed while generating: ${JSON.stringify(entry.status.messages ?? []).slice(0, 300)}`);
+                    throw new Error(`ComfyUI failed while generating: ${describeComfyError(entry.status.messages)}. See the ComfyUI console for the full traceback.`);
                 }
                 const image = Object.values(entry.outputs ?? {}).flatMap(o => o.images ?? [])[0];
                 if (!image) {

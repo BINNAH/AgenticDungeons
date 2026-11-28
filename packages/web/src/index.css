@@ -53,15 +53,6 @@
     cursor: not-allowed;
   }
 
-  /* Phones zoom into inputs under 16px; keep form text at 16px on small screens. */
-  @media (max-width: 640px) {
-    input,
-    textarea,
-    select {
-      font-size: 16px;
-    }
-  }
-
   :focus-visible {
     outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, transparent);
     outline-offset: 2px;
@@ -70,6 +61,16 @@
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: #34343a; border-radius: 3px; }
+}
+
+/* iOS zooms into fields below 16px. Keep this outside the Tailwind layers so
+   text-sm/text-[15px] cannot override it. Coarse pointers cover landscape phones. */
+@media (max-width: 640px), (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 /* Markdown from the DM */

@@ -34,6 +34,8 @@ interface Step {
     sound?: SoundName;
     /** A roll to dramatize before showing this step (dice mode "full"). */
     roll?: DiceRoll;
+    /** Someone's HP after this step (damage, healing). */
+    hp?: { name: string; hp: number };
     render: (animate: boolean) => ReactNode;
 }
 
@@ -204,7 +206,7 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
             }
             case 'damage': {
                 steps.push({
-                    delay: 1000, roll: damageRoll(e, sideOf(e.attacker)), sound: e.killed ? 'slain' : undefined,
+                    delay: 1000, roll: damageRoll(e, sideOf(e.attacker)), sound: e.killed ? 'slain' : undefined, hp: { name: e.target, hp: e.hp },
                     render: animate => (
                         <div className={cx('pl-4 py-0.5 rounded', animate && 'hit-flash')}>
                             <Line>
@@ -227,7 +229,7 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
             }
             case 'heal': {
                 steps.push({
-                    delay: 1000, roll: healRoll(e, sideOf(e.caster)), sound: 'heal',
+                    delay: 1000, roll: healRoll(e, sideOf(e.caster)), sound: 'heal', hp: { name: e.target, hp: e.hp },
                     render: animate => (
                         <div className="pl-4 py-0.5">
                             <Line>
@@ -331,12 +333,14 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
 
 // ── The card ─────────────────────────────────────────────────────────
 
-export function CombatEvents({ events, cast, animate, onFinished }: {
+export function CombatEvents({ events, cast, animate, onFinished, onHp }: {
     events: CombatEvent[];
     cast: CombatCast;
     /** Play the reveal (a live card at the front of the queue). */
     animate: boolean;
     onFinished?: () => void;
+    /** Someone's HP changed on screen during the live reveal (not a replay), so the rest of the page can follow. */
+    onHp?: (name: string, hp: number) => void;
 }) {
     const steps = useMemo(() => buildSteps(events, cast), [events, cast]);
     const dice = useSettings(s => s.dice);
@@ -347,6 +351,9 @@ export function CombatEvents({ events, cast, animate, onFinished }: {
     const finishedRef = useRef(false);
     const onFinishedRef = useRef(onFinished);
     onFinishedRef.current = onFinished;
+    const onHpRef = useRef(onHp);
+    onHpRef.current = onHp;
+    const reported = useRef(0);
 
     const finish = useCallback(() => {
         setRolling(null);
@@ -365,6 +372,13 @@ export function CombatEvents({ events, cast, animate, onFinished }: {
             onFinishedRef.current?.();
         }
     }, [mode]);
+
+    // HP shown by the live reveal so far. Not on replays, nor once finished: the real state has taken over.
+    useEffect(() => {
+        if (mode !== 'play' || finishedRef.current) return;
+        for (const step of steps.slice(reported.current, shown)) if (step.hp) onHpRef.current?.(step.hp.name, step.hp.hp);
+        reported.current = Math.max(reported.current, shown);
+    }, [mode, shown, steps]);
 
     // The reveal: before each step, pop up its roll (full dice) or wait its delay.
     useEffect(() => {

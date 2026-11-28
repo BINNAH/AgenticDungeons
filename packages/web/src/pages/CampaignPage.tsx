@@ -51,6 +51,7 @@ function AddMember({ campaignId, party, onClose, onAdded }: { campaignId: string
     return (
         <Modal title="Add to the party" onClose={onClose}
             footer={<Button tone="violet" onClick={() => navigate(`/characters/new?campaign=${campaignId}`)}><IconPlus size={14} /> Create a new character</Button>}>
+            <p className="text-xs text-dim mb-3">Players don't need adding: they join the party when they sit down as their character. Add companions here, and switch on <b>AI ally</b> to let the DM run them.</p>
             {library === null ? <div className="py-6 flex justify-center"><Spinner /></div>
                 : available.length === 0 ? <p className="text-sm text-dim py-2">Everyone in your library is already in this party.</p>
                     : (
@@ -93,19 +94,20 @@ function SessionRow({ s, onDelete }: { s: SessionSummary; onDelete: () => void }
     );
 }
 
-function MemberRow({ c, onAlly, onRemove }: { c: PartyMember; onAlly: (v: boolean) => void; onRemove: () => void }) {
+function MemberRow({ c, mine, onAlly, onRemove }: { c: PartyMember; mine: boolean; onAlly: (v: boolean) => void; onRemove: () => void }) {
     const hp = c.hp_current ?? c.hp_max ?? 0;
     const max = c.hp_max ?? 0;
     return (
-        <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface border border-line">
+        <div className={cx('flex items-center gap-3 px-3 py-2.5 rounded-xl border', mine ? 'bg-sky-500/[0.07] border-sky-400/30' : 'bg-surface border-line')}>
             <Link to={`/characters/${c.id}`} className="flex items-center gap-3 flex-1 min-w-0">
                 <Avatar name={c.name} url={c.portraitUrl} size="lg" dead={c.died_at != null} />
                 <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
                         <span className="text-sm font-semibold text-ink truncate">{c.name}</span>
+                        {mine && <Badge tone="blue">You</Badge>}
                         {c.died_at != null && <Badge tone="red">Dead</Badge>}
                     </div>
-                    <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`, c.player && `played by ${c.player}`].filter(Boolean).join(' · ')} · AC {c.ac ?? '—'}</div>
+                    <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')} · AC {c.ac ?? '—'}</div>
                     <div className="flex items-center gap-2 mt-1">
                         <HpBar hp={hp} max={max} className="w-24" />
                         <span className="text-[10px] font-mono text-dim">{hp}/{max}</span>
@@ -160,6 +162,7 @@ export function CampaignPage({ id }: { id: string }) {
     const [editing, setEditing] = useState(false);
     const [adding, setAdding] = useState(false);
     const [creating, setCreating] = useState(false);
+    const me = useApp(s => s.me);
 
     const load = useCallback(() => {
         api.campaign(id).then(d => { setDetail(d); setError(null); }).catch(err => setError(err.message));
@@ -173,12 +176,12 @@ export function CampaignPage({ id }: { id: string }) {
 
     if (error) {
         return (
-            <div className="flex-1"><AppHeader back="/" />
-                <div className="max-w-md mx-auto p-6 text-center space-y-4"><p className="text-sm text-red-300">{error}</p><Button onClick={() => navigate('/')}>Back</Button></div>
+            <div className="flex-1"><AppHeader back="/campaigns" />
+                <div className="max-w-md mx-auto p-6 text-center space-y-4"><p className="text-sm text-red-300">{error}</p><Button onClick={() => navigate('/campaigns')}>Back</Button></div>
             </div>
         );
     }
-    if (!detail) return <div className="flex-1"><AppHeader back="/" /><div className="py-16 flex justify-center text-dim"><Spinner size={22} /></div></div>;
+    if (!detail) return <div className="flex-1"><AppHeader back="/campaigns" /><div className="py-16 flex justify-center text-dim"><Spinner size={22} /></div></div>;
 
     const { campaign, characters: party, sessions, scene } = detail;
     const live = sessions.filter(s => s.online);
@@ -193,7 +196,7 @@ export function CampaignPage({ id }: { id: string }) {
 
     return (
         <div className="flex-1">
-            <AppHeader back="/" title={campaign.name}
+            <AppHeader back="/campaigns" title={campaign.name}
                 actions={<IconButton label="Edit campaign" onClick={() => setEditing(true)}><IconEdit size={16} /></IconButton>} />
             <main className="max-w-2xl mx-auto px-4 py-6 space-y-7">
                 <StatusBanner />
@@ -215,7 +218,9 @@ export function CampaignPage({ id }: { id: string }) {
                     <Button tone="red" size="lg" className="w-full" onClick={newSession} busy={creating}>
                         <IconPlay size={15} /> {sessions.length ? 'New session' : 'Begin the adventure'}
                     </Button>
-                    {party.length === 0 && <p className="text-[11px] text-dim text-center">Tip: add characters to the party first, so players have someone to play.</p>}
+                    {me && !party.some(c => c.id === me.id) && (
+                        <p className="text-[11px] text-dim text-center">{me.name} joins the party when you sit down at the table.</p>
+                    )}
                 </section>
 
                 <section>
@@ -223,12 +228,12 @@ export function CampaignPage({ id }: { id: string }) {
                     {party.length === 0 ? (
                         <button type="button" onClick={() => setAdding(true)}
                             className="w-full px-4 py-5 rounded-2xl border-2 border-dashed border-line hover:border-violet-400/50 text-dim hover:text-violet-300 transition-all text-sm">
-                            Add characters to the party
+                            Nobody yet. Players join when they sit down; add companions here.
                         </button>
                     ) : (
                         <div className="space-y-2">
                             {party.map(c => (
-                                <MemberRow key={c.id} c={c}
+                                <MemberRow key={c.id} c={c} mine={c.id === me?.id}
                                     onAlly={async v => { const p = await attempt(() => api.setAlly(campaign.id, c.id, v)); if (p) setParty(p); }}
                                     onRemove={async () => {
                                         if (!await confirmDialog(<>Remove <b>{c.name}</b> from this party? They stay in your library.</>, { confirmLabel: 'Remove', danger: true })) return;
@@ -262,7 +267,7 @@ export function CampaignPage({ id }: { id: string }) {
                 <section className="pt-4 border-t border-line">
                     <Button tone="danger" size="sm" onClick={async () => {
                         if (!await confirmDialog(<>Delete <b>{campaign.name}</b> and all its sessions? Characters stay in your library.</>, { confirmLabel: 'Delete campaign', danger: true })) return;
-                        if (await attempt(() => api.deleteCampaign(campaign.id))) navigate('/');
+                        if (await attempt(() => api.deleteCampaign(campaign.id))) navigate('/campaigns');
                     }}><IconTrash size={14} /> Delete campaign</Button>
                 </section>
             </main>

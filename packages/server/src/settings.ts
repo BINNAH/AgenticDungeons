@@ -43,7 +43,10 @@ export type ImageSettings =
         workflowPath?: string;
         /** Checkpoint for the default workflow. */
         checkpoint?: string;
-        /** Ask ComfyUI to free VRAM after each batch (helps when the LLM shares the GPU). */
+        /**
+         * Ask ComfyUI to free VRAM after each batch (for a DM model on the same GPU).
+         * Off by default: the image model stays loaded, so pictures come fast.
+         */
         freeAfter?: boolean;
     };
 
@@ -111,7 +114,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
             url: env.COMFYUI_URL.trim().replace(/\/+$/, ''),
             workflowPath: env.COMFYUI_WORKFLOW?.trim() || undefined,
             checkpoint: env.COMFYUI_CHECKPOINT?.trim() || undefined,
-            freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? true,
+            freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? false,
         }
         : { provider: 'none' };
 

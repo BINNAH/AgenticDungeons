@@ -11,6 +11,10 @@
  * buffered by `index` and played in sequence. If the next clip is missing
  * while later ones are waiting, it's skipped after a short wait instead of
  * stalling the queue.
+ *
+ * A clip can also be held (`held`): its message isn't on screen yet because
+ * a combat card before it is still rolling dice. The queue waits there, in
+ * order, until `resume()` finds it released.
  */
 
 export interface ClipPlayer {
@@ -29,6 +33,8 @@ export interface NarrationState {
 export interface NarrationOptions {
     player: ClipPlayer;
     onChange?: (state: NarrationState) => void;
+    /** Not yet: this clip's message (`key`) is still hidden. Call `resume()` when that may have changed. */
+    held?: (key: string | null) => boolean;
     /** How long to wait for a missing clip before skipping it. */
     gapMs?: number;
     setTimer?: (fn: () => void, ms: number) => unknown;
@@ -111,6 +117,11 @@ export class Narration {
         this.pump();
     }
 
+    /** Whatever held the next clip back may have let go: play it if so. */
+    resume(): void {
+        this.pump();
+    }
+
     private drop(): void {
         this.clearGap();
         this.waiting.clear();
@@ -132,6 +143,11 @@ export class Narration {
             return;
         }
         this.clearGap();
+        if (this.opts.held?.(clip.key)) {
+            if (!this.replay) this.key = null;
+            this.notify();
+            return;
+        }
         this.waiting.delete(this.expected);
         this.expected++;
         this.playing = true;

@@ -30,7 +30,7 @@ const monsterNames = listMonsters().map(m => m.name).join(', ');
 export const spawnEnemies = defineAction({
     name: 'spawn_enemies',
     label: 'Spawn Enemies',
-    description: `Place enemies into the current scene. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, etc. Then narrate the scene and let the player decide what to do. Available monsters: ${monsterNames}`,
+    description: `Place enemies into the current scene. Only available outside combat. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, etc. Then narrate the scene and let the player decide what to do. Available monsters: ${monsterNames}`,
     parameters: Type.Object({
         enemies: Type.Array(
             Type.Object({
@@ -43,6 +43,11 @@ export const spawnEnemies = defineAction({
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (state.combat?.active) {
+            return textResult("Can't spawn enemies while combat is active. Continue the current fight and wait until combat ends before spawning a new encounter.");
+        }
 
         const spawned: Enemy[] = [];
         const notFound: string[] = [];
@@ -74,9 +79,7 @@ export const spawnEnemies = defineAction({
             return textResult(`No valid monsters found. ${notFound.length ? `Unknown: ${notFound.join(', ')}.` : ''} Available: ${monsterNames}`);
         }
 
-        const state = db.loadGameState(campaignId);
         state.enemies = spawned;
-        if (state.combat?.active) state.combat = null;
         db.saveGameState(campaignId, state);
 
         const lines = [
@@ -92,13 +95,18 @@ export const spawnEnemies = defineAction({
 export const loadEncounter = defineAction({
     name: 'load_encounter',
     label: 'Load Encounter',
-    description: `Load a pre-built encounter into the scene. Available encounters: ${Object.keys(encounters).join(', ')}. Use "list" to see all options with descriptions.`,
+    description: `Load a pre-built encounter into the scene. Only available outside combat. Available encounters: ${Object.keys(encounters).join(', ')}. Use "list" to see all options with descriptions.`,
     parameters: Type.Object({
         encounter_id: Type.String({ description: 'Encounter ID (e.g. "goblin_ambush", "skeleton_guard") or "list" to see all' }),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (state.combat?.active) {
+            return textResult("Can't load an encounter while combat is active. Continue the current fight and wait until combat ends before loading a new encounter.");
+        }
 
         const id = params.encounter_id.toLowerCase().replace(/\s+/g, '_');
 
@@ -128,9 +136,7 @@ export const loadEncounter = defineAction({
             };
         });
 
-        const state = db.loadGameState(campaignId);
         state.enemies = enemies;
-        if (state.combat?.active) state.combat = null;
         db.saveGameState(campaignId, state);
 
         return textResult([

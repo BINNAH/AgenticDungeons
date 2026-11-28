@@ -1,0 +1,182 @@
+/**
+ * Location pictures: painting order, caching, failure back-off, and that
+ * players only get pictures of places they've been.
+ */
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCampaignTemplate, type GameState } from '@agentic-dungeons/engine';
+import type { LlmBinding } from '../src/llm';
+import type { ImageRequest } from '../src/images/comfyui';
+import { LocationPictures, locationPrompt, writeLocationBrief } from '../src/images/locations';
+import { describeScene } from '../src/scene';
+import { scriptedLlm, TINY_PNG } from './helpers';
+
+const T = 'goblin_cave';
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-locations-')); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function setup(generate: (req: ImageRequest) => Promise<Buffer> = async () => TINY_PNG, retryMs?: number, llm?: LlmBinding) {
+    const images = { name: 'fake', generate: vi.fn(generate), release: vi.fn(async () => {}) };
+    const hooks = { before: vi.fn(async () => {}), after: vi.fn(async () => {}) };
+    const onReady = vi.fn();
+    const pictures = new LocationPictures({
+        images, llm, hooks, dir, width: 96, height: 64, retryMs,
+        urlFor: file => `/api/locations/${file}`,
+        onReady,
+    });
+    return { pictures, images, hooks, onReady };
+}
+
+/** Which location each generate call painted, by name (no model: the prompt holds the description). */
+const painted = (calls: [ImageRequest][]) =>
+    calls.map(([req]) => getCampaignTemplate(T)!.locations.find(l => req.prompt.includes(l.description))?.name);
+
+describe('locationPrompt', () => {
+    const village = { name: 'Millhaven', type: 'town' as const, description: 'A small farming village with a well.' };
+
+    it('paints the place from its description', () => {
+        const prompt = locationPrompt(village);
+        expect(prompt.startsWith('An establishing shot of a town in a fantasy world. A small farming village with a well.')).toBe(true);
+        expect(prompt).toContain('no text');
+        expect(prompt).not.toContain('Millhaven'); // names can mislead the painter ("The Goblin Warren")
+    });
+
+    it('uses the painter brief instead of the description when there is one', () => {
+        const prompt = locationPrompt(village, 'Timber houses around a stone well.');
+        expect(prompt).toContain('Timber houses around a stone well.');
+        expect(prompt).not.toContain('farming village');
+    });
+});
+
+describe('writeLocationBrief', () => {
+    it('asks the model for only what is visible, without names', async () => {
+        const llm = scriptedLlm(() => ({ text: 'Timber houses around a stone well; villagers glance toward the trees.' }));
+        const brief = await writeLocationBrief(llm.binding, { name: 'Millhaven', type: 'town', description: 'Goblin raids have everyone on edge.' });
+        expect(brief).toBe('Timber houses around a stone well; villagers glance toward the trees.');
+        expect(llm.calls[0].systemPrompt).toMatch(/only what is visible/);
+        expect(JSON.stringify(llm.calls[0].messages)).toContain('Goblin raids have everyone on edge.');
+    });
+});
+
+describe('LocationPictures', () => {
+    it('paints each location once and serves it from then on', async () => {
+        const { pictures, images, hooks, onReady } = setup();
+        expect(pictures.url(T, 'millhaven')).toBeNull();
+
+        pictures.prefetch(T, ['millhaven', 'forest_trail']);
+        await pictures.idle();
+        expect(painted(images.generate.mock.calls)).toEqual(['Millhaven', 'Forest Trail']);
+        expect(images.generate.mock.calls[0][0]).toMatchObject({ width: 96, height: 64 });
+        const url = pictures.url(T, 'millhaven');
+        expect(url).toMatch(/^\/api\/locations\/location-[0-9a-f]+\.png$/);
+        expect(existsSync(join(dir, url!.split('/').pop()!))).toBe(true);
+        expect(onReady).toHaveBeenCalledWith(T, 'millhaven', url);
+        expect(hooks.before).toHaveBeenCalledOnce();
+        expect(hooks.after).toHaveBeenCalledOnce();
+        expect(images.release).toHaveBeenCalledOnce();
+
+        pictures.prefetch(T, ['millhaven', 'forest_trail']);
+        await pictures.idle();
+        expect(images.generate).toHaveBeenCalledTimes(2);
+    });
+
+    it('moves where the party is now to the front of the line', async () => {
+        let finishFirst!: () => void;
+        const first = new Promise<void>(r => { finishFirst = r; });
+        const { pictures, images } = setup(async () => {
+            if (images.generate.mock.calls.length === 1) await first;
+            return TINY_PNG;
+        });
+        pictures.prefetch(T, ['millhaven', 'forest_trail', 'cave_entrance']);
+        await vi.waitFor(() => expect(images.generate).toHaveBeenCalledOnce());
+        // Millhaven is being painted; the party walks on before the rest are done.
+        pictures.prefetch(T, ['cave_entrance', 'forest_trail']);
+        finishFirst();
+        await pictures.idle();
+        expect(painted(images.generate.mock.calls)).toEqual(['Millhaven', 'Cave Entrance', 'Forest Trail']);
+    });
+
+    it('backs off after a failure instead of retrying every call', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let up = false;
+        const { pictures, images } = setup(async () => {
+            if (!up) throw new Error("Can't reach ComfyUI");
+            return TINY_PNG;
+        });
+        pictures.prefetch(T, ['millhaven', 'forest_trail']);
+        await pictures.idle();
+        expect(images.generate).toHaveBeenCalledOnce(); // the rest of the line was dropped
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("Can't reach ComfyUI"));
+
+        up = true;
+        pictures.prefetch(T, ['millhaven']);
+        await pictures.idle();
+        expect(images.generate).toHaveBeenCalledOnce(); // still backing off
+        warn.mockRestore();
+    });
+
+    it('tries again once the back-off is over', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let up = false;
+        const { pictures, images } = setup(async () => {
+            if (!up) throw new Error('down');
+            return TINY_PNG;
+        }, 0);
+        pictures.prefetch(T, ['millhaven']);
+        await pictures.idle();
+        up = true;
+        pictures.prefetch(T, ['millhaven']);
+        await pictures.idle();
+        expect(images.generate).toHaveBeenCalledTimes(2);
+        expect(pictures.url(T, 'millhaven')).not.toBeNull();
+        warn.mockRestore();
+    });
+
+    it("paints from the model's brief, or from the description when the model fails", async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const llm = scriptedLlm(ctx => JSON.stringify(ctx.messages).includes('Millhaven')
+            ? { text: 'Timber houses around a stone well.' }
+            : { text: '' });
+        const { pictures, images } = setup(undefined, undefined, llm.binding);
+        pictures.prefetch(T, ['millhaven', 'forest_trail']);
+        await pictures.idle();
+        const [village, trail] = images.generate.mock.calls.map(([req]) => req.prompt);
+        expect(village).toContain('Timber houses around a stone well.');
+        expect(village).not.toMatch(/goblin/i);
+        expect(trail).toContain(getCampaignTemplate(T)!.locations.find(l => l.id === 'forest_trail')!.description);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('as written'));
+        expect(pictures.url(T, 'forest_trail')).not.toBeNull();
+        warn.mockRestore();
+    });
+
+    it('ignores locations the adventure does not have', async () => {
+        const { pictures, images } = setup();
+        pictures.prefetch(T, ['nowhere']);
+        pictures.prefetch('no_such_adventure', ['millhaven']);
+        await pictures.idle();
+        expect(images.generate).not.toHaveBeenCalled();
+        expect(pictures.url(T, 'nowhere')).toBeNull();
+    });
+});
+
+describe('describeScene pictures', () => {
+    const everyPicture = (templateId: string, locationId: string) => `/pics/${templateId}/${locationId}.png`;
+
+    it('only shows pictures of places the party has been', () => {
+        const state: GameState = { combat: null, enemies: [], templateId: T, currentLocationId: 'forest_trail', visitedLocations: ['millhaven', 'forest_trail'] };
+        expect(describeScene(state, everyPicture)?.pictures).toEqual({
+            'Millhaven': '/pics/goblin_cave/millhaven.png',
+            'Forest Trail': '/pics/goblin_cave/forest_trail.png',
+        });
+    });
+
+    it('leaves out places that are not painted yet, and everything without a source', () => {
+        const state: GameState = { combat: null, enemies: [], templateId: T, currentLocationId: 'millhaven', visitedLocations: ['millhaven'] };
+        expect(describeScene(state, () => null)?.pictures).toEqual({});
+        expect(describeScene(state)?.pictures).toEqual({});
+    });
+});

@@ -4,9 +4,10 @@
  * It stays open for the whole app (portrait progress and character updates
  * arrive even outside a session), says hello with this device's clientId,
  * and reconnects on its own. After a reconnect it re-joins the session you
- * were in, so the server hands back the same seat and claimed characters.
+ * were in, as your character, so you're back in your seat even if the server
+ * restarted.
  */
-import { getClientId, getPlayerName } from './identity';
+import { getCharacterId, getClientId } from './identity';
 import type { ClientMessage, ServerMessage } from './types';
 
 export type ConnectionState = 'connecting' | 'open' | 'closed';
@@ -34,8 +35,8 @@ class GameSocket {
         ws.onopen = () => {
             this.retry = 0;
             this.setState('open');
-            this.raw({ type: 'hello', clientId: getClientId(), name: getPlayerName() || 'Player' });
-            if (this.sessionId) this.raw({ type: 'join', sessionId: this.sessionId });
+            this.raw({ type: 'hello', clientId: getClientId() });
+            if (this.sessionId) this.raw(this.joinMessage(this.sessionId));
             for (const msg of this.outbox.splice(0)) this.raw(msg);
         };
         ws.onmessage = event => {
@@ -61,24 +62,23 @@ class GameSocket {
         }
     }
 
-    /** Sit at a session's table (and stay there across reconnects). */
+    /** Sit at a session's table as your character (and stay there across reconnects). */
     join(sessionId: string): void {
         this.sessionId = sessionId;
         // When the socket is down, onopen joins the current session.
-        if (this.ws?.readyState === WebSocket.OPEN) this.raw({ type: 'join', sessionId });
+        if (this.ws?.readyState === WebSocket.OPEN) this.raw(this.joinMessage(sessionId));
         else this.connect();
+    }
+
+    private joinMessage(sessionId: string): ClientMessage {
+        const characterId = getCharacterId();
+        return characterId ? { type: 'join', sessionId, characterId } : { type: 'join', sessionId };
     }
 
     leave(): void {
         if (!this.sessionId) return;
         this.sessionId = null;
         if (this.ws?.readyState === WebSocket.OPEN) this.raw({ type: 'leave' });
-    }
-
-    /** Tell the server a new display name (it takes effect at the next join). */
-    rename(name: string): void {
-        this.send({ type: 'hello', clientId: getClientId(), name });
-        if (this.sessionId) this.send({ type: 'join', sessionId: this.sessionId });
     }
 
     subscribe(listener: Listener): () => void {

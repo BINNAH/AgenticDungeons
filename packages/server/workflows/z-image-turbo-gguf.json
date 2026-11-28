@@ -29,7 +29,7 @@
     "inputs": { "model": ["10", 0], "scheduler": "normal", "steps": 8, "denoise": 1.0 }
   },
   "52": {
-    "class_type": "EmptyFlux2LatentImage",
+    "class_type": "EmptySD3LatentImage",
     "inputs": { "width": "{{width}}", "height": "{{height}}", "batch_size": 1 }
   },
   "53": {

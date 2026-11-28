@@ -1,94 +1,37 @@
 /**
- * Where you type what your character does, plus picking which character(s)
- * you play at this table.
+ * Where you type what your character does. You sit at the table as the
+ * character you chose on the first screen; if you couldn't (they're being
+ * played on another device, or they've died), you watch until you choose
+ * another.
  */
 import { useEffect, useRef, useState } from 'react';
-import { IconSend, IconStop, IconUsers } from '../components/icons';
-import { Avatar, Button, cx, Modal } from '../components/ui';
-import { getPlayerName } from '../lib/identity';
-import type { PartyMember, PlayerInfo } from '../lib/types';
+import { IconStop, IconSend } from '../components/icons';
+import { Avatar, Button, cx } from '../components/ui';
 import { useApp } from '../store/app';
 import { myCharacterIds, usePlay } from '../store/play';
 
-function holderOf(players: PlayerInfo[], characterId: string): PlayerInfo | undefined {
-    return players.find(p => p.characterIds.includes(characterId));
-}
-
-/** Claim or release characters. Several per player is fine (one person running two heroes). */
-export function ClaimDialog({ onClose }: { onClose: () => void }) {
-    const party = usePlay(s => s.party);
-    const players = usePlay(s => s.players);
-    const claim = usePlay(s => s.claim);
-    const release = usePlay(s => s.release);
-    const mine = new Set(myCharacterIds(players));
-    return (
-        <Modal title="Your characters" onClose={onClose} footer={<Button tone="blue" onClick={onClose}>Done</Button>}>
-            <p className="text-sm text-dim mb-3">Pick who you play. The DM only lets you act for your own characters.</p>
-            <div className="space-y-2">
-                {party.map(c => <ClaimRow key={c.id} c={c} mine={mine.has(c.id)} holder={holderOf(players, c.id)} onClaim={() => claim(c.id)} onRelease={() => release(c.id)} />)}
-                {party.length === 0 && <p className="text-sm text-dim">This campaign has no characters yet. Add some on the campaign page.</p>}
-            </div>
-        </Modal>
-    );
-}
-
-function ClaimRow({ c, mine, holder, onClaim, onRelease }: { c: PartyMember; mine: boolean; holder?: PlayerInfo; onClaim: () => void; onRelease: () => void }) {
-    const takenByOther = !!holder && !mine && holder.online;
-    return (
-        <div className={cx('flex items-center gap-3 px-3 py-2.5 rounded-xl border', mine ? 'bg-sky-500/10 border-sky-400/30' : 'bg-surface2 border-line')}>
-            <Avatar name={c.name} url={c.portraitUrl} size="md" dead={c.died_at != null} />
-            <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-ink truncate">{c.name}</div>
-                <div className="text-[11px] text-dim truncate">
-                    {[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')}
-                    {c.auto_combat && ' · AI ally'}
-                    {holder && !mine && ` · ${holder.name}${holder.online ? '' : ' (away)'}`}
-                </div>
-            </div>
-            {mine
-                ? <Button size="sm" tone="neutral" onClick={onRelease}>Release</Button>
-                : <Button size="sm" tone="green" onClick={onClaim} disabled={takenByOther || c.died_at != null}>{takenByOther ? 'Taken' : 'Play'}</Button>}
-        </div>
-    );
-}
-
-/** Shown until you've picked a character (or chosen to just watch). */
-export function ClaimBar() {
-    const party = usePlay(s => s.party);
+/** Shown when you're at the table but not as your character. */
+export function SeatBar() {
+    const me = useApp(s => s.me);
+    const forget = useApp(s => s.forgetCharacter);
     const players = usePlay(s => s.players);
     const seated = usePlay(s => s.seated);
-    const claim = usePlay(s => s.claim);
-    const [watching, setWatching] = useState(false);
-    if (!seated || watching || myCharacterIds(players).length > 0) return null;
-    const free = party.filter(c => c.died_at == null && !(holderOf(players, c.id)?.online));
-    if (party.length === 0) return null;
+    if (!seated || !me || myCharacterIds(players).length > 0) return null;
+    const why = me.died_at != null ? `${me.name} has died.`
+        : players.some(p => p.online && p.characterIds.includes(me.id)) ? `${me.name} is being played on another device.`
+            : `You're not playing ${me.name} here.`;
     return (
-        <div className="border-t border-line bg-surface/80 px-3 py-2.5">
-            <div className="max-w-3xl mx-auto">
-                <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-ink">Who are you playing?</span>
-                    <button type="button" onClick={() => setWatching(true)} className="text-[11px] text-dim hover:text-ink">Just watch</button>
-                </div>
-                {free.length ? (
-                    <div className="flex gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
-                        {free.map(c => (
-                            <button key={c.id} type="button" onClick={() => claim(c.id)}
-                                className="flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full bg-surface2 border border-line hover:border-emerald-400/50 hover:bg-emerald-500/10 transition-colors shrink-0">
-                                <Avatar name={c.name} url={c.portraitUrl} size="sm" />
-                                <span className="text-sm text-ink">{c.name}</span>
-                                <span className="text-[11px] text-dim">{c.class}</span>
-                            </button>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-xs text-dim">Everyone's taken. You can still watch and chat.</p>
-                )}
+        <div className="border-t border-line bg-amber-500/10 px-3 py-2.5">
+            <div className="max-w-3xl mx-auto flex items-center gap-3">
+                <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} />
+                <span className="flex-1 min-w-0 text-xs text-amber-100">{why} You're watching.</span>
+                <Button size="sm" tone="blue" onClick={forget}>Choose another character</Button>
             </div>
         </div>
     );
 }
 
-export function Composer({ onOpenClaims }: { onOpenClaims: () => void }) {
+export function Composer() {
     const say = usePlay(s => s.say);
     const abort = usePlay(s => s.abort);
     const busy = usePlay(s => s.busy);
@@ -105,7 +48,6 @@ export function Composer({ onOpenClaims }: { onOpenClaims: () => void }) {
     const current = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
     const myTurn = !!current && myIds.includes(current.id);
     const waitingOn = current && current.type === 'pc' && !myTurn ? current : undefined;
-    const waitingPlayer = waitingOn ? holderOf(players, waitingOn.id)?.name : undefined;
 
     useEffect(() => {
         try { sessionStorage.setItem(`draft.${sessionId}`, text); } catch { /* ignore */ }
@@ -138,18 +80,18 @@ export function Composer({ onOpenClaims }: { onOpenClaims: () => void }) {
                     </div>
                 )}
                 <div className="flex items-center gap-2 mb-1.5 text-[11px] text-dim min-h-5">
-                    <button type="button" onClick={onOpenClaims} className="inline-flex items-center gap-1.5 hover:text-ink transition-colors min-w-0">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
                         {me.length ? (
                             <>
                                 <span className="flex -space-x-1.5">{me.map(c => <Avatar key={c.id} name={c.name} url={c.portraitUrl} size="xs" className="border-bg" />)}</span>
                                 <span className="truncate">as <span className="text-ink font-medium">{me.map(c => c.name).join(' & ')}</span></span>
                             </>
                         ) : (
-                            <><IconUsers size={13} /><span className="truncate">as {getPlayerName() || 'Player'} (no character)</span></>
+                            <span className="truncate">Watching</span>
                         )}
-                    </button>
+                    </span>
                     <span className="flex-1" />
-                    {waitingOn && <span className="truncate text-right">Waiting for <span className="text-sky-300">{waitingOn.name}</span>{waitingPlayer ? ` (${waitingPlayer})` : ''}</span>}
+                    {waitingOn && <span className="truncate text-right">Waiting for <span className="text-sky-300">{waitingOn.name}</span></span>}
                 </div>
                 <div className={cx(
                     'flex items-end gap-2 rounded-2xl border bg-surface px-2 py-1.5 transition-colors',

@@ -1,6 +1,6 @@
 /**
- * The session you're playing: transcript, players and claims, game state,
- * the party, and the live DM turn.
+ * The session you're playing: transcript, players (each sitting as their
+ * character), game state, the party, and the live DM turn.
  *
  * Sync rules: history is loaded over REST, then we join the table over the
  * WebSocket and apply live events on top. If we joined while a DM turn was
@@ -12,19 +12,36 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { GameState, PartyMember, PlayerInfo, SceneView, ServerMessage } from '../lib/types';
-import { applyLive, fromTranscript, segmentKey, type Item } from '../play/transcript';
-import { enqueueAnimation, resetAnimations } from './animation';
+import type { Enemy, GameState, PartyMember, PlayerInfo, SceneView, ServerMessage } from '../lib/types';
+import { HeldUpdates } from '../play/held';
+import { applyLive, fromTranscript, isHeldBack, segmentKey, type Item } from '../play/transcript';
+import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
 import { useSettings } from './settings';
 
 /** Which DM message is being read aloud, for its play/stop button. */
 export const useNarration = create<NarrationState>(() => ({ key: null, playing: false }));
 
 export const browserPlayer = createBrowserPlayer();
-const narration = new Narration({ player: browserPlayer, onChange: state => useNarration.setState(state) });
+const narration = new Narration({
+    player: browserPlayer,
+    onChange: state => useNarration.setState(state),
+    // The DM's lines after a combat card wait, like its text, until the dice have rolled.
+    held: key => isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key),
+});
 useSettings.subscribe((s, prev) => {
     if (prev.voice && !s.voice) narration.stop();
 });
+
+/**
+ * Table updates (HP, the fight, the scene) wait while a combat card rolls its
+ * dice, like the chat does, so the side panel doesn't spoil them (see
+ * `HeldUpdates`). The card's damage and healing steps lower and raise HP as
+ * they land (`revealHp`).
+ */
+type TableUpdate = Extract<ServerMessage, { type: 'game_state' | 'character_updated' }>;
+let runningTool: string | null = null;
+const busyNow = () => [...useAnimations.getState().queue, ...(runningTool ? [runningTool] : [])];
+const isBusy = (key: string) => key === runningTool || useAnimations.getState().queue.includes(key);
 
 /**
  * The live DM turn's narration run. Null means none yet: clips of a turn
@@ -48,6 +65,12 @@ interface PlayState {
     seated: boolean;
     gameState: GameState | null;
     scene: SceneView | null;
+    /**
+     * Pictures of the places the party has been, by location name. Kept apart
+     * from `scene` (which can be held back behind a combat card), and only
+     * ever added to.
+     */
+    pictures: Record<string, string>;
     party: PartyMember[];
     ttsEnabled: boolean;
     context: { tokens: number | null; window: number } | null;
@@ -57,13 +80,13 @@ interface PlayState {
     open(sessionId: string): Promise<void>;
     close(): void;
     say(text: string): void;
-    claim(characterId: string): void;
-    release(characterId: string): void;
     abort(): void;
     /** Read a DM message aloud (again), stopping whatever was playing. */
     narrate(key: string, text: string): void;
     /** Stop reading aloud. */
     stopNarration(): void;
+    /** A rolling combat card just showed `name` at `hp`: show it in the panel too, ahead of the held-back state. */
+    revealHp(name: string, hp: number): void;
     dismissNotice(): void;
     refreshParty(): Promise<void>;
 }
@@ -71,18 +94,22 @@ interface PlayState {
 const empty = {
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
-    gameState: null, scene: null, party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
+    gameState: null, scene: null, pictures: {} as Record<string, string>, party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
 };
+
+/** `pictures` plus any new ones from a scene (the same object when nothing is new). */
+export function withPictures(pictures: Record<string, string>, scene: SceneView | null | undefined): Record<string, string> {
+    const add = Object.entries(scene?.pictures ?? {}).filter(([name, url]) => pictures[name] !== url);
+    return add.length ? { ...pictures, ...Object.fromEntries(add) } : pictures;
+}
 
 let tablesSeen = 0;
 let resyncAfterTurn = false;
 
-const claimsKey = (sessionId: string) => `agentic-dungeons.claims.${sessionId}`;
-function savedClaims(sessionId: string): string[] {
-    try { return JSON.parse(localStorage.getItem(claimsKey(sessionId)) ?? '[]'); } catch { return []; }
-}
-function saveClaims(sessionId: string, ids: string[]): void {
-    try { localStorage.setItem(claimsKey(sessionId), JSON.stringify(ids)); } catch { /* ignore */ }
+/** Someone sat down as a character who wasn't in the party yet (sitting down adds them). */
+function newcomers(players: PlayerInfo[], party: PartyMember[]): boolean {
+    const known = new Set(party.map(c => c.id));
+    return players.some(p => p.characterIds.some(id => !known.has(id)));
 }
 
 export function myCharacterIds(players: PlayerInfo[]): string[] {
@@ -103,6 +130,7 @@ export const usePlay = create<PlayState>((set, get) => {
             party: detail?.characters ?? [],
             gameState: detail?.gameState ?? null,
             scene: detail?.scene ?? null,
+            pictures: withPictures(get().pictures, detail?.scene),
             ttsEnabled: detail?.tts.enabled ?? false,
         });
     }
@@ -110,9 +138,45 @@ export const usePlay = create<PlayState>((set, get) => {
     async function resync(): Promise<void> {
         const id = get().sessionId;
         resyncAfterTurn = false;
+        dropHeld();
         resetAnimations();
         if (id) await load(id).catch(() => {});
     }
+
+    const held = new HeldUpdates<TableUpdate>(applyTableUpdate);
+    const releaseHeld = () => held.release(isBusy);
+
+    function dropHeld(): void {
+        held.clear();
+        runningTool = null;
+    }
+
+    function applyTableUpdate(msg: TableUpdate, afterCard: boolean): void {
+        const state = get();
+        if (msg.type === 'game_state') {
+            const wasCombat = !!state.gameState?.combat?.active;
+            set({ gameState: msg.state, scene: msg.scene, pictures: withPictures(state.pictures, msg.scene) });
+            const combat = msg.state.combat;
+            const current = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
+            const prev = state.gameState?.combat?.active ? state.gameState.combat.initiative[state.gameState.combat.currentTurn] : undefined;
+            // A chime when it becomes one of your characters' turn (a combat card chimes its own "Your turn").
+            if (!afterCard && wasCombat && current && current.id !== prev?.id && myCharacterIds(state.players).includes(current.id)) playSfx('turn');
+            return;
+        }
+        const at = state.party.findIndex(c => c.id === msg.character.id);
+        if (at === -1) return;
+        const old = state.party[at];
+        const party = state.party.slice();
+        party[at] = { ...old, ...msg.character };
+        set({ party });
+        if (msg.character.portrait !== old.portrait) void get().refreshParty();
+    }
+
+    useAnimations.subscribe((s, prev) => {
+        if (s.queue === prev.queue) return;
+        releaseHeld();
+        narration.resume();
+    });
 
     function onMessage(msg: ServerMessage): void {
         const state = get();
@@ -121,23 +185,16 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
                 tablesSeen++;
-                set({ players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene, seated: true });
+                set({ players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene, pictures: withPictures(state.pictures, msg.scene), seated: true });
                 // A reconnect may have missed events; a running turn is only partly visible.
                 if (msg.busy) resyncAfterTurn = true;
                 else if (tablesSeen > 1) void resync();
-                // The server forgot our claims (it restarted): take back our characters if they're free.
-                if (myCharacterIds(msg.players).length === 0) {
-                    const taken = new Set(msg.players.filter(p => p.online).flatMap(p => p.characterIds));
-                    const party = new Set(state.party.map(c => c.id));
-                    for (const id of savedClaims(state.sessionId)) {
-                        if (party.has(id) && !taken.has(id)) socket.send({ type: 'claim', characterId: id });
-                    }
-                }
+                if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             }
             case 'players':
                 set({ players: msg.players });
-                saveClaims(state.sessionId, myCharacterIds(msg.players));
+                if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             case 'busy':
                 set({ busy: msg.busy });
@@ -150,41 +207,37 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'dm_done':
                 set({ dmActive: false, items: applyLive(state.items, msg), context: { tokens: msg.contextTokens, window: msg.contextWindow } });
+                runningTool = null;
+                releaseHeld();
                 return;
             case 'dm_error':
                 set({ dmActive: false, items: applyLive(state.items, msg) });
+                runningTool = null;
+                releaseHeld();
+                return;
+            case 'tool_start':
+                runningTool = msg.id;
+                set({ items: applyLive(state.items, msg) });
                 return;
             case 'tool_end':
-                // Combat cards animate one at a time; later chat waits for them.
+                // Combat cards animate one at a time; later chat (and the panel) waits for them.
                 if (msg.events?.some(e => e.type !== 'text') && useSettings.getState().dice !== 'off') enqueueAnimation(msg.id);
-                set({ items: applyLive(state.items, msg) });
+                runningTool = null;
+                set({ items: applyLive(get().items, msg) });
+                releaseHeld();
                 return;
             case 'player_message':
             case 'text_delta':
             case 'thinking_delta':
-            case 'tool_start':
                 set({ items: applyLive(state.items, msg) });
                 return;
-            case 'game_state': {
-                const wasCombat = !!state.gameState?.combat?.active;
-                set({ gameState: msg.state, scene: msg.scene });
-                const combat = msg.state.combat;
-                const current = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
-                const prev = state.gameState?.combat?.active ? state.gameState.combat.initiative[state.gameState.combat.currentTurn] : undefined;
-                // A chime when it becomes one of your characters' turn.
-                if (wasCombat && current && current.id !== prev?.id && myCharacterIds(state.players).includes(current.id)) playSfx('turn');
+            case 'game_state':
+            case 'character_updated':
+                held.add(msg, busyNow());
                 return;
-            }
-            case 'character_updated': {
-                const at = state.party.findIndex(c => c.id === msg.character.id);
-                if (at === -1) return;
-                const old = state.party[at];
-                const party = state.party.slice();
-                party[at] = { ...old, ...msg.character };
-                set({ party });
-                if (msg.character.portrait !== old.portrait) void get().refreshParty();
+            case 'location_picture':
+                set({ pictures: { ...state.pictures, [msg.location]: msg.url } });
                 return;
-            }
             case 'portrait_done':
                 if (state.party.some(c => c.id === msg.characterId)) void get().refreshParty();
                 return;
@@ -208,6 +261,7 @@ export const usePlay = create<PlayState>((set, get) => {
             if (get().sessionId === sessionId) return;
             narration.stop();
             liveTicket = null;
+            dropHeld();
             resetAnimations();
             tablesSeen = 0;
             resyncAfterTurn = false;
@@ -226,6 +280,7 @@ export const usePlay = create<PlayState>((set, get) => {
             socket.leave();
             narration.stop();
             liveTicket = null;
+            dropHeld();
             resetAnimations();
             set({ ...empty });
         },
@@ -233,14 +288,6 @@ export const usePlay = create<PlayState>((set, get) => {
         say(text) {
             const trimmed = text.trim();
             if (trimmed) socket.send({ type: 'say', text: trimmed });
-        },
-
-        claim(characterId) {
-            socket.send({ type: 'claim', characterId });
-        },
-
-        release(characterId) {
-            socket.send({ type: 'release', characterId });
         },
 
         abort() {
@@ -260,6 +307,19 @@ export const usePlay = create<PlayState>((set, get) => {
 
         stopNarration() {
             narration.stop();
+        },
+
+        revealHp(name, hp) {
+            const { party, gameState } = get();
+            const patch = (enemies: Enemy[]) => (enemies.some(e => e.name === name) ? enemies.map(e => (e.name === name ? { ...e, hp } : e)) : enemies);
+            set({
+                party: party.some(c => c.name === name) ? party.map(c => (c.name === name ? { ...c, hp_current: hp } : c)) : party,
+                gameState: gameState && {
+                    ...gameState,
+                    enemies: patch(gameState.enemies),
+                    combat: gameState.combat && { ...gameState.combat, enemies: patch(gameState.combat.enemies) },
+                },
+            });
         },
 
         dismissNotice() {

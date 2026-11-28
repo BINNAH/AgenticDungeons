@@ -1,12 +1,13 @@
 /**
- * App-wide state: server status, the connection, portrait progress, and
- * toasts. Portrait progress arrives over the WebSocket for every client, so
- * any screen showing a character can show it.
+ * App-wide state: server status, the connection, the character you play,
+ * portrait progress, and toasts. Portrait progress arrives over the WebSocket
+ * for every client, so any screen showing a character can show it.
  */
 import { create } from 'zustand';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { getCharacterId, setCharacterId } from '../lib/identity';
 import { socket, type ConnectionState } from '../lib/socket';
-import type { ServerStatus } from '../lib/types';
+import type { CharacterView, ServerStatus } from '../lib/types';
 
 export interface Toast {
     id: number;
@@ -18,12 +19,21 @@ interface AppState {
     status: ServerStatus | null;
     statusError: string | null;
     connection: ConnectionState;
+    /** The character you play (chosen on the first screen), in every campaign. */
+    me: CharacterView | null;
+    /** Still fetching `me` from the id this device remembers. */
+    meLoading: boolean;
     /** characterId → progress of a running portrait batch. */
     portraits: Record<string, { done: number; total: number; variant: string }>;
     /** Bumped when a character changes anywhere, so open screens can reload it. */
     characterVersion: Record<string, number>;
     toasts: Toast[];
     loadStatus(): Promise<void>;
+    loadMe(): Promise<void>;
+    /** Play as this character from now on (the next table you sit at). */
+    chooseCharacter(c: CharacterView): void;
+    /** Back to choosing (your character died, was deleted, or is taken here). */
+    forgetCharacter(): void;
     toast(text: string, tone?: Toast['tone']): void;
     dismissToast(id: number): void;
 }
@@ -43,12 +53,19 @@ export const useApp = create<AppState>((set, get) => {
                 const { [msg.characterId]: _, ...rest } = get().portraits;
                 set({ portraits: rest });
                 bump(msg.characterId);
+                if (msg.characterId === get().me?.id) void get().loadMe();
                 if (msg.error) get().toast(`Portrait failed: ${msg.error}`, 'error');
                 return;
             }
-            case 'character_updated':
+            case 'character_updated': {
                 bump(msg.character.id);
+                const me = get().me;
+                if (me?.id !== msg.character.id) return;
+                // HP and the like change often in play: keep them as sent. A new portrait needs its URL from the API.
+                if (msg.character.portrait !== me.portrait) void get().loadMe();
+                else set({ me: { ...me, ...msg.character } });
                 return;
+            }
         }
     });
 
@@ -56,6 +73,8 @@ export const useApp = create<AppState>((set, get) => {
         status: null,
         statusError: null,
         connection: socket.state,
+        me: null,
+        meLoading: !!getCharacterId(),
         portraits: {},
         characterVersion: {},
         toasts: [],
@@ -66,6 +85,30 @@ export const useApp = create<AppState>((set, get) => {
             } catch (err) {
                 set({ statusError: (err as Error).message });
             }
+        },
+
+        async loadMe() {
+            const id = getCharacterId();
+            if (!id) return set({ me: null, meLoading: false });
+            try {
+                const { character } = await api.character(id);
+                if (getCharacterId() === id) set({ me: character, meLoading: false });
+            } catch (err) {
+                if (getCharacterId() !== id) return; // chose someone else meanwhile
+                // Deleted since: choose again. Anything else (a network blip) keeps who you are.
+                if (err instanceof ApiError && err.status === 404) get().forgetCharacter();
+                else set({ meLoading: false });
+            }
+        },
+
+        chooseCharacter(c) {
+            setCharacterId(c.id);
+            set({ me: c, meLoading: false });
+        },
+
+        forgetCharacter() {
+            setCharacterId(null);
+            set({ me: null, meLoading: false });
         },
 
         toast(text, tone = 'info') {
