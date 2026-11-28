@@ -17,6 +17,8 @@ import { addCampaignDir, GameDB, type NpcBrain } from '@agentic-dungeons/engine'
 import { Hub } from './hub';
 import type { ImageProvider } from './images/comfyui';
 import { LocationPictures } from './images/locations';
+import { CombatPictures } from './images/combat';
+import { ImageQueue } from './images/queue';
 import { PortraitService, type ImageHooks } from './images/service';
 import type { LlmBinding } from './llm';
 import { createLlmNpcBrain } from './npc-brain';
@@ -43,6 +45,10 @@ export interface GameServerOptions {
     locationPictures?: boolean;
     /** Location picture size in pixels. Default 1344×768. */
     locationPictureSize?: { width: number; height: number };
+    /** Illustrate encounter openings, critical hits, and finishing blows. Default true (needs `images`). */
+    combatPictures?: boolean;
+    /** Combat picture size in pixels. Default 1344×768. */
+    combatPictureSize?: { width: number; height: number };
     /** Extra folders of campaign JSON files. */
     campaignDirs?: string[];
     /** Where `router` is mounted, for the audio and portrait links sent to clients. Default "/api". */
@@ -74,6 +80,8 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     const mountPath = (opts.mountPath ?? '/api').replace(/\/+$/, '');
     const portraitDir = join(opts.dataDir, 'portraits');
     const pictureDir = join(opts.dataDir, 'locations');
+    const combatPictureDir = join(opts.dataDir, 'combat');
+    const imageQueue = opts.images ? new ImageQueue(opts.images, opts.imageHooks) : undefined;
     const audio = new AudioCache(join(opts.dataDir, 'tts'));
     const llm = opts.llm;
     const tts = opts.tts ?? null;
@@ -87,7 +95,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         ? new LocationPictures({
             images: opts.images,
             llm,
-            hooks: opts.imageHooks,
+            queue: imageQueue,
             dir: pictureDir,
             width: opts.locationPictureSize?.width ?? 1344,
             height: opts.locationPictureSize?.height ?? 768,
@@ -96,24 +104,31 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         })
         : null;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures });
+    const combatPictures = imageQueue && opts.combatPictures !== false ? new CombatPictures({
+        store, queue: imageQueue, dir: combatPictureDir,
+        width: opts.combatPictureSize?.width ?? 1344, height: opts.combatPictureSize?.height ?? 768,
+        urlFor: file => `${mountPath}/combat-pictures/${file}`,
+        onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'combat_picture', sessionId, picture }),
+    }) : null;
+
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, combatPictures });
 
     const portraits = new PortraitService({
         db, store, llm,
         images: opts.images ?? null,
-        hooks: opts.imageHooks,
+        queue: imageQueue,
         dir: portraitDir,
         size: opts.portraitSize ?? 1024,
         emit: msg => hub.broadcastAll(msg),
     });
 
     const router = createRoutes({
-        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir,
+        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir,
         pictureUrl: locationPictures?.url,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
-            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits and location pictures.' },
+            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits, location pictures, and combat illustrations.' },
         }),
     });
 
@@ -130,6 +145,8 @@ export function createGameServer(opts: GameServerOptions): GameServer {
             });
         },
         close() {
+            combatPictures?.close();
+            imageQueue?.close();
             hub.close();
             sqlite.close();
         },

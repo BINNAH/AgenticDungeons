@@ -929,7 +929,7 @@ export function resolveCast(
         if (targetEnemy) {
             targetEnemy.hp = Math.max(0, targetEnemy.hp - totalDamage);
             collector.add({
-                type: 'damage', attacker: caster.name, target: targetEnemy.name,
+                type: 'damage', attacker: caster.name, target: targetEnemy.name, spell: spell.name,
                 amount: totalDamage, formula: `${dartCount}x(${spellDamage.damage_dice})`,
                 hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0, subRolls,
             });
@@ -978,7 +978,7 @@ export function resolveCast(
         if (targetEnemy) {
             targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
             collector.add({
-                type: 'damage', attacker: caster.name, target: targetDisplayName,
+                type: 'damage', attacker: caster.name, target: targetDisplayName, spell: spell.name,
                 amount: damage, formula: spellDamage.damage_dice,
                 hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0,
                 subRolls: buildSubRolls(dmgRoll),
@@ -1012,7 +1012,7 @@ export function resolveCast(
             targetEnemy.hp = Math.max(0, targetEnemy.hp - finalDamage);
             collector.add({ type: 'save', target: targetEnemy.name, ability: saveAbility, dc: saveDC, roll: saveRoll.total, modifier: saveMod, total: saveTotal, saved });
             collector.add({
-                type: 'damage', attacker: caster.name, target: targetEnemy.name,
+                type: 'damage', attacker: caster.name, target: targetEnemy.name, spell: spell.name,
                 amount: finalDamage, formula: spellDamage.damage_dice,
                 hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0,
                 subRolls: buildSubRolls(dmgRoll),

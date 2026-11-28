@@ -50,6 +50,8 @@ describe('loadSettings', () => {
         expect(s.images).toMatchObject({ provider: 'comfyui', url: 'http://127.0.0.1:8188', freeAfter: false });
         expect(loadSettings({ COMFYUI_URL: 'http://x', COMFYUI_FREE_AFTER: 'true' }).images).toMatchObject({ freeAfter: true });
         expect(s.port).toBe(4000);
+        expect(s.combatPictures).toBe(true);
+        expect(loadSettings({ COMBAT_PICTURES: 'false' }).combatPictures).toBe(false);
     });
 
     it('leaves the DM unset when no model is given', () => {
@@ -159,7 +161,7 @@ describe('toTranscript', () => {
         ] as unknown as AgentMessage[];
         expect(toTranscript(messages)).toEqual([
             { kind: 'player', speaker: 'Aria', text: 'I open the door.', timestamp: 1 },
-            { kind: 'tool', name: 'skill_check', args: { skill: 'athletics' }, result: 'PASS', isError: false, details: undefined, timestamp: 3 },
+            { kind: 'tool', toolCallId: 't1', name: 'skill_check', args: { skill: 'athletics' }, result: 'PASS', isError: false, details: undefined, timestamp: 3 },
             { kind: 'dm', text: 'It swings open.', timestamp: 4 },
         ]);
     });

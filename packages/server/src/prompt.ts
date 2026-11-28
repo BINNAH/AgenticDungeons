@@ -20,7 +20,7 @@ export function playerMessageForModel(speaker: string, text: string, stateNote: 
 export type TranscriptEntry =
     | { kind: 'player'; speaker: string; text: string; timestamp: number }
     | { kind: 'dm'; text: string; thinking?: string; timestamp: number }
-    | { kind: 'tool'; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
+    | { kind: 'tool'; toolCallId?: string; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
 
 const PLAYER_LINE = /^\[([^\]]+)\]: ([\s\S]*)$/;
 
@@ -44,6 +44,7 @@ export function toTranscript(messages: AgentMessage[]): TranscriptEntry[] {
             const call = pendingCalls.get(m.toolCallId);
             out.push({
                 kind: 'tool',
+                toolCallId: m.toolCallId,
                 name: m.toolName,
                 args: call?.args,
                 result: m.content.map(c => (c.type === 'text' ? c.text : '')).join(''),

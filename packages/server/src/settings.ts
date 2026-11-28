@@ -57,6 +57,8 @@ export interface ServerSettings {
     llm: LlmSettings | null;
     tts: TtsSettings;
     images: ImageSettings;
+    /** Generate combat illustrations when an image provider is configured. */
+    combatPictures: boolean;
     /** Extra folders of campaign JSON files. */
     campaignDirs: string[];
 }
@@ -125,6 +127,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         llm,
         tts,
         images,
+        combatPictures: bool(env.COMBAT_PICTURES) ?? true,
         campaignDirs: env.CAMPAIGN_DIRS ? env.CAMPAIGN_DIRS.split(/[;,]/).map(d => d.trim()).filter(Boolean) : [],
     };
 }

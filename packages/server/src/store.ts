@@ -7,6 +7,14 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
+import type { CombatPicture } from './protocol';
+
+export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
+    sessionId: string;
+    encounterId: string;
+    round: number;
+    file: string;
+}
 
 export interface SessionSummary {
     id: string;
@@ -67,6 +75,20 @@ export class SessionStore {
                 created_at INTEGER NOT NULL
             )
         `);
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS combat_pictures (
+                session_id TEXT NOT NULL,
+                tool_call_id TEXT NOT NULL,
+                event_index INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY (session_id, tool_call_id, event_index)
+            )
+        `);
+        // A process restart cannot resume an in-flight provider request.
+        for (const row of db.prepare('SELECT data FROM combat_pictures').all() as { data: string }[]) {
+            const picture = JSON.parse(row.data) as SavedCombatPicture;
+            if (picture.status === 'pending') this.saveCombatPicture({ ...picture, status: 'failed' });
+        }
     }
 
     // ── Sessions ──────────────────────────────────────────────
@@ -105,7 +127,19 @@ export class SessionStore {
     }
 
     deleteSession(id: string): boolean {
+        this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
         return this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
+    }
+
+    saveCombatPicture(picture: SavedCombatPicture): void {
+        this.db.prepare(`INSERT INTO combat_pictures (session_id, tool_call_id, event_index, data)
+            VALUES (?, ?, ?, ?) ON CONFLICT (session_id, tool_call_id, event_index) DO UPDATE SET data = excluded.data`)
+            .run(picture.sessionId, picture.toolCallId, picture.eventIndex, JSON.stringify(picture));
+    }
+
+    listCombatPictures(sessionId: string): SavedCombatPicture[] {
+        return (this.db.prepare('SELECT data FROM combat_pictures WHERE session_id = ? ORDER BY rowid').all(sessionId) as { data: string }[])
+            .map(row => JSON.parse(row.data) as SavedCombatPicture);
     }
 
     loadSummary(id: string): CompactionSummary | null {

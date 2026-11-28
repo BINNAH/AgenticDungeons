@@ -12,6 +12,7 @@ import type { ServerMessage } from '../protocol';
 import type { SessionStore } from '../store';
 import type { ImageProvider } from './comfyui';
 import { EXPRESSION_VARIANTS, MAIN_VARIANT, expandAppearance, pickStyle, portraitPrompt } from './portraits';
+import { ImageQueue } from './queue';
 
 export interface ImageHooks {
     before?(): Promise<void>;
@@ -26,6 +27,7 @@ export interface PortraitServiceDeps {
     llm: LlmBinding | null;
     images: ImageProvider | null;
     hooks?: ImageHooks;
+    queue?: ImageQueue;
     /** Folder the PNGs are written to; stored paths are "portraits/<file>". */
     dir: string;
     size: number;
@@ -84,11 +86,10 @@ export class PortraitService {
         const style = pickStyle();
         store.deletePortraits(characterId);
 
-        await hooks?.before?.();
-        try {
+        await (this.deps.queue ?? new ImageQueue(images!, hooks)).run(async images => {
             for (const [i, variant] of variants.entries()) {
                 emit({ type: 'portrait_progress', characterId, done: i, total: variants.length, variant: variant.key });
-                const png = await images!.generate({ prompt: portraitPrompt(character, variant, style), width: size, height: size });
+                const png = await images.generate({ prompt: portraitPrompt(character, variant, style), width: size, height: size });
                 const file = variant.key === 'main' ? `portrait-${characterId}.png` : `portrait-${characterId}-${variant.key}.png`;
                 writeFileSync(join(dir, file), png);
                 const filePath = `portraits/${file}`;
@@ -98,10 +99,7 @@ export class PortraitService {
                     if (updated) emit({ type: 'character_updated', character: updated });
                 }
             }
-        } finally {
-            await images!.release?.();
-            await hooks?.after?.();
-        }
+        });
         emit({ type: 'portrait_progress', characterId, done: variants.length, total: variants.length, variant: 'done' });
         emit({ type: 'portrait_done', characterId });
     }

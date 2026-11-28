@@ -39,9 +39,19 @@ export interface NarrationClip {
     url: string;
 }
 
+/** An illustration of one resolved moment; never part of the model's context. */
+export interface CombatPicture {
+    toolCallId: string;
+    eventIndex: number;
+    kind: 'opening' | 'critical' | 'finisher';
+    caption: string;
+    status: 'pending' | 'ready' | 'failed';
+    url: string | null;
+}
+
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[] }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {
@@ -63,6 +73,7 @@ export type ServerMessage =
     | { type: 'game_state'; state: GameState; scene: SceneView | null }
     /** A picture of a place the party has been finished painting (it joins `scene.pictures`). */
     | { type: 'location_picture'; location: string; url: string }
+    | { type: 'combat_picture'; sessionId: string; picture: CombatPicture }
     | { type: 'character_updated'; character: Character }
     | ({
         type: 'tts';

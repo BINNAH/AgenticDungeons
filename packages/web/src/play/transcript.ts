@@ -47,7 +47,7 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
                 return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
             case 'tool':
                 return {
-                    kind: 'tool', key, name: e.name, args: e.args, result: e.result, isError: e.isError,
+                    kind: 'tool', key: e.toolCallId ?? key, name: e.name, args: e.args, result: e.result, isError: e.isError,
                     events: eventsFrom(e.details), live: false, timestamp: e.timestamp,
                 };
         }

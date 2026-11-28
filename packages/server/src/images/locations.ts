@@ -23,6 +23,7 @@ import { getCampaignTemplate, type CampaignLocation } from '@agentic-dungeons/en
 import { assistantText, completeWith, type LlmBinding } from '../llm';
 import type { ImageProvider } from './comfyui';
 import type { ImageHooks } from './service';
+import { ImageQueue } from './queue';
 
 type Place = Pick<CampaignLocation, 'name' | 'type' | 'description'>;
 
@@ -80,6 +81,7 @@ export interface LocationPicturesDeps {
     /** Rewrites descriptions into what to paint. Without one, descriptions are painted as written. */
     llm?: LlmBinding | null;
     hooks?: ImageHooks;
+    queue?: ImageQueue;
     /** Folder the PNGs are written to. */
     dir: string;
     width: number;
@@ -169,13 +171,14 @@ export class LocationPictures {
         const { images, hooks, dir, width, height } = this.deps;
         let job: Job | undefined;
         try {
-            await hooks?.before?.();
-            while ((job = this.queue.shift())) {
-                const png = await images.generate({ prompt: await this.promptFor(job), width, height });
-                writeFileSync(join(dir, job.file), png);
-                this.pending.delete(job.file);
-                this.deps.onReady(job.templateId, job.locationId, this.deps.urlFor(job.file));
-            }
+            await (this.deps.queue ?? new ImageQueue(images, hooks)).run(async provider => {
+                while ((job = this.queue.shift())) {
+                    const png = await provider.generate({ prompt: await this.promptFor(job), width, height });
+                    writeFileSync(join(dir, job.file), png);
+                    this.pending.delete(job.file);
+                    this.deps.onReady(job.templateId, job.locationId, this.deps.urlFor(job.file));
+                }
+            });
         } catch (err) {
             // The rest would likely fail the same way (ComfyUI down, workflow broken): stop for now.
             console.warn(`[images] couldn't paint ${job ? `"${job.place.name}"` : 'locations'}: ${(err as Error).message}`);
@@ -183,8 +186,6 @@ export class LocationPictures {
             this.pending.clear();
             this.queue.length = 0;
         } finally {
-            await images.release?.().catch(() => {});
-            await hooks?.after?.().catch(() => {});
             this.draining = false;
         }
         // Something was asked for while the last picture was finishing up.

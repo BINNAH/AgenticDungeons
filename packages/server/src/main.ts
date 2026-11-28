@@ -58,6 +58,7 @@ const game = createGameServer({
     llm,
     tts,
     images,
+    combatPictures: settings.combatPictures,
     campaignDirs: settings.campaignDirs,
     describe: {
         llm: settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : undefined,

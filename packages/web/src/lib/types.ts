@@ -7,10 +7,10 @@ import type {
     Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
     SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
-import type { ClientMessage, NarrationClip, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
+import type { ClientMessage, CombatPicture, NarrationClip, PlayerInfo, SceneView, ServerMessage, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 
 export type {
-    Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, DyingState, Enemy,
+    Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
     GameState, NarrationClip, PlayerInfo, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, TranscriptEntry, TtsVoice,
 };
 

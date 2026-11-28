@@ -30,6 +30,7 @@ export interface RouteDeps {
     portraitUrl(filePath: string, version: number): string;
     /** Folder of location pictures. */
     pictureDir: string;
+    combatPictureDir: string;
     /** A location's picture, when location pictures are on. */
     pictureUrl?: PictureUrl;
     status(): unknown;
@@ -238,7 +239,11 @@ export function createRoutes(deps: RouteDeps): Router {
         const session = store.getSession(req.params.id);
         if (!session) throw new HttpError(404, 'Session not found.');
         const { messages, ...summary } = session;
-        res.json({ session: summary, transcript: toTranscript(messages), busy: hub.activeTable(session.id)?.busy ?? false });
+        res.json({ session: summary, transcript: toTranscript(messages), busy: hub.activeTable(session.id)?.busy ?? false,
+            combatPictures: store.listCombatPictures(session.id).map(p => ({
+                toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption, status: p.status,
+                url: p.status === 'ready' ? `${req.baseUrl}/combat-pictures/${p.file}` : null,
+            })) });
     });
 
     router.put('/sessions/:id', (req, res) => {
@@ -349,6 +354,14 @@ export function createRoutes(deps: RouteDeps): Router {
         const path = join(deps.pictureDir, file);
         if (!/^location-[0-9a-f]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Picture not found.');
         // The name is a hash of what was painted, so it never changes.
+        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+    });
+
+    router.get('/combat-pictures/:file', (req, res) => {
+        const file = req.params.file;
+        if (!/^combat-[0-9a-f-]{36}\.png$/.test(file)) throw new HttpError(404, 'Picture not found.');
+        const path = join(deps.combatPictureDir, file);
+        if (!existsSync(path)) throw new HttpError(404, 'Picture not found.');
         res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
     });
 

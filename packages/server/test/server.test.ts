@@ -55,8 +55,8 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
 
 beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-server-'));
-    // Location pictures have their own server below, so the portrait counts here stay exact.
-    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64, locationPictures: false });
+    // Location and combat pictures have separate tests, so the portrait counts here stay exact.
+    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64, locationPictures: false, combatPictures: false });
     const app = express();
     app.use('/api', game.router);
     server = createServer(app);

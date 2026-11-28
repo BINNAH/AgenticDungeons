@@ -210,6 +210,19 @@ SDXL; for anything else, export your workflow in API format, put
 `COMFYUI_WORKFLOW`. A Z-Image Turbo example is in
 `packages/server/workflows/`.
 
+Combat also gets an opening illustration and up to two highlights for critical
+hits or finishing blows (at most one highlight per round). These use the actual
+combat results and the characters' saved appearances. Images arrive in the
+background, stay on the matching combat card after reconnecting, and open larger
+when clicked. Highlight images wait for the dice reveal. Ordinary attacks keep
+their immediate dice, hit flashes, and sounds.
+
+This is enabled automatically with `COMFYUI_URL`. Set `COMBAT_PICTURES=false` to
+keep portraits and location art without generating combat illustrations. Embedded
+hosts can pass `combatPictures: false` to `createGameServer`. All three kinds of
+art share a generation queue; image failures leave combat playable. Character
+likeness is guided by text descriptions, rather than reference images.
+
 ## Development
 
 ```bash

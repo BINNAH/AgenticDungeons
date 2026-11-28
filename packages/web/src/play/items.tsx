@@ -13,6 +13,7 @@ import { finishAnimation, hasAnimated, useAnimations } from '../store/animation'
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
 import { LocationPicture } from './LocationPicture';
+import { CombatArtwork } from './CombatArtwork';
 import { splitThink, type Item } from './transcript';
 
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
@@ -253,8 +254,10 @@ export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<I
         const summary = readableResult(item.result);
         return (
             <div className="rounded-2xl border border-red-500/15 bg-gradient-to-b from-red-500/[0.05] to-transparent px-3 py-3">
+                <CombatArtwork toolCallId={item.key} animating={animating} opening />
                 <CombatEvents events={item.events} cast={cast} animate={animate} onFinished={() => finishAnimation(item.key)}
                     onHp={animating ? revealHp : undefined} />
+                <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
                 {summary && !animating && (
                     <details className="mt-2 text-[11px] text-dim">
                         <summary className="select-none hover:text-ink">Log</summary>

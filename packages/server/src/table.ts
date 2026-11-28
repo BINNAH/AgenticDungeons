@@ -23,6 +23,7 @@ import {
 import type { WebSocket } from 'ws';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
+import type { CombatPictures, CombatSnapshot } from './images/combat';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
@@ -41,6 +42,7 @@ export interface TableDeps {
     portraitUrl(filePath: string, version: number): string;
     /** Pictures of the adventure's locations. Null when image generation is off. */
     locationPictures: LocationPictureSource | null;
+    combatPictures?: CombatPictures | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
 }
@@ -68,6 +70,7 @@ export class Table {
     private turn: PlayerTurn | undefined;
     private queue: Promise<void> = Promise.resolve();
     private pending = 0;
+    private pictureBefore: CombatSnapshot | null = null;
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -116,6 +119,7 @@ export class Table {
             busy: this.busy,
             gameState,
             scene: this.scene(gameState),
+            combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
         });
         this.paintAhead(gameState);
         this.broadcast({ type: 'players', players: this.players() });
@@ -437,6 +441,10 @@ export class Table {
                 break;
             }
             case 'tool_execution_start':
+                if (this.deps.combatPictures) this.pictureBefore = {
+                    state: this.deps.db.loadGameState(this.campaignId),
+                    party: this.deps.db.getCampaignCharacters(this.campaignId),
+                };
                 narration?.toolCall();
                 this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args });
                 break;
@@ -452,6 +460,14 @@ export class Table {
                     events: result?.details?.events,
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
+                if (!event.isError && this.pictureBefore && result?.details?.events) {
+                    try {
+                        this.deps.combatPictures?.capture(this.sessionId, event.toolCallId, result.details.events, this.pictureBefore, state);
+                    } catch (err) {
+                        console.warn(`[images] couldn't queue combat art: ${(err as Error).message}`);
+                    }
+                }
+                this.pictureBefore = null;
                 this.broadcast({ type: 'game_state', state, scene: this.scene(state) });
                 this.paintAhead(state);
                 break;
