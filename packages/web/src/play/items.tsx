@@ -36,19 +36,30 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     mine: boolean;
     portraitUrl: string | null;
 }) {
+    const [open, setOpen] = useState(false);
+    const url = item.portraitUrl ?? portraitUrl;
+    const avatar = <Avatar name={item.speaker} url={url} size="lg" className="sm:w-14 sm:h-14" />;
     return (
-        <div className={cx('flex gap-2.5 items-end', mine && 'flex-row-reverse')}>
-            <Avatar name={item.speaker} url={item.portraitUrl ?? portraitUrl} size="md" />
-            <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0', mine && 'items-end flex flex-col')}>
-                <div className={cx('text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>{item.speaker}</div>
-                <div className={cx(
-                    'px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
-                    mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
-                )}>
-                    {item.text}
+        <>
+            <div className={cx('flex gap-3 items-end', mine && 'flex-row-reverse')}>
+                {url ? (
+                    <button type="button" onClick={() => setOpen(true)} aria-label={`View ${item.speaker}'s portrait`}
+                        className="shrink-0 rounded-full cursor-zoom-in transition-opacity hover:opacity-90">
+                        {avatar}
+                    </button>
+                ) : avatar}
+                <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0', mine && 'items-end flex flex-col')}>
+                    <div className={cx('text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>{item.speaker}</div>
+                    <div className={cx(
+                        'px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
+                        mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
+                    )}>
+                        {item.text}
+                    </div>
                 </div>
             </div>
-        </div>
+            {open && url && <Lightbox images={[{ key: item.speaker, label: item.speaker, url }]} start={0} onClose={() => setOpen(false)} />}
+        </>
     );
 });
 
@@ -240,12 +251,12 @@ function EnemyPortraitStrip({ text }: { text: string }) {
     if (!found.length) return null;
     return (
         <>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2.5 flex flex-wrap gap-3">
                 {found.map((m, idx) => (
-                    <button key={m.key} type="button" onClick={() => setOpen(idx)}
-                        className="inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 transition-colors cursor-zoom-in">
-                        <Avatar name={m.label} url={m.url} size="sm" tone="npc" />
-                        <span className="text-xs font-medium text-red-200">{m.label}</span>
+                    <button key={m.key} type="button" onClick={() => setOpen(idx)} aria-label={`View ${m.label}'s portrait`}
+                        className="group flex flex-col overflow-hidden rounded-2xl bg-red-500/10 hover:bg-red-500/15 border border-red-500/25 hover:border-red-400/50 shadow-sm transition-colors cursor-zoom-in text-left w-32 sm:w-40">
+                        <img src={m.url} alt={m.label} className="w-32 h-32 sm:w-40 sm:h-40 object-cover block group-hover:scale-[1.02] transition-transform duration-200" draggable={false} />
+                        <span className="px-2.5 py-1.5 text-xs font-medium text-red-200 truncate">{m.label}</span>
                     </button>
                 ))}
             </div>
@@ -291,15 +302,15 @@ function Conversation({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
                 details={<MarkdownText text={result} className="text-[13px] text-ink/90" />}
             >
                 {portrait && (
-                    <div className="flex items-center gap-3 pt-0.5">
+                    <div className="flex items-center gap-4 pt-1 pb-0.5">
                         <button type="button" onClick={() => setOpen(true)} aria-label={`View ${npcName}'s portrait`}
-                            className="shrink-0 rounded-xl overflow-hidden border border-gold/30 hover:border-gold/60 transition-colors cursor-zoom-in">
-                            <img src={portrait} alt={npcName} className="w-16 h-16 object-cover block" draggable={false} />
+                            className="group shrink-0 rounded-2xl overflow-hidden border border-gold/30 hover:border-gold/60 shadow-md transition-colors cursor-zoom-in">
+                            <img src={portrait} alt={npcName} className="w-36 h-36 sm:w-52 sm:h-52 object-cover block group-hover:scale-[1.02] transition-transform duration-200" draggable={false} />
                         </button>
                         <div className="min-w-0">
-                            <div className="font-display text-sm text-ink truncate">{npcName}</div>
+                            <div className="font-display text-base sm:text-lg text-ink truncate">{npcName}</div>
                             <div className="text-xs text-dim capitalize">{role}</div>
-                            {intro && <div className="text-xs text-dim/80 mt-0.5 line-clamp-1">{intro}</div>}
+                            {intro && <div className="text-xs sm:text-sm text-dim/85 mt-1.5 line-clamp-3">{intro}</div>}
                         </div>
                     </div>
                 )}

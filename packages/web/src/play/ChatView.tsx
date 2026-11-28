@@ -189,7 +189,7 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
                     <div className="flex flex-wrap justify-center gap-2">
                         {party.map(c => (
                             <span key={c.id} className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-surface border border-line text-xs">
-                                <Avatar name={c.name} url={c.portraitUrl} size="xs" />
+                                <Avatar name={c.name} url={c.portraitUrl} size="sm" />
                                 <span className="text-ink">{c.name}</span>
                                 <span className="text-dim">{c.class ?? ''}</span>
                             </span>

@@ -45,7 +45,7 @@ export function hasCombatEvents(events: CombatEvent[]): boolean {
 
 // ── Pieces ───────────────────────────────────────────────────────────
 
-function Name({ name, cast, size = 'xs' }: { name: string; cast: CombatCast; size?: 'xs' | 'sm' }) {
+function Name({ name, cast, size = 'sm' }: { name: string; cast: CombatCast; size?: 'sm' | 'md' }) {
     const side = cast.side(name);
     return (
         <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -153,7 +153,7 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
                 delay: 900, roll: initiativeRoll(e),
                 render: animate => (
                     <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface border border-line text-xs">
-                        <Name name={e.name} cast={cast} size="sm" />
+                        <Name name={e.name} cast={cast} size="md" />
                         <span className="flex-1" />
                         <span className="text-[10px] text-dim uppercase tracking-wider">Init</span>
                         <InlineDie value={e.roll} delay={animate ? 500 : 0} />
