@@ -102,6 +102,15 @@ describe('REST setup', () => {
         expect(detail.body.characters.map((c: { name: string }) => c.name)).toEqual(['Aria', 'Bram']);
         expect(detail.body.gameState.currentLocationId).toBe('millhaven');
         expect(detail.body.sessions).toHaveLength(1);
+        expect(detail.body.scene.npcs[0].portraitUrl).toBe('/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp');
+
+        const sess = await api('GET', `/sessions/${sessionId}`);
+        expect(sess.body.startLocation).toMatchObject({ id: 'millhaven', name: 'Millhaven', type: 'town' });
+
+        const imgRes = await fetch(`${base}${detail.body.scene.npcs[0].portraitUrl}`);
+        expect(imgRes.status).toBe(200);
+        expect(imgRes.headers.get('content-type')).toContain('image/webp');
+        expect((await fetch(`${base}/api/campaign-assets/goblin_cave/goblin-cave.json`)).status).toBe(404);
     });
 
     it('rejects bad input with a useful message', async () => {

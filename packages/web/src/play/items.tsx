@@ -8,10 +8,13 @@ import remarkGfm from 'remark-gfm';
 import { CombatEvents, hasCombatEvents, type CombatCast } from '../components/combat/CombatEvents';
 import { InlineDie } from '../components/combat/DiceAnimation';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
+import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
+import type { StartLocation } from '../lib/types';
 import { finishAnimation, hasAnimated, useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
+import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { splitThink, type Item } from './transcript';
@@ -207,6 +210,50 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     );
 }
 
+/** The starting location card shown at the top of the chat when a session opens. */
+export function StartLocationCard({ location, picture }: { location: StartLocation; picture: string }) {
+    return (
+        <ToolShell
+            icon={<IconPin size={14} className="text-gold inline" />}
+            title={<span>In <span className="text-gold font-display text-[14px]">{location.name}</span></span>}
+            details={location.description ? <MarkdownText text={location.description} className="text-[13px] text-dim" /> : undefined}
+        >
+            <LocationPicture name={location.name} url={picture} className="max-w-xl anim-fade-in" />
+        </ToolShell>
+    );
+}
+
+/** Extract unique monsters with portraits from tool output lines like "- Goblin 1: HP 7, AC 15, CR 0.25". */
+function EnemyPortraitStrip({ text }: { text: string }) {
+    const portraits = usePlay(s => s.portraits);
+    const [open, setOpen] = useState<number | null>(null);
+    const seen = new Set<string>();
+    const found: { key: string; label: string; url: string }[] = [];
+    for (const match of text.matchAll(/^- ([^:\n]+?):\s*HP\s+\d+/gm)) {
+        const name = match[1].trim();
+        const url = findEntityPortrait(name, portraits);
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        const label = name.replace(/\s+\d+$/, '');
+        found.push({ key: label, label, url });
+    }
+    if (!found.length) return null;
+    return (
+        <>
+            <div className="mt-2 flex flex-wrap gap-2">
+                {found.map((m, idx) => (
+                    <button key={m.key} type="button" onClick={() => setOpen(idx)}
+                        className="inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 transition-colors cursor-zoom-in">
+                        <Avatar name={m.label} url={m.url} size="sm" tone="npc" />
+                        <span className="text-xs font-medium text-red-200">{m.label}</span>
+                    </button>
+                ))}
+            </div>
+            {open !== null && <Lightbox images={found} start={open} onClose={() => setOpen(null)} />}
+        </>
+    );
+}
+
 function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const result = item.result ?? '';
     const heading = /^##\s+(.+)$/m.exec(result)?.[1]?.trim();
@@ -219,7 +266,46 @@ function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
             details={<MarkdownText text={result.replace(/^##\s+.+\n?/m, '')} className="text-[13px] text-dim" />}
         >
             {picture && <LocationPicture name={heading} url={picture} className="max-w-xl anim-fade-in" />}
+            <EnemyPortraitStrip text={result} />
         </ToolShell>
+    );
+}
+
+const NPC_HEADER = /^\*\*(.+?)\*\*\s*[\u2014-]\s*(.+)$/m;
+
+function Conversation({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const result = item.result ?? '';
+    const portraits = usePlay(s => s.portraits);
+    const [open, setOpen] = useState(false);
+    const m = NPC_HEADER.exec(result);
+    if (!m || item.isError) return <GenericTool item={item} />;
+    const [, npcName, rawRole] = m;
+    const role = rawRole.trim().replace(/_/g, ' ');
+    const portrait = findEntityPortrait(npcName, portraits);
+    const intro = firstLine(result);
+    return (
+        <>
+            <ToolShell
+                icon="💬"
+                title={<span>Talking with <span className="text-gold font-display text-[14px]">{npcName}</span> <span className="text-dim">· {role}</span></span>}
+                details={<MarkdownText text={result} className="text-[13px] text-ink/90" />}
+            >
+                {portrait && (
+                    <div className="flex items-center gap-3 pt-0.5">
+                        <button type="button" onClick={() => setOpen(true)} aria-label={`View ${npcName}'s portrait`}
+                            className="shrink-0 rounded-xl overflow-hidden border border-gold/30 hover:border-gold/60 transition-colors cursor-zoom-in">
+                            <img src={portrait} alt={npcName} className="w-16 h-16 object-cover block" draggable={false} />
+                        </button>
+                        <div className="min-w-0">
+                            <div className="font-display text-sm text-ink truncate">{npcName}</div>
+                            <div className="text-xs text-dim capitalize">{role}</div>
+                            {intro && <div className="text-xs text-dim/80 mt-0.5 line-clamp-1">{intro}</div>}
+                        </div>
+                    </div>
+                )}
+            </ToolShell>
+            {open && portrait && <Lightbox images={[{ key: npcName, label: `${npcName} · ${role}`, url: portrait }]} start={0} onClose={() => setOpen(false)} />}
+        </>
     );
 }
 
@@ -228,6 +314,7 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const result = item.result === null ? null : readableResult(item.result);
     const refusal = !!result && /^(can't|cannot|not your turn|you can't|no )/i.test(result.trim());
     const summary = result === null ? argSummary(item.name, item.args) : firstLine(result) || label;
+    const showEnemies = !item.isError && result !== null && (item.name === 'spawn_enemies' || item.name === 'load_encounter');
     return (
         <ToolShell
             icon={item.result === null ? <Spinner size={13} className="text-dim inline" /> : item.isError ? <IconAlert size={14} className="text-red-400 inline" /> : TOOL_ICONS[item.name] ?? '⚙️'}
@@ -241,7 +328,9 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
                     )}
                 </div>
             ) : undefined}
-        />
+        >
+            {showEnemies && <EnemyPortraitStrip text={result} />}
+        </ToolShell>
     );
 }
 
@@ -269,6 +358,7 @@ export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<I
     }
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
+    if (item.name === 'talk_to_npc' && item.result !== null) return <Conversation item={item} />;
     return <GenericTool item={item} />;
 });
 

@@ -90,6 +90,8 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     const portraitUrl = (filePath: string, version: number) =>
         `${mountPath}/portraits/${encodeURIComponent(basename(filePath))}${version ? `?v=${version}` : ''}`;
     const audioUrl = (file: string) => `${mountPath}/audio/${file}`;
+    const campaignAssetUrl = (templateId: string, assetPath: string) =>
+        `${mountPath}/campaign-assets/${encodeURIComponent(templateId)}/${assetPath.split('/').map(encodeURIComponent).join('/')}`;
 
     const locationPictures = opts.images && opts.locationPictures !== false
         ? new LocationPictures({
@@ -111,7 +113,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'combat_picture', sessionId, picture }),
     }) : null;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, combatPictures });
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures });
 
     const portraits = new PortraitService({
         db, store, llm,
@@ -125,6 +127,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     const router = createRoutes({
         db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir,
         pictureUrl: locationPictures?.url,
+        campaignAssetUrl,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },

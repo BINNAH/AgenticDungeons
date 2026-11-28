@@ -12,7 +12,7 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, PartyMember, PlayerInfo, SceneView, ServerMessage } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, PartyMember, PlayerInfo, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
 import { HeldUpdates } from '../play/held';
 import { applyLive, fromTranscript, isHeldBack, segmentKey, type Item } from '../play/transcript';
@@ -66,12 +66,19 @@ interface PlayState {
     seated: boolean;
     gameState: GameState | null;
     scene: SceneView | null;
+    /** Where the party started this session, so its picture stays at the top of the chat. */
+    startLocation: StartLocation | null;
     /**
      * Pictures of the places the party has been, by location name. Kept apart
      * from `scene` (which can be held back behind a combat card), and only
      * ever added to.
      */
     pictures: Record<string, string>;
+    /**
+     * Portraits of NPCs and monsters the party has encountered, by lowercase
+     * name or srd_index. Only ever added to so earlier transcript cards keep them.
+     */
+    portraits: Record<string, string>;
     combatPictures: Record<string, CombatPicture>;
     party: PartyMember[];
     ttsEnabled: boolean;
@@ -96,7 +103,9 @@ interface PlayState {
 const empty = {
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
-    gameState: null, scene: null, pictures: {} as Record<string, string>, party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
+    gameState: null, scene: null, startLocation: null as StartLocation | null,
+    pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
+    party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
     combatPictures: {} as Record<string, CombatPicture>,
 };
 
@@ -104,6 +113,12 @@ const empty = {
 export function withPictures(pictures: Record<string, string>, scene: SceneView | null | undefined): Record<string, string> {
     const add = Object.entries(scene?.pictures ?? {}).filter(([name, url]) => pictures[name] !== url);
     return add.length ? { ...pictures, ...Object.fromEntries(add) } : pictures;
+}
+
+/** `portraits` plus any new NPC/monster portraits from a scene (the same object when nothing is new). */
+export function withPortraits(portraits: Record<string, string>, scene: SceneView | null | undefined): Record<string, string> {
+    const add = Object.entries(scene?.portraits ?? {}).filter(([key, url]) => portraits[key] !== url);
+    return add.length ? { ...portraits, ...Object.fromEntries(add) } : portraits;
 }
 
 let tablesSeen = 0;
@@ -121,7 +136,7 @@ export function myCharacterIds(players: PlayerInfo[]): string[] {
 
 export const usePlay = create<PlayState>((set, get) => {
     async function load(sessionId: string): Promise<void> {
-        const { session, transcript, busy, combatPictures } = await api.session(sessionId);
+        const { session, transcript, busy, startLocation, combatPictures } = await api.session(sessionId);
         const detail = session.campaign_id ? await api.campaign(session.campaign_id) : null;
         if (get().sessionId !== sessionId) return; // navigated away meanwhile
         set({
@@ -133,7 +148,9 @@ export const usePlay = create<PlayState>((set, get) => {
             party: detail?.characters ?? [],
             gameState: detail?.gameState ?? null,
             scene: detail?.scene ?? null,
+            startLocation: startLocation ?? null,
             pictures: withPictures(get().pictures, detail?.scene),
+            portraits: withPortraits(get().portraits, detail?.scene),
             combatPictures: withCombatPictures(get().combatPictures, combatPictures ?? []),
             ttsEnabled: detail?.tts.enabled ?? false,
         });
@@ -159,7 +176,12 @@ export const usePlay = create<PlayState>((set, get) => {
         const state = get();
         if (msg.type === 'game_state') {
             const wasCombat = !!state.gameState?.combat?.active;
-            set({ gameState: msg.state, scene: msg.scene, pictures: withPictures(state.pictures, msg.scene) });
+            set({
+                gameState: msg.state,
+                scene: msg.scene,
+                pictures: withPictures(state.pictures, msg.scene),
+                portraits: withPortraits(state.portraits, msg.scene),
+            });
             const combat = msg.state.combat;
             const current = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
             const prev = state.gameState?.combat?.active ? state.gameState.combat.initiative[state.gameState.combat.currentTurn] : undefined;
@@ -189,8 +211,13 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
                 tablesSeen++;
-                set({ players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene, pictures: withPictures(state.pictures, msg.scene), seated: true,
-                    combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []) });
+                set({
+                    players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene,
+                    pictures: withPictures(state.pictures, msg.scene),
+                    portraits: withPortraits(state.portraits, msg.scene),
+                    seated: true,
+                    combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []),
+                });
                 // A reconnect may have missed events; a running turn is only partly visible.
                 if (msg.busy) resyncAfterTurn = true;
                 else if (tablesSeen > 1) void resync();

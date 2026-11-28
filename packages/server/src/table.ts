@@ -27,7 +27,7 @@ import type { CombatPictures, CombatSnapshot } from './images/combat';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
-import { describeScene, type PictureUrl, type SceneView } from './scene';
+import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
 import { SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 
@@ -42,6 +42,8 @@ export interface TableDeps {
     portraitUrl(filePath: string, version: number): string;
     /** Pictures of the adventure's locations. Null when image generation is off. */
     locationPictures: LocationPictureSource | null;
+    /** Bundled campaign artwork (NPC/monster portraits). */
+    campaignAssetUrl?: CampaignAssetUrl;
     combatPictures?: CombatPictures | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
@@ -246,7 +248,7 @@ export class Table {
     // ── Pictures ─────────────────────────────────────────────────
 
     private scene(state: GameState): SceneView | null {
-        return describeScene(state, this.deps.locationPictures?.url);
+        return describeScene(state, this.deps.locationPictures?.url, this.deps.campaignAssetUrl);
     }
 
     /**

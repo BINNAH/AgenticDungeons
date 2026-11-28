@@ -23,6 +23,8 @@ export interface SessionSummary {
     created_at: number;
     updated_at: number;
     message_count: number;
+    /** Campaign template location ID where the party started this session, if any. */
+    start_location?: string | null;
 }
 
 export interface Session extends SessionSummary {
@@ -62,6 +64,7 @@ export class SessionStore {
         add('message_count', 'INTEGER NOT NULL DEFAULT 0');
         add('user_id', "TEXT NOT NULL DEFAULT 'default'");
         add('campaign_id', 'TEXT');
+        add('start_location', 'TEXT');
         db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_campaign ON conversations(campaign_id, updated_at DESC)');
 
         db.exec(`
@@ -93,26 +96,26 @@ export class SessionStore {
 
     // ── Sessions ──────────────────────────────────────────────
 
-    createSession(campaignId: string, title: string): string {
+    createSession(campaignId: string, title: string, startLocation: string | null = null): string {
         const id = randomUUID();
         const now = Date.now();
         this.db.prepare(`
-            INSERT INTO conversations (id, title, created_at, updated_at, messages, message_count, campaign_id)
-            VALUES (?, ?, ?, ?, '[]', 0, ?)
-        `).run(id, title, now, now, campaignId);
+            INSERT INTO conversations (id, title, created_at, updated_at, messages, message_count, campaign_id, start_location)
+            VALUES (?, ?, ?, ?, '[]', 0, ?, ?)
+        `).run(id, title, now, now, campaignId, startLocation);
         return id;
     }
 
     getSession(id: string): Session | null {
         const row = this.db.prepare(
-            'SELECT id, campaign_id, title, created_at, updated_at, message_count, messages FROM conversations WHERE id = ?'
+            'SELECT id, campaign_id, title, created_at, updated_at, message_count, start_location, messages FROM conversations WHERE id = ?'
         ).get(id) as (SessionSummary & { messages: string }) | undefined;
         return row ? { ...row, messages: JSON.parse(row.messages) } : null;
     }
 
     listSessions(campaignId: string): SessionSummary[] {
         return this.db.prepare(`
-            SELECT id, campaign_id, title, created_at, updated_at, message_count
+            SELECT id, campaign_id, title, created_at, updated_at, message_count, start_location
             FROM conversations WHERE campaign_id = ? ORDER BY updated_at DESC
         `).all(campaignId) as SessionSummary[];
     }

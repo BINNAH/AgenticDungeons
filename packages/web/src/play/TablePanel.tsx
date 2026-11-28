@@ -3,11 +3,13 @@
  * party (HP, AC, dying, who plays whom). A sidebar on wide screens, a
  * bottom sheet on phones, with a compact strip that's always visible.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { IconBot, IconChevronDown, IconDoor, IconMap, IconPin, IconShield, IconSkull, IconSword, IconUsers } from '../components/icons';
+import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, Badge, cx, HpBar, SectionTitle } from '../components/ui';
-import type { CombatantEntry, DyingState, Enemy, PartyMember, PlayerInfo } from '../lib/types';
+import type { CombatantEntry, DyingState, Enemy, PartyMember, PlayerInfo, PortraitInfo } from '../lib/types';
 import { myCharacterIds, usePlay } from '../store/play';
+import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
 
 export const hpOf = (c: PartyMember) => ({ hp: c.hp_current ?? c.hp_max ?? 0, max: c.hp_max ?? 0 });
@@ -24,6 +26,8 @@ function SceneCard() {
     const scene = usePlay(s => s.scene);
     const campaignName = usePlay(s => s.campaignName);
     const picture = usePlay(s => (s.scene ? s.pictures[s.scene.location.name] : undefined));
+    const portraits = usePlay(s => s.portraits);
+    const [lightbox, setLightbox] = useState<PortraitInfo | null>(null);
     if (!scene) {
         return (
             <Card>
@@ -32,6 +36,7 @@ function SceneCard() {
             </Card>
         );
     }
+    const talkingPortrait = scene.talkingTo ? findEntityPortrait(scene.talkingTo, portraits) : null;
     return (
         <Card>
             {picture && <LocationPicture name={scene.location.name} url={picture} className="mb-3 anim-fade-in" />}
@@ -42,17 +47,36 @@ function SceneCard() {
                 <Badge className="ml-auto">{scene.location.type}</Badge>
             </div>
             {scene.talkingTo && (
-                <div className="mt-2 text-xs text-violet-200 bg-violet-500/10 border border-violet-500/20 rounded-lg px-2.5 py-1.5">💬 Talking with {scene.talkingTo}</div>
+                <div className="mt-2 flex items-center gap-2 text-xs text-violet-200 bg-violet-500/10 border border-violet-500/20 rounded-lg px-2.5 py-1.5">
+                    {talkingPortrait ? (
+                        <button type="button" onClick={() => setLightbox({ key: scene.talkingTo!, label: scene.talkingTo!, url: talkingPortrait })}
+                            className="shrink-0 cursor-zoom-in" aria-label={`View ${scene.talkingTo}'s portrait`}>
+                            <Avatar name={scene.talkingTo} url={talkingPortrait} size="xs" tone="dm" />
+                        </button>
+                    ) : <span aria-hidden>💬</span>}
+                    <span className="truncate">Talking with {scene.talkingTo}</span>
+                </div>
             )}
             {scene.npcs.length > 0 && (
                 <div className="mt-3">
                     <div className="text-[10px] uppercase tracking-wider text-dim font-semibold mb-1.5">Here</div>
                     <div className="flex flex-wrap gap-1.5">
-                        {scene.npcs.map(n => (
-                            <span key={n.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface2 text-xs">
-                                <span className="text-ink">{n.name}</span><span className="text-dim">· {n.role.replace(/_/g, ' ')}</span>
-                            </span>
-                        ))}
+                        {scene.npcs.map(n => {
+                            const url = n.portraitUrl ?? findEntityPortrait(n.name, portraits);
+                            const role = n.role.replace(/_/g, ' ');
+                            return url ? (
+                                <button key={n.id} type="button"
+                                    onClick={() => setLightbox({ key: n.id, label: `${n.name} · ${role}`, url })}
+                                    className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg bg-surface2 hover:bg-raised border border-transparent hover:border-gold/30 text-xs transition-colors cursor-zoom-in">
+                                    <Avatar name={n.name} url={url} size="sm" tone="dm" />
+                                    <span className="text-ink">{n.name}</span><span className="text-dim">· {role}</span>
+                                </button>
+                            ) : (
+                                <span key={n.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface2 text-xs">
+                                    <span className="text-ink">{n.name}</span><span className="text-dim">· {role}</span>
+                                </span>
+                            );
+                        })}
                     </div>
                 </div>
             )}
@@ -68,6 +92,7 @@ function SceneCard() {
                     </div>
                 </div>
             )}
+            {lightbox && <Lightbox images={[lightbox]} start={0} onClose={() => setLightbox(null)} />}
         </Card>
     );
 }
@@ -88,11 +113,13 @@ interface Row {
 function useCombatRows(): { rows: Row[]; round: number; current: number } | null {
     const combat = usePlay(s => s.gameState?.combat);
     const party = usePlay(s => s.party);
+    const portraits = usePlay(s => s.portraits);
     if (!combat?.active) return null;
     const rows = combat.initiative.map((entry): Row => {
         if (entry.type === 'npc') {
             const enemy = combat.enemies.find(e => e.id === entry.id);
-            return { entry, hp: enemy?.hp ?? 0, max: enemy?.hp_max ?? 0, ac: enemy?.ac ?? null, portrait: null, down: (enemy?.hp ?? 0) <= 0, enemy };
+            const portrait = findEntityPortrait(entry.name, portraits, enemy?.srd_index);
+            return { entry, hp: enemy?.hp ?? 0, max: enemy?.hp_max ?? 0, ac: enemy?.ac ?? null, portrait, down: (enemy?.hp ?? 0) <= 0, enemy };
         }
         const member = party.find(c => c.id === entry.id);
         const { hp, max } = member ? hpOf(member) : { hp: 0, max: 0 };
@@ -104,6 +131,7 @@ function useCombatRows(): { rows: Row[]; round: number; current: number } | null
 function CombatCard() {
     const combat = useCombatRows();
     const players = usePlay(s => s.players);
+    const [lightbox, setLightbox] = useState<PortraitInfo | null>(null);
     if (!combat) return null;
     const mine = new Set(myCharacterIds(players));
     const now = combat.rows[combat.current];
@@ -133,7 +161,14 @@ function CombatCard() {
                             r.down && 'opacity-45',
                         )}>
                             <span className={cx('w-4 text-center text-[10px] font-mono', active ? 'text-sky-300' : 'text-dim')}>{active ? '▶' : r.entry.initiative}</span>
-                            <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={enemy ? 'npc' : 'pc'} dead={r.down} />
+                            {r.portrait ? (
+                                <button type="button" onClick={() => setLightbox({ key: r.entry.id, label: r.entry.name, url: r.portrait! })}
+                                    className="shrink-0 cursor-zoom-in" aria-label={`View ${r.entry.name}'s portrait`}>
+                                    <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={enemy ? 'npc' : 'pc'} dead={r.down} />
+                                </button>
+                            ) : (
+                                <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={enemy ? 'npc' : 'pc'} dead={r.down} />
+                            )}
                             <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-1.5">
                                     <span className={cx('text-[13px] font-medium truncate', enemy ? 'text-red-200' : 'text-ink', r.down && 'line-through')}>{r.entry.name}</span>
@@ -151,6 +186,7 @@ function CombatCard() {
                     );
                 })}
             </ol>
+            {lightbox && <Lightbox images={[lightbox]} start={0} onClose={() => setLightbox(null)} />}
         </Card>
     );
 }
@@ -158,20 +194,33 @@ function CombatCard() {
 function HostilesCard() {
     const enemies = usePlay(s => s.gameState?.enemies);
     const inCombat = usePlay(s => !!s.gameState?.combat?.active);
+    const portraits = usePlay(s => s.portraits);
+    const [lightbox, setLightbox] = useState<PortraitInfo | null>(null);
     if (inCombat || !enemies?.length) return null;
     return (
         <Card className="border-red-500/20">
             <SectionTitle><span className="text-red-300">Hostiles nearby</span></SectionTitle>
             <div className="space-y-1.5">
-                {enemies.map(e => (
-                    <div key={e.id} className="flex items-center gap-2.5">
-                        <Avatar name={e.name} size="xs" tone="npc" />
-                        <span className="text-[13px] text-red-200 flex-1 truncate">{e.name}</span>
-                        <HpBar hp={e.hp} max={e.hp_max} className="w-20" />
-                        <span className="text-[10px] font-mono text-dim w-10 text-right">{e.hp}/{e.hp_max}</span>
-                    </div>
-                ))}
+                {enemies.map(e => {
+                    const url = findEntityPortrait(e.name, portraits, e.srd_index);
+                    return (
+                        <div key={e.id} className="flex items-center gap-2.5">
+                            {url ? (
+                                <button type="button" onClick={() => setLightbox({ key: e.id, label: e.name, url })}
+                                    className="shrink-0 cursor-zoom-in" aria-label={`View ${e.name}'s portrait`}>
+                                    <Avatar name={e.name} url={url} size="sm" tone="npc" />
+                                </button>
+                            ) : (
+                                <Avatar name={e.name} size="sm" tone="npc" />
+                            )}
+                            <span className="text-[13px] text-red-200 flex-1 truncate">{e.name}</span>
+                            <HpBar hp={e.hp} max={e.hp_max} className="w-20" />
+                            <span className="text-[10px] font-mono text-dim w-10 text-right">{e.hp}/{e.hp_max}</span>
+                        </div>
+                    );
+                })}
             </div>
+            {lightbox && <Lightbox images={[lightbox]} start={0} onClose={() => setLightbox(null)} />}
         </Card>
     );
 }

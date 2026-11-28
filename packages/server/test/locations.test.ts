@@ -6,11 +6,11 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCampaignTemplate, type GameState } from '@agentic-dungeons/engine';
+import { getCampaignTemplate, resolveCampaignAsset, type GameState } from '@agentic-dungeons/engine';
 import type { LlmBinding } from '../src/llm';
 import type { ImageRequest } from '../src/images/comfyui';
 import { LocationPictures, locationPrompt, writeLocationBrief } from '../src/images/locations';
-import { describeScene } from '../src/scene';
+import { describeScene, describeStartLocation } from '../src/scene';
 import { scriptedLlm, TINY_PNG } from './helpers';
 
 const T = 'goblin_cave';
@@ -178,5 +178,65 @@ describe('describeScene pictures', () => {
         const state: GameState = { combat: null, enemies: [], templateId: T, currentLocationId: 'millhaven', visitedLocations: ['millhaven'] };
         expect(describeScene(state, () => null)?.pictures).toEqual({});
         expect(describeScene(state)?.pictures).toEqual({});
+    });
+});
+
+describe('campaign portraits and start location', () => {
+    const assetUrl = (templateId: string, path: string) => `/api/campaign-assets/${templateId}/${path}`;
+
+    it('resolves bundled campaign images and blocks traversal or non-image files', () => {
+        expect(resolveCampaignAsset(T, 'goblin-cave/elder-maren.webp')).toBeTruthy();
+        expect(resolveCampaignAsset(T, 'goblin-cave/brin-the-smith.webp')).toBeTruthy();
+        expect(resolveCampaignAsset(T, 'goblin-cave/goblin-lookout.webp')).toBeTruthy();
+        expect(resolveCampaignAsset(T, 'goblin-cave/goblin.webp')).toBeTruthy();
+        expect(resolveCampaignAsset(T, 'goblin-cave/wolf.webp')).toBeTruthy();
+        expect(resolveCampaignAsset(T, 'goblin-cave.json')).toBeNull();
+        expect(resolveCampaignAsset(T, '../types.ts')).toBeNull();
+        expect(resolveCampaignAsset(T, '../../package.json')).toBeNull();
+        expect(resolveCampaignAsset('missing_template', 'goblin-cave/wolf.webp')).toBeNull();
+    });
+
+    it('exposes portraits for visited NPCs and encountered mobs without spoiling unvisited rooms', () => {
+        const atVillage: GameState = { combat: null, enemies: [], templateId: T, currentLocationId: 'millhaven', visitedLocations: ['millhaven'] };
+        const villageScene = describeScene(atVillage, undefined, assetUrl);
+        expect(villageScene?.npcs.map(n => [n.name, n.portraitUrl])).toEqual([
+            ['Elder Maren', '/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp'],
+            ['Brin the Smith', '/api/campaign-assets/goblin_cave/goblin-cave/brin-the-smith.webp'],
+        ]);
+        expect(villageScene?.portraits?.['elder maren']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp');
+        expect(villageScene?.portraits?.['brin the smith']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/brin-the-smith.webp');
+        expect(villageScene?.portraits?.['goblin lookout']).toBeUndefined();
+        expect(villageScene?.portraits?.['wolf']).toBeUndefined();
+
+        // Active enemies spawned early (e.g. wolves on the forest trail) still get their portrait.
+        const trailAmbush: GameState = {
+            combat: null,
+            enemies: [{ id: 'e1', name: 'Wolf 1', hp: 11, hp_max: 11, ac: 13, attack_bonus: 4, damage: '2d4+2', cr: 0.25, srd_index: 'wolf' }],
+            templateId: T,
+            currentLocationId: 'forest_trail',
+            visitedLocations: ['millhaven', 'forest_trail'],
+        };
+        const trailScene = describeScene(trailAmbush, undefined, assetUrl);
+        expect(trailScene?.portraits?.['wolf 1']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/wolf.webp');
+        expect(trailScene?.portraits?.['wolf']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/wolf.webp');
+        expect(trailScene?.portraits?.['goblin lookout']).toBeUndefined();
+
+        // Visiting cave rooms exposes distinct Goblin Lookout and Goblin portraits.
+        const mainCave: GameState = {
+            combat: null, enemies: [], templateId: T, currentLocationId: 'main_chamber',
+            visitedLocations: ['millhaven', 'forest_trail', 'cave_entrance', 'main_chamber'],
+        };
+        const caveScene = describeScene(mainCave, undefined, assetUrl);
+        expect(caveScene?.portraits?.['goblin lookout']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/goblin-lookout.webp');
+        expect(caveScene?.portraits?.['goblin']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/goblin.webp');
+    });
+
+    it('resolves the session starting location with fallback to the first visited location', () => {
+        const state: GameState = {
+            combat: null, enemies: [], templateId: T, currentLocationId: 'forest_trail', visitedLocations: ['millhaven', 'forest_trail'],
+        };
+        expect(describeStartLocation(state, 'cave_entrance')).toMatchObject({ id: 'cave_entrance', name: 'Cave Entrance' });
+        expect(describeStartLocation(state, null)).toMatchObject({ id: 'millhaven', name: 'Millhaven' });
+        expect(describeStartLocation({ combat: null, enemies: [] }, null)).toBeNull();
     });
 });

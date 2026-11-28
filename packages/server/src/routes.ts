@@ -4,17 +4,18 @@
  */
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { existsSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import {
     CHARACTER_CREATION_NOTE, getCreationClass,
-    listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons, startCampaignFromTemplate,
+    listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
+    resolveCampaignAsset, startCampaignFromTemplate,
     type Character, type CharacterStats, type GameDB,
 } from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
-import { describeScene, type PictureUrl } from './scene';
+import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
 import { narrationChunks, type AudioCache, type TtsProvider } from './tts';
 
@@ -33,6 +34,8 @@ export interface RouteDeps {
     combatPictureDir: string;
     /** A location's picture, when location pictures are on. */
     pictureUrl?: PictureUrl;
+    /** A campaign-bundled image (NPC/monster portrait). */
+    campaignAssetUrl?: CampaignAssetUrl;
     status(): unknown;
 }
 
@@ -140,7 +143,7 @@ export function createRoutes(deps: RouteDeps): Router {
             characters: db.getCampaignCharacters(campaign.id).map(withUrls),
             sessions: sessionsOf(campaign.id),
             gameState,
-            scene: describeScene(gameState, deps.pictureUrl),
+            scene: describeScene(gameState, deps.pictureUrl, deps.campaignAssetUrl),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getCampaignDmVoice(campaign.id) },
         });
     });
@@ -230,7 +233,8 @@ export function createRoutes(deps: RouteDeps): Router {
     router.post('/campaigns/:id/sessions', (req, res) => {
         const campaign = campaignOr404(req.params.id);
         const title = optionalText(req.body?.title, 200)?.trim() || `${campaign.name} — ${new Date().toLocaleDateString()}`;
-        const id = store.createSession(campaign.id, title);
+        const startLocation = db.loadGameState(campaign.id).currentLocationId ?? null;
+        const id = store.createSession(campaign.id, title, startLocation);
         db.updateCampaign(campaign.id, {}); // bump updated_at
         res.status(201).json({ session: store.listSessions(campaign.id).find(s => s.id === id) });
     });
@@ -239,7 +243,11 @@ export function createRoutes(deps: RouteDeps): Router {
         const session = store.getSession(req.params.id);
         if (!session) throw new HttpError(404, 'Session not found.');
         const { messages, ...summary } = session;
+        const startLocation = session.campaign_id
+            ? describeStartLocation(db.loadGameState(session.campaign_id), session.start_location)
+            : null;
         res.json({ session: summary, transcript: toTranscript(messages), busy: hub.activeTable(session.id)?.busy ?? false,
+            startLocation,
             combatPictures: store.listCombatPictures(session.id).map(p => ({
                 toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption, status: p.status,
                 url: p.status === 'ready' ? `${req.baseUrl}/combat-pictures/${p.file}` : null,
@@ -370,6 +378,20 @@ export function createRoutes(deps: RouteDeps): Router {
         const path = join(deps.combatPictureDir, file);
         if (!existsSync(path)) throw new HttpError(404, 'Picture not found.');
         sendImmutableFile(res, next, path, 'png');
+    });
+
+    router.get(/^\/campaign-assets\/([^/]+)\/(.+)$/, (req, res, next) => {
+        let templateId: string;
+        let assetPath: string;
+        try {
+            templateId = decodeURIComponent(req.params[0] ?? '');
+            assetPath = (req.params[1] ?? '').split('/').map(decodeURIComponent).join('/');
+        } catch {
+            throw new HttpError(404, 'Campaign asset not found.');
+        }
+        const path = resolveCampaignAsset(templateId, assetPath);
+        if (!path) throw new HttpError(404, 'Campaign asset not found.');
+        sendImmutableFile(res, next, path, extname(path).slice(1).toLowerCase());
     });
 
     router.get('/voices', async (_req, res) => {

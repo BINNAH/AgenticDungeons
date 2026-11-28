@@ -6,20 +6,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { IconChevronDown, IconSword } from '../components/icons';
-import { Avatar } from '../components/ui';
+import { Avatar, cx } from '../components/ui';
 import { socket } from '../lib/socket';
+import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
-import { DmMessage, Notice, PlayerLine, ToolCard } from './items';
+import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
+import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
 
-interface FooterContext {
+interface ListContext {
     thinking: boolean;
     holding: boolean;
+    startLocation: StartLocation | null;
+    startPicture: string | null;
 }
 
-function Footer({ context }: { context?: FooterContext }) {
+function Footer({ context }: { context?: ListContext }) {
     return (
         <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
             {context?.holding ? (
@@ -36,7 +40,14 @@ function Footer({ context }: { context?: FooterContext }) {
     );
 }
 
-function Header() {
+function Header({ context }: { context?: ListContext }) {
+    if (context?.startLocation && context.startPicture) {
+        return (
+            <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-1.5">
+                <StartLocationCard location={context.startLocation} picture={context.startPicture} />
+            </div>
+        );
+    }
     return <div className="h-3" />;
 }
 
@@ -45,6 +56,9 @@ export function Transcript() {
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
+    const startLocation = usePlay(s => s.startLocation);
+    const scene = usePlay(s => s.scene);
+    const pictures = usePlay(s => s.pictures);
     const queue = useAnimations(s => s.queue);
     const cast = useCast();
     const list = useRef<VirtuosoHandle>(null);
@@ -90,7 +104,15 @@ export function Transcript() {
 
     const last = visible.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
-    const context: FooterContext = { thinking: busy && !streaming && holdAt === -1, holding: holdAt !== -1 && holdAt < items.length - 1 };
+    const openingLocation: StartLocation | null = startLocation
+        ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
+    const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
+    const context: ListContext = {
+        thinking: busy && !streaming && holdAt === -1,
+        holding: holdAt !== -1 && holdAt < items.length - 1,
+        startLocation: openingLocation,
+        startPicture: openingPicture,
+    };
 
     const render = (item: Item) => {
         switch (item.kind) {
@@ -141,6 +163,10 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
     const party = usePlay(s => s.party);
     const campaignName = usePlay(s => s.campaignName);
     const scene = usePlay(s => s.scene);
+    const startLocation = usePlay(s => s.startLocation);
+    const pictures = usePlay(s => s.pictures);
+    const locName = startLocation?.name ?? scene?.location.name ?? null;
+    const picture = locName ? pictures[locName] : undefined;
     const openers = [
         "Let's begin our adventure!",
         'I look around and take in my surroundings.',
@@ -149,8 +175,12 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
     ];
     return (
         <div className="flex-1 overflow-y-auto">
-            <div className="max-w-md mx-auto px-4 py-10 flex flex-col items-center gap-6 text-center">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-red-500/20 to-violet-500/20 flex items-center justify-center text-3xl">🐉</div>
+            <div className={cx('mx-auto px-4 py-8 flex flex-col items-center gap-6 text-center', picture ? 'max-w-xl' : 'max-w-md py-10')}>
+                {picture && locName ? (
+                    <LocationPicture name={locName} url={picture} className="w-full anim-fade-in shadow-lg" />
+                ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-red-500/20 to-violet-500/20 flex items-center justify-center text-3xl">🐉</div>
+                )}
                 <div>
                     <h2 className="font-display text-2xl text-ink">{campaignName || 'A new session'}</h2>
                     <p className="text-sm text-dim mt-1">{scene ? `${scene.adventure} · ${scene.location.name}` : 'Your AI Dungeon Master awaits.'}</p>
@@ -166,7 +196,7 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
                         ))}
                     </div>
                 )}
-                <div className="w-full flex flex-col gap-2">
+                <div className="w-full max-w-md flex flex-col gap-2">
                     {openers.map(text => (
                         <button key={text} type="button" onClick={() => onPick(text)}
                             className="text-left px-4 py-3 rounded-xl bg-surface hover:bg-surface2 border border-line text-sm text-dim hover:text-ink transition-colors">

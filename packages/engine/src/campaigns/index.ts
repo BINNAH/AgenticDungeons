@@ -9,8 +9,8 @@
  * folders with `addCampaignDir()`; a template id found in a later folder
  * overrides one from an earlier folder.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GameDB } from '../db';
 import type { Campaign, GameState } from '../types';
@@ -22,6 +22,8 @@ export interface CampaignNpc {
     description: string;
     location: string;
     dialogue: Record<string, string>;
+    /** Relative path to a portrait image alongside the campaign JSON. */
+    portrait?: string;
 }
 
 export interface QuestObjective {
@@ -41,7 +43,7 @@ export interface CampaignQuest {
 
 export interface LocationEncounter {
     id: string;
-    enemies: { name: string; srd_index?: string }[];
+    enemies: { name: string; srd_index?: string; portrait?: string }[];
     description: string;
     /** If true, enemies attack on sight — combat auto-starts on location entry */
     aggro?: boolean;
@@ -113,9 +115,9 @@ function readTemplate(path: string): CampaignTemplate | null {
     }
 }
 
-/** Scan every campaign folder, refreshing any file whose mtime changed. Returns id → template. */
-function scan(): Map<string, CampaignTemplate> {
-    const byId = new Map<string, CampaignTemplate>();
+/** Scan every campaign folder, refreshing any file whose mtime changed. Returns id → winning entry. */
+function scanEntries(): Map<string, CacheEntry> {
+    const byId = new Map<string, CacheEntry>();
     const seen = new Set<string>();
 
     for (const dir of campaignDirs) {
@@ -147,7 +149,7 @@ function scan(): Map<string, CampaignTemplate> {
                 entry = { template, mtimeMs, path };
                 fileCache.set(path, entry);
             }
-            byId.set(entry.template.id, entry.template);
+            byId.set(entry.template.id, entry);
         }
     }
 
@@ -160,11 +162,28 @@ function scan(): Map<string, CampaignTemplate> {
 }
 
 export function getCampaignTemplate(id: string): CampaignTemplate | undefined {
-    return scan().get(id);
+    return scanEntries().get(id)?.template;
 }
 
 export function listCampaignTemplates(): CampaignTemplate[] {
-    return [...scan().values()];
+    return [...scanEntries().values()].map(e => e.template);
+}
+
+const IMAGE_EXT = /\.(png|webp|jpe?g)$/i;
+
+/**
+ * Resolve a campaign-bundled image path (relative to the template's JSON file)
+ * to an absolute path on disk, or null if the template/file doesn't exist or
+ * escapes the template's folder.
+ */
+export function resolveCampaignAsset(templateId: string, assetPath: string): string | null {
+    const entry = scanEntries().get(templateId);
+    if (!entry || !assetPath || isAbsolute(assetPath) || !IMAGE_EXT.test(assetPath)) return null;
+    const baseDir = dirname(entry.path);
+    const full = resolve(baseDir, assetPath);
+    const rel = relative(baseDir, full);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+    return existsSync(full) ? full : null;
 }
 
 /**

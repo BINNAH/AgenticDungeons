@@ -10,6 +10,7 @@
       "id": "elder_maren",
       "name": "Elder Maren",
       "role": "quest_giver",
+      "portrait": "goblin-cave/elder-maren.webp",
       "description": "A weathered, no-nonsense village elder in her sixties. Missing her left eye from an old goblin raid twenty years ago. Wears a faded green shawl and carries a gnarled walking stick. Tough but fair — she's held Millhaven together through worse.",
       "location": "Millhaven village square",
       "dialogue": {
@@ -23,6 +24,7 @@
       "id": "brin_the_smith",
       "name": "Brin the Smith",
       "role": "merchant",
+      "portrait": "goblin-cave/brin-the-smith.webp",
       "description": "A burly half-orc blacksmith with kind eyes and soot-stained hands. Runs the only forge in Millhaven. Will buy or sell weapons and basic supplies.",
       "location": "Millhaven forge",
       "dialogue": {
@@ -78,7 +80,7 @@
       "encounter": {
         "id": "entrance_ambush",
         "enemies": [
-          { "name": "Goblin Lookout", "srd_index": "goblin" }
+          { "name": "Goblin Lookout", "srd_index": "goblin", "portrait": "goblin-cave/goblin-lookout.webp" }
         ],
         "description": "A single goblin crouches behind a rock near the entrance, keeping watch. It has a shortbow ready.",
         "aggro": true,
@@ -96,9 +98,9 @@
       "encounter": {
         "id": "main_fight",
         "enemies": [
-          { "name": "Goblin", "srd_index": "goblin" },
-          { "name": "Goblin", "srd_index": "goblin" },
-          { "name": "Goblin", "srd_index": "goblin" }
+          { "name": "Goblin", "srd_index": "goblin", "portrait": "goblin-cave/goblin.webp" },
+          { "name": "Goblin", "srd_index": "goblin", "portrait": "goblin-cave/goblin.webp" },
+          { "name": "Goblin", "srd_index": "goblin", "portrait": "goblin-cave/goblin.webp" }
         ],
         "description": "Three goblins around a campfire. They're distracted but will fight if they notice intruders.",
         "aggro": true,
@@ -119,8 +121,8 @@
       "encounter": {
         "id": "wolf_fight",
         "enemies": [
-          { "name": "Wolf", "srd_index": "wolf" },
-          { "name": "Wolf", "srd_index": "wolf" }
+          { "name": "Wolf", "srd_index": "wolf", "portrait": "goblin-cave/wolf.webp" },
+          { "name": "Wolf", "srd_index": "wolf", "portrait": "goblin-cave/wolf.webp" }
         ],
         "description": "Two chained wolves. They can attack anyone within 10 feet of their stakes.",
         "aggro": false,
