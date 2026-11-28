@@ -5,7 +5,7 @@
 import { Type } from '@sinclair/typebox';
 import { roll } from '../dice';
 import { CombatEventCollector } from '../events';
-import { abilityModifier, getMod, hitDieSize } from '../rules/character';
+import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
 import { advancePlayerTurn, healPC } from '../rules/combat';
 import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
@@ -71,6 +71,10 @@ function formatCharacterSheet(c: CampaignCharacter): string {
     const combat: string[] = [];
     if (c.hp_max != null) combat.push(`HP: ${c.hp_current ?? c.hp_max}/${c.hp_max}`);
     if (c.ac != null) combat.push(`AC: ${c.ac}`);
+    if (c.xp > 0) {
+        const next = xpForNextLevel(c.level || 1);
+        combat.push(next != null ? `XP: ${c.xp}/${next}` : `XP: ${c.xp}`);
+    }
     if (combat.length) lines.push(combat.join(' | '));
 
     if (c.stats) {
@@ -158,7 +162,8 @@ export const skillCheck = defineAction({
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
 
-        const ability = SKILL_TO_ABILITY[params.skill.toLowerCase().replace(/\s+/g, '_')];
+        const skillKey = params.skill.toLowerCase().replace(/\s+/g, '_');
+        const ability = SKILL_TO_ABILITY[skillKey];
         if (!ability) {
             const valid = Object.keys(SKILL_TO_ABILITY).filter(k => k.length > 3).join(', ');
             return textResult(`Unknown skill "${params.skill}". Valid: ${valid}`);
@@ -171,7 +176,9 @@ export const skillCheck = defineAction({
         if (cannot) return cannot;
         if (!char.stats) return textResult(`${char.name} has no ability scores set.`);
 
-        const mod = abilityModifier(char.stats[ability]);
+        const proficient = isProficientInSkill(char.class, skillKey);
+        const profBonus = proficient ? getProficiencyBonus(char.level || 1) : 0;
+        const mod = abilityModifier(char.stats[ability]) + profBonus;
         const natural = roll('1d20').total;
         const total = natural + mod;
         const dc = params.dc;
@@ -182,6 +189,7 @@ export const skillCheck = defineAction({
             `d20: ${natural} ${signed(mod)} = **${total}** vs DC ${dc}`,
             passed ? `**PASS** (by ${total - dc})` : `**FAIL** (by ${dc - total})`,
         ];
+        if (proficient) lines.push(`Proficient (+${profBonus} proficiency bonus included).`);
         if (natural === 20) lines.push('Natural 20!');
         else if (natural === 1) lines.push('Natural 1...');
 

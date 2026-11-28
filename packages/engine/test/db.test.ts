@@ -48,6 +48,27 @@ describe('GameDB characters', () => {
         expect(db.getCampaignCharacters(campaignId)[0].player).toBeNull();
     });
 
+    it('preserves player and auto_combat flags when re-adding an existing party member', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        db.setCharacterPlayer(campaignId, c.id, 'Sam');
+        db.setAutoCombat(campaignId, c.id, true);
+
+        db.addCharacterToCampaign(campaignId, c.id);
+        const [member] = db.getCampaignCharacters(campaignId);
+        expect(member.player).toBe('Sam');
+        expect(member.auto_combat).toBe(true);
+    });
+
+    it('persists and accumulates XP', () => {
+        const { db, campaignId } = setup();
+        const c = addCharacter(db, campaignId, FIGHTER);
+        expect(c.xp).toBe(0);
+        expect(db.addXp(c.id, 50)).toBe(50);
+        expect(db.addXp(c.id, 75)).toBe(125);
+        expect(db.getCharacter(c.id)?.xp).toBe(125);
+    });
+
     it('clamps HP changes to [0, max]', () => {
         const { db, campaignId } = setup();
         const c = addCharacter(db, campaignId, FIGHTER);
@@ -104,6 +125,7 @@ describe('GameDB schema compatibility', () => {
         expect(hero.name).toBe('Old Hero');
         expect(hero.auto_combat).toBe(false);
         expect(hero.player).toBeNull();
+        expect(hero.xp).toBe(0);
         expect(db.isTtsEnabled('c1')).toBe(true);
         expect(db.getHpCurrent('p1')).toBe(15); // hp_current falls back to hp_max
 

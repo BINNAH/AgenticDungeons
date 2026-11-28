@@ -13,11 +13,11 @@ import type {
 import { roll, randomFloat, type RollResult } from '../dice';
 import { CombatEventCollector, type InitiativeEntry, type SubRoll } from '../events';
 import {
-    findSpellByName, getMonster, getProficiencyBonus, getSpellcastingAbility, getWeapon, getWeaponAbility,
+    findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
     type SrdMonsterAction,
 } from '../srd';
 import type { NpcBrain, NpcDecision } from '../npc/brain';
-import { abilityModifier, calculateHpMax, getMod } from './character';
+import { abilityModifier, calculateHpMax, getMod, xpForNextLevel } from './character';
 import { debug, findByName, findCharacter } from '../util';
 
 /** What the combat rules need from the host. `ActionContext` satisfies this. */
@@ -304,26 +304,26 @@ function resolveNpcAttack(
     const withAction = action?.name ? ` with ${action.name}` : '';
     const targetAC = target.ac ?? 10;
 
-    const atkRoll = roll('1d20');
-    const atkTotal = atkRoll.total + atkBonus;
-    const isCrit = atkRoll.total === 20;
-    const isFumble = atkRoll.total === 1;
+    const atkRoll = rollD20(consumeAttackMode(state.combat, enemy.id, target.id));
+    const atkTotal = atkRoll.natural + atkBonus;
+    const isCrit = atkRoll.natural === 20;
+    const isFumble = atkRoll.natural === 1;
     const hit = isCrit || (!isFumble && atkTotal >= targetAC);
 
     collector.add({
         type: 'attack', attacker: enemy.name, target: target.name,
-        roll: atkRoll.total, modifier: atkBonus, total: atkTotal,
+        roll: atkRoll.natural, modifier: atkBonus, total: atkTotal,
         ac: targetAC, hit, fumble: isFumble, crit: isCrit,
     });
 
     if (!hit) {
         collector.add({ type: 'miss', attacker: enemy.name, target: target.name });
-        collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. MISS.`);
+        collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. MISS.`);
         return;
     }
 
     const dmgRoll = roll(damageDice);
-    const damage = isCrit ? critDamage(dmgRoll) : dmgRoll.total;
+    const damage = Math.max(1, isCrit ? critDamage(dmgRoll) : dmgRoll.total);
     const consequences = new CombatEventCollector();
     const result = damagePC(target, damage, isCrit, state, deps, consequences);
 
@@ -332,8 +332,65 @@ function resolveNpcAttack(
         amount: damage, formula: damageDice, hp: result.hp, hp_max: target.hp_max ?? 0, killed: result.died,
         subRolls: buildSubRolls(dmgRoll),
     });
-    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
     collector.append(consequences);
+}
+
+type RollMode = 'normal' | 'advantage' | 'disadvantage';
+
+interface D20Roll {
+    natural: number;
+    mode: RollMode;
+    rolls?: number[];
+}
+
+function rollD20(mode: RollMode = 'normal'): D20Roll {
+    if (mode === 'advantage') {
+        const r = roll('2d20kh1');
+        return { natural: r.total, mode, rolls: r.groups[0].rolls };
+    }
+    if (mode === 'disadvantage') {
+        const r = roll('2d20kl1');
+        return { natural: r.total, mode, rolls: r.groups[0].rolls };
+    }
+    return { natural: roll('1d20').total, mode: 'normal' };
+}
+
+function formatD20(r: D20Roll): string {
+    if (r.mode === 'normal' || !r.rolls) return `d20: ${r.natural}`;
+    return `d20 ${r.mode}: [${r.rolls.join(', ')}] → ${r.natural}`;
+}
+
+/** Mark a combatant as dodging until the start of their next turn (attacks against them have disadvantage). */
+export function markDodging(state: GameState, combatantId: string): void {
+    if (!state.combat?.active) return;
+    const set = new Set(state.combat.dodging ?? []);
+    set.add(combatantId);
+    state.combat.dodging = [...set];
+}
+
+/** Grant a combatant advantage on their next attack roll (consumed on attack). */
+export function markHelped(state: GameState, combatantId: string): void {
+    if (!state.combat?.active) return;
+    const set = new Set(state.combat.helped ?? []);
+    set.add(combatantId);
+    state.combat.helped = [...set];
+}
+
+function clearTurnFlags(combat: CombatState, combatantId: string): void {
+    if (combat.dodging?.length) combat.dodging = combat.dodging.filter(id => id !== combatantId);
+}
+
+/** Compute advantage/disadvantage for an attack and consume any one-shot Help bonus. */
+function consumeAttackMode(combat: CombatState | null, attackerId: string, targetId: string): RollMode {
+    if (!combat?.active) return 'normal';
+    const hasAdv = combat.helped?.includes(attackerId) ?? false;
+    const hasDis = combat.dodging?.includes(targetId) ?? false;
+    if (hasAdv && combat.helped) combat.helped = combat.helped.filter(id => id !== attackerId);
+    if (hasAdv && hasDis) return 'normal'; // 5e: advantage and disadvantage cancel out
+    if (hasAdv) return 'advantage';
+    if (hasDis) return 'disadvantage';
+    return 'normal';
 }
 
 /** A critical hit doubles the damage dice, not the flat bonus. */
@@ -382,6 +439,7 @@ async function resolveNpcTurn(
 
         resolveNpcAttack(enemy, target, chosenAction, state, deps, collector);
     } else if (decision.action === 'dodge') {
+        markDodging(state, enemy.id);
         collector.text(`${enemy.name} takes the Dodge action. Attacks against ${enemy.name} have disadvantage until next turn.`);
     } else if (decision.action === 'disengage') {
         collector.text(`${enemy.name} disengages and retreats.`);
@@ -419,6 +477,7 @@ async function resolveAllyTurn(
         if (resolveCast(char, decision.spell, decision.target, state, characters, deps, collector)) return;
     }
     if (decision?.action === 'dodge') {
+        markDodging(state, char.id);
         collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
         return;
     }
@@ -440,21 +499,21 @@ async function resolveAllyTurn(
     }
 
     const atk = getAttackDetails(char);
-    const atkRoll = roll('1d20');
-    const atkTotal = atkRoll.total + atk.attackBonus;
-    const isCrit = atkRoll.total === 20;
-    const isMiss = atkRoll.total === 1;
+    const atkRoll = rollD20(consumeAttackMode(state.combat, char.id, target.id));
+    const atkTotal = atkRoll.natural + atk.attackBonus;
+    const isCrit = atkRoll.natural === 20;
+    const isMiss = atkRoll.natural === 1;
     const hit = isCrit || (!isMiss && atkTotal >= target.ac);
 
     collector.add({
         type: 'attack', attacker: char.name, target: target.name,
-        roll: atkRoll.total, modifier: atk.attackBonus, total: atkTotal,
+        roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
         ac: target.ac, hit, fumble: isMiss, crit: isCrit,
     });
 
     if (!hit) {
         collector.add({ type: 'miss', attacker: char.name, target: target.name });
-        collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${target.ac}. MISS.`);
+        collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${target.ac}. MISS.`);
         return;
     }
 
@@ -470,19 +529,45 @@ async function resolveAllyTurn(
         amount: damage, formula: atk.damageDice, hp: target.hp, hp_max: target.hp_max, killed: target.hp <= 0,
         subRolls: buildSubRolls(dmgRoll),
     });
-    collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
+    collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
 }
 
 // ── Turn flow ────────────────────────────────────────────────────────
 
+/** Standard 5e CR → XP table for custom enemies without an SRD entry. */
+const CR_TO_XP: Record<number, number> = {
+    0: 10, 0.125: 25, 0.25: 50, 0.5: 100,
+    1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800,
+    6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900,
+};
+
+function enemyXp(e: Enemy): number {
+    const monster = e.srd_index ? getMonster(e.srd_index) : undefined;
+    if (monster?.xp != null) return monster.xp;
+    return CR_TO_XP[e.cr] ?? Math.floor(e.cr * 200);
+}
+
 /** End combat if all enemies are down (victory) or all player-controlled PCs are down (TPK). */
-function checkCombatEnd(combat: CombatState, characters: CampaignCharacter[], collector: CombatEventCollector): boolean {
+function checkCombatEnd(combat: CombatState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector): boolean {
     if (combat.enemies.every(e => e.hp <= 0)) {
-        const totalXP = combat.enemies.reduce((sum, e) => sum + Math.floor(e.cr * 200), 0);
+        const totalXP = combat.enemies.reduce((sum, e) => sum + enemyXp(e), 0);
         const livingPCs = characters.filter(isAlive);
         const xpEach = livingPCs.length > 0 ? Math.floor(totalXP / livingPCs.length) : 0;
+        const levelUps: string[] = [];
+        if (xpEach > 0) {
+            for (const c of livingPCs) {
+                const newXp = deps.db.addXp(c.id, xpEach);
+                c.xp = newXp ?? ((c.xp ?? 0) + xpEach);
+                deps.onCharacterUpdated?.(c.id);
+                const nextThreshold = xpForNextLevel(c.level || 1);
+                if (nextThreshold != null && c.xp >= nextThreshold) {
+                    levelUps.push(`${c.name} (${c.xp}/${nextThreshold} XP — ready for level ${(c.level || 1) + 1}!)`);
+                }
+            }
+        }
         collector.add({ type: 'combat_end', reason: 'victory', xp_total: totalXP, xp_each: xpEach, survivors: livingPCs.length });
         collector.text(`All enemies defeated! Total XP: ${totalXP} (${xpEach} each for ${livingPCs.length} surviving character${livingPCs.length !== 1 ? 's' : ''}).`);
+        if (levelUps.length) collector.text(`Level up ready: ${levelUps.join(', ')}`);
         return true;
     }
 
@@ -539,6 +624,8 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
     while (true) {
         const current = combat.initiative[combat.currentTurn];
         if (!current) break;
+        // Start of this combatant's turn: previous-round Dodge expires.
+        clearTurnFlags(combat, current.id);
 
         // Dying/dead PCs are auto-resolved, not prompted. Only stop for an ACTIVE PC whose player is here.
         if (current.type === 'pc') {
@@ -579,7 +666,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
             }
         }
 
-        if (checkCombatEnd(combat, characters, collector)) {
+        if (checkCombatEnd(combat, characters, deps, collector)) {
             finishCombat(state);
             return;
         }
@@ -701,7 +788,7 @@ export async function advancePlayerTurn(
         collector.text(`--- Round ${combat.round} ---`);
     }
 
-    if (checkCombatEnd(combat, characters, collector)) {
+    if (checkCombatEnd(combat, characters, deps, collector)) {
         finishCombat(state);
         return;
     }
@@ -778,20 +865,21 @@ export function resolveAttack(
     }
 
     const atk = getAttackDetails(attacker);
-    const atkRoll = roll('1d20');
-    const atkTotal = atkRoll.total + atk.attackBonus;
-    const isCrit = atkRoll.total === 20;
-    const isMiss = atkRoll.total === 1;
+    const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
+    const atkRoll = rollD20(consumeAttackMode(state.combat, attacker.id, targetId));
+    const atkTotal = atkRoll.natural + atk.attackBonus;
+    const isCrit = atkRoll.natural === 20;
+    const isMiss = atkRoll.natural === 1;
     const hit = isCrit || (!isMiss && atkTotal >= targetAC);
     const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
 
     collector.add({
         type: 'attack', attacker: attacker.name, target: targetDisplayName,
-        roll: atkRoll.total, modifier: atk.attackBonus, total: atkTotal,
+        roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
         ac: targetAC, hit, crit: isCrit, fumble: isMiss,
     });
 
-    const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${atk.attackBonus}) vs AC ${targetAC}.`;
+    const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${targetAC}.`;
     if (!hit) {
         collector.add({ type: 'miss', attacker: attacker.name, target: targetDisplayName });
         collector.text(`${rolledLine} MISS.`);
@@ -800,7 +888,7 @@ export function resolveAttack(
 
     const abilityMod = getMod(attacker.stats, atk.ability);
     const dmgRoll = roll(atk.damageDice);
-    const damage = isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod;
+    const damage = Math.max(1, isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod);
 
     if (targetEnemy) {
         targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
@@ -867,12 +955,32 @@ export function resolveCast(
         }
     }
 
-    if (spell.level > 0) {
-        if (!db.useSpellSlot(caster.id, spell.level)) {
+    // Verify the caster knows/has prepared the spell before spending a slot.
+    const spellState = db.getSpellState(caster.id) ?? caster.spell_state;
+    if (!spellState) {
+        collector.text(`${caster.name} cannot cast spells. Nothing happened; ${caster.name} can still act.`);
+        return false;
+    }
+    if (spell.level === 0) {
+        if (!spellState.cantrips.includes(spell.index)) {
+            const known = spellState.cantrips.map(idx => getSpell(idx)?.name || idx).join(', ') || 'none';
+            collector.text(`${caster.name} doesn't know the cantrip ${spell.name}. Cantrips: ${known}. Nothing happened; ${caster.name} can still act.`);
+            return false;
+        }
+    } else {
+        const available = new Set([...spellState.preparedSpells, ...spellState.knownSpells]);
+        if (!available.has(spell.index)) {
+            const known = [...available].map(idx => getSpell(idx)?.name || idx).join(', ') || 'none';
+            collector.text(`${caster.name} doesn't know or have ${spell.name} prepared. Known spells: ${known}. Nothing happened; ${caster.name} can still act.`);
+            return false;
+        }
+        const spentLevel = db.useSpellSlotAtLeast(caster.id, spell.level);
+        if (spentLevel == null) {
             collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining! Nothing happened; ${caster.name} can still act.`);
             return false;
         }
-        collector.text(`${caster.name} expends a level ${spell.level} spell slot.`);
+        const upcast = spentLevel > spell.level ? ` (upcasting ${spell.name})` : '';
+        collector.text(`${caster.name} expends a level ${spentLevel} spell slot${upcast}.`);
         onCharacterUpdated?.(caster.id);
     }
 
@@ -953,22 +1061,23 @@ export function resolveCast(
         const spellAttackBonus = spellMod + prof;
         const targetAC = targetEnemy?.ac ?? targetChar?.ac ?? 10;
         const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName || 'the target';
+        const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
 
-        const atkRoll = roll('1d20');
-        const atkTotal = atkRoll.total + spellAttackBonus;
-        const isCrit = atkRoll.total === 20;
-        const isMiss = atkRoll.total === 1;
+        const atkRoll = rollD20(consumeAttackMode(state.combat, caster.id, targetId));
+        const atkTotal = atkRoll.natural + spellAttackBonus;
+        const isCrit = atkRoll.natural === 20;
+        const isMiss = atkRoll.natural === 1;
         const hit = isCrit || (!isMiss && atkTotal >= targetAC);
 
         collector.add({
             type: 'attack', attacker: caster.name, target: targetDisplayName,
-            roll: atkRoll.total, modifier: spellAttackBonus, total: atkTotal,
+            roll: atkRoll.natural, modifier: spellAttackBonus, total: atkTotal,
             ac: targetAC, hit, crit: isCrit, fumble: isMiss, spell: spell.name,
         });
 
         if (!hit) {
             collector.add({ type: 'miss', attacker: caster.name, target: targetDisplayName });
-            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (d20: ${atkRoll.total} +${spellAttackBonus}) vs AC ${targetAC}. MISS.`);
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${spellAttackBonus}) vs AC ${targetAC}. MISS.`);
             return true;
         }
 
@@ -983,9 +1092,9 @@ export function resolveCast(
                 hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0,
                 subRolls: buildSubRolls(dmgRoll),
             });
-            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${spellAttackBonus}) vs AC ${targetAC}. HIT for ${damage} ${spellDamage.damage_type} damage. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
         } else if (targetChar) {
-            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: HIT for ${damage} ${spellDamage.damage_type} damage.`);
+            collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${spellAttackBonus}) vs AC ${targetAC}. HIT for ${damage} ${spellDamage.damage_type} damage.`);
             damagePC(targetChar, damage, isCrit, state, deps, collector);
         }
         return true;
@@ -997,7 +1106,7 @@ export function resolveCast(
         const saveAbility = spell.dc.type.toLowerCase() as keyof CharacterStats;
         const halfOnSave = (spell.dc.on_success || '').toLowerCase().includes('half');
         const dmgRoll = roll(spellDamage.damage_dice);
-        collector.text(`${caster.name} casts ${spell.name}! DC ${saveDC} ${spell.dc.type.toUpperCase()} save. Damage: ${dmgRoll.total} ${spellDamage.damage_type} (half on save). ${spell.desc}`);
+        collector.text(`${caster.name} casts ${spell.name}! DC ${saveDC} ${spell.dc.type.toUpperCase()} save. Damage: ${dmgRoll.total} ${spellDamage.damage_type} (${halfOnSave ? 'half' : 'no damage'} on save). ${spell.desc}`);
 
         const damageAfterSave = (saved: boolean) => saved ? (halfOnSave ? Math.floor(dmgRoll.total / 2) : 0) : dmgRoll.total;
 

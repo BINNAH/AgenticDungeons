@@ -77,6 +77,8 @@ export interface Character {
     spell_state: SpellSlotState | null;
     /** TTS voice id for this character (app-defined, e.g. a Kokoro voice). */
     voice_id: string | null;
+    /** Cumulative experience points earned. */
+    xp: number;
     /** Timestamp when the character permanently died (3 failed death saves). Null = alive. Record is kept as a tombstone. */
     died_at: number | null;
     created_at: number;
@@ -120,6 +122,10 @@ export interface CombatState {
     currentTurn: number;  // index into initiative
     enemies: Enemy[];
     log: string[];
+    /** Combatant IDs currently taking the Dodge action (attacks against them have disadvantage until their next turn). */
+    dodging?: string[];
+    /** Combatant IDs with advantage on their next attack roll (e.g. from the Help action). */
+    helped?: string[];
 }
 
 export interface DyingState {
@@ -132,6 +138,8 @@ export interface GameState {
     combat: CombatState | null;
     /** Enemies present in the current scene (not yet in combat) */
     enemies: Enemy[];
+    /** Living enemies left behind at other locations: locationId → enemies */
+    enemiesByLocation?: Record<string, Enemy[]>;
     /** Campaign template ID (if running a pre-built campaign) */
     templateId?: string;
     /** Current location ID within the campaign template */

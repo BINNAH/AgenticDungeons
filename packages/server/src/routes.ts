@@ -3,8 +3,8 @@
  * Live play (messages, streaming, claims) goes over the WebSocket; see hub.ts.
  */
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import {
     CHARACTER_CREATION_NOTE, getCreationClass,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons, startCampaignFromTemplate,
@@ -342,27 +342,34 @@ export function createRoutes(deps: RouteDeps): Router {
 
     // ── Media ────────────────────────────────────────────────────
 
-    router.get('/portraits/:file', (req, res) => {
+    const sendImmutableFile = (res: Response, next: NextFunction, filePath: string, contentType: string) => {
+        res.type(contentType).set('Cache-Control', 'public, max-age=31536000, immutable');
+        res.sendFile(resolve(filePath), err => {
+            if (err && !res.headersSent) next(err);
+        });
+    };
+
+    router.get('/portraits/:file', (req, res, next) => {
         const file = basename(req.params.file);
         const path = join(deps.portraitDir, file);
         if (!/^[\w.-]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Portrait not found.');
-        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+        sendImmutableFile(res, next, path, 'png');
     });
 
-    router.get('/locations/:file', (req, res) => {
+    router.get('/locations/:file', (req, res, next) => {
         const file = basename(req.params.file);
         const path = join(deps.pictureDir, file);
         if (!/^location-[0-9a-f]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Picture not found.');
         // The name is a hash of what was painted, so it never changes.
-        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+        sendImmutableFile(res, next, path, 'png');
     });
 
-    router.get('/combat-pictures/:file', (req, res) => {
+    router.get('/combat-pictures/:file', (req, res, next) => {
         const file = req.params.file;
         if (!/^combat-[0-9a-f-]{36}\.png$/.test(file)) throw new HttpError(404, 'Picture not found.');
         const path = join(deps.combatPictureDir, file);
         if (!existsSync(path)) throw new HttpError(404, 'Picture not found.');
-        res.type('png').set('Cache-Control', 'public, max-age=31536000, immutable').send(readFileSync(path));
+        sendImmutableFile(res, next, path, 'png');
     });
 
     router.get('/voices', async (_req, res) => {
@@ -370,10 +377,10 @@ export function createRoutes(deps: RouteDeps): Router {
         res.json({ voices: await tts.listVoices(), defaultVoice: tts.defaultVoice, enabled: true });
     });
 
-    router.get('/audio/:file', (req, res) => {
-        const hit = audio.read(req.params.file);
+    router.get('/audio/:file', (req, res, next) => {
+        const hit = audio.resolveFile(req.params.file);
         if (!hit) throw new HttpError(404, 'Audio not found.');
-        res.type(hit.contentType).set('Cache-Control', 'public, max-age=31536000, immutable').send(hit.data);
+        sendImmutableFile(res, next, hit.path, hit.contentType);
     });
 
     router.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

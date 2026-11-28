@@ -402,6 +402,129 @@ describe('spells', () => {
         expect(resolveAttack(aria, 'goblin', state, [aria], ctx, again)).toBe(false);
         expect(again.textLines[0]).toMatch(/No target "goblin". No enemies are standing here/);
     });
+
+    it('floors weapon damage at 1 so negative modifiers never heal targets', () => {
+        const { db, campaignId, ctx } = setup();
+        // STR 6 (-2) unarmed strike (damage '1'): raw damage is -1, must floor to 1.
+        addCharacter(db, campaignId, {
+            ...WIZARD,
+            stats: { ...WIZARD.stats!, str: 6 },
+            inventory: { equipped: {}, items: [], gold: 0 },
+        });
+        const [bram] = db.getCampaignCharacters(campaignId);
+        const state = db.loadGameState(campaignId);
+        state.enemies = [GOBLIN()];
+
+        // Roll 19 on d20 (hits AC 15 with +0, not a crit)
+        restore = setRandomSource(() => 0.94);
+        const c = new CombatEventCollector();
+        expect(resolveAttack(bram, 'goblin', state, [bram], ctx, c)).toBe(true);
+        expect(state.enemies[0].hp).toBe(6);
+        expect(c.events.find(e => e.type === 'damage')).toMatchObject({ amount: 1 });
+    });
+
+    it('refuses spells the caster does not know and supports upcasting', () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...WIZARD, level: 3 });
+        addCharacter(db, campaignId, FIGHTER);
+        const chars = db.getCampaignCharacters(campaignId);
+        const [bram, aria] = chars;
+        const state = db.loadGameState(campaignId);
+        state.enemies = [GOBLIN()];
+
+        // Wizard cannot cast Cleric's Cure Wounds on a valid party member
+        const c1 = new CombatEventCollector();
+        expect(resolveCast(bram, 'cure wounds', 'Aria', state, chars, ctx, c1)).toBe(false);
+        expect(c1.textLines[0]).toMatch(/doesn't know or have Cure Wounds prepared/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+
+        // Non-caster Fighter cannot cast Fire Bolt
+        const c2 = new CombatEventCollector();
+        expect(resolveCast(aria, 'fire bolt', 'goblin', state, chars, ctx, c2)).toBe(false);
+        expect(c2.textLines[0]).toMatch(/Aria cannot cast spells/);
+
+        // Exhaust all level-1 slots on a level-3 Wizard; Magic Missile upcasts using a level-2 slot
+        for (let i = 0; i < 4; i++) db.useSpellSlot(bram.id, 1);
+        restore = minRolls();
+        const c3 = new CombatEventCollector();
+        expect(resolveCast(bram, 'magic missile', 'goblin', state, chars, ctx, c3)).toBe(true);
+        expect(c3.textLines[0]).toMatch(/level 2 spell slot \(upcasting Magic Missile\)/);
+        expect(db.getSpellState(bram.id)?.slots[2].used).toBe(1);
+    });
+
+    it('prints "no damage on save" for save-or-nothing spells like Sacred Flame', () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { name: 'Cora', race: 'Human', class: 'cleric', level: 1, stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 } });
+        const [cora] = db.getCampaignCharacters(campaignId);
+        const state = db.loadGameState(campaignId);
+        state.enemies = [GOBLIN()];
+
+        restore = maxRolls(); // Goblin saves -> 0 damage
+        const c = new CombatEventCollector();
+        expect(resolveCast(cora, 'sacred flame', 'goblin', state, [cora], ctx, c)).toBe(true);
+        expect(c.textLines[0]).toContain('(no damage on save)');
+        expect(c.textLines[0]).not.toContain('(half on save)');
+        expect(state.enemies[0].hp).toBe(7);
+    });
+});
+
+describe('dodge, help, and XP persistence', () => {
+    it('Dodge imposes disadvantage on incoming attacks and clears on the actor\'s next turn', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        // Fixed sequence: Aria init 20, Goblin init 1 -> Aria goes first.
+        // Then Goblin attacks Aria with disadvantage: rolls [19, 2] -> takes 2 (MISS).
+        const seq = [0.99, 0.0, 0.94, 0.06];
+        let i = 0;
+        restore = setRandomSource(() => seq[i++] ?? 0.5);
+
+        await run(startCombat, ctx, { enemy_names: [] });
+        const { result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dodge' });
+        const goblinAtk = result.details.events!.find(e => e.type === 'attack');
+        expect(goblinAtk).toMatchObject({ attacker: 'Goblin', target: 'Aria', roll: 2, hit: false });
+        expect(result.content[0].text).toContain('disadvantage: [19, 2] → 2');
+
+        // Start of Aria's Round 2 turn: Dodge has expired
+        expect(db.loadGameState(campaignId).combat?.dodging).toEqual([]);
+    });
+
+    it('Help grants advantage on the ally\'s next attack, then is consumed', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        addCharacter(db, campaignId, WIZARD);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        // Init: Aria 20, Bram 15, Goblin 1.
+        // Aria helps Bram. Bram attacks with advantage: rolls [2, 18] -> takes 18 (HIT).
+        const seq = [0.99, 0.72, 0.0, 0.06, 0.89, 0.5];
+        let i = 0;
+        restore = setRandomSource(() => seq[i++] ?? 0.5);
+
+        await run(startCombat, ctx, { enemy_names: [] });
+        await run(unitAction, ctx, { character_name: 'Aria', action_type: 'help', target: 'Bram' });
+        expect(db.loadGameState(campaignId).combat?.helped).toHaveLength(1);
+
+        const { result } = await run(unitAction, ctx, { character_name: 'Bram', action_type: 'cast', target: 'goblin', detail: 'Fire Bolt' });
+        const bramAtk = result.details.events!.find(e => e.type === 'attack' && e.attacker === 'Bram');
+        expect(bramAtk).toMatchObject({ attacker: 'Bram', roll: 18, hit: true });
+        expect(result.content[0].text).toContain('advantage: [2, 18] → 18');
+        expect(db.loadGameState(campaignId).combat?.helped).toEqual([]);
+    });
+
+    it('awards SRD monster XP to surviving characters and notes level-up readiness', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        // Pre-load XP just under the level-2 threshold (300 XP)
+        db.addXp(aria.id, 260);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        restore = maxRolls();
+        const { text } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(db.getCharacter(aria.id)?.xp).toBe(310);
+        expect(text).toContain('Level up ready: Aria (310/300 XP — ready for level 2!)');
+    });
 });
 
 function GOBLIN() {

@@ -66,7 +66,18 @@ export const moveTo = defineAction({
             }
         }
 
-        const leavingLocation = state.currentLocationId && state.currentLocationId !== target.id;
+        const prevLocationId = state.currentLocationId;
+        const leavingLocation = !!prevLocationId && prevLocationId !== target.id;
+        // Save any surviving enemies left behind at the previous location so they
+        // stay put instead of following the party into already-visited rooms.
+        if (leavingLocation && prevLocationId) {
+            const remaining = (state.combat?.active ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
+            const byLoc = { ...(state.enemiesByLocation ?? {}) };
+            if (remaining.length > 0) byLoc[prevLocationId] = remaining.map(e => ({ ...e }));
+            else delete byLoc[prevLocationId];
+            state.enemiesByLocation = byLoc;
+        }
+
         state.currentLocationId = target.id;
         if (!state.visitedLocations) state.visitedLocations = [];
         const firstVisit = !state.visitedLocations.includes(target.id);
@@ -76,8 +87,9 @@ export const moveTo = defineAction({
         if (state.combat?.active) state.combat = null;
         if (leavingLocation && state.engagedNpc) delete state.engagedNpc;
 
-        // Spawn the location's encounter on the first visit
+        // Spawn the location's encounter on the first visit, or restore enemies still waiting here
         let spawnedEnemies: Enemy[] = [];
+        let returningEnemies: Enemy[] = [];
         if (firstVisit && target.encounter) {
             const entries = target.encounter.enemies;
             spawnedEnemies = entries.map((entry, i) => {
@@ -99,6 +111,14 @@ export const moveTo = defineAction({
             state.enemies = spawnedEnemies;
         } else if (firstVisit) {
             state.enemies = [];
+        } else if (leavingLocation) {
+            returningEnemies = (state.enemiesByLocation?.[target.id] ?? []).filter(e => e.hp > 0).map(e => ({ ...e }));
+            if (state.enemiesByLocation && target.id in state.enemiesByLocation) {
+                const byLoc = { ...state.enemiesByLocation };
+                delete byLoc[target.id];
+                state.enemiesByLocation = byLoc;
+            }
+            state.enemies = returningEnemies;
         }
 
         const lines: string[] = [`## ${target.name}`, `*${target.type}*`, '', target.description];
@@ -118,6 +138,9 @@ export const moveTo = defineAction({
             lines.push('', '**Enemies appeared:**');
             for (const e of spawnedEnemies) lines.push(`- ${e.name}: HP ${e.hp}, AC ${e.ac}, CR ${e.cr}`);
             lines.push('', target.encounter!.description);
+        } else if (returningEnemies.length > 0) {
+            lines.push('', '**Enemies still here:**');
+            for (const e of returningEnemies) lines.push(`- ${e.name}: HP ${e.hp}/${e.hp_max}, AC ${e.ac}, CR ${e.cr}`);
         }
 
         // Aggro encounters: offer a sneak check, or go straight to combat

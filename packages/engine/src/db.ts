@@ -131,6 +131,7 @@ export class GameDB {
         addColumn('characters', charCols, 'spell_state', 'TEXT');
         addColumn('characters', charCols, 'voice_id', 'TEXT');
         addColumn('characters', charCols, 'died_at', 'INTEGER');
+        addColumn('characters', charCols, 'xp', 'INTEGER NOT NULL DEFAULT 0');
 
         const campCols = columnNames('campaigns');
         addColumn('campaigns', campCols, 'game_state', 'TEXT');
@@ -270,7 +271,7 @@ export class GameDB {
             level, backstory: data.backstory || null,
             appearance: data.appearance || null, appearance_expanded: null, portrait: null,
             stats: data.stats || null, hp_max, hp_current, ac,
-            inventory, spell_state, voice_id: null, died_at: null,
+            inventory, spell_state, voice_id: null, xp: 0, died_at: null,
             created_at: now, updated_at: now,
         };
     }
@@ -279,6 +280,7 @@ export class GameDB {
         const { deleted_at: _deleted, campaign_id: _campaign, is_active: _active, joined_at: _joined, auto_combat: _auto, player: _player, ...rest } = row;
         return {
             ...rest,
+            xp: row.xp ?? 0,
             stats: row.stats ? JSON.parse(row.stats) : null,
             inventory: row.inventory ? JSON.parse(row.inventory) : null,
             spell_state: row.spell_state ? JSON.parse(row.spell_state) : null,
@@ -363,6 +365,7 @@ export class GameDB {
         return {
             id, ...updated,
             voice_id: existing.voice_id ?? null,
+            xp: existing.xp ?? 0,
             died_at: existing.died_at ?? null,
             created_at: existing.created_at,
             updated_at: now,
@@ -381,11 +384,13 @@ export class GameDB {
 
     addCharacterToCampaign(campaignId: string, characterId: string): boolean {
         try {
+            const now = Date.now();
             this.db.prepare(`
-                INSERT OR REPLACE INTO campaign_characters (campaign_id, character_id, is_active, joined_at)
+                INSERT INTO campaign_characters (campaign_id, character_id, is_active, joined_at)
                 VALUES (?, ?, 1, ?)
-            `).run(campaignId, characterId, Date.now());
-            this.db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(Date.now(), campaignId);
+                ON CONFLICT(campaign_id, character_id) DO UPDATE SET is_active = 1
+            `).run(campaignId, characterId, now);
+            this.db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(now, campaignId);
             return true;
         } catch {
             return false;
@@ -493,6 +498,17 @@ export class GameDB {
         return { hp: newHp, hp_max: row.hp_max };
     }
 
+    /** Add experience points to a character. Returns the updated XP total. */
+    addXp(characterId: string, amount: number): number | null {
+        const row = this.db.prepare(
+            'SELECT xp FROM characters WHERE id = ? AND deleted_at IS NULL'
+        ).get(characterId) as { xp: number | null } | undefined;
+        if (!row) return null;
+        const newXp = Math.max(0, (row.xp ?? 0) + Math.floor(amount));
+        this.db.prepare('UPDATE characters SET xp = ?, updated_at = ? WHERE id = ?').run(newXp, Date.now(), characterId);
+        return newXp;
+    }
+
     // ── Spell Slots ─────────────────────────────────────────────
 
     getSpellState(characterId: string): SpellSlotState | null {
@@ -518,6 +534,25 @@ export class GameDB {
         slot.used++;
         this.saveSpellState(characterId, state);
         return true;
+    }
+
+    /** Use the lowest available spell slot at or above `minLevel` (supports upcasting). Returns the level used, or null. */
+    useSpellSlotAtLeast(characterId: string, minLevel: number): number | null {
+        const state = this.getSpellState(characterId);
+        if (!state) return null;
+        const levels = Object.keys(state.slots)
+            .map(Number)
+            .filter(lvl => Number.isFinite(lvl) && lvl >= minLevel)
+            .sort((a, b) => a - b);
+        for (const lvl of levels) {
+            const slot = state.slots[lvl];
+            if (slot && slot.used < slot.max) {
+                slot.used++;
+                this.saveSpellState(characterId, state);
+                return lvl;
+            }
+        }
+        return null;
     }
 
     /** Restore all spell slots (long rest). */

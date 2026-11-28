@@ -253,3 +253,39 @@ export function suggestStats(charClass: string | null | undefined, scores: numbe
     order.forEach((ability, i) => { stats[ability] = sorted[i] ?? 10; });
     return stats;
 }
+
+// ── Skill Proficiencies & XP Progression ─────────────────────────────
+
+/** Default class skill proficiencies (5e SRD style). */
+export const CLASS_SKILL_PROFICIENCIES: Record<string, string[]> = {
+    barbarian: ['athletics', 'intimidation', 'nature', 'survival'],
+    bard: ['deception', 'insight', 'perception', 'performance', 'persuasion'],
+    cleric: ['insight', 'medicine', 'persuasion', 'religion'],
+    druid: ['animal_handling', 'medicine', 'nature', 'perception', 'survival'],
+    fighter: ['athletics', 'intimidation', 'perception', 'survival'],
+    monk: ['acrobatics', 'athletics', 'insight', 'stealth'],
+    paladin: ['athletics', 'insight', 'intimidation', 'persuasion', 'religion'],
+    ranger: ['animal_handling', 'athletics', 'nature', 'perception', 'stealth', 'survival'],
+    rogue: ['acrobatics', 'deception', 'investigation', 'perception', 'sleight_of_hand', 'stealth'],
+    sorcerer: ['arcana', 'deception', 'intimidation', 'persuasion'],
+    warlock: ['arcana', 'deception', 'history', 'intimidation', 'investigation'],
+    wizard: ['arcana', 'history', 'insight', 'investigation'],
+};
+
+/** Whether a character's class grants proficiency in a normalized skill name (e.g. "sleight_of_hand"). */
+export function isProficientInSkill(charClass: string | null | undefined, skill: string): boolean {
+    const list = CLASS_SKILL_PROFICIENCIES[(charClass ?? '').toLowerCase()];
+    return !!list && list.includes(skill.toLowerCase().replace(/\s+/g, '_'));
+}
+
+/** 5e SRD cumulative XP required for levels 1–20 (index = level - 1). */
+export const LEVEL_XP_THRESHOLDS = [
+    0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
+    85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000,
+] as const;
+
+/** Cumulative XP required to reach `level + 1`, or null at max level (20). */
+export function xpForNextLevel(level: number): number | null {
+    const idx = Math.max(1, Math.floor(level));
+    return idx < LEVEL_XP_THRESHOLDS.length ? LEVEL_XP_THRESHOLDS[idx] : null;
+}

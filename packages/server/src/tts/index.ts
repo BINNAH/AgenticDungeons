@@ -60,13 +60,20 @@ export class AudioCache {
         }
     }
 
-    /** Read a cached file by name; null for unknown or unsafe names. */
-    read(file: string): { data: Buffer; contentType: string } | null {
+    /** Resolve a cached file to an absolute path and MIME type; null for unknown or unsafe names. */
+    resolveFile(file: string): { path: string; contentType: string } | null {
         const match = /^([a-f0-9]{20})\.(wav|mp3)$/.exec(file);
         if (!match) return null;
         const path = join(this.dir, file);
         if (!existsSync(path)) return null;
-        return { data: readFileSync(path), contentType: match[2] === 'wav' ? 'audio/wav' : 'audio/mpeg' };
+        return { path, contentType: match[2] === 'wav' ? 'audio/wav' : 'audio/mpeg' };
+    }
+
+    /** Read a cached file by name; null for unknown or unsafe names. */
+    read(file: string): { data: Buffer; contentType: string } | null {
+        const hit = this.resolveFile(file);
+        if (!hit) return null;
+        return { data: readFileSync(hit.path), contentType: hit.contentType };
     }
 }
 

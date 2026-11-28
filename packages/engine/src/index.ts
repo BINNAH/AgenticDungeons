@@ -18,6 +18,7 @@ export {
     damagePC, healPC, rollPcSave, getAttackDetails,
     getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
     beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, resolveAttack, resolveCast,
+    markDodging, markHelped,
 } from './rules/combat';
 export * from './npc/brain';
 export * from './actions';

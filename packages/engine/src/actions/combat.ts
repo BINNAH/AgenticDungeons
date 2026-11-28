@@ -10,7 +10,7 @@ import { Type } from '@sinclair/typebox';
 import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
-    advancePlayerTurn, autoStartCombat, beginCombat, resolveAttack, resolveCast,
+    advancePlayerTurn, autoStartCombat, beginCombat, markDodging, markHelped, resolveAttack, resolveCast,
 } from '../rules/combat';
 import { findByName, findCharacter } from '../util';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
@@ -157,6 +157,7 @@ async function resolveUnitAction(
             acted = resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
             break;
         case 'dodge':
+            markDodging(state, char.id);
             collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
             break;
         case 'disengage':
@@ -165,9 +166,12 @@ async function resolveUnitAction(
         case 'dash':
             collector.text(`${char.name} dashes. Movement speed doubled this turn.`);
             break;
-        case 'help':
-            collector.text(`${char.name} takes the Help action, giving ${params.target || 'an ally'} advantage on their next ability check or attack.`);
+        case 'help': {
+            const ally = params.target ? findCharacter(characters, params.target) : characters.find(c => c.id !== char.id && c.died_at == null && (c.hp_current ?? c.hp_max ?? 1) > 0);
+            if (ally && ally.id !== char.id) markHelped(state, ally.id);
+            collector.text(`${char.name} takes the Help action, giving ${ally?.name || params.target || 'an ally'} advantage on their next ability check or attack.`);
             break;
+        }
         default:
             collector.text(`${char.name} attempts: ${params.action_type}${params.detail ? ` (${params.detail})` : ''}.`);
             break;

@@ -63,6 +63,22 @@ describe('read_character / skill_check', () => {
         const { text } = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'juggling', dc: 10 });
         expect(text).toMatch(/Unknown skill "juggling". Valid: athletics/);
     });
+
+    it('adds class proficiency bonus on proficient skills only', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER); // level 1 (+2 prof), STR 16 (+3), DEX 14 (+2)
+        restore = minRolls(); // d20 = 1
+        // Fighter is proficient in Athletics: 1 + (3 + 2) = 6
+        const ath = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'athletics', dc: 6 });
+        expect(ath.text).toContain('d20: 1 +5 = **6** vs DC 6');
+        expect(ath.text).toContain('**PASS**');
+        expect(ath.text).toContain('Proficient (+2 proficiency bonus included).');
+
+        // Fighter is not proficient in Stealth: 1 + 2 = 3
+        const stealth = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'stealth', dc: 5 });
+        expect(stealth.text).toContain('d20: 1 +2 = **3** vs DC 5');
+        expect(stealth.text).not.toContain('Proficient');
+    });
 });
 
 describe('move_to and the campaign map', () => {
@@ -134,6 +150,26 @@ describe('move_to and the campaign map', () => {
         const state = db.loadGameState(campaignId);
         expect(state.enemies.map(e => [e.name, e.srd_index, e.hp])).toEqual([['Goblin Lookout', 'goblin', 7]]);
         expect(state.combat).toBeNull();
+    });
+
+    it('keeps enemies scoped to their location when retreating to an already-visited room', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        addCharacter(db, campaignId, FIGHTER);
+        await run(moveTo, ctx, { location: 'millhaven' });
+        await run(moveTo, ctx, { location: 'forest trail' });
+        await run(moveTo, ctx, { location: 'cave entrance' });
+        expect(db.loadGameState(campaignId).enemies).toHaveLength(1);
+
+        // Retreating to already-visited Forest Trail leaves the goblin at the cave entrance
+        await run(moveTo, ctx, { location: 'forest trail' });
+        expect(db.loadGameState(campaignId).enemies).toEqual([]);
+        expect(buildStateNote(db, campaignId)).not.toContain('Goblin Lookout');
+
+        // Returning to Cave Entrance restores the goblin still waiting there
+        const returned = await run(moveTo, ctx, { location: 'cave entrance' });
+        expect(returned.text).toContain('**Enemies still here:**');
+        expect(returned.text).toContain('Goblin Lookout');
+        expect(db.loadGameState(campaignId).enemies.map(e => e.name)).toEqual(['Goblin Lookout']);
     });
 });
 
