@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import type { CampaignCharacter, Enemy } from '@agentic-dungeons/engine';
+import { GameDB, startCampaignFromTemplate, type CampaignCharacter, type Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
 import { matchExpression } from '../src/images/portraits';
@@ -12,7 +12,8 @@ import { resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
 import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
-import { AudioCache, narrationChunks, SentenceChunker, speakable } from '../src/tts';
+import { AudioCache, NarrationChunker, narrationChunks, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from '../src/tts';
+import { createVoiceCaster } from '../src/tts/voices';
 import { FAKE_MODEL, scriptedLlm } from './helpers';
 
 describe('resolveModel', () => {
@@ -115,6 +116,133 @@ describe('SentenceChunker', () => {
         live.flush();
         expect(streamed.length).toBeGreaterThan(1);
         expect(narrationChunks(text)).toEqual(streamed);
+    });
+});
+
+describe('NarrationChunker', () => {
+    it('separates DM narration and spoken NPC lines, stripping the speaker label from speech', () => {
+        const text = [
+            'Maren leans on her walking stick.',
+            '',
+            '**Elder Maren:** "Those green-skinned devils took my best dairy cow."',
+            '**Brin the Smith**: “Need something sharp? Prices are fair.”',
+            '',
+            'Smoke rises from the forge.',
+        ].join('\n');
+        const streamed: VoicedChunk[] = [];
+        const live = new NarrationChunker(c => streamed.push(c));
+        for (const token of text.match(/\s*[^\s]{1,4}/g)!) live.push(token);
+        live.flush();
+        expect(streamed).toEqual([
+            { speaker: null, text: 'Maren leans on her walking stick.' },
+            { speaker: 'Elder Maren', text: '"Those green-skinned devils took my best dairy cow."' },
+            { speaker: 'Brin the Smith', text: '“Need something sharp? Prices are fair.”' },
+            { speaker: null, text: 'Smoke rises from the forge.' },
+        ]);
+        // Replay must produce identical chunks so AudioCache hits.
+        expect(voicedChunks(text)).toEqual(streamed);
+    });
+
+    it('keeps non-dialogue bold labels, narrator labels, and code blocks as DM narration', () => {
+        const text = [
+            '**Loot:** A dented iron dagger.',
+            '**A locked chest.** Iron. Old.',
+            '**DM:** "Welcome to Millhaven."',
+            '```',
+            '**Elder Maren:** "Not dialogue inside code."',
+            '```',
+        ].join('\n');
+        const chunks = voicedChunks(text);
+        expect(chunks.every(c => c.speaker === null)).toBe(true);
+        expect(chunks.map(c => c.text).join(' ')).toContain('Loot: A dented iron dagger.');
+        expect(chunks.map(c => c.text).join(' ')).toContain('A locked chest.');
+    });
+});
+
+describe('createVoiceCaster', () => {
+    function fakeTts(voices: TtsVoice[], defaultVoice = 'af_heart'): TtsProvider {
+        return {
+            name: 'fake',
+            defaultVoice,
+            listVoices: async () => voices,
+            synthesize: async () => ({ data: Buffer.alloc(0), extension: 'wav' }),
+        };
+    }
+
+    const kokoroVoices: TtsVoice[] = [
+        { id: 'af_heart', name: 'Heart', gender: 'Female', accent: 'American' },
+        { id: 'bf_alice', name: 'Alice', gender: 'Female', accent: 'British' },
+        { id: 'bf_emma', name: 'Emma', gender: 'Female', accent: 'British' },
+        { id: 'bm_george', name: 'George', gender: 'Male', accent: 'British' },
+        { id: 'bm_daniel', name: 'Daniel', gender: 'Male', accent: 'British' },
+        { id: 'am_onyx', name: 'Onyx', gender: 'Male', accent: 'American' },
+    ];
+
+    it('uses DM voice for narration, casts template NPCs by hint, and matches short names', async () => {
+        const db = new GameDB(':memory:');
+        try {
+            const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const caster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
+
+            expect(await caster.voiceFor(null)).toBe('af_heart');
+            expect(await caster.voiceFor('Elder Maren')).toBe('bf_alice');
+            expect(await caster.voiceFor('Maren')).toBe('bf_alice');
+            expect(await caster.voiceFor('Brin the Smith')).toBe('bm_george');
+            expect(await caster.voiceFor('Brin')).toBe('bm_george');
+            expect(db.loadGameState(campaign.id).npcVoices).toEqual({
+                elder_maren: 'bf_alice',
+                brin_the_smith: 'bm_george',
+            });
+        } finally {
+            db.close();
+        }
+    });
+
+    it('avoids colliding with the DM voice and degrades cleanly on other providers', async () => {
+        const db = new GameDB(':memory:');
+        try {
+            const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            db.setCampaignDmVoice(campaign.id, 'bf_alice');
+            const caster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
+
+            // Elder Maren's preferred voice is taken by the DM -> picks another British Female voice.
+            expect(await caster.voiceFor('Elder Maren')).toBe('bf_emma');
+
+            // Different provider without Kokoro IDs -> falls back to matching gender/accent.
+            const otherCampaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const otherVoices: TtsVoice[] = [
+                { id: 'narrator', name: 'Narrator', gender: 'Female', accent: 'American' },
+                { id: 'uk_woman', name: 'UK Woman', gender: 'Female', accent: 'British' },
+                { id: 'uk_man', name: 'UK Man', gender: 'Male', accent: 'British' },
+            ];
+            const otherCaster = createVoiceCaster(db, otherCampaign.id, fakeTts(otherVoices, 'narrator'));
+            expect(await otherCaster.voiceFor('Elder Maren')).toBe('uk_woman');
+            expect(await otherCaster.voiceFor('Brin the Smith')).toBe('uk_man');
+        } finally {
+            db.close();
+        }
+    });
+
+    it('casts persistent distinct voices for improvised NPCs and respects saved PC voices', async () => {
+        const db = new GameDB(':memory:');
+        try {
+            const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const pc = db.createCharacter({ name: 'Aria', class: 'fighter' });
+            db.addCharacterToCampaign(campaign.id, pc.id);
+            db.setCharacterVoice(pc.id, 'am_onyx');
+
+            const caster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
+            expect(await caster.voiceFor('Aria')).toBe('am_onyx');
+
+            const garrett = await caster.voiceFor('Old Garrett');
+            expect(garrett).not.toBe('af_heart');
+            expect(await caster.voiceFor('Old Garrett')).toBe(garrett);
+            const goblin = await caster.voiceFor('Goblin Lookout');
+            expect(goblin).not.toBe('af_heart');
+            expect(goblin).not.toBe(garrett);
+        } finally {
+            db.close();
+        }
     });
 });
 

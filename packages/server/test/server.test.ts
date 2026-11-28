@@ -25,7 +25,11 @@ const synthesize = vi.fn(async (text: string) => ({ data: Buffer.from(`AUDIO:${t
 const tts: TtsProvider = {
     name: 'fake-tts',
     defaultVoice: 'narrator',
-    listVoices: async () => [{ id: 'narrator', name: 'Narrator' }],
+    listVoices: async () => [
+        { id: 'narrator', name: 'Narrator', gender: 'Female', accent: 'American' },
+        { id: 'bf_alice', name: 'Alice', gender: 'Female', accent: 'British' },
+        { id: 'bm_george', name: 'George', gender: 'Male', accent: 'British' },
+    ],
     synthesize,
 };
 const images = { name: 'fake-images', generate: vi.fn(async () => TINY_PNG), release: vi.fn(async () => {}) };
@@ -278,6 +282,48 @@ describe('playing at the table', () => {
         expect(body.transcript[1]).toMatchObject({ name: 'move_to', args: { location: 'forest trail' }, isError: false });
         expect(body.transcript[2].text).toBe('Trees close in. Something watches.');
         expect(JSON.stringify(body.transcript)).not.toMatch(/game-state/);
+    });
+
+    it('voices DM narration and spoken NPC lines in separate character voices, reused on replay', async () => {
+        const reply = [
+            'Maren leans on her stick.',
+            '',
+            '**Elder Maren:** "Those devils took my cow."',
+            '**Brin the Smith:** "Need something sharp?"',
+        ].join('\n');
+        dmScript.push({ text: reply });
+        const beforeCalls = synthesize.mock.calls.length;
+        const since = bob.mark();
+        alice.send({ type: 'say', text: 'I talk to the villagers.' });
+        await bob.waitFor('dm_done', () => true, since);
+
+        const c0 = await bob.waitFor('tts', m => m.index === 0, since);
+        const c1 = await bob.waitFor('tts', m => m.index === 1, since);
+        const c2 = await bob.waitFor('tts', m => m.index === 2, since);
+        expect([c0, c1, c2].map(c => ({ speaker: c.speaker, text: c.text }))).toEqual([
+            { speaker: undefined, text: 'Maren leans on her stick.' },
+            { speaker: 'Elder Maren', text: '"Those devils took my cow."' },
+            { speaker: 'Brin the Smith', text: '"Need something sharp?"' },
+        ]);
+        expect(synthesize.mock.calls.slice(beforeCalls)).toEqual([
+            ['Maren leans on her stick.', 'narrator'],
+            ['"Those devils took my cow."', 'bf_alice'],
+            ['"Need something sharp?"', 'bm_george'],
+        ]);
+
+        // Replaying the same message reuses all three cached multi-voice clips.
+        const afterLive = synthesize.mock.calls.length;
+        const res = await fetch(`${base}/api/campaigns/${campaignId}/narration`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: reply }),
+        });
+        const replayed = (await res.text()).trim().split('\n').map(line => JSON.parse(line));
+        expect(replayed).toEqual([
+            { index: 0, text: 'Maren leans on her stick.', url: c0.url },
+            { index: 1, speaker: 'Elder Maren', text: '"Those devils took my cow."', url: c1.url },
+            { index: 2, speaker: 'Brin the Smith', text: '"Need something sharp?"', url: c2.url },
+        ]);
+        expect(synthesize.mock.calls.length).toBe(afterLive);
     });
 
     it("stops the DM from acting for a character whose player didn't speak", async () => {

@@ -248,7 +248,7 @@ export const talkToNpc = defineAction({
             lines.push('', 'Dialogue bank (pick what fits the beat):');
             for (const key of keys) lines.push(`- *${key}*: "${dialogue[key]}"`);
         }
-        lines.push('', 'Roleplay the scene. Call `end_conversation` when done, or `move_to` to walk away.');
+        lines.push('', `Roleplay the scene (format spoken lines on their own line as \`**${npc.name}:** "..."\`). Call \`end_conversation\` when done, or \`move_to\` to walk away.`);
 
         return textResult(lines.join('\n'), { npcId: npc.id, characterId: char.id });
     },

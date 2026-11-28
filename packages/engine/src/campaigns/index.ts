@@ -15,6 +15,14 @@ import { fileURLToPath } from 'node:url';
 import type { GameDB } from '../db';
 import type { Campaign, GameState } from '../types';
 
+export interface NpcVoiceHint {
+    /** Preferred TTS voice id (e.g. a Kokoro voice like "bf_alice"); used when the provider has it. */
+    id?: string;
+    /** Used to pick a fitting voice on providers that don't have `id`. */
+    gender?: 'female' | 'male';
+    accent?: 'British' | 'American';
+}
+
 export interface CampaignNpc {
     id: string;
     name: string;
@@ -24,6 +32,8 @@ export interface CampaignNpc {
     dialogue: Record<string, string>;
     /** Relative path to a portrait image alongside the campaign JSON. */
     portrait?: string;
+    /** Optional TTS voice preference or casting hint for this NPC. */
+    voice?: string | NpcVoiceHint;
 }
 
 export interface QuestObjective {

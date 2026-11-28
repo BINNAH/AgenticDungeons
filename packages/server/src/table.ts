@@ -29,7 +29,8 @@ import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prom
 import type { PlayerInfo, ServerMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
-import { SentenceChunker, type AudioCache, type TtsProvider } from './tts';
+import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
+import { createVoiceCaster } from './tts/voices';
 
 export interface TableDeps {
     db: GameDB;
@@ -481,20 +482,27 @@ export class Table {
         }
     }
 
-    /** Sentence-chunked TTS of the DM's narration, delivered in order. Null when voice is off. */
+    /** Speaker-aware TTS of the DM's narration and NPC dialogue, delivered in order. Null when voice is off. */
     private startNarration(): TurnNarration | null {
         const { tts, audio, db } = this.deps;
         if (!tts || !db.isTtsEnabled(this.campaignId)) return null;
 
-        const voice = db.getCampaignDmVoice(this.campaignId) ?? tts.defaultVoice;
+        const caster = createVoiceCaster(db, this.campaignId, tts);
         let index = 0;
         let segment = 0;
         let chain: Promise<void> = Promise.resolve();
-        const chunker = new SentenceChunker(text => {
+        const chunker = new NarrationChunker(({ text, speaker }) => {
             const clip = { index: index++, segment };
             chain = chain.then(async () => {
+                const voice = await caster.voiceFor(speaker);
                 const file = await audio.narrate(tts, text, voice);
-                this.broadcast({ type: 'tts', ...clip, text, url: this.deps.audioUrl(file) });
+                this.broadcast({
+                    type: 'tts',
+                    ...clip,
+                    text,
+                    url: this.deps.audioUrl(file),
+                    ...(speaker ? { speaker } : {}),
+                });
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
         });
         return {

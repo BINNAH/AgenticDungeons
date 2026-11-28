@@ -6,7 +6,16 @@ import { useMemo } from 'react';
 import type { CombatCast } from '../components/combat/CombatEvents';
 import { myCharacterIds, usePlay } from '../store/play';
 
-/** Look up an NPC or monster portrait by exact name, unnumbered base name ("Goblin 2" -> "goblin"), or srd_index. */
+const STOP_WORDS = new Set(['the', 'of', 'a', 'an', 'and', 'in', 'at', 'by', 'to']);
+
+function distinctiveWords(name: string): string[] {
+    return name
+        .toLowerCase()
+        .split(/[^a-z0-9']+/)
+        .filter(w => w.length >= 3 && !STOP_WORDS.has(w));
+}
+
+/** Look up an NPC or monster portrait by exact name, unnumbered base name ("Goblin 2" -> "goblin"), srd_index, or unambiguous short name ("Brin" -> "brin the smith"). */
 export function findEntityPortrait(name: string, portraits: Record<string, string>, srdIndex?: string): string | null {
     const key = name.trim().toLowerCase();
     if (!key) return null;
@@ -15,6 +24,15 @@ export function findEntityPortrait(name: string, portraits: Record<string, strin
     if (base !== key && portraits[base]) return portraits[base];
     const srd = srdIndex?.trim().toLowerCase();
     if (srd && portraits[srd]) return portraits[srd];
+    const qWords = distinctiveWords(base);
+    if (qWords.length > 0) {
+        const urls = new Set<string>();
+        for (const [entryKey, url] of Object.entries(portraits)) {
+            const words = new Set(distinctiveWords(entryKey));
+            if (qWords.every(w => words.has(w))) urls.add(url);
+        }
+        if (urls.size === 1) return [...urls][0];
+    }
     return null;
 }
 

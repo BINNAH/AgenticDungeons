@@ -154,3 +154,17 @@ describe('GameDB party order', () => {
         expect(db.listCampaignsWithCharacters()[0].characters.map(c => c.name)).toEqual(order);
     });
 });
+
+describe('GameDB NPC voices', () => {
+    it('atomically saves NPC voice assignments without overwriting other game state', () => {
+        const { db, campaignId } = setup();
+        db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave', currentLocationId: 'millhaven' });
+        db.setNpcVoice(campaignId, 'elder_maren', 'bf_alice');
+        db.setNpcVoice(campaignId, 'brin_the_smith', 'bm_george');
+        expect(db.loadGameState(campaignId)).toMatchObject({
+            templateId: 'goblin_cave',
+            currentLocationId: 'millhaven',
+            npcVoices: { elder_maren: 'bf_alice', brin_the_smith: 'bm_george' },
+        });
+    });
+});

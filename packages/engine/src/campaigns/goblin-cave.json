@@ -11,6 +11,7 @@
       "name": "Elder Maren",
       "role": "quest_giver",
       "portrait": "goblin-cave/elder-maren.webp",
+      "voice": { "id": "bf_alice", "gender": "female", "accent": "British" },
       "description": "A weathered, no-nonsense village elder in her sixties. Missing her left eye from an old goblin raid twenty years ago. Wears a faded green shawl and carries a gnarled walking stick. Tough but fair — she's held Millhaven together through worse.",
       "location": "Millhaven village square",
       "dialogue": {
@@ -25,6 +26,7 @@
       "name": "Brin the Smith",
       "role": "merchant",
       "portrait": "goblin-cave/brin-the-smith.webp",
+      "voice": { "id": "bm_george", "gender": "male", "accent": "British" },
       "description": "A burly half-orc blacksmith with kind eyes and soot-stained hands. Runs the only forge in Millhaven. Will buy or sell weapons and basic supplies.",
       "location": "Millhaven forge",
       "dialogue": {

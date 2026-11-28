@@ -121,7 +121,7 @@ export function Transcript() {
                 const first = item.speaker.split(' & ')[0].toLowerCase();
                 return <PlayerLine item={item} mine={mine} portraitUrl={portraitByName.get(first) ?? null} />;
             }
-            case 'dm': return <DmMessage item={item} />;
+            case 'dm': return <DmMessage item={item} portrait={cast.portrait} />;
             case 'tool': return <ToolCard item={item} cast={cast} />;
             case 'notice': return <Notice item={item} />;
         }

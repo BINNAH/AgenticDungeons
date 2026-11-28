@@ -9,7 +9,8 @@ export { createGameServer, type GameServer, type GameServerOptions } from './app
 export { bindingFromSettings, resolveApiKey, resolveModel, OPENAI_COMPATIBLE, type LlmBinding } from './llm';
 export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings } from './settings';
 export { createLlmNpcBrain } from './npc-brain';
-export { AudioCache, SentenceChunker, speakable, type TtsProvider, type TtsVoice } from './tts';
+export { AudioCache, NarrationChunker, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from './tts';
+export { createVoiceCaster, matchTemplateNpc, type VoiceCaster } from './tts/voices';
 export { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 export { createKokoroGpuTts, KOKORO_GPU_DIR, type KokoroGpuOptions, type KokoroGpuTts } from './tts/kokoro-gpu';
 export { createOpenAiTts } from './tts/openai';

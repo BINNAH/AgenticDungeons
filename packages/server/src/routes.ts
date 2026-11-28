@@ -17,7 +17,8 @@ import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
-import { narrationChunks, type AudioCache, type TtsProvider } from './tts';
+import { voicedChunks, type AudioCache, type TtsProvider } from './tts';
+import { createVoiceCaster } from './tts/voices';
 
 export interface RouteDeps {
     db: GameDB;
@@ -200,18 +201,24 @@ export function createRoutes(deps: RouteDeps): Router {
     router.post('/campaigns/:id/narration', async (req, res) => {
         const campaign = campaignOr404(req.params.id);
         if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
-        const chunks = narrationChunks(requireText(req.body?.text, 'text', 20_000));
-        const voice = db.getCampaignDmVoice(campaign.id) ?? tts.defaultVoice;
+        const chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000));
+        const caster = createVoiceCaster(db, campaign.id, tts);
 
         let gone = false;
         res.on('close', () => { gone = true; });
         let index = 0;
         let failure: Error | null = null;
-        for (const text of chunks) {
+        for (const { text, speaker } of chunks) {
             if (gone) return;
             try {
+                const voice = await caster.voiceFor(speaker);
                 const file = await audio.narrate(tts, text, voice);
-                const clip: NarrationClip = { index: index++, text, url: deps.audioUrl(file) };
+                const clip: NarrationClip = {
+                    index: index++,
+                    text,
+                    url: deps.audioUrl(file),
+                    ...(speaker ? { speaker } : {}),
+                };
                 if (!res.headersSent) res.type('application/x-ndjson').set('Cache-Control', 'no-store');
                 res.write(`${JSON.stringify(clip)}\n`);
             } catch (err) {

@@ -15,6 +15,7 @@ import { finishAnimation, hasAnimated, useAnimations } from '../store/animation'
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
+import { splitDialogueBlocks } from './dialogue';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { splitThink, type Item } from './transcript';
@@ -107,11 +108,57 @@ function VoiceButton({ itemKey, text, streaming }: { itemKey: string; text: stri
     );
 }
 
-export const DmMessage = memo(function DmMessage({ item }: { item: Extract<Item, { kind: 'dm' }> }) {
+function DialogueCallout({ speaker, text, portraitUrl, streaming }: {
+    speaker: string;
+    text: string;
+    portraitUrl: string | null;
+    streaming: boolean;
+}) {
+    const [open, setOpen] = useState(false);
+    return (
+        <>
+            <div className="flex items-start gap-3 rounded-xl bg-surface2/75 border border-gold/20 px-3 py-2.5">
+                {portraitUrl ? (
+                    <button
+                        type="button"
+                        onClick={() => setOpen(true)}
+                        aria-label={`View ${speaker}'s portrait`}
+                        className="group shrink-0 rounded-xl overflow-hidden border border-gold/30 hover:border-gold/60 shadow-sm transition-colors cursor-zoom-in"
+                    >
+                        <img
+                            src={portraitUrl}
+                            alt={speaker}
+                            className="w-11 h-11 sm:w-13 sm:h-13 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
+                            loading="lazy"
+                            draggable={false}
+                        />
+                    </button>
+                ) : (
+                    <Avatar name={speaker} size="md" tone="dm" className="mt-0.5" />
+                )}
+                <div className="min-w-0 flex-1">
+                    <div className="font-display text-[13px] font-semibold tracking-wide text-gold leading-tight mb-0.5 truncate">
+                        {speaker}
+                    </div>
+                    <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
+                </div>
+            </div>
+            {open && portraitUrl && (
+                <Lightbox images={[{ key: speaker, label: speaker, url: portraitUrl }]} start={0} onClose={() => setOpen(false)} />
+            )}
+        </>
+    );
+}
+
+export const DmMessage = memo(function DmMessage({ item, portrait }: {
+    item: Extract<Item, { kind: 'dm' }>;
+    portrait?: (name: string) => string | null;
+}) {
     const inline = splitThink(item.text);
     const thinking = [item.thinking, inline.thinking].filter(Boolean).join('\n\n');
     const text = inline.text;
     const stillThinking = item.streaming && !text;
+    const blocks = splitDialogueBlocks(text);
     return (
         <div className="rounded-2xl bg-surface border border-line px-4 py-3.5">
             <div className="flex items-center gap-2 mb-1.5">
@@ -119,9 +166,33 @@ export const DmMessage = memo(function DmMessage({ item }: { item: Extract<Item,
                 <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />
             </div>
             {thinking && <Thinking text={thinking} live={stillThinking} />}
-            {text
-                ? <MarkdownText text={text} className={cx('text-[15px] text-ink', item.streaming && 'stream-caret')} />
-                : item.streaming && !thinking && <span className="stream-caret text-dim text-sm" />}
+            {blocks.length > 0 ? (
+                <div className="space-y-2.5">
+                    {blocks.map((block, idx) => {
+                        const isLastStreaming = item.streaming && idx === blocks.length - 1;
+                        if (block.kind === 'dialogue') {
+                            return (
+                                <DialogueCallout
+                                    key={idx}
+                                    speaker={block.speaker}
+                                    text={block.text}
+                                    portraitUrl={portrait?.(block.speaker) ?? null}
+                                    streaming={isLastStreaming}
+                                />
+                            );
+                        }
+                        return (
+                            <MarkdownText
+                                key={idx}
+                                text={block.text}
+                                className={cx('text-[15px] text-ink', isLastStreaming && 'stream-caret')}
+                            />
+                        );
+                    })}
+                </div>
+            ) : (
+                item.streaming && !thinking && <span className="stream-caret text-dim text-sm" />
+            )}
         </div>
     );
 });

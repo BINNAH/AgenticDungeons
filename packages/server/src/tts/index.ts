@@ -123,6 +123,174 @@ export class SentenceChunker {
     }
 }
 
+/** A chunk of text to synthesize, attributed to an NPC speaker or null for the DM narrator. */
+export interface VoicedChunk {
+    text: string;
+    speaker: string | null;
+}
+
+const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
+const DIALOGUE_HEADER_RE = /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))[ \t]*(["“])/;
+
+function validSpeaker(raw: string): string | null {
+    const name = raw.trim();
+    if (!name || name.length > 48 || name.split(/\s+/).length > 6) return null;
+    if (NARRATOR_NAMES.has(name.toLowerCase())) return null;
+    return name;
+}
+
+/** True while a line prefix could still turn into `**Name:** "..."` as more characters stream in. */
+function couldBeDialogueHeader(buf: string): boolean {
+    if (buf.includes('\n') || buf.length > 72) return false;
+    const rest = buf.replace(/^[ \t]*(?:>[ \t]*)?/, '');
+    if (rest.length === 0) return true;
+    const ch = rest[0];
+    if (ch !== '*' && ch !== '_') return false;
+    if (rest.length === 1) return true;
+    if (rest[1] !== ch) return false;
+    const body = rest.slice(2);
+    const delim = ch + ch;
+    const closeIdx = body.indexOf(delim);
+    if (closeIdx === -1) {
+        const trimmed = body.endsWith(ch) ? body.slice(0, -1) : body;
+        const namePart = trimmed.endsWith(':') ? trimmed.slice(0, -1) : trimmed;
+        return namePart.length <= 48 && !/[!?:]/.test(namePart) && !namePart.includes(ch);
+    }
+    const beforeClose = body.slice(0, closeIdx);
+    const afterClose = body.slice(closeIdx + 2);
+    const colonInside = beforeClose.endsWith(':');
+    const namePart = colonInside ? beforeClose.slice(0, -1) : beforeClose;
+    if (!namePart.trim() || namePart.length > 48 || /[!?:]/.test(namePart)) return false;
+    if (colonInside) return /^[ \t]*$/.test(afterClose);
+    return afterClose.length === 0 || /^:[ \t]*$/.test(afterClose);
+}
+
+/**
+ * Splits streamed DM output into speakable chunks while tracking `**Name:** "..."`
+ * dialogue lines. Narration uses `speaker: null`; spoken NPC lines strip the
+ * speaker prefix and emit under that speaker's name, flushing cleanly at every
+ * speaker transition so DM prose and NPC speech never share one audio clip.
+ */
+export class NarrationChunker {
+    private mode: 'line_start' | 'narration' | 'dialogue' = 'line_start';
+    private headerBuf = '';
+    private speaker: string | null = null;
+    private inCodeFence = false;
+    private inner: SentenceChunker;
+
+    constructor(
+        private readonly onChunk: (chunk: VoicedChunk) => void,
+        firstMinWords = 6,
+        minWords = 25,
+    ) {
+        this.inner = new SentenceChunker(
+            text => this.onChunk({ text, speaker: this.speaker }),
+            firstMinWords,
+            minWords,
+        );
+    }
+
+    push(delta: string): void {
+        let i = 0;
+        while (i < delta.length) {
+            if (this.mode === 'line_start') {
+                const nl = delta.indexOf('\n', i);
+                if (this.inCodeFence) {
+                    const end = nl === -1 ? delta.length : nl + 1;
+                    const piece = delta.slice(i, end);
+                    this.headerBuf += piece;
+                    if (nl !== -1) {
+                        if (/^[ \t]*```/.test(this.headerBuf)) this.inCodeFence = false;
+                        this.inner.push(this.headerBuf);
+                        this.headerBuf = '';
+                    }
+                    i = end;
+                    continue;
+                }
+                const ch = delta[i++];
+                if (ch === '\n') {
+                    this.inner.push(`${this.headerBuf}\n`);
+                    this.headerBuf = '';
+                    continue;
+                }
+                this.headerBuf += ch;
+                if (/^[ \t]*`{1,2}$/.test(this.headerBuf)) continue;
+                if (/^[ \t]*```/.test(this.headerBuf)) {
+                    this.inCodeFence = true;
+                    this.inner.push(this.headerBuf);
+                    this.headerBuf = '';
+                    this.mode = 'narration';
+                    continue;
+                }
+                const match = DIALOGUE_HEADER_RE.exec(this.headerBuf);
+                if (match) {
+                    const name = validSpeaker(match[1] ?? match[2] ?? '');
+                    if (name) {
+                        this.inner.flush();
+                        this.speaker = name;
+                        this.mode = 'dialogue';
+                        const openingQuote = match[3];
+                        this.headerBuf = '';
+                        this.inner.push(openingQuote);
+                        continue;
+                    }
+                    // Narrator label (e.g. **DM:**) — treat as normal narration.
+                    this.inner.push(this.headerBuf);
+                    this.headerBuf = '';
+                    this.mode = 'narration';
+                    continue;
+                }
+                if (!couldBeDialogueHeader(this.headerBuf)) {
+                    this.inner.push(this.headerBuf);
+                    this.headerBuf = '';
+                    this.mode = 'narration';
+                }
+            } else {
+                const nl = delta.indexOf('\n', i);
+                const end = nl === -1 ? delta.length : nl + 1;
+                const piece = delta.slice(i, end);
+                if (this.mode === 'dialogue') {
+                    if (nl === -1) {
+                        this.inner.push(piece);
+                    } else {
+                        this.inner.push(piece.slice(0, -1));
+                        this.inner.flush();
+                        this.speaker = null;
+                        this.mode = 'line_start';
+                    }
+                } else {
+                    this.inner.push(piece);
+                    if (nl !== -1) this.mode = 'line_start';
+                }
+                i = end;
+            }
+        }
+    }
+
+    /** Emit whatever is left (end of message, or before a tool call). */
+    flush(): void {
+        if (this.headerBuf) {
+            this.inner.push(this.headerBuf);
+            this.headerBuf = '';
+        }
+        this.inner.flush();
+        this.speaker = null;
+        this.mode = 'line_start';
+    }
+}
+
+/**
+ * A finished message cut into the same speaker-attributed chunks live narration
+ * made while it streamed, so replaying it reuses the cached audio.
+ */
+export function voicedChunks(text: string): VoicedChunk[] {
+    const chunks: VoicedChunk[] = [];
+    const chunker = new NarrationChunker(chunk => chunks.push(chunk));
+    for (const piece of text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
+    chunker.flush();
+    return chunks;
+}
+
 /**
  * A finished message cut into the same chunks live narration made of it while
  * it streamed, so replaying it reuses the cached audio. The text goes in a

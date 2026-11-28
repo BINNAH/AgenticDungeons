@@ -590,6 +590,16 @@ export class GameDB {
             .run(enabled ? 1 : 0, Date.now(), campaignId);
     }
 
+    /** Atomically record a cast TTS voice for an NPC in this campaign's game state. */
+    setNpcVoice(campaignId: string, npcKey: string, voiceId: string): void {
+        const state = this.loadGameState(campaignId);
+        if (state.npcVoices?.[npcKey] === voiceId) return;
+        this.saveGameState(campaignId, {
+            ...state,
+            npcVoices: { ...(state.npcVoices ?? {}), [npcKey]: voiceId },
+        });
+    }
+
     /** Close the connection if this instance opened it. */
     close(): void {
         if (this.ownsConnection) this.db.close();

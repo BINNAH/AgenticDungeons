@@ -37,6 +37,8 @@ export interface NarrationClip {
     index: number;
     text: string;
     url: string;
+    /** NPC speaking this clip, when not the DM narrator. */
+    speaker?: string;
 }
 
 /** An illustration of one resolved moment; never part of the model's context. */
