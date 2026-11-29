@@ -13,6 +13,9 @@ data/
 *.db-wal
 *.db-shm
 
+# Local HTTPS certificates and private keys (including custom data folders)
+local-https/
+
 # Secrets
 .env
 .env.*

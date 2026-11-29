@@ -5,6 +5,7 @@
  */
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createGameServer } from './app';
@@ -14,6 +15,7 @@ import {
     stopPreviousInstance, verifyShutdownToken, writeInstance,
 } from './instance';
 import { bindingFromSettings, type LlmBinding } from './llm';
+import { createHttpsSetupRouter, loadHttpsMaterial } from './local-https';
 import { loadSettings } from './settings';
 import { createServerControl } from './server-control';
 import type { TtsProvider } from './tts';
@@ -24,6 +26,7 @@ import { createOpenAiTts } from './tts/openai';
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
 
 const settings = loadSettings();
+const httpsMaterial = settings.https ? loadHttpsMaterial(settings.https) : null;
 await stopPreviousInstance(settings.dataDir);
 
 let llm: LlmBinding | null = null;
@@ -81,6 +84,7 @@ app.use('/api/server-control', createServerControl({
     busy: () => game.busy,
 }));
 app.use('/api', game.router);
+if (httpsMaterial && settings.https) app.use('/local-https', createHttpsSetupRouter(httpsMaterial, settings.https.port));
 
 app.post(SHUTDOWN_PATH, (req, res) => {
     if (!isLoopback(req.socket.remoteAddress) || !verifyShutdownToken(shutdownToken, req.header(SHUTDOWN_HEADER))) {
@@ -100,8 +104,11 @@ if (existsSync(webDist)) {
 
 const server = createServer(app);
 game.attachWebSocket(server, '/ws');
+const secureServer = httpsMaterial ? createHttpsServer({ key: httpsMaterial.key, cert: httpsMaterial.cert }, app) : null;
+if (secureServer) game.attachWebSocket(secureServer, '/ws');
+const listeners = secureServer ? [server, secureServer] : [server];
 
-server.listen(settings.port, settings.host, () => {
+function reportReady() {
     const addr = server.address();
     const boundPort = typeof addr === 'object' && addr ? addr.port : settings.port;
     writeInstance(settings.dataDir, {
@@ -112,6 +119,7 @@ server.listen(settings.port, settings.host, () => {
     });
     const lines = [
         `AgenticDungeons running at http://localhost:${boundPort}`,
+        settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
         `  Pictures : ${images ? `${images.name}${settings.images.provider === 'comfyui' && settings.images.freeAfter ? ' (freed after each batch)' : ' (kept loaded)'}` : 'off (COMFYUI_URL)'}`,
@@ -119,21 +127,24 @@ server.listen(settings.port, settings.host, () => {
         existsSync(webDist) ? '' : '  (Web UI not built yet; the API is at /api and the WebSocket at /ws.)',
     ];
     console.log(lines.filter(Boolean).join('\n'));
-});
+}
 
 let shuttingDown = false;
-const shutdown = (reason?: string) => {
+const shutdown = (reason?: string, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
     game.close();
-    server.close(() => process.exit(0));
-    server.closeIdleConnections?.();
+    let remaining = listeners.length;
+    for (const listener of listeners) {
+        listener.close(() => { if (--remaining === 0) process.exit(exitCode); });
+        listener.closeIdleConnections();
+    }
     setTimeout(() => {
-        server.closeAllConnections?.();
-        process.exit(0);
+        for (const listener of listeners) listener.closeAllConnections();
+        process.exit(exitCode);
     }, 2000).unref();
 };
 process.on('SIGINT', () => shutdown('SIGINT'));
@@ -148,3 +159,22 @@ process.on('exit', () => {
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
 });
+
+async function listen(listener: typeof server | NonNullable<typeof secureServer>, port: number): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+        listener.once('error', reject);
+        listener.listen(port, settings.host, () => {
+            listener.removeListener('error', reject);
+            resolve();
+        });
+    });
+}
+
+try {
+    if (secureServer && settings.https) await listen(secureServer, settings.https.port);
+    await listen(server, settings.port);
+    reportReady();
+} catch (error) {
+    console.error(`Could not listen for the game: ${(error as Error).message}. Check PORT and HTTPS_PORT, or stop the other app using those ports.`);
+    shutdown('listener failed', 1);
+}

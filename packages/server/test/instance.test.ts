@@ -3,7 +3,8 @@
  * two-process test launching `main.ts` twice on the same port and data dir.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { get as httpsGet } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import {
     clearInstance, isLoopback, loopbackHostFor, pidFilePath, readInstance,
     SHUTDOWN_HEADER, SHUTDOWN_PATH, stopPreviousInstance, verifyShutdownToken, writeInstance,
 } from '../src/instance';
+import { findOpenSsl, generateLocalCertificates } from '../src/https-certificates';
 
 const MAIN_TS = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 const LAUNCHER = fileURLToPath(new URL('../bin/start.mjs', import.meta.url));
@@ -21,6 +23,8 @@ const TSX_LOADER = pathToFileURL(join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 
 
 const children: ChildProcess[] = [];
 const tempDirs: string[] = [];
+let openssl: string | undefined;
+try { openssl = findOpenSsl(); } catch { /* HTTPS integration needs the optional setup tool. */ }
 type Control = { instanceId: string; restartToken: string };
 type Status = { dm: { model: string } };
 type CharacterResponse = { character: { id: string; name: string } };
@@ -54,6 +58,7 @@ function startMain(dataDir: string, port: number, supervised = false, envPatch: 
         LLM_MODEL: '',
         TTS_PROVIDER: 'none',
         COMFYUI_URL: '',
+        HTTPS_PORT: '', HTTPS_CERT_FILE: '', HTTPS_KEY_FILE: '', HTTPS_CA_FILE: '',
         ...envPatch,
     };
     const child = spawn(process.execPath, supervised ? [LAUNCHER] : ['--import', TSX_LOADER, MAIN_TS], { cwd: dataDir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -132,6 +137,36 @@ describe('instance helpers', () => {
 });
 
 describe('graceful server replacement', () => {
+    it.skipIf(!openssl)('replaces and shuts down both HTTP and HTTPS listeners together', async () => {
+        const dir = makeTempDir();
+        const port = await freePort();
+        let httpsPort = await freePort();
+        while (httpsPort === port) httpsPort = await freePort();
+        const certificates = generateLocalCertificates(join(dir, 'certs'), [], openssl);
+        const tls = {
+            HTTPS_PORT: String(httpsPort), HTTPS_CERT_FILE: certificates.certFile,
+            HTTPS_KEY_FILE: certificates.keyFile, HTTPS_CA_FILE: certificates.caFile,
+        };
+        const status = () => new Promise<number>((resolve, reject) => {
+            const request = httpsGet(`https://127.0.0.1:${httpsPort}/api/status`, { ca: readFileSync(certificates.caFile) }, response => {
+                response.resume();
+                response.on('end', () => resolve(response.statusCode!));
+            });
+            request.on('error', reject);
+        });
+        const first = startMain(dir, port, false, tls);
+        await first.ready;
+        expect(await status()).toBe(200);
+        expect((await fetch(`http://127.0.0.1:${port}/local-https/certificate.cer`)).status).toBe(200);
+        const second = startMain(dir, port, false, tls);
+        const [exit] = await Promise.all([first.exited, second.ready]);
+        expect(exit).toBe(0);
+        expect(await status()).toBe(200);
+        expect(await stopPreviousInstance(dir, { log: () => {} })).toBe(true);
+        expect(await second.exited).toBe(0);
+        await expect(status()).rejects.toThrow();
+    }, 20_000);
+
     it('restarts repeatedly in the same launcher, reloads .env, and keeps saved characters', async () => {
         const dir = makeTempDir();
         const port = await freePort();

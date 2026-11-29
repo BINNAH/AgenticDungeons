@@ -8,6 +8,7 @@
  * on its chosen path to `handleWebSocket`.
  */
 import type { Server } from 'node:http';
+import type { Server as HttpsServer } from 'node:https';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -62,7 +63,7 @@ export interface GameServer {
     /** Take a WebSocket that the host already upgraded. */
     handleWebSocket(ws: WebSocket): void;
     /** Convenience for standalone servers: accept upgrades on `path`. */
-    attachWebSocket(server: Server, path?: string): void;
+    attachWebSocket(server: Server | HttpsServer, path?: string): void;
     db: GameDB;
     store: SessionStore;
     /** A DM turn is running or queued at any table. */

@@ -50,10 +50,20 @@ export type ImageSettings =
         freeAfter?: boolean;
     };
 
+export interface HttpsSettings {
+    port: number;
+    certFile: string;
+    keyFile: string;
+    /** Optional public local CA certificate offered to phones for installation. */
+    caFile?: string;
+}
+
 export interface ServerSettings {
     dataDir: string;
     host: string;
     port: number;
+    /** Additional HTTPS listener; the existing HTTP address stays available. */
+    https: HttpsSettings | null;
     llm: LlmSettings | null;
     tts: TtsSettings;
     images: ImageSettings;
@@ -75,6 +85,23 @@ function bool(value: string | undefined): boolean | undefined {
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettings {
+    const port = num(env.PORT) ?? 3500;
+    let https: HttpsSettings | null = null;
+    if (env.HTTPS_CERT_FILE || env.HTTPS_KEY_FILE || env.HTTPS_PORT || env.HTTPS_CA_FILE) {
+        if (!env.HTTPS_CERT_FILE?.trim() || !env.HTTPS_KEY_FILE?.trim()) {
+            throw new Error('HTTPS needs both HTTPS_CERT_FILE and HTTPS_KEY_FILE. Run npm run https:setup -- <your LAN IP>, or set both paths in .env.');
+        }
+        const httpsPort = env.HTTPS_PORT ? Number(env.HTTPS_PORT) : 3443;
+        if (!Number.isInteger(httpsPort) || httpsPort < 1 || httpsPort > 65535 || httpsPort === port) {
+            throw new Error('HTTPS_PORT must be a port from 1 to 65535, different from PORT (HTTP).');
+        }
+        https = {
+            port: httpsPort,
+            certFile: resolve(env.HTTPS_CERT_FILE.trim()),
+            keyFile: resolve(env.HTTPS_KEY_FILE.trim()),
+            caFile: env.HTTPS_CA_FILE?.trim() ? resolve(env.HTTPS_CA_FILE.trim()) : undefined,
+        };
+    }
     const llm: LlmSettings | null = env.LLM_PROVIDER && env.LLM_MODEL
         ? {
             provider: env.LLM_PROVIDER.trim(),
@@ -123,7 +150,8 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
     return {
         dataDir: resolve(env.AGENTIC_DUNGEONS_DATA || 'data'),
         host: env.HOST || '0.0.0.0',
-        port: num(env.PORT) ?? 3500,
+        port,
+        https,
         llm,
         tts,
         images,

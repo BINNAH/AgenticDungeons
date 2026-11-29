@@ -74,6 +74,45 @@ opening a plain `http://` LAN address needs an HTTPS address for the game, or
 can use the phone keyboard’s dictation button instead. The mic control shows
 help when the page or browser cannot use in-app dictation.
 
+#### HTTPS for phones on your local network
+
+The standalone server can serve HTTPS alongside its existing HTTP address.
+On the server computer, run:
+
+```bash
+npm run https:setup -- <your LAN IP>
+npm start
+```
+
+This needs OpenSSL (Git for Windows includes it; elsewhere install OpenSSL or
+set `OPENSSL_PATH`). Setup generates certificates under `data/local-https/`
+(or your configured data folder) and adds HTTPS settings to `.env`. It does
+not install certificates into any device's trust store. Private keys stay in
+that ignored directory and are never served to browsers.
+
+On your phone, open **`http://<your LAN IP>:3500/local-https`**. That page offers
+the public certificate and instructions for iPhone/iPad and Android. Install
+it only for your own server. On iPhone/iPad, installation also needs the
+separate full-trust switch under Settings → General → About → Certificate
+Trust Settings ([Apple's instructions](https://support.apple.com/en-us/102390)).
+Then open **`https://<your LAN IP>:3443`**. Choose your character again if asked;
+the campaigns are shared with HTTP. Allow port 3443 on your computer's private
+network if its firewall blocks the connection.
+
+The HTTPS address uses a different port; adding `https://` to port 3500 does
+not work. A certificate warning must be resolved by trusting the local CA;
+clicking through a warning does not reliably enable microphone access.
+Regenerate the server certificate if the LAN IP changes or after a year:
+rerun the setup command, then restart. The CA is reused, so devices that
+already trust it do not need to install it again.
+
+For an existing certificate, set `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` to its
+PEM files, with optional `HTTPS_PORT` (default 3443). `HTTPS_CA_FILE` is only
+needed to offer a local CA download. Remove the four `HTTPS_*` settings to
+return to HTTP only. The HTTPS listener is part of `npm start` / `npm run dev`,
+and serves the built web UI (`npm run build`); Vite's separate development
+server remains HTTP.
+
 ### Voice on an NVIDIA GPU
 
 `TTS_PROVIDER=kokoro-gpu` runs the same Kokoro voices on the GPU, around 100×

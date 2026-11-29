@@ -16,6 +16,7 @@
     "typecheck": "tsc -p packages/engine && tsc -p packages/server && tsc -p packages/mcp && tsc -p packages/web",
     "build": "npm run build -w @agentic-dungeons/web",
     "start": "node packages/server/bin/start.mjs",
+    "https:setup": "tsx packages/server/src/setup-https.ts",
     "dev": "tsx watch packages/server/src/main.ts",
     "dev:web": "npm run dev -w @agentic-dungeons/web",
     "mcp": "node packages/mcp/bin/agentic-dungeons-mcp.mjs",
