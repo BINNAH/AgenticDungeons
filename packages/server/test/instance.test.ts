@@ -3,7 +3,7 @@
  * two-process test launching `main.ts` twice on the same port and data dir.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,11 +15,19 @@ import {
 } from '../src/instance';
 
 const MAIN_TS = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+const LAUNCHER = fileURLToPath(new URL('../bin/start.mjs', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const TSX_LOADER = pathToFileURL(join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
 
 const children: ChildProcess[] = [];
 const tempDirs: string[] = [];
+type Control = { instanceId: string; restartToken: string };
+type Status = { dm: { model: string } };
+type CharacterResponse = { character: { id: string; name: string } };
+
+async function getJson<T>(url: string): Promise<T> {
+    return await (await fetch(url)).json() as T;
+}
 
 function makeTempDir(): string {
     const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-instance-'));
@@ -36,7 +44,7 @@ async function freePort(): Promise<number> {
     return port;
 }
 
-function startMain(dataDir: string, port: number): { child: ChildProcess; stdout: () => string; stderr: () => string; ready: Promise<void>; exited: Promise<number | null> } {
+function startMain(dataDir: string, port: number, supervised = false, envPatch: NodeJS.ProcessEnv = {}): { child: ChildProcess; stdout: () => string; stderr: () => string; ready: Promise<void>; exited: Promise<number | null> } {
     const env: NodeJS.ProcessEnv = {
         ...process.env,
         AGENTIC_DUNGEONS_DATA: dataDir,
@@ -46,8 +54,9 @@ function startMain(dataDir: string, port: number): { child: ChildProcess; stdout
         LLM_MODEL: '',
         TTS_PROVIDER: 'none',
         COMFYUI_URL: '',
+        ...envPatch,
     };
-    const child = spawn(process.execPath, ['--import', TSX_LOADER, MAIN_TS], { cwd: dataDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, supervised ? [LAUNCHER] : ['--import', TSX_LOADER, MAIN_TS], { cwd: dataDir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     children.push(child);
     let out = '';
     let err = '';
@@ -123,6 +132,66 @@ describe('instance helpers', () => {
 });
 
 describe('graceful server replacement', () => {
+    it('restarts repeatedly in the same launcher, reloads .env, and keeps saved characters', async () => {
+        const dir = makeTempDir();
+        const port = await freePort();
+        const base = `http://127.0.0.1:${port}/api`;
+        const writeEnv = (model: string) => writeFileSync(join(dir, '.env'),
+            `LLM_PROVIDER=openai-compatible\nLLM_BASE_URL=http://127.0.0.1:9/v1\nLLM_MODEL=${model}\n`);
+        writeEnv('before-restart');
+        const running = startMain(dir, port, true, { LLM_PROVIDER: undefined, LLM_BASE_URL: undefined, LLM_MODEL: undefined });
+        await running.ready;
+        expect((await getJson<Status>(`${base}/status`)).dm.model).toBe('openai-compatible / before-restart');
+        const created = await fetch(`${base}/characters`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Restart Hero', class: 'fighter' }),
+        });
+        expect(created.status).toBe(201);
+        const { character } = await created.json() as CharacterResponse;
+
+        for (const model of ['after-restart', 'second-restart']) {
+            const previous = readInstance(dir)!;
+            const control = await getJson<Control>(`${base}/server-control`);
+            writeEnv(model);
+            const response = await fetch(`${base}/server-control/restart`, {
+                method: 'POST', headers: { 'x-restart-token': control.restartToken, Origin: `http://localhost:${port}` },
+            });
+            expect(response.status).toBe(202);
+            expect(await response.json()).toEqual({ instanceId: control.instanceId });
+            await expect.poll(async () => {
+                try { return (await getJson<Status>(`${base}/status`)).dm.model; }
+                catch { return null; }
+            }, { timeout: 10_000 }).toBe(`openai-compatible / ${model}`);
+            expect(readInstance(dir)?.pid).not.toBe(previous.pid);
+            const current = await getJson<Control>(`${base}/server-control`);
+            expect(current.instanceId).not.toBe(control.instanceId);
+            expect(current.restartToken).not.toBe(control.restartToken);
+            expect((await getJson<CharacterResponse>(`${base}/characters/${character.id}`)).character.name).toBe('Restart Hero');
+            expect(running.child.exitCode).toBeNull();
+        }
+
+        // Ordinary shutdowns must stop the launcher too, without respawning.
+        expect(await stopPreviousInstance(dir, { log: () => {} })).toBe(true);
+        expect(await running.exited).toBe(0);
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    }, 30_000);
+
+    it('surfaces startup failures after a restart without a respawn loop', async () => {
+        const dir = makeTempDir();
+        const port = await freePort();
+        writeFileSync(join(dir, '.env'), 'TTS_PROVIDER=none\n');
+        const running = startMain(dir, port, true, { TTS_PROVIDER: undefined });
+        await running.ready;
+        const control = await getJson<Control>(`http://127.0.0.1:${port}/api/server-control`);
+        writeFileSync(join(dir, '.env'), 'TTS_PROVIDER=invalid-test-provider\n');
+        expect((await fetch(`http://127.0.0.1:${port}/api/server-control/restart`, {
+            method: 'POST', headers: { 'x-restart-token': control.restartToken },
+        })).status).toBe(202);
+        expect(await running.exited).toBe(1);
+        expect(running.stderr()).toContain('Unknown TTS_PROVIDER');
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    }, 20_000);
+
     it('gracefully shuts down an existing server when a second instance starts on the same port', async () => {
         const dir = makeTempDir();
         const port = await freePort();

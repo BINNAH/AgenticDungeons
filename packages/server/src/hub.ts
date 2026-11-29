@@ -83,6 +83,10 @@ export class Hub {
         return this.tables.get(sessionId);
     }
 
+    get busy(): boolean {
+        return [...this.tables.values()].some(table => table.busy);
+    }
+
     close(): void {
         this.closed = true;
         clearInterval(this.heartbeat);

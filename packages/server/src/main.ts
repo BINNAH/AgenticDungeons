@@ -15,6 +15,7 @@ import {
 } from './instance';
 import { bindingFromSettings, type LlmBinding } from './llm';
 import { loadSettings } from './settings';
+import { createServerControl } from './server-control';
 import type { TtsProvider } from './tts';
 import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 import { createKokoroGpuTts, type KokoroGpuTts } from './tts/kokoro-gpu';
@@ -74,6 +75,11 @@ const game = createGameServer({
 
 const shutdownToken = createShutdownToken();
 const app = express();
+const supervised = process.env.AGENTIC_DUNGEONS_SUPERVISED === '1' && process.connected;
+app.use('/api/server-control', createServerControl({
+    restart: supervised ? () => process.send?.({ type: 'restart' }) : undefined,
+    busy: () => game.busy,
+}));
 app.use('/api', game.router);
 
 app.post(SHUTDOWN_PATH, (req, res) => {
@@ -132,6 +138,12 @@ const shutdown = (reason?: string) => {
 };
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
+if (supervised) {
+    process.on('message', (message: { type?: string; reason?: string }) => {
+        if (message?.type === 'shutdown') shutdown(message.reason);
+    });
+    process.on('disconnect', () => shutdown('launcher disconnected'));
+}
 process.on('exit', () => {
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();

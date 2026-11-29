@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import { IconBook, IconChevronRight, IconLayers, IconPlus, IconTrash } from '../components/icons';
+import { RestartServerButton } from '../components/ServerControl';
 import { Avatar, Badge, confirmDialog, cx, IconButton, Spinner } from '../components/ui';
 import { api } from '../lib/api';
 import type { CharacterView } from '../lib/types';
@@ -74,6 +75,7 @@ export function ChooseCharacterPage() {
 
     return (
         <div className="flex-1">
+            <div className="max-w-5xl mx-auto flex justify-end px-3 pt-3"><RestartServerButton /></div>
             <main className="max-w-xl mx-auto px-4 pt-10 pb-8 safe-top">
                 <div className="text-center mb-8">
                     <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={28} /></div>

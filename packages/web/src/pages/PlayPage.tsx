@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconBack, IconMusic, IconMute, IconSettings, IconVolume, IconX } from '../components/icons';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
+import { RestartServerButton } from '../components/ServerControl';
 import { Button, cx, Drawer, IconButton, Modal, Spinner, Toggle } from '../components/ui';
 import { Composer, SeatBar } from '../play/Composer';
 import { PhoneStrip, TablePanel } from '../play/TablePanel';
@@ -161,6 +162,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                 </div>
                 <ContextMeter />
                 <ConnectionDot />
+                <RestartServerButton />
                 {ttsServer && ttsEnabled && (
                     <IconButton label={voice ? 'Mute the DM voice' : 'Hear the DM voice'} active={voice}
                         onClick={() => { setSettings({ voice: !voice }); if (!voice) browserPlayer.unlock(); }}>

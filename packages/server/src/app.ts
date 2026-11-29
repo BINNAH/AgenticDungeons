@@ -65,6 +65,8 @@ export interface GameServer {
     attachWebSocket(server: Server, path?: string): void;
     db: GameDB;
     store: SessionStore;
+    /** A DM turn is running or queued at any table. */
+    readonly busy: boolean;
     close(): void;
 }
 
@@ -139,6 +141,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         router,
         db,
         store,
+        get busy() { return hub.busy; },
         handleWebSocket: ws => hub.handle(ws),
         attachWebSocket(server, path = '/ws') {
             const wss = new WebSocketServer({ noServer: true });

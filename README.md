@@ -30,6 +30,18 @@ npm run build            # the web UI
 npm start                # http://localhost:3500 — API at /api, WebSocket at /ws
 ```
 
+When you open the app at **localhost on the server computer**, **Restart server**
+in the top bar reloads server code and `.env` settings. The page waits for the
+new process and refreshes automatically; other players reconnect to their
+tables. Saved campaigns and characters remain in place. Finish or stop an
+active DM turn before restarting, and save any unfinished form edits.
+
+Start with `npm start` to enable this button. After first installing this
+feature, restart once from the terminal to use the new launcher. Frontend
+source changes still need `npm run build` before restarting; dependency changes
+still need `npm install`. `npm run dev` continues to reload server code on file
+changes. If a restart fails, its error appears in the original terminal.
+
 | Feature | Default | To change |
 |---|---|---|
 | DM model | none: set one | `LLM_PROVIDER` + `LLM_MODEL` (+ key, or `LLM_BASE_URL` for local) |
