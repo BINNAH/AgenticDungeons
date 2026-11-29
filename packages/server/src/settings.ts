@@ -31,6 +31,8 @@ export type TtsSettings =
     | { provider: 'kokoro'; voice?: string }
     /** Kokoro on an NVIDIA GPU: a Python server (packages/server/kokoro-gpu) started with uv. */
     | { provider: 'kokoro-gpu'; voice?: string; port: number }
+    /** Qwen3-TTS on an NVIDIA GPU: expressive VoiceDesign/CustomVoice server (packages/server/qwen-tts-gpu) started with uv. */
+    | { provider: 'qwen3-tts'; voice?: string; port: number; model?: string }
     /** Any OpenAI-style /audio/speech endpoint: Kokoro-FastAPI, OpenAI, ... */
     | { provider: 'openai-compatible'; baseUrl: string; apiKey?: string; model?: string; voice?: string; voices?: string[] };
 
@@ -133,8 +135,15 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         tts = { provider: 'kokoro', voice: env.TTS_VOICE?.trim() || undefined };
     } else if (ttsProvider === 'kokoro-gpu') {
         tts = { provider: 'kokoro-gpu', voice: env.TTS_VOICE?.trim() || undefined, port: num(env.TTS_GPU_PORT) ?? 3501 };
+    } else if (ttsProvider === 'qwen3-tts') {
+        tts = {
+            provider: 'qwen3-tts',
+            voice: env.TTS_VOICE?.trim() || undefined,
+            port: num(env.TTS_GPU_PORT) ?? 3502,
+            model: env.TTS_MODEL?.trim() || undefined,
+        };
     } else {
-        throw new Error(`Unknown TTS_PROVIDER "${ttsProvider}". Use kokoro, kokoro-gpu, openai-compatible, or none.`);
+        throw new Error(`Unknown TTS_PROVIDER "${ttsProvider}". Use kokoro, kokoro-gpu, qwen3-tts, openai-compatible, or none.`);
     }
 
     const images: ImageSettings = env.COMFYUI_URL

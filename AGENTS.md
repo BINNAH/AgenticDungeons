@@ -129,18 +129,23 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - `kokoro-js` is an optional dependency (heavy ML runtime). Code must still
   work when it's absent (`isKokoroAvailable()`).
 
-## GPU voice (packages/server/kokoro-gpu)
+## GPU voice (packages/server/kokoro-gpu, packages/server/qwen-tts-gpu)
 
 - `TTS_PROVIDER=kokoro-gpu`: `tts/kokoro-gpu.ts` runs `uv run server.py` there
   (FastAPI + PyTorch Kokoro, OpenAI-style `/v1/audio/speech`) and talks to it
-  with the openai-compatible client. The only Python in the repo; uv-managed,
-  `uv.lock` committed, `.venv` ignored.
-- kokoro/misaki need Python ≤ 3.12 (`.python-version` pins 3.12). Torch comes
+  with the openai-compatible client. uv-managed, `uv.lock` committed, `.venv`
+  ignored.
+- `TTS_PROVIDER=qwen3-tts`: `tts/qwen-gpu.ts` runs `uv run server.py` in
+  `packages/server/qwen-tts-gpu` (FastAPI + PyTorch `qwen-tts`, defaulting to
+  `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` on port 3502) and forwards per-chunk
+  stage directions via the OpenAI-style `instructions` field. Also supports
+  `CustomVoice` checkpoints via `TTS_MODEL`.
+- kokoro/misaki and qwen-tts need Python ≤ 3.12 (`.python-version` pins 3.12). Torch comes
   from the cu128 index on Windows/Linux. `en-core-web-sm` is a direct
-  dependency because misaki otherwise `pip install`s it at runtime, which
+  dependency in `kokoro-gpu` because misaki otherwise `pip install`s it at runtime, which
   fails in a uv venv.
-- The child exits when its stdin closes (`--exit-with-stdin`), so it can't
-  outlive the Node process. A Kokoro GPU server already on the port is reused.
+- Both GPU voice children exit when stdin closes (`--exit-with-stdin`), so they
+  can't outlive the Node process. A matching server already on the port is reused.
 - kokoro-js on the GPU isn't an option on Windows: onnxruntime-node has no CUDA
   build there, and DirectML was slower than the CPU for Kokoro. CPU kokoro-js
   is the fallback.

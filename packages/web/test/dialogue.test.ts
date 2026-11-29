@@ -24,6 +24,19 @@ describe('parseDialogueLine', () => {
         });
     });
 
+    it('parses optional stage directions on dialogue lines', () => {
+        expect(parseDialogueLine('**Brin** *(panicked, shouting)*: "Get back!"')).toEqual({
+            speaker: 'Brin',
+            direction: 'panicked, shouting',
+            text: '"Get back!"',
+        });
+        expect(parseDialogueLine('**Elder Maren:** *(weary sigh)* “Third raid this month.”')).toEqual({
+            speaker: 'Elder Maren',
+            direction: 'weary sigh',
+            text: '“Third raid this month.”',
+        });
+    });
+
     it('ignores non-dialogue bold labels and narrator prefixes', () => {
         expect(parseDialogueLine('**Loot:** A dented iron dagger.')).toBeNull();
         expect(parseDialogueLine('**A locked chest.** Iron. Old.')).toBeNull();
@@ -61,6 +74,17 @@ describe('splitDialogueBlocks', () => {
         ]);
     });
 
+    it('separates consecutive lines from the same speaker when their stage direction changes', () => {
+        const text = [
+            '**Brin** *(gruff, steady)*: "Keep your voice down."',
+            '**Brin** *(panicked, shouting)*: "Watch out behind you!"',
+        ].join('\n');
+        expect(splitDialogueBlocks(text)).toEqual([
+            { kind: 'dialogue', speaker: 'Brin', direction: 'gruff, steady', text: '"Keep your voice down."' },
+            { kind: 'dialogue', speaker: 'Brin', direction: 'panicked, shouting', text: '"Watch out behind you!"' },
+        ]);
+    });
+
     it('does not parse bold lines inside fenced code blocks', () => {
         const text = '```\n**Elder Maren:** "Not a callout."\n```';
         expect(splitDialogueBlocks(text)).toEqual([{ kind: 'narration', text }]);
@@ -72,6 +96,9 @@ describe('dialogueVoiceText', () => {
         expect(dialogueVoiceText('Elder Maren', '"Third raid this month."')).toBe('**Elder Maren:** "Third raid this month."');
         expect(dialogueVoiceText('Elder Maren', '"Third raid this month."\n\n"50 gold pieces to clear the cave."')).toBe(
             '**Elder Maren:** "Third raid this month."\n**Elder Maren:** "50 gold pieces to clear the cave."',
+        );
+        expect(dialogueVoiceText('Brin', '"Get back!"', 'panicked, shouting')).toBe(
+            '**Brin** *(panicked, shouting)*: "Get back!"',
         );
     });
 });

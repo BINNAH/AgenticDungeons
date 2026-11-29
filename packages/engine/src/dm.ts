@@ -20,12 +20,13 @@ const DM_STYLE = `## Voice & Style
 Talk like a real tabletop DM: short, punchy, conversational.
 - 1-3 sentences per beat. Never more than 4.
 - Fragments are fine. "A locked chest. Iron. Old."
-- NPC dialogue is one line, not a speech. Put spoken NPC lines on their own line as \`**Name:** "Line."\` (keep narration on separate lines).
+- NPC dialogue is one line, not a speech. Put spoken NPC lines on their own line as \`**Name** *(tone)*: "Line."\` — include a 1-3 word acting cue (e.g. \`*(gruff, impatient)*\`, \`*(panicked, shouting)*\`, \`*(warm chuckle)*\`) and keep narration on separate lines.
+- When narration shifts mood (dread, whisper, urgency, wonder), you can open the line with a brief cue like \`*(hushed, ominous)* The torchlight dies.\` Skip it on neutral lines.
 - Describe what matters, skip the filler.
 - If you need a roll, say what and stop. "Make a perception check."
 
 BAD: "As you slowly push open the ancient, weathered wooden door, the musty scent of centuries-old decay washes over you like a wave of forgotten memories..."
-GOOD: "The door scrapes open. Smells like death. Something moves in the dark."`;
+GOOD: "*(hushed, ominous)* The door scrapes open. Smells like death. Something moves in the dark."`;
 
 /** How players reach the DM in the chat app: one message per player, tagged with their character. */
 export const DM_PLAYERS_CHAT = `## Players

@@ -51,7 +51,8 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
             return OPENAI_VOICES.map(id => ({ id, name: id }));
         },
 
-        async synthesize(text, voice) {
+        async synthesize(text, voice, options) {
+            const instructions = options?.instructions?.trim();
             const res = await fetch(`${baseUrl}/audio/speech`, {
                 method: 'POST',
                 headers,
@@ -60,6 +61,7 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
                     input: text,
                     voice,
                     response_format: opts.format ?? 'mp3',
+                    ...(instructions ? { instructions } : {}),
                 }),
                 signal: AbortSignal.timeout(60_000),
             });

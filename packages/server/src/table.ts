@@ -491,11 +491,11 @@ export class Table {
         let index = 0;
         let segment = 0;
         let chain: Promise<void> = Promise.resolve();
-        const chunker = new NarrationChunker(({ text, speaker }) => {
+        const chunker = new NarrationChunker(({ text, speaker, direction }) => {
             const clip = { index: index++, segment };
             chain = chain.then(async () => {
                 const voice = await caster.voiceFor(speaker);
-                const file = await audio.narrate(tts, text, voice);
+                const file = await audio.narrate(tts, text, voice, direction ? { instructions: direction } : undefined);
                 this.broadcast({
                     type: 'tts',
                     ...clip,

@@ -67,7 +67,20 @@ describe('loadSettings', () => {
         expect(loadSettings({ TTS_PROVIDER: 'kokoro-gpu' }).tts).toEqual({ provider: 'kokoro-gpu', voice: undefined, port: 3501 });
         expect(loadSettings({ TTS_PROVIDER: 'kokoro-gpu', TTS_GPU_PORT: '3600', TTS_VOICE: 'bm_fable' }).tts)
             .toEqual({ provider: 'kokoro-gpu', voice: 'bm_fable', port: 3600 });
-        expect(() => loadSettings({ TTS_PROVIDER: 'gpu' })).toThrow(/kokoro-gpu/);
+        expect(loadSettings({ TTS_PROVIDER: 'qwen3-tts' }).tts)
+            .toEqual({ provider: 'qwen3-tts', voice: undefined, port: 3502, model: undefined });
+        expect(loadSettings({
+            TTS_PROVIDER: 'qwen3-tts',
+            TTS_GPU_PORT: '3602',
+            TTS_VOICE: 'narrator_female',
+            TTS_MODEL: 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
+        }).tts).toEqual({
+            provider: 'qwen3-tts',
+            voice: 'narrator_female',
+            port: 3602,
+            model: 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
+        });
+        expect(() => loadSettings({ TTS_PROVIDER: 'gpu' })).toThrow(/qwen3-tts/);
     });
 });
 
@@ -159,6 +172,28 @@ describe('NarrationChunker', () => {
         expect(chunks.every(c => c.speaker === null)).toBe(true);
         expect(chunks.map(c => c.text).join(' ')).toContain('Loot: A dented iron dagger.');
         expect(chunks.map(c => c.text).join(' ')).toContain('A locked chest.');
+    });
+
+    it('parses stage directions on NPC dialogue and narration lines, stripping cues from speech', () => {
+        const text = [
+            '*(hushed, ominous)* The torchlight dies three paces down the stair.',
+            '',
+            '**Brin** *(panicked, shouting)*: "Get back! The chains are giving way!"',
+            '**Elder Maren:** *(weary sigh)* "We warned you not to touch the seal."',
+            '',
+            'Dust rains from the ceiling.',
+        ].join('\n');
+        const streamed: VoicedChunk[] = [];
+        const live = new NarrationChunker(c => streamed.push(c));
+        for (const token of text.match(/\s*[^\s]{1,3}/g)!) live.push(token);
+        live.flush();
+        expect(streamed).toEqual([
+            { speaker: null, direction: 'hushed, ominous', text: 'The torchlight dies three paces down the stair.' },
+            { speaker: 'Brin', direction: 'panicked, shouting', text: '"Get back! The chains are giving way!"' },
+            { speaker: 'Elder Maren', direction: 'weary sigh', text: '"We warned you not to touch the seal."' },
+            { speaker: null, text: 'Dust rains from the ceiling.' },
+        ]);
+        expect(voicedChunks(text)).toEqual(streamed);
     });
 });
 
@@ -295,6 +330,28 @@ describe('AudioCache', () => {
             const provider = { name: 'fake', defaultVoice: 'a', listVoices: async () => [], synthesize };
             expect(await cache.narrate(provider, 'Hi.', 'other')).toBe(await cache.get(provider, 'Hi.', 'a'));
             await expect(cache.narrate(provider, 'Hi.', 'a')).resolves.toBeTruthy();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('keys cached audio by delivery instructions and forwards them to the provider', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-audio-'));
+        try {
+            const cache = new AudioCache(dir);
+            const synthesize = vi.fn(async (text: string, _voice: string, opts?: { instructions?: string }) => ({
+                data: Buffer.from(`${text}|${opts?.instructions ?? ''}`),
+                extension: 'wav' as const,
+            }));
+            const provider = { name: 'fake', defaultVoice: 'a', listVoices: async () => [], synthesize };
+            const plain = await cache.get(provider, 'Run.', 'a');
+            const whisper = await cache.get(provider, 'Run.', 'a', { instructions: 'whispering' });
+            const shout = await cache.get(provider, 'Run.', 'a', { instructions: 'shouting' });
+            expect(whisper).not.toBe(plain);
+            expect(shout).not.toBe(whisper);
+            expect(await cache.get(provider, 'Run.', 'a', { instructions: 'whispering' })).toBe(whisper);
+            expect(synthesize).toHaveBeenCalledTimes(3);
+            expect(synthesize).toHaveBeenNthCalledWith(2, 'Run.', 'a', { instructions: 'whispering' });
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

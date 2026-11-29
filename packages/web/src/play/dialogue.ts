@@ -7,10 +7,15 @@
 
 export type DmBlock =
     | { kind: 'narration'; text: string }
-    | { kind: 'dialogue'; speaker: string; text: string };
+    | { kind: 'dialogue'; speaker: string; text: string; direction?: string };
 
 const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
-const DIALOGUE_LINE_RE = /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))[ \t]*(["“][\s\S]*)$/;
+/** `**Name:** "..."` or `**Name:** *(tone)* "..."` */
+const DIALOGUE_COLON_FIRST_RE =
+    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))(?:[ \t]*(?:\*\(([^*\n()]{1,80})\)\*|_\(([^_\n()]{1,80})\)_))?[ \t]*(["“][\s\S]*)$/;
+/** `**Name** *(tone)*: "..."` or `**Name** *(tone):* "..."` */
+const DIALOGUE_DIR_COLON_RE =
+    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})\*\*|__([^_\n:!?]{1,48})__)[ \t]*(?:\*\(([^*\n()]{1,80})(?:\)\*[ \t]*:|\):\*)|_\(([^_\n()]{1,80})(?:\)_[ \t]*:|\):_))[ \t]*(["“][\s\S]*)$/;
 
 function validSpeaker(raw: string): string | null {
     const name = raw.trim();
@@ -19,15 +24,23 @@ function validSpeaker(raw: string): string | null {
     return name;
 }
 
-/** Parse one `**Name:** "..."` dialogue line, or null for normal narration. */
-export function parseDialogueLine(line: string): { speaker: string; text: string } | null {
-    const match = DIALOGUE_LINE_RE.exec(line);
+function validDirection(raw: string | undefined): string | null {
+    if (!raw) return null;
+    const dir = raw.replace(/\s+/g, ' ').trim();
+    if (!dir || dir.length > 80 || !/[a-zA-Z0-9]/.test(dir)) return null;
+    return dir;
+}
+
+/** Parse one `**Name:** "..."` or `**Name** *(tone)*: "..."` dialogue line, or null for normal narration. */
+export function parseDialogueLine(line: string): { speaker: string; text: string; direction?: string } | null {
+    const match = DIALOGUE_COLON_FIRST_RE.exec(line) ?? DIALOGUE_DIR_COLON_RE.exec(line);
     if (!match) return null;
     const speaker = validSpeaker(match[1] ?? match[2] ?? '');
     if (!speaker) return null;
-    const text = match[3].trim();
+    const text = match[5].trim();
     if (!text) return null;
-    return { speaker, text };
+    const direction = validDirection(match[3] ?? match[4]);
+    return direction ? { speaker, direction, text } : { speaker, text };
 }
 
 /**
@@ -60,10 +73,19 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
         if (dialogue) {
             flushNarration();
             const prev = blocks.at(-1);
-            if (prev?.kind === 'dialogue' && prev.speaker.toLowerCase() === dialogue.speaker.toLowerCase()) {
+            if (
+                prev?.kind === 'dialogue'
+                && prev.speaker.toLowerCase() === dialogue.speaker.toLowerCase()
+                && prev.direction === dialogue.direction
+            ) {
                 prev.text = `${prev.text}\n\n${dialogue.text}`;
             } else {
-                blocks.push({ kind: 'dialogue', speaker: dialogue.speaker, text: dialogue.text });
+                blocks.push({
+                    kind: 'dialogue',
+                    speaker: dialogue.speaker,
+                    text: dialogue.text,
+                    ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                });
             }
             continue;
         }
@@ -79,15 +101,17 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
 }
 
 /**
- * Rebuild `**Speaker:** "..."` lines for one dialogue block so replaying a
- * single character card routes through the server's NarrationChunker with
- * that character's voice (and hits the audio cache).
+ * Rebuild `**Speaker:** "..."` (or `**Speaker** *(direction)*: "..."`) lines for
+ * one dialogue block so replaying a single character card routes through the
+ * server's NarrationChunker with that character's voice and direction (and hits
+ * the audio cache).
  */
-export function dialogueVoiceText(speaker: string, text: string): string {
+export function dialogueVoiceText(speaker: string, text: string, direction?: string): string {
+    const prefix = direction ? `**${speaker}** *(${direction})*:` : `**${speaker}:**`;
     return text
         .split(/\n{2,}/)
         .map(part => part.trim())
         .filter(Boolean)
-        .map(part => `**${speaker}:** ${part}`)
+        .map(part => `${prefix} ${part}`)
         .join('\n');
 }

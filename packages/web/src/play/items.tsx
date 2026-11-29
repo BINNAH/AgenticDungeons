@@ -110,8 +110,9 @@ function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud
     );
 }
 
-function DialogueCard({ speaker, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice }: {
+function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice }: {
     speaker: string;
+    direction?: string;
     text: string;
     portraitUrl: string | null;
     streaming: boolean;
@@ -142,10 +143,15 @@ function DialogueCard({ speaker, text, portraitUrl, streaming, voiceKey, voiceTe
                     <Avatar name={speaker} size="lg" tone="dm" className="sm:w-14 sm:h-14" />
                 )}
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <div className="font-display text-[14px] font-semibold tracking-wide text-gold leading-tight truncate">
                             {speaker}
                         </div>
+                        {direction && (
+                            <span className="text-[12.5px] italic text-dim/90 leading-tight truncate">
+                                ({direction})
+                            </span>
+                        )}
                         <VoiceButton
                             itemKey={voiceKey}
                             text={voiceText}
@@ -209,11 +215,12 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                                 <DialogueCard
                                     key={idx}
                                     speaker={block.speaker}
+                                    direction={block.direction}
                                     text={block.text}
                                     portraitUrl={portrait?.(block.speaker) ?? null}
                                     streaming={isLastStreaming}
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
-                                    voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.text)}
+                                    voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.text, block.direction)}
                                     subtleVoice={!singleDialogue}
                                 />
                             );

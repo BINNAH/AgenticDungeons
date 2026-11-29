@@ -20,8 +20,9 @@ import { loadSettings } from './settings';
 import { createServerControl } from './server-control';
 import type { TtsProvider } from './tts';
 import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
-import { createKokoroGpuTts, type KokoroGpuTts } from './tts/kokoro-gpu';
+import { createKokoroGpuTts } from './tts/kokoro-gpu';
 import { createOpenAiTts } from './tts/openai';
+import { createQwenTtsGpu } from './tts/qwen-gpu';
 
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
 
@@ -40,13 +41,26 @@ if (settings.llm) {
 }
 
 let tts: TtsProvider | null = null;
-let gpuTts: KokoroGpuTts | null = null;
+let gpuTts: { ready(): Promise<'gpu' | 'fallback'>; close(): void } | null = null;
 if (settings.tts.provider === 'kokoro') {
     if (await isKokoroAvailable()) tts = createKokoroTts({ voice: settings.tts.voice });
     else console.warn('! kokoro-js is not installed, so voice is off. `npm install kokoro-js` or set TTS_PROVIDER.');
 } else if (settings.tts.provider === 'kokoro-gpu') {
     const fallback = (await isKokoroAvailable()) ? createKokoroTts({ voice: settings.tts.voice }) : null;
-    tts = gpuTts = createKokoroGpuTts({ port: settings.tts.port, voice: settings.tts.voice, fallback });
+    const gpu = createKokoroGpuTts({ port: settings.tts.port, voice: settings.tts.voice, fallback });
+    tts = gpu;
+    gpuTts = gpu;
+    void gpuTts.ready().catch(() => {}); // start it now so it's warm by the first player message
+} else if (settings.tts.provider === 'qwen3-tts') {
+    const fallback = (await isKokoroAvailable()) ? createKokoroTts() : null;
+    const gpu = createQwenTtsGpu({
+        port: settings.tts.port,
+        voice: settings.tts.voice,
+        model: settings.tts.model,
+        fallback,
+    });
+    tts = gpu;
+    gpuTts = gpu;
     void gpuTts.ready().catch(() => {}); // start it now so it's warm by the first player message
 } else if (settings.tts.provider === 'openai-compatible') {
     tts = createOpenAiTts(settings.tts);

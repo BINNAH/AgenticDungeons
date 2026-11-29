@@ -208,11 +208,11 @@ export function createRoutes(deps: RouteDeps): Router {
         res.on('close', () => { gone = true; });
         let index = 0;
         let failure: Error | null = null;
-        for (const { text, speaker } of chunks) {
+        for (const { text, speaker, direction } of chunks) {
             if (gone) return;
             try {
                 const voice = await caster.voiceFor(speaker);
-                const file = await audio.narrate(tts, text, voice);
+                const file = await audio.narrate(tts, text, voice, direction ? { instructions: direction } : undefined);
                 const clip: NarrationClip = {
                     index: index++,
                     text,
