@@ -155,6 +155,56 @@ describe('GameDB party order', () => {
     });
 });
 
+describe('GameDB Unarmored Defense and spell recovery', () => {
+    it('derives Unarmored Defense AC for Barbarians and upgrades legacy unarmored Barbarians on open', () => {
+        const { db, campaignId } = setup();
+        const barb = addCharacter(db, campaignId, {
+            name: 'Poopman', race: 'Human', class: 'Barbarian', level: 1,
+            stats: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
+        });
+        expect(barb.hp_max).toBe(14); // d12 + CON 2
+        expect(barb.ac).toBe(13);     // 10 + DEX 1 + CON 2
+
+        // Simulate a pre-migration database (user_version = 1) with old AC = 11 (10 + DEX)
+        const raw = new Database(':memory:');
+        raw.exec(`
+            CREATE TABLE campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL, setting TEXT, dm_notes TEXT,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+            CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, race TEXT, class TEXT,
+                level INTEGER NOT NULL DEFAULT 1, backstory TEXT, stats TEXT, hp_max INTEGER, ac INTEGER,
+                inventory TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+            CREATE TABLE campaign_characters (campaign_id TEXT NOT NULL, character_id TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1, joined_at INTEGER NOT NULL, PRIMARY KEY (campaign_id, character_id));
+            PRAGMA user_version = 1;
+            INSERT INTO characters VALUES (
+                'b1', 'Poopman', 'Human', 'Barbarian', 1, NULL,
+                '{"str":15,"dex":13,"con":14,"int":8,"wis":12,"cha":10}',
+                14, 11, '{"equipped":{"weapon":"greataxe"},"items":[],"gold":10}', 1, 1, NULL
+            );
+            INSERT INTO characters VALUES (
+                'b2', 'CustomAc', 'Human', 'Barbarian', 1, NULL,
+                '{"str":15,"dex":13,"con":14,"int":8,"wis":12,"cha":10}',
+                14, 17, '{"equipped":{"weapon":"greataxe"},"items":[],"gold":10}', 1, 1, NULL
+            );
+        `);
+        const upgraded = new GameDB(raw);
+        expect(upgraded.getCharacter('b1')?.ac).toBe(13); // upgraded from 11
+        expect(upgraded.getCharacter('b2')?.ac).toBe(17); // manual override preserved
+        upgraded.close();
+        raw.close();
+    });
+
+    it('recovers expended spell slots up to budget for Arcane Recovery', () => {
+        const { db, campaignId } = setup();
+        const w = addCharacter(db, campaignId, { ...WIZARD, level: 3 });
+        db.useSpellSlot(w.id, 1);
+        db.useSpellSlot(w.id, 2);
+        expect(db.recoverSpellSlots(w.id, 2)).toEqual([2]);
+        expect(db.getSpellState(w.id)?.slots[2].used).toBe(0);
+        expect(db.getSpellState(w.id)?.slots[1].used).toBe(1);
+    });
+});
+
 describe('GameDB NPC voices', () => {
     it('atomically saves NPC voice assignments without overwriting other game state', () => {
         const { db, campaignId } = setup();

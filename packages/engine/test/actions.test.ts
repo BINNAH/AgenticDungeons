@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     addCampaignDir, buildStateNote, createPlayerTurn, dmActions, dropItem, endConversation, equipItem, getCampaignTemplate,
     giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
-    sceneNote, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, tradeWithNpc, unitAction, useConsumable,
+    sceneNote, setRandomSource, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, tradeWithNpc, unitAction,
+    useConsumable, useFeature,
     type ActionContext,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
@@ -31,7 +32,7 @@ describe('action definitions', () => {
             expect(a.description.length).toBeGreaterThan(20);
         }
         expect(dmActions.map(a => a.name)).toEqual([
-            'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'start_combat',
+            'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'use_feature', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
             'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation', 'trade_with_npc', 'scene_note',
         ]);
@@ -594,6 +595,79 @@ describe('campaign templates', () => {
             rmSync(dir, { recursive: true, force: true });
         }
         expect(getCampaignTemplate('tiny_test')).toBeUndefined();
+    });
+});
+
+describe('class features, skills, and rest recharge', () => {
+    it('read_character lists proficient skills, save proficiencies, and active feature uses', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, {
+            name: 'Poopman', race: 'Human', class: 'Barbarian', level: 1,
+            stats: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
+        });
+        const before = (await run(readCharacter, ctx, { character_name: 'Poopman' })).text;
+        expect(before).toContain('AC: 13'); // Unarmored Defense: 10 + 1 DEX + 2 CON
+        expect(before).toContain('Save Proficiencies: STR, CON');
+        expect(before).toContain('Athletics +4');
+        expect(before).toContain('Rage (2/2)');
+
+        await run(useFeature, ctx, { character_name: 'Poopman', feature: 'rage' });
+        const during = (await run(readCharacter, ctx, { character_name: 'Poopman' })).text;
+        expect(during).toContain('[RAGING]');
+        expect(during).toContain('Rage (1/2) [ACTIVE]');
+    });
+
+    it('applies Rogue Expertise and Barbarian Rage advantage to skill checks', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, {
+            name: 'Vex', race: 'Elf', class: 'Rogue', level: 1,
+            stats: { str: 10, dex: 16, con: 12, int: 12, wis: 10, cha: 14 },
+        });
+        addCharacter(db, campaignId, {
+            name: 'Grog', race: 'Human', class: 'Barbarian', level: 1,
+            stats: { str: 16, dex: 12, con: 14, int: 8, wis: 10, cha: 10 },
+        });
+
+        restore = minRolls(); // d20 = 1; DEX +3 + double prof +4 = +7 -> total 8
+        const stealth = (await run(skillCheck, ctx, { character_name: 'Vex', skill: 'stealth', dc: 8 })).text;
+        expect(stealth).toContain('d20: 1 +7 = **8**');
+        expect(stealth).toContain('Expertise (+4 double proficiency bonus included)');
+        expect(stealth).toContain('**PASS**');
+        restore();
+
+        // Rage gives advantage on STR/Athletics checks: [2, 18] -> 18 + 5 = 23
+        await run(useFeature, ctx, { character_name: 'Grog', feature: 'rage' });
+        const seq = [0.06, 0.86];
+        let i = 0;
+        restore = setRandomSource(() => seq[i++] ?? 0.5);
+        const ath = (await run(skillCheck, ctx, { character_name: 'Grog', skill: 'athletics', dc: 20 })).text;
+        expect(ath).toContain('d20 advantage (Rage): [2, 18] → 18 +5 = **23**');
+        expect(ath).toContain('**PASS**');
+    });
+
+    it('short rest recharges short-rest features and long rest recharges all features and clears Rage', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        const grog = addCharacter(db, campaignId, {
+            name: 'Grog', race: 'Human', class: 'Barbarian', level: 1,
+            stats: { str: 16, dex: 12, con: 14, int: 8, wis: 10, cha: 10 },
+        });
+        db.setHpCurrent(aria.id, 4);
+
+        restore = minRolls();
+        await run(useFeature, ctx, { character_name: 'Aria', feature: 'second_wind' });
+        expect((await run(useFeature, ctx, { character_name: 'Aria', feature: 'second_wind' })).text).toMatch(/no Second Wind uses left/);
+
+        const sr = (await run(rest, ctx, { rest_type: 'short', character_name: 'Aria' })).text;
+        expect(sr).toContain('Restored: Second Wind');
+        expect((await run(useFeature, ctx, { character_name: 'Aria', feature: 'second_wind' })).text).toContain('uses Second Wind');
+
+        await run(useFeature, ctx, { character_name: 'Grog', feature: 'rage' });
+        expect(db.loadGameState(campaignId).raging).toContain(grog.id);
+        const lr = (await run(rest, ctx, { rest_type: 'long' })).text;
+        expect(lr).toContain('class features restored');
+        expect(db.loadGameState(campaignId).raging).toBeUndefined();
+        expect(db.loadGameState(campaignId).featureUses?.[grog.id]).toBeUndefined();
     });
 });
 

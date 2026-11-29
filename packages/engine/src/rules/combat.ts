@@ -17,6 +17,9 @@ import {
     type SrdMonsterAction,
 } from '../srd';
 import type { NpcBrain, NpcDecision } from '../npc/brain';
+import {
+    isProficientInSave, rageDamageBonus, sneakAttackDice,
+} from '../class-features';
 import { abilityModifier, calculateHpMax, getMod, xpForNextLevel } from './character';
 import { ensureNpcState, findNpcHere, npcToEnemy, syncNpcFromEnemy } from './npc';
 import { debug, findByName, findCharacter } from '../util';
@@ -66,33 +69,18 @@ export function isDead(char: CampaignCharacter): boolean {
 
 // ── Saving Throws ────────────────────────────────────────────────────
 
-/** 5e save proficiencies per class. */
-const SAVE_PROFICIENCIES: Record<string, Ability[]> = {
-    barbarian: ['str', 'con'],
-    bard: ['dex', 'cha'],
-    cleric: ['wis', 'cha'],
-    druid: ['int', 'wis'],
-    fighter: ['str', 'con'],
-    monk: ['str', 'dex'],
-    paladin: ['wis', 'cha'],
-    ranger: ['str', 'dex'],
-    rogue: ['dex', 'int'],
-    sorcerer: ['con', 'cha'],
-    warlock: ['wis', 'cha'],
-    wizard: ['int', 'wis'],
-};
-
-/** Roll a saving throw for a PC, adding proficiency if the class is save-proficient. */
+/** Roll a saving throw for a PC, adding proficiency and advantage (Rage STR / Danger Sense DEX). */
 export function rollPcSave(
-    char: CampaignCharacter, ability: Ability, dc: number,
+    char: CampaignCharacter, ability: Ability, dc: number, state?: GameState,
 ): { roll: number; modifier: number; total: number; saved: boolean } {
     const abilityMod = getMod(char.stats, ability);
-    const profAbilities = SAVE_PROFICIENCIES[(char.class || '').toLowerCase()] || [];
-    const profBonus = profAbilities.includes(ability) ? getProficiencyBonus(char.level || 1) : 0;
+    const profBonus = isProficientInSave(char.class, ability) ? getProficiencyBonus(char.level || 1) : 0;
     const modifier = abilityMod + profBonus;
-    const r = roll('1d20');
-    const total = r.total + modifier;
-    return { roll: r.total, modifier, total, saved: total >= dc };
+    const rageAdv = ability === 'str' && (state?.raging?.includes(char.id) ?? false);
+    const dangerSenseAdv = ability === 'dex' && (char.class ?? '').toLowerCase() === 'barbarian' && (char.level || 1) >= 2;
+    const r = rollD20(rageAdv || dangerSenseAdv ? 'advantage' : 'normal');
+    const total = r.natural + modifier;
+    return { roll: r.natural, modifier, total, saved: total >= dc };
 }
 
 // ── Death Saves ──────────────────────────────────────────────────────
@@ -105,6 +93,40 @@ function getOrInitDying(state: GameState, charId: string): DyingState {
 
 function clearDying(state: GameState, charId: string): void {
     if (state.dyingPCs) delete state.dyingPCs[charId];
+}
+
+function clearRage(state: GameState, charId: string): boolean {
+    if (!state.raging?.includes(charId)) return false;
+    state.raging = state.raging.filter(id => id !== charId);
+    if (state.raging.length === 0) delete state.raging;
+    return true;
+}
+
+const PHYSICAL_DAMAGE_TYPES = new Set(['bludgeoning', 'piercing', 'slashing']);
+
+function isPhysicalDamage(damageType?: string): boolean {
+    if (!damageType) return true;
+    return PHYSICAL_DAMAGE_TYPES.has(damageType.toLowerCase());
+}
+
+function hasConsciousAlly(characters: CampaignCharacter[], attackerId: string): boolean {
+    return characters.some(c => c.id !== attackerId && isAlive(c));
+}
+
+function isMeleeStrAttack(char: CampaignCharacter, ability: 'str' | 'dex'): boolean {
+    if (ability !== 'str') return false;
+    const weaponIndex = char.inventory?.equipped?.weapon;
+    if (!weaponIndex) return true; // unarmed strike
+    const weapon = getWeapon(weaponIndex);
+    return !weapon || weapon.weapon_range === 'Melee';
+}
+
+function isSneakAttackWeapon(char: CampaignCharacter): boolean {
+    const weaponIndex = char.inventory?.equipped?.weapon;
+    if (!weaponIndex) return false;
+    const weapon = getWeapon(weaponIndex);
+    if (!weapon) return false;
+    return weapon.weapon_range === 'Ranged' || weapon.properties.includes('finesse');
 }
 
 /**
@@ -149,18 +171,19 @@ export function damagePC(
     onCharacterUpdated?.(char.id);
 
     if (result.hp === 0) {
+        const rageEnded = clearRage(state, char.id);
         // Massive damage rule: overkill >= hp_max → instant death
         const overkill = damage - currentHp;
         if (overkill >= (char.hp_max ?? Infinity)) {
             db.markCharacterDead(char.id);
             char.died_at = Date.now();
             collector.add({ type: 'character_died', characterId: char.id, name: char.name, reason: 'massive_damage' });
-            collector.text(`${char.name} takes massive damage and dies instantly!`);
+            collector.text(`${char.name} takes massive damage and dies instantly!${rageEnded ? ` ${char.name}'s Rage ends.` : ''}`);
             return { hp: 0, died: true };
         }
         getOrInitDying(state, char.id);
         collector.add({ type: 'dying_start', characterId: char.id, name: char.name });
-        collector.text(`${char.name} drops to 0 HP and falls unconscious. Death saves begin.`);
+        collector.text(`${char.name} drops to 0 HP and falls unconscious.${rageEnded ? ` ${char.name}'s Rage ends.` : ''} Death saves begin.`);
     }
 
     return { hp: result.hp, died: false };
@@ -324,16 +347,21 @@ function resolveNpcAttack(
     }
 
     const dmgRoll = roll(damageDice);
-    const damage = Math.max(1, isCrit ? critDamage(dmgRoll) : dmgRoll.total);
+    const rawDamage = Math.max(1, isCrit ? critDamage(dmgRoll) : dmgRoll.total);
+    const rageResisted = (state.raging?.includes(target.id) ?? false) && isPhysicalDamage(action?.damage_type);
+    const damage = rageResisted ? Math.floor(rawDamage / 2) : rawDamage;
     const consequences = new CombatEventCollector();
-    const result = damagePC(target, damage, isCrit, state, deps, consequences);
+    const result = damage > 0
+        ? damagePC(target, damage, isCrit, state, deps, consequences)
+        : { hp: getEffectiveHp(target), died: false };
 
+    const resistNote = rageResisted ? ` (halved from ${rawDamage} by Rage)` : '';
     collector.add({
         type: 'damage', attacker: enemy.name, target: target.name,
         amount: damage, formula: damageDice, hp: result.hp, hp_max: target.hp_max ?? 0, killed: result.died,
         subRolls: buildSubRolls(dmgRoll),
     });
-    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage${resistNote}. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
     collector.append(consequences);
 }
 
@@ -380,14 +408,26 @@ export function markHelped(state: GameState, combatantId: string): void {
 
 function clearTurnFlags(combat: CombatState, combatantId: string): void {
     if (combat.dodging?.length) combat.dodging = combat.dodging.filter(id => id !== combatantId);
+    if (combat.reckless?.length) combat.reckless = combat.reckless.filter(id => id !== combatantId);
+    if (combat.actionSurged?.length) combat.actionSurged = combat.actionSurged.filter(id => id !== combatantId);
+    combat.bonusActionUsed = false;
+    combat.sneakAttackUsed = false;
 }
 
 /** Compute advantage/disadvantage for an attack and consume any one-shot Help bonus. */
-function consumeAttackMode(combat: CombatState | null, attackerId: string, targetId: string): RollMode {
+function consumeAttackMode(
+    combat: CombatState | null,
+    attackerId: string,
+    targetId: string,
+    opts?: { recklessAttacker?: boolean },
+): RollMode {
     if (!combat?.active) return 'normal';
-    const hasAdv = combat.helped?.includes(attackerId) ?? false;
+    const helped = combat.helped?.includes(attackerId) ?? false;
+    const recklessSelf = !!opts?.recklessAttacker && (combat.reckless?.includes(attackerId) ?? false);
+    const recklessTarget = combat.reckless?.includes(targetId) ?? false;
+    const hasAdv = helped || recklessSelf || recklessTarget;
     const hasDis = combat.dodging?.includes(targetId) ?? false;
-    if (hasAdv && combat.helped) combat.helped = combat.helped.filter(id => id !== attackerId);
+    if (helped && combat.helped) combat.helped = combat.helped.filter(id => id !== attackerId);
     if (hasAdv && hasDis) return 'normal'; // 5e: advantage and disadvantage cancel out
     if (hasAdv) return 'advantage';
     if (hasDis) return 'disadvantage';
@@ -504,7 +544,8 @@ async function resolveAllyTurn(
     }
 
     const atk = getAttackDetails(char);
-    const atkRoll = rollD20(consumeAttackMode(state.combat, char.id, target.id));
+    const meleeStr = isMeleeStrAttack(char, atk.ability);
+    const atkRoll = rollD20(consumeAttackMode(state.combat, char.id, target.id, { recklessAttacker: meleeStr }));
     const atkTotal = atkRoll.natural + atk.attackBonus;
     const isCrit = atkRoll.natural === 20;
     const isMiss = atkRoll.natural === 1;
@@ -524,17 +565,41 @@ async function resolveAllyTurn(
 
     const abilityMod = getMod(char.stats, atk.ability);
     const dmgRoll = roll(atk.damageDice);
-    let damage = isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod;
+    const rageBonus = meleeStr && (state.raging?.includes(char.id) ?? false) ? rageDamageBonus(char.level || 1) : 0;
+    let sneakDmg = 0;
+    let sneakDiceStr = '';
+    const subRolls = [...(buildSubRolls(dmgRoll) ?? [])];
+    if (
+        (char.class ?? '').toLowerCase() === 'rogue'
+        && isSneakAttackWeapon(char)
+        && !(state.combat?.sneakAttackUsed)
+        && (atkRoll.mode === 'advantage' || (atkRoll.mode !== 'disadvantage' && hasConsciousAlly(characters, char.id)))
+    ) {
+        sneakDiceStr = `${sneakAttackDice(char.level || 1)}d6`;
+        const saRoll = roll(sneakDiceStr);
+        sneakDmg = isCrit ? saRoll.total * 2 : saRoll.total;
+        if (state.combat?.active) state.combat.sneakAttackUsed = true;
+        const saSubs = buildSubRolls(saRoll);
+        if (saSubs) subRolls.push(...saSubs);
+    }
+
+    let damage = (isCrit ? dmgRoll.total * 2 : dmgRoll.total) + abilityMod + rageBonus + sneakDmg;
     damage = Math.max(1, damage);
 
     target.hp = Math.max(0, target.hp - damage);
 
+    const extras: string[] = [];
+    if (rageBonus > 0) extras.push(`+${rageBonus} Rage`);
+    if (sneakDmg > 0) extras.push(`+${sneakDmg} Sneak Attack (${sneakDiceStr})`);
+    const extraNote = extras.length ? ` (${extras.join(', ')})` : '';
+
     collector.add({
         type: 'damage', attacker: char.name, target: target.name,
-        amount: damage, formula: atk.damageDice, hp: target.hp, hp_max: target.hp_max, killed: target.hp <= 0,
-        subRolls: buildSubRolls(dmgRoll),
+        amount: damage, formula: sneakDiceStr ? `${atk.damageDice}+${sneakDiceStr}` : atk.damageDice,
+        hp: target.hp, hp_max: target.hp_max, killed: target.hp <= 0,
+        subRolls: subRolls.length > 1 ? subRolls : undefined,
     });
-    collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
+    collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage${extraNote}. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
     syncNpcFromEnemy(state, target, collector);
 }
 
@@ -597,6 +662,7 @@ function finishCombat(state: GameState): void {
     const combat = state.combat!;
     for (const enemy of combat.enemies) syncNpcFromEnemy(state, enemy);
     combat.active = false;
+    delete state.raging;
     state.enemies = combat.enemies.filter(e => e.hp > 0).map(e => ({ ...e }));
 }
 
@@ -779,25 +845,36 @@ export async function autoStartCombat(
 
 /**
  * Shared turn advancement for any player action that consumes a combat turn
- * (unit_action, use_consumable, stabilize). Advances initiative, checks for
- * the end of combat, runs NPC turns up to the next PC, and prompts them.
+ * (unit_action, use_consumable, stabilize, Action-cost class features).
+ * If the actor has Action Surge queued, consumes it and keeps their turn
+ * (returning `'surged'` so the caller leaves the message's action unlocked).
+ * Otherwise advances initiative, checks for combat end, runs NPC turns up to
+ * the next PC, and prompts them.
  */
 export async function advancePlayerTurn(
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
-): Promise<void> {
+): Promise<'advanced' | 'surged'> {
     const combat = state.combat;
-    if (!combat?.active) return;
+    if (!combat?.active) return 'advanced';
+
+    if (checkCombatEnd(combat, characters, deps, collector)) {
+        finishCombat(state);
+        return 'advanced';
+    }
+
+    const current = combat.initiative[combat.currentTurn];
+    if (current && combat.actionSurged?.includes(current.id)) {
+        combat.actionSurged = combat.actionSurged.filter(id => id !== current.id);
+        collector.add({ type: 'turn_prompt', name: current.name, characterType: current.type });
+        collector.text(`Action Surge: ${current.name} gets another Action this turn!`);
+        return 'surged';
+    }
 
     combat.currentTurn = (combat.currentTurn + 1) % combat.initiative.length;
     if (combat.currentTurn === 0) {
         combat.round++;
         collector.add({ type: 'round', number: combat.round });
         collector.text(`--- Round ${combat.round} ---`);
-    }
-
-    if (checkCombatEnd(combat, characters, deps, collector)) {
-        finishCombat(state);
-        return;
     }
 
     await runNpcTurns(state, characters, deps, collector);
@@ -807,6 +884,7 @@ export async function advancePlayerTurn(
         collector.add({ type: 'turn_prompt', name: next.name, characterType: next.type });
         collector.text(`${next.name}'s turn. What do you do?`);
     }
+    return 'advanced';
 }
 
 /**
@@ -944,8 +1022,9 @@ export function resolveAttack(
     }
 
     const atk = getAttackDetails(attacker);
+    const meleeStr = isMeleeStrAttack(attacker, atk.ability);
     const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
-    const atkRoll = rollD20(consumeAttackMode(state.combat, attacker.id, targetId));
+    const atkRoll = rollD20(consumeAttackMode(state.combat, attacker.id, targetId, { recklessAttacker: meleeStr }));
     const atkTotal = atkRoll.natural + atk.attackBonus;
     const isCrit = atkRoll.natural === 20;
     const isMiss = atkRoll.natural === 1;
@@ -967,26 +1046,54 @@ export function resolveAttack(
 
     const abilityMod = getMod(attacker.stats, atk.ability);
     const dmgRoll = roll(atk.damageDice);
-    const damage = Math.max(1, isCrit ? dmgRoll.total * 2 + abilityMod : dmgRoll.total + abilityMod);
+    const rageBonus = meleeStr && (state.raging?.includes(attacker.id) ?? false) ? rageDamageBonus(attacker.level || 1) : 0;
+    let sneakDmg = 0;
+    let sneakDiceStr = '';
+    const subRolls = [...(buildSubRolls(dmgRoll) ?? [])];
+    if (
+        (attacker.class ?? '').toLowerCase() === 'rogue'
+        && isSneakAttackWeapon(attacker)
+        && !(state.combat?.sneakAttackUsed)
+        && (atkRoll.mode === 'advantage' || (atkRoll.mode !== 'disadvantage' && hasConsciousAlly(characters, attacker.id)))
+    ) {
+        sneakDiceStr = `${sneakAttackDice(attacker.level || 1)}d6`;
+        const saRoll = roll(sneakDiceStr);
+        sneakDmg = isCrit ? saRoll.total * 2 : saRoll.total;
+        if (state.combat?.active) state.combat.sneakAttackUsed = true;
+        const saSubs = buildSubRolls(saRoll);
+        if (saSubs) subRolls.push(...saSubs);
+    }
+
+    const rawDamage = Math.max(1, (isCrit ? dmgRoll.total * 2 : dmgRoll.total) + abilityMod + rageBonus + sneakDmg);
+    const formulaParts = [`${atk.damageDice}+${abilityMod}`];
+    if (rageBonus > 0) formulaParts.push(`+${rageBonus} Rage`);
+    if (sneakDmg > 0) formulaParts.push(`+${sneakDmg} Sneak Attack (${sneakDiceStr})`);
+    const formulaText = formulaParts.join(' ');
+    const eventFormula = sneakDiceStr ? `${atk.damageDice}+${sneakDiceStr}` : atk.damageDice;
 
     if (targetEnemy) {
-        targetEnemy.hp = Math.max(0, targetEnemy.hp - damage);
+        targetEnemy.hp = Math.max(0, targetEnemy.hp - rawDamage);
         collector.add({
             type: 'damage', attacker: attacker.name, target: targetDisplayName,
-            amount: damage, formula: atk.damageDice, hp: targetEnemy.hp, hp_max: targetEnemy.hp_max,
-            killed: targetEnemy.hp <= 0, subRolls: buildSubRolls(dmgRoll),
+            amount: rawDamage, formula: eventFormula, hp: targetEnemy.hp, hp_max: targetEnemy.hp_max,
+            killed: targetEnemy.hp <= 0, subRolls: subRolls.length > 1 ? subRolls : undefined,
         });
-        collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+        collector.text(`${rolledLine} HIT for ${rawDamage} damage (${formulaText}). ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
         syncNpcFromEnemy(state, targetEnemy, collector);
     } else if (targetChar) {
+        const rageResisted = state.raging?.includes(targetChar.id) ?? false;
+        const damage = rageResisted ? Math.floor(rawDamage / 2) : rawDamage;
         const consequences = new CombatEventCollector();
-        const result = damagePC(targetChar, damage, isCrit, state, deps, consequences);
+        const result = damage > 0
+            ? damagePC(targetChar, damage, isCrit, state, deps, consequences)
+            : { hp: getEffectiveHp(targetChar), died: false };
+        const resistNote = rageResisted ? ` (halved from ${rawDamage} by Rage)` : '';
         collector.add({
             type: 'damage', attacker: attacker.name, target: targetDisplayName,
-            amount: damage, formula: atk.damageDice, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
-            subRolls: buildSubRolls(dmgRoll),
+            amount: damage, formula: eventFormula, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
+            subRolls: subRolls.length > 1 ? subRolls : undefined,
         });
-        collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${result.hp}/${targetChar.hp_max ?? 0}.`);
+        collector.text(`${rolledLine} HIT for ${damage} damage (${formulaText})${resistNote}. ${targetDisplayName} HP: ${result.hp}/${targetChar.hp_max ?? 0}.`);
         collector.append(consequences);
     }
     return true;
@@ -1002,6 +1109,10 @@ export function resolveCast(
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
 ): boolean {
     const { db, onCharacterUpdated } = deps;
+    if (state.raging?.includes(caster.id)) {
+        collector.text(`${caster.name} can't cast spells while raging. Nothing happened; ${caster.name} can still act.`);
+        return false;
+    }
     const spell = findSpellByName(spellName);
     if (!spell) {
         collector.text(`${caster.name} casts ${spellName}. (Spell not in SRD data — DM narrates the effect.)`);
@@ -1264,10 +1375,17 @@ export function resolveCast(
         };
 
         const applyToPc = (targetPc: CampaignCharacter) => {
-            const save = rollPcSave(targetPc, saveAbility, saveDC);
-            const finalDamage = damageAfterSave(save.saved);
+            const save = rollPcSave(targetPc, saveAbility, saveDC, state);
+            const rawDamage = damageAfterSave(save.saved);
+            const rageResisted = rawDamage > 0 && (state.raging?.includes(targetPc.id) ?? false) && isPhysicalDamage(spellDamage.damage_type);
+            const finalDamage = rageResisted ? Math.floor(rawDamage / 2) : rawDamage;
             collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, roll: save.roll, modifier: save.modifier, total: save.total, saved: save.saved });
-            collector.text(`${targetPc.name} ${save.saved ? 'SAVES' : 'FAILS'} (rolled ${save.total}) — takes ${finalDamage} damage.`);
+            collector.add({
+                type: 'damage', attacker: caster.name, target: targetPc.name, spell: spell.name,
+                amount: finalDamage, formula: spellDamage.damage_dice,
+                hp: Math.max(0, getEffectiveHp(targetPc) - finalDamage), hp_max: targetPc.hp_max ?? 0,
+            });
+            collector.text(`${targetPc.name} ${save.saved ? 'SAVES' : 'FAILS'} (rolled ${save.total}) — takes ${finalDamage} damage${rageResisted ? ' (halved by Rage)' : ''}.`);
             if (finalDamage > 0) damagePC(targetPc, finalDamage, false, state, deps, collector);
         };
 

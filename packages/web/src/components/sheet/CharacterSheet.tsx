@@ -3,9 +3,13 @@
  * `editable` (then the Bio tab can generate portraits and pick a voice).
  */
 import { useEffect, useState } from 'react';
+import {
+    getClassFeatures, getFeatureMaxUses, rageDamageBonus, saveModifier, SKILLS, skillModifier, sneakAttackDice,
+    type ClassFeatureDef,
+} from '@agentic-dungeons/engine/class-features';
 import { api } from '../../lib/api';
 import { ABILITIES, modifier, proficiency, signed } from '../../lib/rules';
-import type { CharacterView, DyingState, TtsVoice } from '../../lib/types';
+import type { CharacterView, DyingState, GameState, TtsVoice } from '../../lib/types';
 import { attempt, useApp } from '../../store/app';
 import { spellName, useSrd } from '../../store/srd';
 import { IconShield, IconSkull } from '../icons';
@@ -23,9 +27,10 @@ const TABS: { id: SheetTab; label: string }[] = [
     { id: 'bio', label: 'Bio' },
 ];
 
-export function CharacterSheet({ character, dying, editable, tab: initialTab = 'stats', onChanged }: {
+export function CharacterSheet({ character, dying, gameState, editable, tab: initialTab = 'stats', onChanged }: {
     character: CharacterView;
     dying?: DyingState;
+    gameState?: GameState | null;
     editable?: boolean;
     tab?: SheetTab;
     onChanged?: (c: CharacterView) => void;
@@ -43,7 +48,7 @@ export function CharacterSheet({ character, dying, editable, tab: initialTab = '
                 ))}
             </div>
             <div className="p-4">
-                {tab === 'stats' && <StatsTab c={character} dying={dying} />}
+                {tab === 'stats' && <StatsTab c={character} dying={dying} gameState={gameState} />}
                 {tab === 'gear' && <GearTab c={character} />}
                 {tab === 'spells' && <SpellsTab c={character} />}
                 {tab === 'bio' && <BioTab c={character} editable={editable} onChanged={onChanged} />}
@@ -62,10 +67,37 @@ function Stat({ label, value, sub }: { label: string; value: React.ReactNode; su
     );
 }
 
-function StatsTab({ c, dying }: { c: CharacterView; dying?: DyingState }) {
+function featureSummary(f: ClassFeatureDef, level: number): string {
+    if (f.id === 'rage') {
+        return `+${rageDamageBonus(level)} melee STR damage, half physical damage taken, and advantage on STR checks & saves.`;
+    }
+    if (f.id === 'sneak_attack') {
+        return `Once per turn, add +${sneakAttackDice(level)}d6 damage to a finesse or ranged weapon hit with advantage or an ally fighting alongside you.`;
+    }
+    return f.summary;
+}
+
+function featureCostLabel(f: ClassFeatureDef): string {
+    if (f.kind === 'passive') return 'Passive';
+    switch (f.actionCost) {
+        case 'bonus': return 'Bonus action';
+        case 'action': return 'Action';
+        case 'out_of_combat': return 'Out of combat';
+        default: return 'Free';
+    }
+}
+
+function StatsTab({ c, dying, gameState }: { c: CharacterView; dying?: DyingState; gameState?: GameState | null }) {
     const hp = c.hp_current ?? c.hp_max ?? 0;
     const max = c.hp_max ?? 0;
     const dead = c.died_at != null;
+    const raging = !!gameState?.raging?.includes(c.id);
+    const level = c.level || 1;
+    const features = getClassFeatures(c.class, level);
+    const usedMap = gameState?.featureUses?.[c.id] ?? {};
+    const skills = c.stats ? SKILLS.map(sk => ({ sk, ...skillModifier(c.class, level, c.stats!, sk) })) : [];
+    const profCount = skills.filter(s => s.proficient).length;
+
     return (
         <div className="space-y-4">
             <div className="flex items-center gap-3">
@@ -75,8 +107,11 @@ function StatsTab({ c, dying }: { c: CharacterView; dying?: DyingState }) {
                 <div className="min-w-0">
                     <h2 className="font-display text-xl text-ink truncate">{c.name}</h2>
                     <div className="text-xs text-dim">{[c.race, c.class, `Level ${c.level}`].filter(Boolean).join(' · ')}</div>
-                    {dead && <Badge tone="red" className="mt-1.5"><IconSkull size={10} /> Dead</Badge>}
-                    {dying && !dead && <Badge tone="red" className="mt-1.5">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {dead && <Badge tone="red"><IconSkull size={10} /> Dead</Badge>}
+                        {dying && !dead && <Badge tone="red">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}
+                        {raging && !dead && <Badge tone="red">🔥 Raging</Badge>}
+                    </div>
                 </div>
             </div>
 
@@ -93,23 +128,136 @@ function StatsTab({ c, dying }: { c: CharacterView; dying?: DyingState }) {
             </div>
 
             {c.stats ? (
-                <div>
-                    <SectionTitle>Ability scores</SectionTitle>
-                    <div className="grid grid-cols-3 gap-2">
-                        {ABILITIES.map(a => {
-                            const score = c.stats![a.key];
-                            const mod = modifier(score);
-                            return (
-                                <div key={a.key} className="flex flex-col items-center p-2 rounded-xl bg-surface2 border border-line">
-                                    <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">{a.abbr}</span>
-                                    <span className="text-xl font-bold text-ink">{score}</span>
-                                    <span className={cx('text-xs font-mono font-semibold', mod >= 0 ? 'text-emerald-400' : 'text-red-400')}>{signed(mod)}</span>
-                                    <span className="text-[9px] text-dim mt-0.5">{a.label}</span>
-                                </div>
-                            );
-                        })}
+                <>
+                    <div>
+                        <SectionTitle>Ability scores</SectionTitle>
+                        <div className="grid grid-cols-3 gap-2">
+                            {ABILITIES.map(a => {
+                                const score = c.stats![a.key];
+                                const mod = modifier(score);
+                                return (
+                                    <div key={a.key} className="flex flex-col items-center p-2 rounded-xl bg-surface2 border border-line">
+                                        <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">{a.abbr}</span>
+                                        <span className="text-xl font-bold text-ink">{score}</span>
+                                        <span className={cx('text-xs font-mono font-semibold', mod >= 0 ? 'text-emerald-400' : 'text-red-400')}>{signed(mod)}</span>
+                                        <span className="text-[9px] text-dim mt-0.5">{a.label}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     </div>
-                </div>
+
+                    {features.length > 0 && (
+                        <div>
+                            <SectionTitle>Class features</SectionTitle>
+                            <div className="space-y-2">
+                                {features.map(f => {
+                                    const maxUses = getFeatureMaxUses(f, level);
+                                    const used = usedMap[f.id] ?? 0;
+                                    const left = maxUses != null ? Math.max(0, maxUses - used) : null;
+                                    const active = f.id === 'rage' && raging;
+                                    return (
+                                        <div key={f.id} className={cx(
+                                            'rounded-xl border px-3 py-2.5 space-y-1',
+                                            active ? 'bg-red-500/10 border-red-500/35' : 'bg-surface2 border-line',
+                                        )}>
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-sm font-semibold text-ink">{f.name}</span>
+                                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-line text-dim">{featureCostLabel(f)}</span>
+                                                {active && <Badge tone="red">Active</Badge>}
+                                                {maxUses != null && left != null && (
+                                                    <span className="ml-auto inline-flex items-center gap-1.5">
+                                                        <span className="inline-flex gap-1" title={`${left}/${maxUses} uses remaining (${f.recharge === 'short' ? 'short or long rest' : 'long rest'})`}>
+                                                            {Array.from({ length: maxUses }, (_, i) => (
+                                                                <span key={i} className={cx(
+                                                                    'w-2.5 h-2.5 rounded-full border',
+                                                                    i < left
+                                                                        ? (f.id === 'rage' ? 'bg-red-400 border-red-300' : 'bg-amber-400 border-amber-300')
+                                                                        : 'border-dim/40',
+                                                                )} />
+                                                            ))}
+                                                        </span>
+                                                        <span className="text-[10px] font-mono text-dim">{left}/{maxUses}</span>
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-xs text-dim leading-snug">{featureSummary(f, level)}</p>
+                                            {f.recharge && (
+                                                <div className="text-[10px] text-dim/75">
+                                                    Recharges on {f.recharge === 'short' ? 'short or long rest' : 'long rest'}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    <div>
+                        <SectionTitle>Saving throws</SectionTitle>
+                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            {ABILITIES.map(a => {
+                                const save = saveModifier(c.class, level, c.stats!, a.key);
+                                return (
+                                    <div key={a.key} className={cx(
+                                        'flex flex-col items-center py-1.5 px-1 rounded-xl border',
+                                        save.proficient ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-surface2 border-line',
+                                    )}>
+                                        <span className="inline-flex items-center gap-1 text-[9px] uppercase tracking-wider font-semibold text-dim">
+                                            <span className={cx('w-1.5 h-1.5 rounded-full', save.proficient ? 'bg-emerald-400' : 'border border-dim/40')} />
+                                            {a.abbr}
+                                        </span>
+                                        <span className={cx('text-xs font-mono font-semibold mt-0.5', save.proficient ? 'text-emerald-300' : 'text-ink/80')}>
+                                            {signed(save.total)}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    <div>
+                        <SectionTitle action={profCount > 0 ? <span className="text-[10px] font-normal normal-case text-dim">{profCount} proficient</span> : undefined}>
+                            Skills
+                        </SectionTitle>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                            {skills.map(({ sk, total, proficient, expertise }) => (
+                                <div key={sk.key} className={cx(
+                                    'flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs',
+                                    expertise
+                                        ? 'bg-amber-500/10 border-amber-500/25'
+                                        : proficient
+                                            ? 'bg-emerald-500/[0.08] border-emerald-500/20'
+                                            : 'bg-surface/60 border-line/60',
+                                )}>
+                                    <span
+                                        title={expertise ? 'Expertise (double proficiency)' : proficient ? 'Proficient' : 'Not proficient'}
+                                        className={cx(
+                                            'w-2 h-2 rounded-full shrink-0',
+                                            expertise
+                                                ? 'bg-amber-400 ring-2 ring-amber-400/40'
+                                                : proficient
+                                                    ? 'bg-emerald-400'
+                                                    : 'border border-dim/40',
+                                        )}
+                                    />
+                                    <span className={cx('truncate', proficient ? 'text-ink font-medium' : 'text-dim')}>
+                                        {sk.name}
+                                    </span>
+                                    {expertise && <span className="text-[9px] uppercase tracking-wider font-semibold text-amber-300 shrink-0">2×</span>}
+                                    <span className="text-[9px] font-mono uppercase text-dim/70 ml-auto shrink-0">{sk.ability}</span>
+                                    <span className={cx(
+                                        'font-mono font-semibold w-7 text-right shrink-0',
+                                        expertise ? 'text-amber-300' : proficient ? 'text-emerald-300' : 'text-dim',
+                                    )}>
+                                        {signed(total)}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </>
             ) : <p className="text-sm text-dim italic">No ability scores set.</p>}
         </div>
     );

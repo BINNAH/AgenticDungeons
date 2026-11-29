@@ -256,27 +256,7 @@ export function suggestStats(charClass: string | null | undefined, scores: numbe
 
 // ── Skill Proficiencies & XP Progression ─────────────────────────────
 
-/** Default class skill proficiencies (5e SRD style). */
-export const CLASS_SKILL_PROFICIENCIES: Record<string, string[]> = {
-    barbarian: ['athletics', 'intimidation', 'nature', 'survival'],
-    bard: ['deception', 'insight', 'perception', 'performance', 'persuasion'],
-    cleric: ['insight', 'medicine', 'persuasion', 'religion'],
-    druid: ['animal_handling', 'medicine', 'nature', 'perception', 'survival'],
-    fighter: ['athletics', 'intimidation', 'perception', 'survival'],
-    monk: ['acrobatics', 'athletics', 'insight', 'stealth'],
-    paladin: ['athletics', 'insight', 'intimidation', 'persuasion', 'religion'],
-    ranger: ['animal_handling', 'athletics', 'nature', 'perception', 'stealth', 'survival'],
-    rogue: ['acrobatics', 'deception', 'investigation', 'perception', 'sleight_of_hand', 'stealth'],
-    sorcerer: ['arcana', 'deception', 'intimidation', 'persuasion'],
-    warlock: ['arcana', 'deception', 'history', 'intimidation', 'investigation'],
-    wizard: ['arcana', 'history', 'insight', 'investigation'],
-};
-
-/** Whether a character's class grants proficiency in a normalized skill name (e.g. "sleight_of_hand"). */
-export function isProficientInSkill(charClass: string | null | undefined, skill: string): boolean {
-    const list = CLASS_SKILL_PROFICIENCIES[(charClass ?? '').toLowerCase()];
-    return !!list && list.includes(skill.toLowerCase().replace(/\s+/g, '_'));
-}
+export { CLASS_SKILL_PROFICIENCIES, isProficientInSkill } from '../class-features';
 
 /** 5e SRD cumulative XP required for levels 1–20 (index = level - 1). */
 export const LEVEL_XP_THRESHOLDS = [

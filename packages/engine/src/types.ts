@@ -146,6 +146,14 @@ export interface CombatState {
     dodging?: string[];
     /** Combatant IDs with advantage on their next attack roll (e.g. from the Help action). */
     helped?: string[];
+    /** Combatant IDs using Reckless Attack (advantage on their melee STR attacks this turn; attacks against them have advantage until their next turn). */
+    reckless?: string[];
+    /** Combatant IDs with an extra action on their current turn (from Action Surge). */
+    actionSurged?: string[];
+    /** Whether the current turn's combatant has used their bonus action this turn. */
+    bonusActionUsed?: boolean;
+    /** Whether the current turn's combatant has used Sneak Attack this turn. */
+    sneakAttackUsed?: boolean;
 }
 
 export interface DyingState {
@@ -193,6 +201,10 @@ export interface GameState {
     nextNoteId?: number;
     /** Live state for campaign template NPCs, initialized lazily on interaction: npcId → state. */
     npcs?: Record<string, NpcState>;
+    /** Class feature uses spent since last rest: characterId → featureId → count. */
+    featureUses?: Record<string, Record<string, number>>;
+    /** Character IDs currently in a Barbarian Rage (cleared on combat end, 0 HP/death, or rest). */
+    raging?: string[];
 }
 
 /** An item (or pile of gold) lying somewhere in the world rather than in someone's inventory. */

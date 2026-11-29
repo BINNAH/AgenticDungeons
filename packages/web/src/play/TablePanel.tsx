@@ -141,9 +141,11 @@ function useCombatRows(): { rows: Row[]; round: number; current: number } | null
 function CombatCard() {
     const combat = useCombatRows();
     const players = usePlay(s => s.players);
+    const raging = usePlay(s => s.gameState?.raging);
     const [lightbox, setLightbox] = useState<PortraitInfo | null>(null);
     if (!combat) return null;
     const mine = new Set(myCharacterIds(players));
+    const ragingSet = new Set(raging ?? []);
     const now = combat.rows[combat.current];
     return (
         <Card className="border-red-500/25 bg-gradient-to-b from-red-500/[0.06] to-surface">
@@ -184,6 +186,7 @@ function CombatCard() {
                                     <span className={cx('text-[13px] font-medium truncate', enemy ? 'text-red-200' : 'text-ink', r.down && 'line-through')}>{r.entry.name}</span>
                                     {mine.has(r.entry.id) && <Badge tone="blue">You</Badge>}
                                     {r.entry.type === 'ally' && <Badge tone="amber">AI</Badge>}
+                                    {ragingSet.has(r.entry.id) && !r.down && <Badge tone="red">🔥 Rage</Badge>}
                                     {r.down && <IconSkull size={12} className="text-dim" />}
                                 </div>
                                 <div className="flex items-center gap-1.5 mt-0.5">
@@ -256,11 +259,12 @@ function seatLabel(c: PartyMember, mine: boolean, holder?: PlayerInfo): string {
     return holder ? 'Away · autopilot in combat' : 'No player · autopilot in combat';
 }
 
-function MemberCard({ c, holder, mine, dying, onOpen }: {
+function MemberCard({ c, holder, mine, dying, raging, onOpen }: {
     c: PartyMember;
     holder?: PlayerInfo;
     mine: boolean;
     dying?: DyingState;
+    raging?: boolean;
     onOpen: () => void;
 }) {
     const { hp, max } = hpOf(c);
@@ -276,6 +280,7 @@ function MemberCard({ c, holder, mine, dying, onOpen }: {
                     <div className="flex items-center gap-1.5">
                         <span className="text-[13px] font-semibold text-ink truncate">{c.name}</span>
                         {c.auto_combat && <Badge tone="amber"><IconBot size={10} /> AI</Badge>}
+                        {raging && !dead && <Badge tone="red">🔥 Rage</Badge>}
                         {dead && <Badge tone="red">Dead</Badge>}
                     </div>
                     <div className="text-[11px] text-dim truncate">
@@ -303,7 +308,9 @@ function PartyCard({ onOpenCharacter }: { onOpenCharacter: (id: string) => void 
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const dyingPCs = usePlay(s => s.gameState?.dyingPCs);
+    const raging = usePlay(s => s.gameState?.raging);
     const mine = new Set(myCharacterIds(players));
+    const ragingSet = new Set(raging ?? []);
     const watchers = players.filter(p => p.online && p.characterIds.length === 0).length;
     return (
         <Card>
@@ -311,7 +318,7 @@ function PartyCard({ onOpenCharacter }: { onOpenCharacter: (id: string) => void 
             <div className="space-y-2">
                 {party.map(c => (
                     <MemberCard key={c.id} c={c} mine={mine.has(c.id)} holder={players.find(p => p.characterIds.includes(c.id))}
-                        dying={dyingPCs?.[c.id]} onOpen={() => onOpenCharacter(c.id)} />
+                        dying={dyingPCs?.[c.id]} raging={ragingSet.has(c.id)} onOpen={() => onOpenCharacter(c.id)} />
                 ))}
                 {party.length === 0 && <p className="text-xs text-dim">No characters in this campaign yet.</p>}
             </div>

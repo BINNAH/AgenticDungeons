@@ -9,6 +9,7 @@
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
+import { unarmoredAc } from './class-features';
 import { getArmor, calculateArmorAC } from './srd';
 import {
     emptyGameState,
@@ -45,13 +46,17 @@ export interface UpdateCharacterInput {
     spell_state?: SpellSlotState;
 }
 
-/** AC from equipped armor and shield, or 10 + DEX when unarmored. */
-function deriveAc(stats: CharacterStats, inventory: CharacterInventory | null | undefined): number {
+/** AC from equipped armor and shield, or class unarmored defense / 10 + DEX when unarmored. */
+function deriveAc(
+    stats: CharacterStats,
+    inventory: CharacterInventory | null | undefined,
+    charClass?: string | null,
+): number {
     const dexMod = abilityModifier(stats.dex);
     if (inventory?.equipped?.armor) {
         return calculateArmorAC(getArmor(inventory.equipped.armor), !!inventory.equipped.shield, dexMod);
     }
-    return 10 + dexMod + (inventory?.equipped?.shield ? 2 : 0);
+    return unarmoredAc(charClass, stats, !!inventory?.equipped?.shield);
 }
 
 export class GameDB {
@@ -145,6 +150,26 @@ export class GameDB {
         if (userVersion < 1) {
             this.db.exec('UPDATE campaigns SET tts_enabled = 1 WHERE tts_enabled = 0');
             this.db.pragma('user_version = 1');
+        }
+        // Upgrade existing unarmored Barbarians/Monks whose AC used plain 10 + DEX
+        // to Unarmored Defense (10 + DEX + CON / WIS) without overriding manual edits.
+        if (userVersion < 2) {
+            const rows = this.db.prepare(
+                "SELECT id, class, stats, ac, inventory FROM characters WHERE deleted_at IS NULL AND lower(class) IN ('barbarian', 'monk') AND stats IS NOT NULL",
+            ).all() as { id: string; class: string; stats: string; ac: number | null; inventory: string | null }[];
+            const update = this.db.prepare('UPDATE characters SET ac = ? WHERE id = ?');
+            for (const row of rows) {
+                const inv: CharacterInventory | null = row.inventory ? JSON.parse(row.inventory) : null;
+                if (inv?.equipped?.armor) continue;
+                const stats: CharacterStats = JSON.parse(row.stats);
+                const hasShield = !!inv?.equipped?.shield;
+                const oldDefault = 10 + abilityModifier(stats.dex) + (hasShield ? 2 : 0);
+                if (row.ac == null || row.ac === oldDefault) {
+                    const nextAc = unarmoredAc(row.class, stats, hasShield);
+                    if (nextAc !== row.ac) update.run(nextAc, row.id);
+                }
+            }
+            this.db.pragma('user_version = 2');
         }
 
         const ccCols = columnNames('campaign_characters');
@@ -246,9 +271,9 @@ export class GameDB {
         // Starting equipment when a class is set and no inventory was given.
         const inventory = data.inventory ?? (data.class ? getStartingEquipment(data.class) : null);
 
-        // AC from equipped armor (or 10 + DEX when unarmored).
+        // AC from equipped armor (or Unarmored Defense / 10 + DEX when unarmored).
         let ac = data.ac ?? null;
-        if (ac == null && data.stats) ac = deriveAc(data.stats, inventory);
+        if (ac == null && data.stats) ac = deriveAc(data.stats, inventory, data.class);
 
         const spell_state = data.class ? getDefaultSpellState(data.class, level) : null;
 
@@ -326,7 +351,12 @@ export class GameDB {
         const inventory = data.inventory !== undefined ? data.inventory : existing.inventory;
 
         let ac = data.ac !== undefined ? data.ac : existing.ac;
-        if (ac == null && stats) ac = deriveAc(stats, inventory);
+        if (ac == null && stats) {
+            ac = deriveAc(stats, inventory, charClass);
+        } else if (data.ac === undefined && stats && existing.stats && (data.stats !== undefined || data.class !== undefined)) {
+            const oldDerived = deriveAc(existing.stats, existing.inventory, existing.class);
+            if (existing.ac === oldDerived) ac = deriveAc(stats, inventory, charClass);
+        }
 
         const spell_state = data.spell_state !== undefined ? data.spell_state : existing.spell_state;
 
@@ -561,6 +591,31 @@ export class GameDB {
         if (!state) return;
         for (const slot of Object.values(state.slots)) slot.used = 0;
         this.saveSpellState(characterId, state);
+    }
+
+    /**
+     * Restore expended spell slots up to `maxLevels` combined slot levels (Wizard Arcane Recovery).
+     * Prefers higher-level slots (≤ 5th level) first. Returns the list of recovered slot levels.
+     */
+    recoverSpellSlots(characterId: string, maxLevels: number): number[] {
+        const state = this.getSpellState(characterId);
+        if (!state || maxLevels <= 0) return [];
+        let budget = maxLevels;
+        const recovered: number[] = [];
+        const levels = Object.keys(state.slots)
+            .map(Number)
+            .filter(lvl => Number.isFinite(lvl) && lvl >= 1 && lvl <= 5)
+            .sort((a, b) => b - a);
+        for (const lvl of levels) {
+            const slot = state.slots[lvl];
+            while (slot && slot.used > 0 && lvl <= budget) {
+                slot.used--;
+                budget -= lvl;
+                recovered.push(lvl);
+            }
+        }
+        if (recovered.length > 0) this.saveSpellState(characterId, state);
+        return recovered;
     }
 
     // ── Voice & TTS settings (stored on campaign/character rows) ──

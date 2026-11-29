@@ -114,7 +114,8 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const campaignName = usePlay(s => s.campaignName);
     const campaignId = usePlay(s => s.campaignId);
     const party = usePlay(s => s.party);
-    const dyingPCs = usePlay(s => s.gameState?.dyingPCs);
+    const gameState = usePlay(s => s.gameState);
+    const dyingPCs = gameState?.dyingPCs;
     const notice = usePlay(s => s.notice);
     const dismissNotice = usePlay(s => s.dismissNotice);
     const say = usePlay(s => s.say);
@@ -205,7 +206,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                         <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
                     </div>
                     <div className="flex-1 overflow-y-auto">
-                        <CharacterSheet character={character} dying={dyingPCs?.[character.id]} />
+                        <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} />
                     </div>
                 </Drawer>
             )}

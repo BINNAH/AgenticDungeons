@@ -200,14 +200,14 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
 // ── Tools ────────────────────────────────────────────────────────────
 
 const TOOL_ICONS: Record<string, string> = {
-    read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', start_combat: '⚔️',
+    read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', use_feature: '⚡', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     talk_to_npc: '💬', end_conversation: '👋', trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
     drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲',
 };
 
 const TOOL_LABELS: Record<string, string> = {
-    read_character: 'Character sheet', skill_check: 'Skill check', move_to: 'Travel', unit_action: 'Action',
+    read_character: 'Character sheet', skill_check: 'Skill check', move_to: 'Travel', unit_action: 'Action', use_feature: 'Class feature',
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest', talk_to_npc: 'Conversation',
     end_conversation: 'End conversation', trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
@@ -239,6 +239,7 @@ function argSummary(name: string, args: unknown): string {
         case 'move_to': return `Heading to ${a.location ?? '…'}`;
         case 'skill_check': return `${who} · ${a.skill ?? ''} check`;
         case 'unit_action': return [who, a.action_type, a.target ? `→ ${a.target}` : '', a.detail ? `(${a.detail})` : ''].filter(Boolean).join(' ');
+        case 'use_feature': return [who, typeof a.feature === 'string' ? a.feature.replace(/_/g, ' ') : '', a.target ? `→ ${a.target}` : ''].filter(Boolean).join(' ');
         case 'trade_with_npc': return [who, a.action, a.item, a.npc ? `(${a.npc})` : ''].filter(Boolean).join(' ');
         default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');
     }
@@ -271,18 +272,19 @@ function ToolShell({ icon, title, tone = 'neutral', children, details }: {
     );
 }
 
-const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20: (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
+const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: advantage \(([^)]+)\): \[[^\]]+\] →|:) (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
 
 function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const m = item.result ? CHECK.exec(item.result) : null;
     if (!m) return <GenericTool item={item} />;
-    const [, who, skill, dc, natural, mod, total, outcome] = m;
+    const [, who, skill, dc, advSource, natural, mod, total, outcome] = m;
     const pass = outcome === 'PASS';
     return (
         <ToolShell icon="🎲" title={<span><span className="text-ink font-medium">{who}</span> · <span className="capitalize">{skill}</span> check</span>}>
             <div className="flex items-center gap-2 flex-wrap">
                 <InlineDie value={Number(natural)} delay={item.live ? 900 : 0} />
                 <span className="font-mono text-xs text-dim">{mod} = <span className="text-ink font-bold">{total}</span> vs DC {dc}</span>
+                {advSource && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300">Adv · {advSource}</span>}
                 <span className={cx('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', pass ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
                     {pass ? 'Success' : 'Fail'}
                 </span>

@@ -7,6 +7,7 @@
  */
 export * from './types';
 export * from './character-options';
+export * from './class-features';
 export { GameDB, type CreateCharacterInput, type UpdateCharacterInput } from './db';
 export * from './dice';
 export * from './events';

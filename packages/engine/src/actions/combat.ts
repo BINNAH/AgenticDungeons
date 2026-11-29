@@ -16,6 +16,7 @@ import {
 import { findNpcHere } from '../rules/npc';
 import { findSpellByName } from '../srd';
 import { findByName, findCharacter } from '../util';
+import { executeFeatureForCharacter, matchFeatureKey } from './features';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionContext } from './types';
 
@@ -140,6 +141,14 @@ export const unitAction = defineAction({
         if (cannot) return cannot;
 
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
+
+        // If the model passes a class feature name (e.g. "rage", "second_wind") to unit_action,
+        // route it through use_feature so bonus-action / resource rules apply cleanly.
+        if (matchFeatureKey(actionType) || actionType === 'cunning_action' || (actionType === 'feature' && params.detail)) {
+            const featName = actionType === 'feature' ? (params.detail ?? '') : actionType;
+            return executeFeatureForCharacter(ctx, char, characters, featName, params.target ?? params.detail);
+        }
+
         const collector = new CombatEventCollector();
 
         // Attacking a scene enemy or NPC outside combat starts combat
@@ -185,14 +194,14 @@ export const unitAction = defineAction({
         }
 
         // A refused action (wrong target, no slot) spends nothing: same turn, action still available.
-        const acted = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
-        if (acted && inCombat) useAction(ctx);
+        const outcome = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
+        if (outcome === 'advanced' && inCombat) useAction(ctx);
         db.saveGameState(campaignId, state);
         return collectorResult(collector);
     },
 });
 
-/** Resolve the action, then advance the turn if in combat. Returns false if nothing happened. */
+/** Resolve the action, then advance the turn if in combat. Returns `'none'` if nothing happened, `'surged'` if Action Surge kept the turn, or `'advanced'`. */
 async function resolveUnitAction(
     ctx: ActionContext,
     char: CampaignCharacter,
@@ -201,7 +210,7 @@ async function resolveUnitAction(
     characters: CampaignCharacter[],
     inCombat: boolean,
     collector: CombatEventCollector,
-): Promise<boolean> {
+): Promise<'none' | 'surged' | 'advanced'> {
     const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
 
     let acted = true;
@@ -238,8 +247,9 @@ async function resolveUnitAction(
             break;
     }
 
-    if (acted && inCombat && state.combat?.active) {
-        await advancePlayerTurn(state, characters, ctx, collector);
+    if (!acted) return 'none';
+    if (inCombat && state.combat?.active) {
+        return advancePlayerTurn(state, characters, ctx, collector);
     }
-    return acted;
+    return 'advanced';
 }

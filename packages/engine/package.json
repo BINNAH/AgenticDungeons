@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./character-options": "./src/character-options.ts"
+    "./character-options": "./src/character-options.ts",
+    "./class-features": "./src/class-features.ts"
   },
   "files": [
     "src"

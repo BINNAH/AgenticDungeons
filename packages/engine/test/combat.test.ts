@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, moveTo,
-    resolveAttack, resolveCast, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem, talkToNpc,
-    tradeWithNpc, unitAction, useConsumable, type CombatEvent, type NpcBrain,
+    resolveAttack, resolveCast, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem, talkToNpc,
+    tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -629,6 +629,225 @@ describe('campaign NPC combat and consequences', () => {
         expect(heal.text).toContain('Brin the Smith HP: 18/26'); // 8 + 3 WIS = 11 healed
         expect(db.loadGameState(campaignId).combat?.active ?? false).toBe(false);
         expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.hp).toBe(18);
+    });
+});
+
+describe('class features in combat', () => {
+    const BARBARIAN = {
+        name: 'Poopman', race: 'Human', class: 'Barbarian', level: 1,
+        stats: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
+    };
+    const ROGUE = {
+        name: 'Vex', race: 'Elf', class: 'Rogue', level: 1,
+        stats: { str: 10, dex: 16, con: 12, int: 12, wis: 10, cha: 14 },
+    };
+
+    it('Barbarian Rage is a bonus action (allows attacking same turn), adds +2 melee STR damage, halves physical damage, and clears on combat end', async () => {
+        const { db, campaignId, ctx } = setup();
+        const barb = addCharacter(db, campaignId, BARBARIAN);
+        db.saveGameState(campaignId, {
+            combat: null,
+            enemies: [{ id: 'e1', name: 'Tough Brute', hp: 40, hp_max: 40, ac: 10, attack_bonus: 6, damage: '1d8+4', cr: 1 }],
+        });
+
+        // Start combat with Barbarian winning initiative
+        let idx = 0;
+        const initSeq = [0.95, 0.05]; // Barb 20+1, Brute 2+3 -> Barb goes first
+        restore = setRandomSource(() => initSeq[idx++] ?? 0.5);
+        await run(startCombat, ctx, { enemy_names: [] });
+        restore();
+
+        const turn = createPlayerTurn('Poopman', [barb.id]);
+        const msgCtx = { ...ctx, turn };
+
+        // 1) Bonus action Rage does NOT consume turn action
+        const raged = await run(useFeature, msgCtx, { character_name: 'Poopman', feature: 'rage' });
+        expect(raged.text).toContain('enters a Rage!');
+        expect(raged.text).toContain('+2 melee STR damage');
+        expect(raged.text).toContain('(1/2 uses left until long rest)');
+        expect(turn.actionUsed).toBe(false);
+        expect(buildStateNote(db, campaignId)).toContain('Poopman 14/14 HP (raging)');
+
+        // 2) Attack in the SAME message: Greataxe 1d12 (roll 10) + STR 2 + Rage 2 = 14 damage;
+        //    then Brute counterattacks for 1d8+4 (roll 6+4 = 10) -> halved by Rage to 5 damage!
+        const combatSeq = [
+            0.5,       // Poopman d20 = 11 (+4 = 15 vs AC 10 -> HIT)
+            9 / 12,    // Greataxe d12 = 10 -> 10 + 2 STR + 2 Rage = 14 damage
+            0.5,       // Brute d20 = 11 (+6 = 17 vs AC 13 -> HIT)
+            5 / 8,     // Brute 1d8 = 6 + 4 = 10 raw -> halved to 5!
+        ];
+        idx = 0;
+        restore = setRandomSource(() => combatSeq[idx++] ?? 0.5);
+        const attacked = await run(unitAction, msgCtx, { character_name: 'Poopman', action_type: 'attack', target: 'Tough Brute' });
+        expect(attacked.text).toContain('HIT for 14 damage (1d12+2 +2 Rage)');
+        expect(attacked.text).toContain('HIT for 5 damage (halved from 10 by Rage)');
+        expect(db.getCharacter(barb.id)?.hp_current).toBe(9); // 14 - 5 = 9
+        restore();
+
+        // 3) Finish combat -> Rage clears automatically
+        const state = db.loadGameState(campaignId);
+        state.combat!.enemies[0].hp = 1;
+        db.saveGameState(campaignId, state);
+        restore = maxRolls();
+        await run(unitAction, ctx, { character_name: 'Poopman', action_type: 'attack', target: 'Tough Brute' });
+        expect(db.loadGameState(campaignId).raging).toBeUndefined();
+    });
+
+    it('unit_action delegates feature names like "rage" to use_feature without wasting the turn', async () => {
+        const { db, campaignId, ctx } = setup();
+        const barb = addCharacter(db, campaignId, BARBARIAN);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        let idx = 0;
+        const initSeq = [0.95, 0.05]; // Poopman wins initiative
+        restore = setRandomSource(() => initSeq[idx++] ?? 0.5);
+        await run(startCombat, ctx, { enemy_names: [] });
+        restore();
+
+        const turn = createPlayerTurn('Poopman', [barb.id]);
+        const res = await run(unitAction, { ...ctx, turn }, { character_name: 'Poopman', action_type: 'rage' });
+        expect(res.text).toContain('enters a Rage!');
+        expect(turn.actionUsed).toBe(false);
+        expect(db.loadGameState(campaignId).raging).toContain(barb.id);
+    });
+
+    it('Barbarian L2 Reckless Attack grants advantage both ways and Danger Sense gives DEX save advantage', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...BARBARIAN, level: 2 });
+        db.saveGameState(campaignId, {
+            combat: null,
+            enemies: [{ id: 'e1', name: 'Brute', hp: 30, hp_max: 30, ac: 14, attack_bonus: 3, damage: '1d6+1', cr: 0.5 }],
+        });
+
+        let idx = 0;
+        const initSeq = [0.95, 0.05];
+        restore = setRandomSource(() => initSeq[idx++] ?? 0.5);
+        await run(startCombat, ctx, { enemy_names: [] });
+        restore();
+
+        const reck = await run(useFeature, ctx, { character_name: 'Poopman', feature: 'reckless_attack' });
+        expect(reck.text).toContain('activates Reckless Attack');
+
+        // Barb attacks with advantage [3, 16] -> 16+4=20 HIT; Brute counterattacks with advantage [2, 18] -> 18+3=21 HIT
+        const seq = [0.11, 0.76, 0.5, 0.06, 0.86, 0.5];
+        idx = 0;
+        restore = setRandomSource(() => seq[idx++] ?? 0.5);
+        const atk = await run(unitAction, ctx, { character_name: 'Poopman', action_type: 'attack', target: 'Brute' });
+        expect(atk.text).toContain('d20 advantage: [3, 16] → 16');
+        expect(atk.text).toContain('d20 advantage: [2, 18] → 18');
+        restore();
+
+        // Danger Sense: DEX save rolls with advantage ([2, 17] -> 17 + 1 DEX = 18)
+        const saveSeq = [0.06, 0.81];
+        idx = 0;
+        restore = setRandomSource(() => saveSeq[idx++] ?? 0.5);
+        const [char] = db.getCampaignCharacters(campaignId);
+        const save = rollPcSave(char, 'dex', 15, db.loadGameState(campaignId));
+        expect(save.roll).toBe(17);
+        expect(save.saved).toBe(true);
+    });
+
+    it('Fighter Second Wind heals as a bonus action and Action Surge grants a second Action on the same turn', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, { ...FIGHTER, level: 2 });
+        db.setHpCurrent(aria.id, 5);
+        db.saveGameState(campaignId, {
+            combat: null,
+            enemies: [{ id: 'e1', name: 'Ogre', hp: 50, hp_max: 50, ac: 10, attack_bonus: 2, damage: '1d4', cr: 1 }],
+        });
+
+        let idx = 0;
+        const initSeq = [0.95, 0.05];
+        restore = setRandomSource(() => initSeq[idx++] ?? 0.5);
+        await run(startCombat, ctx, { enemy_names: [] });
+        restore();
+
+        const turn = createPlayerTurn('Aria', [aria.id]);
+        const msgCtx = { ...ctx, turn };
+
+        // Second Wind (bonus action): rolls 1d10(5) + 2 = 7 HP -> 12/20
+        restore = setRandomSource(() => 0.45);
+        const sw = await run(useFeature, msgCtx, { character_name: 'Aria', feature: 'second_wind' });
+        expect(sw.text).toContain('uses Second Wind, recovering 7 HP');
+        expect(db.getCharacter(aria.id)?.hp_current).toBe(12);
+        expect(turn.actionUsed).toBe(false);
+
+        // Action Surge (free): allows 2 attacks in the same message before enemy goes
+        const surge = await run(useFeature, msgCtx, { character_name: 'Aria', feature: 'action_surge' });
+        expect(surge.text).toContain('uses Action Surge');
+
+        const first = await run(unitAction, msgCtx, { character_name: 'Aria', action_type: 'attack', target: 'Ogre' });
+        expect(first.text).toContain('Action Surge: Aria gets another Action this turn!');
+        expect(turn.actionUsed).toBe(false);
+
+        const second = await run(unitAction, msgCtx, { character_name: 'Aria', action_type: 'attack', target: 'Ogre' });
+        expect(second.text).toContain('Ogre attacks Aria');
+        expect(turn.actionUsed).toBe(true);
+    });
+
+    it('Rogue Sneak Attack adds 1d6 with an ally present and L2 Cunning Action works as a bonus action', async () => {
+        const { db, campaignId, ctx } = setup();
+        const vex = addCharacter(db, campaignId, { ...ROGUE, level: 2 });
+        addCharacter(db, campaignId, FIGHTER); // conscious ally enables Sneak Attack
+        db.saveGameState(campaignId, {
+            combat: null,
+            enemies: [{ id: 'e1', name: 'Ogre', hp: 40, hp_max: 40, ac: 10, attack_bonus: 2, damage: '1d4', cr: 1 }],
+        });
+
+        let idx = 0;
+        const initSeq = [0.95, 0.1, 0.05]; // Vex goes first
+        restore = setRandomSource(() => initSeq[idx++] ?? 0.5);
+        await run(startCombat, ctx, { enemy_names: [] });
+        restore();
+
+        const turn = createPlayerTurn('Vex', [vex.id]);
+        const msgCtx = { ...ctx, turn };
+
+        // Cunning Action: Disengage as bonus action doesn't end turn
+        const cunning = await run(useFeature, msgCtx, { character_name: 'Vex', feature: 'cunning_disengage' });
+        expect(cunning.text).toContain('uses Cunning Action and disengages');
+        expect(cunning.text).toContain('as a bonus action');
+        expect(turn.actionUsed).toBe(false);
+
+        // Attack with Rapier (finesse): 1d8(4) + DEX 3 + 1d6(5) Sneak Attack = 12
+        const atkSeq = [0.5, 3 / 8, 4 / 6];
+        idx = 0;
+        restore = setRandomSource(() => atkSeq[idx++] ?? 0.5);
+        const hit = await run(unitAction, msgCtx, { character_name: 'Vex', action_type: 'attack', target: 'Ogre' });
+        expect(hit.text).toContain('HIT for 12 damage (1d8+3 +5 Sneak Attack (1d6))');
+    });
+
+    it('Wizard Arcane Recovery restores expended spell slots out of combat once per long rest', async () => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, WIZARD);
+        db.useSpellSlot(bram.id, 1);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
+
+        const rec = await run(useFeature, ctx, { character_name: 'Bram', feature: 'arcane_recovery' });
+        expect(rec.text).toContain('uses Arcane Recovery, restoring spell slot: Level 1');
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+
+        // Second use before long rest is refused
+        db.useSpellSlot(bram.id, 1);
+        const again = await run(useFeature, ctx, { character_name: 'Bram', feature: 'arcane_recovery' });
+        expect(again.text).toContain('no Arcane Recovery uses left');
+    });
+
+    it('Cleric L2 Channel Divinity: Preserve Life heals a wounded ally up to half max HP', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, {
+            name: 'Cora', race: 'Human', class: 'Cleric', level: 2,
+            stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 },
+        });
+        const aria = addCharacter(db, campaignId, { ...FIGHTER, hp_max: 20 });
+        db.setHpCurrent(aria.id, 2);
+
+        const heal = await run(useFeature, ctx, { character_name: 'Cora', feature: 'preserve_life', target: 'Aria' });
+        expect(heal.text).toContain('channels Preserve Life on Aria, restoring 8 HP'); // capped at half of 20 = 10 (2 + 8)
+        expect(db.getCharacter(aria.id)?.hp_current).toBe(10);
+
+        // Already at half HP -> refused without spending use (after recharging)
+        const refused = await run(useFeature, ctx, { character_name: 'Cora', feature: 'preserve_life', target: 'Aria' });
+        expect(refused.text).toContain('no Channel Divinity: Preserve Life uses left');
     });
 });
 

@@ -5,20 +5,25 @@
 import { Type } from '@sinclair/typebox';
 import { roll } from '../dice';
 import { CombatEventCollector } from '../events';
+import {
+    getClassFeatures, getFeatureDef, getFeatureMaxUses, hasSkillExpertise, SAVE_PROFICIENCIES,
+    SKILLS, skillModifier, unarmoredAc, type FeatureId,
+} from '../class-features';
 import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
 import { advancePlayerTurn, healPC } from '../rules/combat';
 import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, removeNpcItem } from '../rules/npc';
 import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
-import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
+import type { Ability, CampaignCharacter, CharacterInventory, GameState, InventoryItem } from '../types';
 import { characterNames, findCharacter } from '../util';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
-/** AC from equipped armor and shield, or 10 + DEX when unarmored. */
+/** AC from equipped armor and shield, or class Unarmored Defense / 10 + DEX when unarmored. */
 export function recalcAc(char: CampaignCharacter, inv: CharacterInventory): number {
     const dexMod = getMod(char.stats, 'dex');
     if (inv.equipped.armor) return calculateArmorAC(getArmor(inv.equipped.armor), !!inv.equipped.shield, dexMod);
+    if (char.stats) return unarmoredAc(char.class, char.stats, !!inv.equipped.shield);
     return 10 + dexMod + (inv.equipped.shield ? 2 : 0);
 }
 
@@ -63,11 +68,12 @@ function signed(n: number): string {
 
 // ── read_character ───────────────────────────────────────────────────
 
-function formatCharacterSheet(c: CampaignCharacter): string {
+function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
     const lines: string[] = [`# ${c.name}`];
 
     const identity = [c.race, c.class].filter(Boolean).join(' ');
-    lines.push(identity ? `Level ${c.level} ${identity}` : `Level ${c.level}`);
+    const raging = state?.raging?.includes(c.id) ? ' [RAGING]' : '';
+    lines.push(`${identity ? `Level ${c.level} ${identity}` : `Level ${c.level}`}${raging}`);
 
     const combat: string[] = [];
     if (c.hp_max != null) combat.push(`HP: ${c.hp_current ?? c.hp_max}/${c.hp_max}`);
@@ -82,6 +88,28 @@ function formatCharacterSheet(c: CampaignCharacter): string {
         const s = c.stats;
         const fmt = (score: number) => `${score}(${signed(abilityModifier(score))})`;
         lines.push(`STR ${fmt(s.str)} DEX ${fmt(s.dex)} CON ${fmt(s.con)} INT ${fmt(s.int)} WIS ${fmt(s.wis)} CHA ${fmt(s.cha)}`);
+
+        const saveProfs = SAVE_PROFICIENCIES[(c.class ?? '').toLowerCase()] ?? [];
+        if (saveProfs.length) lines.push(`Save Proficiencies: ${saveProfs.map(a => a.toUpperCase()).join(', ')}`);
+
+        const profSkills = SKILLS
+            .map(sk => ({ sk, mod: skillModifier(c.class, c.level || 1, s, sk) }))
+            .filter(x => x.mod.proficient)
+            .map(x => `${x.sk.name} ${signed(x.mod.total)}${x.mod.expertise ? ' (Expertise)' : ''}`);
+        if (profSkills.length) lines.push(`Proficient Skills: ${profSkills.join(', ')}`);
+    }
+
+    const features = getClassFeatures(c.class, c.level || 1);
+    if (features.length) {
+        const usedMap = state?.featureUses?.[c.id] ?? {};
+        const list = features.map(f => {
+            const max = getFeatureMaxUses(f, c.level || 1);
+            const used = usedMap[f.id] ?? 0;
+            const uses = max != null ? ` (${Math.max(0, max - used)}/${max})` : '';
+            const active = f.id === 'rage' && state?.raging?.includes(c.id) ? ' [ACTIVE]' : '';
+            return `${f.name}${uses}${active}`;
+        });
+        lines.push(`Features: ${list.join(', ')}`);
     }
 
     if (c.inventory) {
@@ -118,7 +146,7 @@ function formatCharacterSheet(c: CampaignCharacter): string {
 export const readCharacter = defineAction({
     name: 'read_character',
     label: 'Read Character Sheet',
-    description: 'Look up a character\'s full sheet (stats, class, backstory, etc.) by name. Use this when you need to check a character\'s abilities, modifiers, or background for skill checks, combat, or roleplay.',
+    description: 'Look up a character\'s full sheet (stats, skills, class features, gear, spells, backstory) by name. Use this when you need to check a character\'s abilities, modifiers, remaining feature uses, or background for skill checks, combat, or roleplay.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'The character\'s name (or partial name) to look up' }),
     }),
@@ -132,7 +160,8 @@ export const readCharacter = defineAction({
         const match = findCharacter(characters, params.character_name);
         if (!match) return textResult(`No character matching "${params.character_name}". Available: ${characterNames(characters)}`);
 
-        return textResult(formatCharacterSheet(match));
+        const state = db.loadGameState(campaignId);
+        return textResult(formatCharacterSheet(match, state));
     },
 });
 
@@ -177,20 +206,31 @@ export const skillCheck = defineAction({
         if (cannot) return cannot;
         if (!char.stats) return textResult(`${char.name} has no ability scores set.`);
 
+        const level = char.level || 1;
         const proficient = isProficientInSkill(char.class, skillKey);
-        const profBonus = proficient ? getProficiencyBonus(char.level || 1) : 0;
+        const expertise = proficient && hasSkillExpertise(char.class, level, skillKey);
+        const prof = getProficiencyBonus(level);
+        const profBonus = expertise ? prof * 2 : proficient ? prof : 0;
         const mod = abilityModifier(char.stats[ability]) + profBonus;
-        const natural = roll('1d20').total;
+
+        const state = db.loadGameState(campaignId);
+        const rageAdvantage = ability === 'str' && (state.raging?.includes(char.id) ?? false);
+        const rolled = rageAdvantage ? roll('2d20kh1') : roll('1d20');
+        const natural = rolled.total;
         const total = natural + mod;
         const dc = params.dc;
         const passed = total >= dc;
 
+        const d20Text = rageAdvantage
+            ? `d20 advantage (Rage): [${rolled.groups[0].rolls.join(', ')}] → ${natural}`
+            : `d20: ${natural}`;
         const lines = [
             `**${char.name}** — ${params.skill} check (DC ${dc})`,
-            `d20: ${natural} ${signed(mod)} = **${total}** vs DC ${dc}`,
+            `${d20Text} ${signed(mod)} = **${total}** vs DC ${dc}`,
             passed ? `**PASS** (by ${total - dc})` : `**FAIL** (by ${dc - total})`,
         ];
-        if (proficient) lines.push(`Proficient (+${profBonus} proficiency bonus included).`);
+        if (expertise) lines.push(`Expertise (+${profBonus} double proficiency bonus included).`);
+        else if (proficient) lines.push(`Proficient (+${profBonus} proficiency bonus included).`);
         if (natural === 20) lines.push('Natural 20!');
         else if (natural === 1) lines.push('Natural 1...');
 
@@ -542,8 +582,12 @@ export const rest = defineAction({
         if (characters.length === 0) return textResult('No active party members to rest.');
 
         const hitDiceUsed = { ...(state.hitDiceUsed || {}) };
+        const featureUses: Record<string, Record<string, number>> = {};
+        for (const [cid, uses] of Object.entries(state.featureUses || {})) {
+            featureUses[cid] = { ...uses };
+        }
 
-        // ── Long rest: full HP, spell slots, recover ceil(level/2) hit dice ──
+        // ── Long rest: full HP, spell slots, all class features, recover ceil(level/2) hit dice ──
         if (params.rest_type === 'long') {
             const lines: string[] = ['The party takes a long rest. 8 hours pass.'];
             const dyingPCs = { ...(state.dyingPCs || {}) };
@@ -560,17 +604,22 @@ export const rest = defineAction({
                 const recovered = Math.min(used, Math.max(1, Math.ceil(c.level / 2)));
                 hitDiceUsed[c.id] = used - recovered;
 
+                const hadFeatureUses = Object.values(featureUses[c.id] ?? {}).some(n => n > 0);
+                delete featureUses[c.id];
+
                 const hpLine = c.hp_max != null ? `HP ${c.hp_max}/${c.hp_max}` : 'HP —';
                 const slotLine = c.spell_state ? ', spell slots restored' : '';
+                const featLine = hadFeatureUses ? ', class features restored' : '';
                 const diceLine = recovered > 0 ? `, +${recovered} hit die${recovered === 1 ? '' : 's'}` : '';
-                lines.push(`- ${c.name}: ${hpLine}${slotLine}${diceLine}`);
+                lines.push(`- ${c.name}: ${hpLine}${slotLine}${featLine}${diceLine}`);
                 onCharacterUpdated?.(c.id);
             }
-            db.saveGameState(campaignId, { ...state, hitDiceUsed, dyingPCs });
+            const { raging: _dropRage, ...restState } = state;
+            db.saveGameState(campaignId, { ...restState, hitDiceUsed, dyingPCs, featureUses });
             return textResult(lines.join('\n'));
         }
 
-        // ── Short rest: one character spends hit dice ──
+        // ── Short rest: one character spends hit dice and recovers short-rest features ──
         if (!params.character_name) return textResult('Short rest requires character_name.');
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
@@ -596,12 +645,33 @@ export const rest = defineAction({
         const collector = new CombatEventCollector();
         const result = healPC(char, healing, state, ctx, collector);
         hitDiceUsed[char.id] = used + toSpend;
-        db.saveGameState(campaignId, { ...state, hitDiceUsed });
+
+        // Recover short-rest features (e.g. Second Wind, Action Surge, Preserve Life) and end Rage.
+        const recoveredFeatures: string[] = [];
+        const charUses = featureUses[char.id];
+        if (charUses) {
+            for (const fid of Object.keys(charUses)) {
+                const def = getFeatureDef(fid as FeatureId);
+                if (def?.recharge === 'short' && charUses[fid] > 0) {
+                    delete charUses[fid];
+                    recoveredFeatures.push(def.name);
+                }
+            }
+            if (Object.keys(charUses).length === 0) delete featureUses[char.id];
+        }
+        const raging = state.raging?.filter(id => id !== char.id);
+        db.saveGameState(campaignId, {
+            ...state,
+            hitDiceUsed,
+            featureUses,
+            ...(raging?.length ? { raging } : { raging: undefined }),
+        });
 
         const rollsLine = r.groups.map(g => `[${g.rolls.join(', ')}]`).join(' ');
         const remaining = char.level - hitDiceUsed[char.id];
         const revived = collector.textLines.length ? ` ${collector.textLines.join(' ')}` : '';
-        return textResult(`${char.name} takes a short rest. Spends ${toSpend}× d${die}: ${rollsLine} ${con >= 0 ? '+' : ''}${con * toSpend} CON = ${healing} HP recovered. HP: ${result?.hp}/${result?.hp_max}. Hit dice: ${remaining}/${char.level} remaining.${revived}`);
+        const featNote = recoveredFeatures.length ? ` Restored: ${recoveredFeatures.join(', ')}.` : '';
+        return textResult(`${char.name} takes a short rest. Spends ${toSpend}× d${die}: ${rollsLine} ${con >= 0 ? '+' : ''}${con * toSpend} CON = ${healing} HP recovered. HP: ${result?.hp}/${result?.hp_max}. Hit dice: ${remaining}/${char.level} remaining.${featNote}${revived}`);
     },
 });
 
@@ -652,7 +722,6 @@ export const useConsumable = defineAction({
         if (inCombat) {
             const refused = await readyCombatAction(ctx, state, characters, char, collector);
             if (refused) return refused;
-            useAction(ctx);
         }
         let resultText: string;
 
@@ -677,7 +746,10 @@ export const useConsumable = defineAction({
 
         collector.text(resultText);
 
-        if (inCombat) await advancePlayerTurn(state, characters, ctx, collector);
+        if (inCombat) {
+            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            if (outcome === 'advanced') useAction(ctx);
+        }
         db.saveGameState(campaignId, state);
 
         return collectorResult(collector);
@@ -727,7 +799,6 @@ export const stabilize = defineAction({
         if (target.died_at != null || !dying || dying.stable) {
             return collectorResult(collector, `${target.name} no longer needs stabilizing.`);
         }
-        if (inCombat) useAction(ctx);
 
         let success: boolean;
 
@@ -753,7 +824,10 @@ export const stabilize = defineAction({
             collector.text(`${target.name} is still dying.`);
         }
 
-        if (inCombat) await advancePlayerTurn(state, characters, ctx, collector);
+        if (inCombat) {
+            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            if (outcome === 'advanced') useAction(ctx);
+        }
         db.saveGameState(campaignId, state);
 
         return collectorResult(collector);

@@ -40,6 +40,7 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
 - **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy or NPC here outside combat starts combat.
+- **use_feature**: activate a class feature — Barbarian rage / reckless_attack, Fighter second_wind / action_surge, Rogue cunning_dash / cunning_disengage, Wizard arcane_recovery, Cleric preserve_life. Bonus-action and free features don't end the turn, so the character can still take their Action (like attacking) right after.
 - **load_encounter** / **spawn_enemies**: bring enemies or improvised NPCs into the scene (use \`display_name\` with Commoner, Guard, Thug, etc. for unnamed townsfolk). **start_combat** starts a fight with enemies or NPCs here, or pulls bystanders into an active fight.
 - **equip_item**, **take_item**, **give_item**: gear and loot. Only items listed as loot at the location can be taken. **give_item** transfers items or gold between party members and living NPCs here (either direction — e.g. paying a quest reward from an NPC's gold).
 - **drop_item**: a character drops, throws, or leaves an item behind. It stays at the location as loot until someone takes it.
@@ -172,7 +173,11 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
         const status = party.map(c => {
             if (c.died_at != null) return `${c.name} DEAD`;
             const dying = state.dyingPCs?.[c.id];
-            const tag = dying ? (dying.stable ? ' (unconscious, stable)' : ` (dying, ${dying.failures}/3 failed saves)`) : '';
+            const flags: string[] = [];
+            if (dying) flags.push(dying.stable ? 'unconscious, stable' : `dying, ${dying.failures}/3 failed saves`);
+            if (state.raging?.includes(c.id)) flags.push('raging');
+            if (state.combat?.active && state.combat.reckless?.includes(c.id)) flags.push('reckless');
+            const tag = flags.length ? ` (${flags.join('; ')})` : '';
             return `${c.name} ${getEffectiveHp(c)}/${getEffectiveHpMax(c)} HP${tag}`;
         });
         lines.push(`Party: ${status.join(', ')}.`);
