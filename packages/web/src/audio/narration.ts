@@ -18,8 +18,8 @@
  */
 
 export interface ClipPlayer {
-    /** Play a clip; call `done` when it ends or fails. */
-    play(url: string, done: () => void): void;
+    /** Play a clip at optional `speed` multiplier (default 1.0); call `done` when it ends or fails. */
+    play(url: string, done: () => void, speed?: number): void;
     stop(): void;
 }
 
@@ -53,6 +53,7 @@ export interface StartOptions {
 interface Clip {
     url: string;
     key: string | null;
+    speed?: number;
 }
 
 export class Narration {
@@ -112,9 +113,9 @@ export class Narration {
     }
 
     /** A clip for this ticket; `key` is the DM message it voices. */
-    push(ticket: number, index: number, url: string, key: string | null): void {
+    push(ticket: number, index: number, url: string, key: string | null, speed?: number): void {
         if (this.suppressed || ticket !== this.ticket || index < this.expected) return;
-        this.waiting.set(index, { url, key });
+        this.waiting.set(index, { url, key, speed });
         this.pump();
     }
 
@@ -167,7 +168,7 @@ export class Narration {
             if (ticket !== this.ticket) return; // finished after a stop or a restart
             this.playing = false;
             this.pump();
-        });
+        }, clip.speed);
     }
 
     private notify(): void {
@@ -206,8 +207,11 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     /** Ends the clip playing now. A clip that was cut off can still reject its play() later; that must not end the next one. */
     let current: (() => void) | null = null;
     return {
-        play(url, done) {
+        play(url, done, speed) {
             const a = el();
+            const rate = typeof speed === 'number' && Number.isFinite(speed)
+                ? Math.max(0.5, Math.min(2.0, speed))
+                : 1;
             const end = () => {
                 if (current !== end) return;
                 current = null;
@@ -216,7 +220,9 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
             current = end;
             a.onended = end;
             a.onerror = end;
+            a.defaultPlaybackRate = rate;
             a.src = url;
+            a.playbackRate = rate;
             a.play().catch(end);
         },
         stop() {

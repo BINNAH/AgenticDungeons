@@ -4,7 +4,7 @@
  */
 import type {
     CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture,
-    NarrationClip, PartyMember, PortraitInfo, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice,
+    NarrationClip, PartyMember, PortraitInfo, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
 
@@ -94,6 +94,18 @@ export const api = {
         request<{ characters: PartyMember[] }>('PUT', `/campaigns/${campaignId}/characters/${characterId}/ally`, { enabled }).then(r => r.characters),
     setCampaignTts: (id: string, input: { enabled?: boolean; dmVoice?: string | null }) =>
         request<{ enabled: boolean; dmVoice: string | null }>('PUT', `/campaigns/${id}/tts`, input),
+    voiceSettings: (campaignId: string, speaker?: string | null) => {
+        const qs = speaker?.trim() ? `?speaker=${encodeURIComponent(speaker.trim())}` : '';
+        return request<VoiceSettings>('GET', `/campaigns/${campaignId}/voice-settings${qs}`);
+    },
+    updateVoiceSettings: (
+        campaignId: string,
+        input: { speaker?: string | null; voice?: string | null; speed?: number | null; style?: string | null },
+    ) => request<VoiceSettings>('PUT', `/campaigns/${campaignId}/voice-settings`, input),
+    previewVoice: (
+        campaignId: string,
+        input: { voice: string; style?: string; speed?: number; text?: string },
+    ) => request<{ url: string; speed: number }>('POST', `/campaigns/${campaignId}/voice-preview`, input),
     narrate,
 
     createSession: (campaignId: string, title?: string) =>

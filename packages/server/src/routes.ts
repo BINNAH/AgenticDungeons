@@ -18,7 +18,7 @@ import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
 import { voicedChunks, type AudioCache, type TtsProvider } from './tts';
-import { createVoiceCaster } from './tts/voices';
+import { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster } from './tts/voices';
 
 export interface RouteDeps {
     db: GameDB;
@@ -191,6 +191,74 @@ export function createRoutes(deps: RouteDeps): Router {
         res.json({ enabled: db.isTtsEnabled(req.params.id), dmVoice: db.getCampaignDmVoice(req.params.id) });
     });
 
+    /** Read resolved voice settings (cast voice, speed, baseline style) for the DM or any NPC/PC. */
+    router.get('/campaigns/:id/voice-settings', async (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
+        const speaker = typeof req.query.speaker === 'string' && req.query.speaker.trim()
+            ? req.query.speaker.trim()
+            : null;
+        const caster = createVoiceCaster(db, campaign.id, tts);
+        const resolved = await caster.resolve(speaker);
+        res.json({
+            ...resolved,
+            isDm: resolved.speaker === null,
+            defaultVoice: tts.defaultVoice,
+            supportsInstructions: !!tts.supportsInstructions,
+        });
+    });
+
+    /** Update voice id, talking speed, and/or baseline style for the DM or any NPC/PC. */
+    router.put('/campaigns/:id/voice-settings', async (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
+        const speaker = optionalText(req.body?.speaker, 100)?.trim() || null;
+        const patch: { voice?: string | null; speed?: number | null; style?: string | null } = {};
+        if (req.body?.voice !== undefined) {
+            patch.voice = req.body.voice === null ? null : (optionalText(req.body.voice, 100)?.trim() || null);
+        }
+        if (req.body?.speed !== undefined) {
+            if (req.body.speed === null) {
+                patch.speed = null;
+            } else {
+                const n = Number(req.body.speed);
+                if (!Number.isFinite(n) || n < 0.5 || n > 2.0) {
+                    throw new HttpError(400, 'speed must be a number between 0.5 and 2.0.');
+                }
+                patch.speed = n;
+            }
+        }
+        if (req.body?.style !== undefined) {
+            patch.style = req.body.style === null ? null : (optionalText(req.body.style, 240) ?? '');
+        }
+        const caster = createVoiceCaster(db, campaign.id, tts);
+        const resolved = await caster.update(speaker, patch);
+        res.json({
+            ...resolved,
+            isDm: resolved.speaker === null,
+            defaultVoice: tts.defaultVoice,
+            supportsInstructions: !!tts.supportsInstructions,
+        });
+    });
+
+    /** Synthesize a short sample clip so the user can audition a voice, style, and speed. */
+    router.post('/campaigns/:id/voice-preview', async (req, res) => {
+        campaignOr404(req.params.id);
+        if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
+        const voice = optionalText(req.body?.voice, 100)?.trim() || tts.defaultVoice;
+        const style = optionalText(req.body?.style, 240)?.trim() || undefined;
+        const sampleText = optionalText(req.body?.text, 300)?.trim()
+            || 'The torchlight flickers across the ancient stone door. Something stirs in the dark.';
+        const speed = clampVoiceSpeed(typeof req.body?.speed === 'number' ? req.body.speed : Number(req.body?.speed));
+        const instructions = tts.supportsInstructions ? composeVoiceInstructions(style) : undefined;
+        try {
+            const file = await audio.narrate(tts, sampleText, voice, instructions ? { instructions } : undefined);
+            res.json({ url: deps.audioUrl(file), speed });
+        } catch (err) {
+            throw new HttpError(502, `Could not preview that voice: ${(err as Error).message}`);
+        }
+    });
+
     /**
      * Voice a DM message again (the play button on a message), in the
      * campaign's narrator voice. Answers with one JSON line per clip
@@ -211,13 +279,19 @@ export function createRoutes(deps: RouteDeps): Router {
         for (const { text, speaker, direction } of chunks) {
             if (gone) return;
             try {
-                const voice = await caster.voiceFor(speaker);
-                const file = await audio.narrate(tts, text, voice, direction ? { instructions: direction } : undefined);
+                const resolved = await caster.resolve(speaker, direction);
+                const file = await audio.narrate(
+                    tts,
+                    text,
+                    resolved.voice,
+                    resolved.instructions ? { instructions: resolved.instructions } : undefined,
+                );
                 const clip: NarrationClip = {
                     index: index++,
                     text,
                     url: deps.audioUrl(file),
                     ...(speaker ? { speaker } : {}),
+                    ...(resolved.speed !== 1 ? { speed: resolved.speed } : {}),
                 };
                 if (!res.headersSent) res.type('application/x-ndjson').set('Cache-Control', 'no-store');
                 res.write(`${JSON.stringify(clip)}\n`);

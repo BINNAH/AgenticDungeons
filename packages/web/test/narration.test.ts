@@ -4,13 +4,14 @@ import { Narration, type ClipPlayer, type NarrationState } from '../src/audio/na
 /** A fake player: records what's played; `finish()` ends the current clip. */
 function fakePlayer() {
     const played: string[] = [];
+    const speeds: Array<number | undefined> = [];
     let done: (() => void) | null = null;
     let stops = 0;
     const player: ClipPlayer = {
-        play(url, cb) { played.push(url); done = cb; },
+        play(url, cb, speed) { played.push(url); speeds.push(speed); done = cb; },
         stop() { stops++; done = null; },
     };
-    return { player, played, finish: () => { const d = done; done = null; d?.(); }, stops: () => stops };
+    return { player, played, speeds, finish: () => { const d = done; done = null; d?.(); }, stops: () => stops };
 }
 
 /** Manual timers so the gap-skip is deterministic. */
@@ -178,5 +179,15 @@ describe('Narration', () => {
         const next = n.start();
         n.push(next, 0, 'next', 'm3');
         expect(p.played).toEqual(['first', 'next']);
+    });
+
+    it('forwards per-clip playback speed to the player', () => {
+        const { p, n } = setup();
+        const turn = n.start();
+        n.push(turn, 0, 'dm', 'm1', 1.25);
+        n.push(turn, 1, 'npc', 'm1', 0.9);
+        p.finish();
+        expect(p.played).toEqual(['dm', 'npc']);
+        expect(p.speeds).toEqual([1.25, 0.9]);
     });
 });

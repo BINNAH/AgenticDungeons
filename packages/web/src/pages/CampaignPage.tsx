@@ -3,13 +3,14 @@
  * AI allies), the narrator voice, and the campaign itself.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { IconBot, IconEdit, IconPin, IconPlay, IconPlus, IconTrash, IconX } from '../components/icons';
+import { IconBot, IconEdit, IconPin, IconPlay, IconPlus, IconSettings, IconTrash, IconX } from '../components/icons';
 import { AppHeader, StatusBanner } from '../components/shell';
 import {
     Avatar, Badge, Button, confirmDialog, cx, Field, formatDate, HpBar, IconButton, inputClass, Modal, SectionTitle, Spinner, Toggle,
 } from '../components/ui';
 import { api } from '../lib/api';
 import type { CampaignDetail, CharacterView, PartyMember, SessionSummary, TtsVoice } from '../lib/types';
+import { VoiceEditorModal } from '../play/VoiceEditor';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 
@@ -126,6 +127,7 @@ function MemberRow({ c, mine, onAlly, onRemove }: { c: PartyMember; mine: boolea
 function VoiceSettings({ detail, onChange }: { detail: CampaignDetail; onChange: (tts: CampaignDetail['tts']) => void }) {
     const status = useApp(s => s.status);
     const [voices, setVoices] = useState<TtsVoice[]>([]);
+    const [editing, setEditing] = useState(false);
     useEffect(() => { if (status?.tts.enabled) api.voices().then(r => setVoices(r.voices)).catch(() => {}); }, [status?.tts.enabled]);
     if (!status) return null;
     if (!status.tts.enabled) {
@@ -144,14 +146,29 @@ function VoiceSettings({ detail, onChange }: { detail: CampaignDetail; onChange:
                 </div>
                 <Toggle label="Narration" checked={detail.tts.enabled} onChange={v => update({ enabled: v })} />
             </div>
-            <div className="flex items-center gap-3 px-4 py-3">
+            <div className="flex items-center gap-2 px-4 py-3">
                 <div className="flex-1 text-sm text-ink">Narrator voice</div>
                 <select className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink max-w-48" disabled={!detail.tts.enabled}
                     value={detail.tts.dmVoice ?? ''} onChange={e => update({ dmVoice: e.target.value || null })}>
                     <option value="">Default ({status.tts.defaultVoice})</option>
                     {voices.map(v => <option key={v.id} value={v.id}>{v.name}{v.accent ? ` (${v.accent})` : ''}</option>)}
                 </select>
+                <IconButton
+                    label="Tune narrator speed and style"
+                    disabled={!detail.tts.enabled}
+                    onClick={() => setEditing(true)}
+                >
+                    <IconSettings size={15} />
+                </IconButton>
             </div>
+            {editing && (
+                <VoiceEditorModal
+                    campaignId={detail.campaign.id}
+                    speaker={null}
+                    onClose={() => setEditing(false)}
+                    onSaved={saved => onChange({ ...detail.tts, dmVoice: saved.voice === saved.defaultVoice ? null : saved.voice })}
+                />
+            )}
         </div>
     );
 }

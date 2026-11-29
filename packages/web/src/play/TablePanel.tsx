@@ -11,6 +11,7 @@ import type { CombatantEntry, DyingState, Enemy, PartyMember, PlayerInfo, Portra
 import { myCharacterIds, usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
+import { VoiceSettingsButton } from './VoiceEditor';
 
 export const hpOf = (c: PartyMember) => ({ hp: c.hp_current ?? c.hp_max ?? 0, max: c.hp_max ?? 0 });
 
@@ -258,7 +259,7 @@ function MemberCard({ c, holder, mine, dying, raging, onOpen }: {
     const { hp, max } = hpOf(c);
     const dead = c.died_at != null;
     return (
-        <div className={cx('rounded-xl border px-2.5 py-2 transition-colors', mine ? 'bg-sky-500/[0.07] border-sky-400/30' : 'bg-surface2/60 border-line')}>
+        <div className={cx('group/member rounded-xl border px-2.5 py-2 transition-colors', mine ? 'bg-sky-500/[0.07] border-sky-400/30' : 'bg-surface2/60 border-line')}>
             <div className="flex items-center gap-2.5">
                 <button type="button" onClick={onOpen} className="relative shrink-0" aria-label={`Open ${c.name}'s sheet`}>
                     <Avatar name={c.name} url={c.portraitUrl} size="md" dead={dead || !!dying} />
@@ -275,6 +276,7 @@ function MemberCard({ c, holder, mine, dying, raging, onOpen }: {
                         {[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')}
                     </div>
                 </button>
+                <VoiceSettingsButton speaker={c.name} subtle className="-mr-1 shrink-0" />
                 <span className="text-[10px] font-mono text-dim inline-flex items-center gap-0.5 shrink-0"><IconShield size={11} />{c.ac ?? '—'}</span>
             </div>
             <div className="flex items-center gap-2 mt-2">

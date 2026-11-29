@@ -494,14 +494,20 @@ export class Table {
         const chunker = new NarrationChunker(({ text, speaker, direction }) => {
             const clip = { index: index++, segment };
             chain = chain.then(async () => {
-                const voice = await caster.voiceFor(speaker);
-                const file = await audio.narrate(tts, text, voice, direction ? { instructions: direction } : undefined);
+                const resolved = await caster.resolve(speaker, direction);
+                const file = await audio.narrate(
+                    tts,
+                    text,
+                    resolved.voice,
+                    resolved.instructions ? { instructions: resolved.instructions } : undefined,
+                );
                 this.broadcast({
                     type: 'tts',
                     ...clip,
                     text,
                     url: this.deps.audioUrl(file),
                     ...(speaker ? { speaker } : {}),
+                    ...(resolved.speed !== 1 ? { speed: resolved.speed } : {}),
                 });
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
         });

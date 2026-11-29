@@ -57,6 +57,19 @@ export interface ServerStatus {
     images: { enabled: true; provider: string } | { enabled: false; hint: string };
 }
 
+export interface VoiceSettings {
+    key: string;
+    speaker: string | null;
+    voice: string;
+    defaultVoice: string;
+    speed: number;
+    style: string;
+    defaultStyle: string;
+    isDm: boolean;
+    supportsInstructions: boolean;
+    characterId?: string;
+}
+
 export interface PortraitInfo {
     key: string;
     label: string;

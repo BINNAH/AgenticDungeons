@@ -19,6 +19,7 @@ import { dialogueVoiceText, splitDialogueBlocks } from './dialogue';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { splitThink, type Item } from './transcript';
+import { VoiceSettingsButton } from './VoiceEditor';
 
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
     return (
@@ -158,8 +159,9 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                             streaming={streaming}
                             subtle={subtleVoice}
                             idleLabel={`Read ${speaker}'s line aloud`}
-                            className="-my-1.5 -mr-1.5"
+                            className="-my-1.5 -mr-1"
                         />
+                        <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5 -mr-1.5" />
                     </div>
                     <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
                 </div>
@@ -197,7 +199,10 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                         <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={() => setThinkingOpen(o => !o)} />
                     )}
                     {showDmLabel && (
-                        <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="-my-1 -mr-1" />
+                        <>
+                            <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="-my-1 -mr-1" />
+                            <VoiceSettingsButton speaker={null} className="-my-1" />
+                        </>
                     )}
                 </div>
             )}

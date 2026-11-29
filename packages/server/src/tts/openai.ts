@@ -35,6 +35,7 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
     return {
         name: `openai-compatible:${baseUrl}`,
         defaultVoice: opts.voice ?? (isOpenAi ? 'fable' : 'af_heart'),
+        supportsInstructions: true,
 
         async listVoices(): Promise<TtsVoice[]> {
             if (opts.voices?.length) return opts.voices.map(id => ({ id, name: id }));

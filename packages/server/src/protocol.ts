@@ -39,6 +39,8 @@ export interface NarrationClip {
     url: string;
     /** NPC speaking this clip, when not the DM narrator. */
     speaker?: string;
+    /** Playback speed multiplier for this clip (omitted when 1.0). */
+    speed?: number;
 }
 
 /** An illustration of one resolved moment; never part of the model's context. */

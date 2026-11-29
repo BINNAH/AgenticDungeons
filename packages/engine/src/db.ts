@@ -662,6 +662,34 @@ export class GameDB {
         });
     }
 
+    /** Atomically update (or clear) a speaker's saved voice tuning (speed + baseline style). */
+    setVoiceProfile(campaignId: string, key: string, profile: { speed?: number; style?: string } | null): void {
+        const state = this.loadGameState(campaignId);
+        const existing = state.voiceProfiles ?? {};
+        const next = { ...existing };
+        if (!profile) {
+            delete next[key];
+        } else {
+            const clean: { speed?: number; style?: string } = {};
+            if (typeof profile.speed === 'number' && Number.isFinite(profile.speed)) {
+                const clamped = Math.round(Math.max(0.5, Math.min(2.0, profile.speed)) * 100) / 100;
+                if (clamped !== 1) clean.speed = clamped;
+            }
+            if (typeof profile.style === 'string') {
+                clean.style = profile.style.trim();
+            }
+            if (clean.speed === undefined && clean.style === undefined) {
+                delete next[key];
+            } else {
+                next[key] = clean;
+            }
+        }
+        this.saveGameState(campaignId, {
+            ...state,
+            voiceProfiles: Object.keys(next).length > 0 ? next : undefined,
+        });
+    }
+
     /** Close the connection if this instance opened it. */
     close(): void {
         if (this.ownsConnection) this.db.close();

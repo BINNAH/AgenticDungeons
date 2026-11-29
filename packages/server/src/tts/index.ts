@@ -22,6 +22,8 @@ export interface TtsProvider {
     readonly name: string;
     /** Voice used when nothing else is set (the narrator). */
     readonly defaultVoice: string;
+    /** True when the provider uses natural-language `instructions` (e.g. Qwen3-TTS, OpenAI gpt-4o-mini-tts). */
+    readonly supportsInstructions?: boolean;
     listVoices(): Promise<TtsVoice[]>;
     synthesize(text: string, voice: string, options?: TtsSynthesizeOptions): Promise<{ data: Buffer; extension: 'wav' | 'mp3' }>;
 }

@@ -163,6 +163,14 @@ export interface DyingState {
     stable: boolean;
 }
 
+/** Per-speaker voice tuning (DM narrator, NPC, or PC) stored in GameState. */
+export interface VoiceProfile {
+    /** Playback speed multiplier (0.5–2.0, default 1.0). */
+    speed?: number;
+    /** Baseline delivery/style prompt combined with per-line stage directions. Empty string opts out of defaults. */
+    style?: string;
+}
+
 export interface GameState {
     combat: CombatState | null;
     /** Enemies present in the current scene (not yet in combat) */
@@ -186,6 +194,12 @@ export interface GameState {
      * static JSON so voices can't be persisted there; this map is the backing store.
      */
     npcVoices?: Record<string, string>;
+    /**
+     * Per-speaker voice tuning (speed + baseline style) keyed by "__dm__" for
+     * the Dungeon Master, template NPC id, party character id, or lowercase
+     * improvised NPC name.
+     */
+    voiceProfiles?: Record<string, VoiceProfile>;
     /**
      * Items lying at a location (dropped, thrown, left behind): scene key →
      * items. `take_item` picks them up. See `sceneKey()` in rules/scene.

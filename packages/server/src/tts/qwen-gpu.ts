@@ -155,6 +155,7 @@ export function createQwenTtsGpu(opts: QwenTtsGpuOptions = {}): QwenTtsGpu {
     return {
         name: 'qwen3-tts',
         defaultVoice,
+        supportsInstructions: true,
 
         ready: ensure,
 

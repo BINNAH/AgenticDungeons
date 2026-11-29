@@ -16,7 +16,7 @@ import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
 import { SessionStore } from '../src/store';
 import { AudioCache, NarrationChunker, narrationChunks, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from '../src/tts';
-import { createVoiceCaster } from '../src/tts/voices';
+import { createVoiceCaster, DEFAULT_DM_STYLE } from '../src/tts/voices';
 import { FAKE_MODEL, scriptedLlm, TINY_PNG } from './helpers';
 
 describe('resolveModel', () => {
@@ -297,6 +297,39 @@ describe('createVoiceCaster', () => {
             const femaleVoice = await caster.voiceFor('Lyra');
             expect(kokoroVoices.find(v => v.id === maleVoice)?.gender).toBe('Male');
             expect(kokoroVoices.find(v => v.id === femaleVoice)?.gender).toBe('Female');
+        } finally {
+            db.close();
+        }
+    });
+
+    it('defaults the DM to a brisk baseline style on instruction-capable providers and persists per-speaker tuning', async () => {
+        const db = new GameDB(':memory:');
+        try {
+            const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const expressiveTts: TtsProvider = { ...fakeTts(kokoroVoices), supportsInstructions: true };
+            const caster = createVoiceCaster(db, campaign.id, expressiveTts);
+
+            const dmDefault = await caster.resolve(null);
+            expect(dmDefault.speed).toBe(1);
+            expect(dmDefault.style).toBe(DEFAULT_DM_STYLE);
+            expect(dmDefault.instructions).toBe(DEFAULT_DM_STYLE);
+
+            const dmDirected = await caster.resolve(null, 'hushed, ominous');
+            expect(dmDirected.instructions).toBe(`${DEFAULT_DM_STYLE}. Delivery: hushed, ominous.`);
+
+            // Non-instruction providers (like Kokoro) don't emit baseline DM instructions unless a direction is given.
+            const plainCaster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
+            expect((await plainCaster.resolve(null)).instructions).toBeUndefined();
+
+            // Update DM and an NPC independently.
+            const dmUpdated = await caster.update(null, { voice: 'bm_daniel', speed: 1.25, style: 'Fast, lively narration' });
+            expect(dmUpdated).toMatchObject({ voice: 'bm_daniel', speed: 1.25, style: 'Fast, lively narration' });
+
+            const brinUpdated = await caster.update('Brin', { voice: 'am_onyx', speed: 1.15, style: 'Gruff, clipped' });
+            expect(brinUpdated).toMatchObject({ key: 'brin_the_smith', voice: 'am_onyx', speed: 1.15, style: 'Gruff, clipped' });
+            expect((await caster.resolve('Brin the Smith', 'impatient')).instructions).toBe('Gruff, clipped. Delivery: impatient.');
+            // DM tuning stays separate from NPC tuning.
+            expect((await caster.resolve(null)).speed).toBe(1.25);
         } finally {
             db.close();
         }

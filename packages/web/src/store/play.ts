@@ -285,7 +285,7 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'tts':
                 if (!useSettings.getState().voice) return;
                 if (liveTicket === null && narration.idle) liveTicket = narration.start({ from: msg.index });
-                if (liveTicket !== null) narration.push(liveTicket, msg.index, msg.url, segmentKey(state.items, msg.segment));
+                if (liveTicket !== null) narration.push(liveTicket, msg.index, msg.url, segmentKey(state.items, msg.segment), msg.speed);
                 return;
             case 'error':
                 set({ notice: msg.error });
@@ -341,7 +341,7 @@ export const usePlay = create<PlayState>((set, get) => {
             if (!campaignId) return;
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
-            api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key), request.signal)
+            api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed), request.signal)
                 .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
                 .finally(() => narration.end(ticket));
         },
