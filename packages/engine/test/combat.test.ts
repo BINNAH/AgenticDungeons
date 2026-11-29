@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, resolveAttack, resolveCast,
-    setRandomSource, skillCheck, spawnEnemies, startCombat, unitAction, useConsumable, type CombatEvent, type NpcBrain,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, moveTo,
+    resolveAttack, resolveCast, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem, talkToNpc,
+    tradeWithNpc, unitAction, useConsumable, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -382,7 +383,7 @@ describe('spells', () => {
         expect(types(c.events).filter(t => t !== 'text')).toEqual([]); // no rolls, no damage
         expect(c.textLines[0]).toBe('No target "lookout". No enemies are standing here. Nothing happened; Bram can still act.');
         expect(c.textLines[2]).toMatch(/can't cast Burning Hands: no enemies are standing here/);
-        expect(c.textLines[3]).toMatch(/can't cast Cure Wounds on "Zed": no party member by that name/);
+        expect(c.textLines[3]).toMatch(/can't cast Cure Wounds on "Zed": no party member or NPC here by that name/);
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
     });
 
@@ -524,6 +525,110 @@ describe('dodge, help, and XP persistence', () => {
         const { text } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
         expect(db.getCharacter(aria.id)?.xp).toBe(310);
         expect(text).toContain('Level up ready: Aria (310/300 XP — ready for level 2!)');
+    });
+});
+
+describe('campaign NPC combat and consequences', () => {
+    it('attacking Elder Maren starts combat, killing her marks her dead, drops loot, and blocks talking/re-attacking', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER); // 10gp
+        db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave' });
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        // Aria attacks Elder Maren out of combat; maxRolls = crit 19 dmg vs 6 HP → instant kill.
+        restore = maxRolls();
+        const { text, result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'Elder Maren' });
+        expect(types(result.details.events)).toEqual(expect.arrayContaining(['combat_start', 'attack', 'damage', 'combat_end']));
+        expect(text).toContain('Elder Maren is slain!');
+        expect(text).toContain('Loot on Elder Maren: 50gp, Gnarled Walking Stick.');
+
+        const after = db.loadGameState(campaignId);
+        expect(after.combat?.active).toBe(false);
+        expect(after.npcs?.elder_maren?.status).toBe('dead');
+        expect(after.npcs?.elder_maren?.hp).toBe(0);
+
+        // State note moves Elder Maren to Fallen NPCs and shows her dropped loot
+        const note = buildStateNote(db, campaignId);
+        expect(note).toContain('Fallen NPCs here: Elder Maren.');
+        expect(note).not.toMatch(/^NPCs here:.*Elder Maren/m);
+        expect(note).toContain('50gp (on Elder Maren)');
+        expect(note).toContain('Gnarled Walking Stick (on Elder Maren)');
+
+        // Can't talk to, trade with, or re-attack dead Elder Maren
+        expect((await run(talkToNpc, ctx, { character_name: 'Aria', npc: 'Elder Maren' })).text).toContain('Elder Maren is dead.');
+        expect((await run(tradeWithNpc, ctx, { action: 'browse', character_name: 'Aria', npc: 'Elder Maren' })).text).toContain('Elder Maren is dead.');
+        expect((await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'Elder Maren' })).text).toContain('already dead');
+
+        // Can loot her 50gp and walking stick with take_item
+        const lootGold = await run(takeItem, ctx, { character_name: 'Aria', item: '50gp' });
+        expect(lootGold.text).toContain('+50gp (on Elder Maren)');
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(60);
+
+        const lootStick = await run(takeItem, ctx, { character_name: 'Aria', item: 'Gnarled Walking Stick' });
+        expect(lootStick.text).toContain('Aria takes Gnarled Walking Stick.');
+        expect(db.getCharacter(aria.id)?.inventory?.items.find(i => i.index === 'club')?.name).toBe('Gnarled Walking Stick');
+    });
+
+    it('pulls bystander NPCs into active combat and uses custom NPC attack stats', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, hp_max: 30 });
+        db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave' });
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        // Start combat with Elder Maren (minRolls: Aria init 1+2=3, Maren init 1+1=2 → Aria goes first)
+        restore = minRolls();
+        await run(startCombat, ctx, { enemy_names: ['Elder Maren'] });
+        expect(db.loadGameState(campaignId).combat?.enemies.map(e => e.name)).toEqual(['Elder Maren']);
+
+        // DM pulls Brin the Smith into the ongoing fight (Brin has custom +5 / 1d8+3, NOT thug Mace +4 / 1d6+2)
+        const joined = await run(startCombat, ctx, { enemy_names: ['Brin the Smith'] });
+        expect(joined.text).toContain('Brin the Smith joins the fight');
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.enemies.map(e => e.name)).toEqual(['Elder Maren', 'Brin the Smith']);
+        // Current turn still belongs to Aria
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
+
+        // Let Brin take a turn (maxRolls: Brin rolls 20 + 5 = 25 crit with 1d8+3 -> 8*2+3 = 19 damage)
+        restore();
+        restore = maxRolls();
+        const dodge = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dash' });
+        const brinAtk = dodge.result.details.events!.find(e => e.type === 'attack' && e.attacker === 'Brin the Smith');
+        expect(brinAtk).toMatchObject({ attacker: 'Brin the Smith', modifier: 5, hit: true, crit: true });
+        const brinDmg = dodge.result.details.events!.find(e => e.type === 'damage' && e.attacker === 'Brin the Smith');
+        expect(brinDmg).toMatchObject({ attacker: 'Brin the Smith', formula: '1d8+3', amount: 19 });
+    });
+
+    it('persists NPC wounds and hostility when fleeing, and allows healing an NPC without starting combat', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, FIGHTER);
+        const cleric = addCharacter(db, campaignId, {
+            ...WIZARD,
+            name: 'Cleric',
+            class: 'cleric',
+            hp_max: 30,
+            stats: { str: 10, dex: 10, con: 12, int: 10, wis: 16, cha: 10 },
+        });
+        db.updateCharacter(cleric.id, {
+            spell_state: { slots: { 1: { max: 2, used: 0 } }, knownSpells: ['cure-wounds'], preparedSpells: ['cure-wounds'], cantrips: [] },
+        });
+        db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave' });
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        // Hit Brin (26 HP) with Aria's longsword (maxRolls: crit 19 dmg → Brin 7/26 HP), then flee to Forest Trail
+        restore = maxRolls();
+        await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'Brin' });
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith).toMatchObject({ status: 'alive', hp: 7, hp_max: 26, hostile: true });
+
+        await run(moveTo, ctx, { location: 'forest_trail' });
+        const back = await run(moveTo, ctx, { location: 'millhaven' });
+        expect(back.text).toContain('**Brin the Smith** (merchant, HOSTILE, HP 7/26)');
+
+        // Healing Brin out of combat does NOT start combat and restores his HP
+        const heal = await run(unitAction, ctx, { character_name: 'Cleric', action_type: 'cast', target: 'Brin', detail: 'Cure Wounds' });
+        expect(heal.text).toContain('Cleric casts Cure Wounds on Brin the Smith');
+        expect(heal.text).toContain('Brin the Smith HP: 18/26'); // 8 + 3 WIS = 11 healed
+        expect(db.loadGameState(campaignId).combat?.active ?? false).toBe(false);
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.hp).toBe(18);
     });
 });
 

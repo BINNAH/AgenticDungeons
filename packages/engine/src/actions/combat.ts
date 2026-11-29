@@ -10,8 +10,11 @@ import { Type } from '@sinclair/typebox';
 import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
-    advancePlayerTurn, autoStartCombat, beginCombat, markDodging, markHelped, resolveAttack, resolveCast,
+    advancePlayerTurn, autoStartCombat, beginCombat, joinActiveCombat, markDodging, markHelped,
+    promoteNpcToEnemy, resolveAttack, resolveCast,
 } from '../rules/combat';
+import { findNpcHere } from '../rules/npc';
+import { findSpellByName } from '../srd';
 import { findByName, findCharacter } from '../util';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionContext } from './types';
@@ -19,31 +22,76 @@ import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionCont
 export const startCombat = defineAction({
     name: 'start_combat',
     label: 'Start Combat',
-    description: 'Begin combat with enemies currently in the scene. Rolls initiative for all participants and enters combat mode. Use when a hostile encounter begins.',
+    description: 'Begin combat with enemies or NPCs currently in the scene. Rolls initiative for all participants and enters combat mode. If combat is already active, naming living NPCs or unengaged enemies at this location pulls them into the fight.',
     parameters: Type.Object({
-        enemy_names: Type.Array(Type.String(), { description: 'Names of enemies to fight (must match enemies in the current scene from game state)' }),
+        enemy_names: Type.Array(Type.String(), { description: 'Names of enemies or NPCs at the current location to fight' }),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
         if (!campaignId) return NO_CAMPAIGN;
 
         const state = db.loadGameState(campaignId);
-        if (state.combat?.active) return textResult('Combat is already active!');
-
-        // Pick the requested enemies out of the scene
-        const combatEnemies: Enemy[] = [];
-        const notFound: string[] = [];
-        for (const name of params.enemy_names) {
-            const enemy = findByName(state.enemies, name);
-            if (enemy) combatEnemies.push(enemy);
-            else notFound.push(name.toLowerCase());
+        if (state.combat?.active) {
+            // Pull newly-hostile scene NPCs or unengaged scene enemies into an ongoing fight.
+            const collector = new CombatEventCollector();
+            const joined: string[] = [];
+            const deadNpcs: string[] = [];
+            for (const name of params.enemy_names) {
+                const existing = findByName(state.combat.enemies.filter(e => e.hp > 0), name);
+                if (existing) continue;
+                const sceneEnemy = findByName(state.enemies.filter(e => e.hp > 0), name);
+                if (sceneEnemy) {
+                    joinActiveCombat(state, sceneEnemy, collector);
+                    joined.push(sceneEnemy.name);
+                    continue;
+                }
+                const promoted = promoteNpcToEnemy(state, name, collector);
+                if (promoted.deadMessage) deadNpcs.push(promoted.deadMessage);
+                else if (promoted.enemy) joined.push(promoted.enemy.name);
+            }
+            if (joined.length > 0) {
+                db.saveGameState(campaignId, state);
+                return collectorResult(collector);
+            }
+            if (deadNpcs.length > 0) return textResult(deadNpcs.join(' '));
+            return textResult('Combat is already active!');
         }
 
+        // Pick the requested enemies or living scene NPCs
+        const combatEnemies: Enemy[] = [];
+        const seenIds = new Set<string>();
+        const notFound: string[] = [];
+        const deadNpcs: string[] = [];
+        for (const name of params.enemy_names) {
+            const enemy = findByName(state.enemies, name);
+            if (enemy) {
+                if (!seenIds.has(enemy.id)) {
+                    combatEnemies.push(enemy);
+                    seenIds.add(enemy.id);
+                }
+                continue;
+            }
+            const promoted = promoteNpcToEnemy(state, name);
+            if (promoted.deadMessage) {
+                deadNpcs.push(promoted.deadMessage);
+            } else if (promoted.enemy) {
+                if (!seenIds.has(promoted.enemy.id)) {
+                    combatEnemies.push(promoted.enemy);
+                    seenIds.add(promoted.enemy.id);
+                }
+            } else {
+                notFound.push(name.toLowerCase());
+            }
+        }
+
+        if (combatEnemies.length === 0 && deadNpcs.length > 0) {
+            return textResult(deadNpcs.join(' '));
+        }
         if (combatEnemies.length === 0 && state.enemies.length > 0) {
             // No names matched: fight everything in the scene
             combatEnemies.push(...state.enemies);
         } else if (combatEnemies.length === 0) {
-            return textResult(`No enemies in the scene. Spawn or load an encounter first.${notFound.length ? ` Not found: ${notFound.join(', ')}` : ''}`);
+            return textResult(`No enemies in the scene. Spawn or load an encounter first, or name an NPC present here.${notFound.length ? ` Not found: ${notFound.join(', ')}` : ''}`);
         }
 
         const characters = db.getCampaignCharacters(campaignId);
@@ -94,11 +142,24 @@ export const unitAction = defineAction({
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
         const collector = new CombatEventCollector();
 
-        // Attacking a scene enemy outside combat starts combat
-        const startsCombat = !state.combat?.active
-            && (actionType === 'attack' || actionType === 'cast')
-            && !!params.target
-            && !!findByName(state.enemies, params.target);
+        // Attacking a scene enemy or NPC outside combat starts combat
+        const isHostileCast = actionType === 'cast' && (!params.detail || !!findSpellByName(params.detail)?.damage);
+        const isHostileAction = actionType === 'attack' || isHostileCast;
+        let startsCombat = false;
+        if (!state.combat?.active && isHostileAction && params.target) {
+            if (findByName(state.enemies, params.target)) {
+                startsCombat = true;
+            } else {
+                const npcMatch = findNpcHere(state, params.target);
+                if (npcMatch) {
+                    if (npcMatch.state.status === 'dead') {
+                        return textResult(`${npcMatch.npc.name} is already dead.`);
+                    }
+                    promoteNpcToEnemy(state, params.target);
+                    startsCombat = true;
+                }
+            }
+        }
 
         if (startsCombat) {
             await autoStartCombat(state, characters, campaignId, ctx, collector);

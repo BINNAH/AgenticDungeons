@@ -6,7 +6,7 @@
  * leaves out the DM-only parts of a template (notes, encounters, loot, NPC
  * dialogue), so it is safe to send to every player.
  */
-import { getCampaignTemplate, resolveCampaignAsset, type GameState } from '@agentic-dungeons/engine';
+import { getCampaignTemplate, npcsAtLocation, resolveCampaignAsset, type GameState } from '@agentic-dungeons/engine';
 
 export interface StartLocation {
     id: string;
@@ -20,7 +20,7 @@ export interface SceneView {
     adventure: string;
     location: { id: string; name: string; type: string };
     exits: { id: string; name: string; visited: boolean }[];
-    npcs: { id: string; name: string; role: string; portraitUrl?: string | null }[];
+    npcs: { id: string; name: string; role: string; portraitUrl?: string | null; hostile?: boolean }[];
     /** The NPC the party is talking to, if any. */
     talkingTo: string | null;
     /**
@@ -66,12 +66,22 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
     const resolvePortrait = (rel?: string): string | null =>
         rel && assetUrl && resolveCampaignAsset(template.id, rel) ? assetUrl(template.id, rel) : null;
 
-    const npcs = (location.npcs ?? [])
-        .map(id => template.npcs.find(n => n.id === id))
-        .filter(n => n !== undefined)
-        .map(n => {
+    const fightingNpcIds = new Set(
+        state.combat?.active
+            ? state.combat.enemies.filter(e => e.hp > 0 && e.npcId).map(e => e.npcId!)
+            : [],
+    );
+    const npcs = npcsAtLocation(state, template, location.id)
+        .filter(r => r.state.status === 'alive' && !fightingNpcIds.has(r.npc.id))
+        .map(({ npc: n, state: s }) => {
             const portraitUrl = resolvePortrait(n.portrait);
-            return portraitUrl ? { id: n.id, name: n.name, role: n.role, portraitUrl } : { id: n.id, name: n.name, role: n.role };
+            return {
+                id: n.id,
+                name: n.name,
+                role: n.role,
+                ...(portraitUrl ? { portraitUrl } : {}),
+                ...(s.hostile ? { hostile: true } : {}),
+            };
         });
     const talkingTo = state.engagedNpc
         ? template.npcs.find(n => n.id === state.engagedNpc!.npcId)?.name ?? null

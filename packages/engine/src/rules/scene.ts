@@ -30,8 +30,11 @@ export function lootAt(state: GameState, location: CampaignLocation | undefined,
     };
 }
 
-/** "Longsword (in the blackberry bushes)", "Arrow ×20". */
+/** "Longsword (in the blackberry bushes)", "Arrow ×20", "50gp (on Elder Maren)". */
 export function formatGroundItem(item: GroundItem): string {
+    if (item.type === 'gold') {
+        return `${item.quantity}gp${item.where ? ` (${item.where})` : ''}`;
+    }
     const qty = item.quantity > 1 ? ` ×${item.quantity}` : '';
     return `${item.name}${qty}${item.where ? ` (${item.where})` : ''}`;
 }

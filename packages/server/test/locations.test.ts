@@ -239,4 +239,29 @@ describe('campaign portraits and start location', () => {
         expect(describeStartLocation(state, null)).toMatchObject({ id: 'millhaven', name: 'Millhaven' });
         expect(describeStartLocation({ combat: null, enemies: [] }, null)).toBeNull();
     });
+
+    it('hides dead NPCs from scene.npcs and marks hostile NPCs while keeping portraits available', () => {
+        const state: GameState = {
+            combat: null,
+            enemies: [],
+            templateId: T,
+            currentLocationId: 'millhaven',
+            visitedLocations: ['millhaven'],
+            npcs: {
+                elder_maren: { status: 'dead', hp: 0, hp_max: 6, hostile: true, gold: 0, items: [], lootDropped: true },
+                brin_the_smith: { status: 'alive', hp: 18, hp_max: 26, hostile: true, gold: 40, items: [] },
+            },
+        };
+        const scene = describeScene(state, undefined, assetUrl);
+        expect(scene?.npcs).toEqual([
+            {
+                id: 'brin_the_smith',
+                name: 'Brin the Smith',
+                role: 'merchant',
+                portraitUrl: '/api/campaign-assets/goblin_cave/goblin-cave/brin-the-smith.webp',
+                hostile: true,
+            },
+        ]);
+        expect(scene?.portraits?.['elder maren']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp');
+    });
 });

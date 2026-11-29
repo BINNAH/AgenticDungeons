@@ -202,7 +202,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
 const TOOL_ICONS: Record<string, string> = {
     read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
-    talk_to_npc: '💬', end_conversation: '👋', spawn_enemies: '👹', load_encounter: '👹',
+    talk_to_npc: '💬', end_conversation: '👋', trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
     drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲',
 };
 
@@ -210,7 +210,7 @@ const TOOL_LABELS: Record<string, string> = {
     read_character: 'Character sheet', skill_check: 'Skill check', move_to: 'Travel', unit_action: 'Action',
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest', talk_to_npc: 'Conversation',
-    end_conversation: 'End conversation', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
+    end_conversation: 'End conversation', trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
     drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll',
 };
 
@@ -239,6 +239,7 @@ function argSummary(name: string, args: unknown): string {
         case 'move_to': return `Heading to ${a.location ?? '…'}`;
         case 'skill_check': return `${who} · ${a.skill ?? ''} check`;
         case 'unit_action': return [who, a.action_type, a.target ? `→ ${a.target}` : '', a.detail ? `(${a.detail})` : ''].filter(Boolean).join(' ');
+        case 'trade_with_npc': return [who, a.action, a.item, a.npc ? `(${a.npc})` : ''].filter(Boolean).join(' ');
         default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');
     }
 }

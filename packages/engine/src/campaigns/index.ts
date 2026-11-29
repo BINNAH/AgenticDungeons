@@ -23,6 +23,29 @@ export interface NpcVoiceHint {
     accent?: 'British' | 'American';
 }
 
+export interface NpcCombatStats {
+    /** SRD monster index (e.g. "commoner", "guard", "thug"). Defaults to "commoner". */
+    srd_index?: string;
+    hp?: number;
+    ac?: number;
+    attack_bonus?: number;
+    damage?: string;
+    cr?: number;
+}
+
+export interface NpcStockEntry {
+    /** SRD item slug (weapon, armor, shield, consumable) or custom slug. */
+    item: string;
+    /** Optional display name override. */
+    name?: string;
+    /** Quantity carried or in stock (default 1). */
+    quantity?: number;
+    /** Asking price in gp for merchants. Derived from SRD cost when omitted and for_sale is true. */
+    price?: number;
+    /** Whether this entry is listed for sale (defaults to true for role === "merchant"). */
+    for_sale?: boolean;
+}
+
 export interface CampaignNpc {
     id: string;
     name: string;
@@ -34,6 +57,12 @@ export interface CampaignNpc {
     portrait?: string;
     /** Optional TTS voice preference or casting hint for this NPC. */
     voice?: string | NpcVoiceHint;
+    /** Combat statblock (defaults to SRD commoner when omitted). */
+    stats?: NpcCombatStats;
+    /** Starting gold carried by this NPC (quest payout, merchant till, pocket coin). */
+    gold?: number;
+    /** Starting items carried (and, for merchants, stock available for sale). */
+    inventory?: NpcStockEntry[];
 }
 
 export interface QuestObjective {

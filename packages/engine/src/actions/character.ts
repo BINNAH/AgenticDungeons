@@ -7,6 +7,7 @@ import { roll } from '../dice';
 import { CombatEventCollector } from '../events';
 import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
 import { advancePlayerTurn, healPC } from '../rules/combat';
+import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, removeNpcItem } from '../rules/npc';
 import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, InventoryItem } from '../types';
@@ -15,19 +16,19 @@ import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
 /** AC from equipped armor and shield, or 10 + DEX when unarmored. */
-function recalcAc(char: CampaignCharacter, inv: CharacterInventory): number {
+export function recalcAc(char: CampaignCharacter, inv: CharacterInventory): number {
     const dexMod = getMod(char.stats, 'dex');
     if (inv.equipped.armor) return calculateArmorAC(getArmor(inv.equipped.armor), !!inv.equipped.shield, dexMod);
     return 10 + dexMod + (inv.equipped.shield ? 2 : 0);
 }
 
-function cloneInv(inv: CharacterInventory | null): CharacterInventory {
+export function cloneInv(inv: CharacterInventory | null): CharacterInventory {
     if (!inv) return { equipped: {}, items: [], gold: 0 };
     return { equipped: { ...inv.equipped }, items: inv.items.map(i => ({ ...i })), gold: inv.gold };
 }
 
 /** Find an inventory item by exact name/index, then partial. */
-function findItem(items: InventoryItem[], query: string): InventoryItem | undefined {
+export function findInventoryItem(items: InventoryItem[], query: string): InventoryItem | undefined {
     const q = query.toLowerCase().trim();
     return items.find(i => i.name.toLowerCase() === q || i.index.toLowerCase() === q)
         || items.find(i => i.name.toLowerCase().includes(q) || i.index.toLowerCase().includes(q));
@@ -37,7 +38,7 @@ function findItem(items: InventoryItem[], query: string): InventoryItem | undefi
  * Take `qty` of an item (an entry of `inv.items`) out of `inv`, unequipping it
  * when the last one leaves. Returns a note for the result, e.g. " (Longsword unequipped)".
  */
-function removeFromInventory(inv: CharacterInventory, item: InventoryItem, qty: number): string {
+export function removeFromInventory(inv: CharacterInventory, item: InventoryItem, qty: number): string {
     item.quantity -= qty;
     if (item.quantity > 0) return '';
     inv.items.splice(inv.items.indexOf(item), 1);
@@ -241,7 +242,7 @@ export const equipItem = defineAction({
                 return textResult('Unequip what? Specify: "unequip weapon", "unequip armor", or "unequip shield".');
             }
         } else {
-            const item = findItem(inv.items, itemInput);
+            const item = findInventoryItem(inv.items, itemInput);
             if (!item) {
                 return textResult(`${char.name} doesn't have "${params.item_name}" in their inventory. Items: ${inv.items.map(i => i.name).join(', ') || 'none'}`);
             }
@@ -285,10 +286,10 @@ export const equipItem = defineAction({
 export const giveItem = defineAction({
     name: 'give_item',
     label: 'Give Item',
-    description: 'Transfer an item or gold from one party member to another. Use "gold" as the item name to transfer coins (requires quantity). If the giver has the item equipped and gives away the last of them, it is automatically unequipped.',
+    description: 'Transfer an item or gold between party members or between a party member and a living NPC at the current location (either way — e.g. handing a gift or bribe to an NPC, or an NPC paying a quest reward from their gold). Use "gold" as the item name to transfer coins. If the giver has the item equipped and gives away the last of them, it is automatically unequipped.',
     parameters: Type.Object({
-        from_character: Type.String({ description: 'Character giving the item' }),
-        to_character: Type.String({ description: 'Character receiving the item' }),
+        from_character: Type.String({ description: 'Party member or living NPC here giving the item' }),
+        to_character: Type.String({ description: 'Party member or living NPC here receiving the item' }),
         item: Type.String({ description: 'Item name/slug to transfer, or "gold"' }),
         quantity: Type.Optional(Type.Integer({ description: 'How many to give. Defaults to all the giver has.' })),
     }),
@@ -297,20 +298,134 @@ export const giveItem = defineAction({
         if (!campaignId) return NO_CAMPAIGN;
 
         const characters = db.getCampaignCharacters(campaignId);
-        const giver = findCharacter(characters, params.from_character);
-        const receiver = findCharacter(characters, params.to_character);
-        if (!giver) return textResult(`Giver "${params.from_character}" not found.`);
-        if (!receiver) return textResult(`Receiver "${params.to_character}" not found.`);
-        if (giver.id === receiver.id) return textResult(`${giver.name} can't give an item to themselves.`);
+        const state = db.loadGameState(campaignId);
+
+        const giverPc = findCharacter(characters, params.from_character);
+        const giverNpc = giverPc ? undefined : findNpcHere(state, params.from_character);
+        const receiverPc = findCharacter(characters, params.to_character);
+        const receiverNpc = receiverPc ? undefined : findNpcHere(state, params.to_character);
+
+        if (!giverPc && !giverNpc) return textResult(`Giver "${params.from_character}" not found.`);
+        if (!receiverPc && !receiverNpc) return textResult(`Receiver "${params.to_character}" not found.`);
+        if (giverPc && receiverPc && giverPc.id === receiverPc.id) return textResult(`${giverPc.name} can't give an item to themselves.`);
+        if (giverNpc && receiverNpc) return textResult('Items can only be transferred with at least one party member.');
+
+        const itemQ = (params.item || '').toLowerCase().trim();
+        const isGold = itemQ === 'gold' || itemQ === 'gp' || itemQ === 'coins';
+
+        // ── PC → NPC ──
+        if (giverPc && receiverNpc) {
+            const notTheirs = checkActor(ctx, giverPc);
+            if (notTheirs) return notTheirs;
+            if (receiverNpc.state.status === 'dead') {
+                return textResult(`${receiverNpc.npc.name} is dead — you can't hand items to them. Use drop_item to leave something by their body.`);
+            }
+
+            const giverInv = cloneInv(giverPc.inventory);
+            const npcState = ensureNpcState(state, receiverNpc.npc);
+
+            if (isGold) {
+                const qty = params.quantity ?? giverInv.gold;
+                if (qty <= 0) return textResult('Quantity must be positive.');
+                if (giverInv.gold < qty) return textResult(`${giverPc.name} only has ${giverInv.gold}gp, can't give ${qty}.`);
+
+                giverInv.gold -= qty;
+                npcState.gold += qty;
+                db.updateCharacter(giverPc.id, { inventory: giverInv });
+                db.saveGameState(campaignId, state);
+                onCharacterUpdated?.(giverPc.id);
+                return textResult(`${giverPc.name} gives ${qty}gp to ${receiverNpc.npc.name}. (${giverPc.name}: ${giverInv.gold}gp left, ${receiverNpc.npc.name}: ${npcState.gold}gp)`);
+            }
+
+            const sourceItem = findInventoryItem(giverInv.items, itemQ);
+            if (!sourceItem) {
+                const list = giverInv.items.map(i => `${i.name} ×${i.quantity}`).join(', ') || 'none';
+                return textResult(`${giverPc.name} doesn't have "${params.item}". Inventory: ${list}`);
+            }
+
+            const qty = params.quantity ?? sourceItem.quantity;
+            if (qty <= 0) return textResult('Quantity must be positive.');
+            if (qty > sourceItem.quantity) return textResult(`${giverPc.name} only has ${sourceItem.quantity} ${sourceItem.name}, can't give ${qty}.`);
+
+            const unequippedMsg = removeFromInventory(giverInv, sourceItem, qty);
+            addNpcItem(npcState, { index: sourceItem.index, name: sourceItem.name, type: sourceItem.type, quantity: qty });
+
+            const giverAcAfter = recalcAc(giverPc, giverInv);
+            const acChanged = giverAcAfter !== giverPc.ac;
+            db.updateCharacter(giverPc.id, acChanged ? { inventory: giverInv, ac: giverAcAfter } : { inventory: giverInv });
+            db.saveGameState(campaignId, state);
+            onCharacterUpdated?.(giverPc.id);
+
+            const acNote = acChanged ? ` (${giverPc.name}'s AC: ${giverAcAfter})` : '';
+            const qtyLabel = qty === 1 ? sourceItem.name : `${qty}× ${sourceItem.name}`;
+            return textResult(`${giverPc.name} gives ${qtyLabel} to ${receiverNpc.npc.name}.${unequippedMsg}${acNote}`);
+        }
+
+        // ── NPC → PC ──
+        if (giverNpc && receiverPc) {
+            if (giverNpc.state.status === 'dead') {
+                return textResult(`${giverNpc.npc.name} is dead. Use take_item to loot anything they dropped.`);
+            }
+            if (giverNpc.state.hostile) {
+                return textResult(`${giverNpc.npc.name} is hostile and won't give anything willingly.`);
+            }
+            if (state.combat?.active && state.combat.enemies.some(e => e.npcId === giverNpc.npc.id && e.hp > 0)) {
+                return textResult(`${giverNpc.npc.name} is in combat right now.`);
+            }
+            if (receiverPc.died_at != null) {
+                return textResult(`${receiverPc.name} is dead.`);
+            }
+
+            const npcState = ensureNpcState(state, giverNpc.npc);
+            const receiverInv = cloneInv(receiverPc.inventory);
+
+            if (isGold) {
+                const qty = params.quantity ?? npcState.gold;
+                if (qty <= 0) return textResult('Quantity must be positive.');
+                if (npcState.gold < qty) return textResult(`${giverNpc.npc.name} only has ${npcState.gold}gp, can't give ${qty}.`);
+
+                npcState.gold -= qty;
+                receiverInv.gold += qty;
+                db.updateCharacter(receiverPc.id, { inventory: receiverInv });
+                db.saveGameState(campaignId, state);
+                onCharacterUpdated?.(receiverPc.id);
+                return textResult(`${giverNpc.npc.name} gives ${qty}gp to ${receiverPc.name}. (${giverNpc.npc.name}: ${npcState.gold}gp left, ${receiverPc.name}: ${receiverInv.gold}gp)`);
+            }
+
+            const sourceItem = findNpcItem(npcState.items, itemQ);
+            if (!sourceItem) {
+                const list = npcState.items.map(i => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(', ') || 'none';
+                return textResult(`${giverNpc.npc.name} doesn't have "${params.item}". Inventory: ${list}`);
+            }
+
+            const qty = params.quantity ?? sourceItem.quantity;
+            if (qty <= 0) return textResult('Quantity must be positive.');
+            if (qty > sourceItem.quantity) return textResult(`${giverNpc.npc.name} only has ${sourceItem.quantity} ${sourceItem.name}, can't give ${qty}.`);
+
+            removeNpcItem(npcState, sourceItem, qty);
+            const destItem = receiverInv.items.find(i => i.index === sourceItem.index);
+            if (destItem) destItem.quantity += qty;
+            else receiverInv.items.push({ index: sourceItem.index, name: sourceItem.name, quantity: qty, type: sourceItem.type });
+
+            db.updateCharacter(receiverPc.id, { inventory: receiverInv });
+            db.saveGameState(campaignId, state);
+            onCharacterUpdated?.(receiverPc.id);
+
+            const qtyLabel = qty === 1 ? sourceItem.name : `${qty}× ${sourceItem.name}`;
+            return textResult(`${giverNpc.npc.name} gives ${qtyLabel} to ${receiverPc.name}.`);
+        }
+
+        // ── PC → PC ──
+        const giver = giverPc!;
+        const receiver = receiverPc!;
         const notTheirs = checkActor(ctx, giver);
         if (notTheirs) return notTheirs;
 
         const giverInv = cloneInv(giver.inventory);
         const receiverInv = cloneInv(receiver.inventory);
-        const itemQ = (params.item || '').toLowerCase().trim();
 
         // Gold
-        if (itemQ === 'gold' || itemQ === 'gp' || itemQ === 'coins') {
+        if (isGold) {
             const qty = params.quantity ?? giverInv.gold;
             if (qty <= 0) return textResult('Quantity must be positive.');
             if (giverInv.gold < qty) return textResult(`${giver.name} only has ${giverInv.gold}gp, can't give ${qty}.`);
@@ -325,7 +440,7 @@ export const giveItem = defineAction({
         }
 
         // Items
-        const sourceItem = findItem(giverInv.items, itemQ);
+        const sourceItem = findInventoryItem(giverInv.items, itemQ);
         if (!sourceItem) {
             const list = giverInv.items.map(i => `${i.name} ×${i.quantity}`).join(', ') || 'none';
             return textResult(`${giver.name} doesn't have "${params.item}". Inventory: ${list}`);
@@ -380,7 +495,7 @@ export const dropItem = defineAction({
             return textResult('Gold can\'t be dropped. give_item moves gold between party members.');
         }
         const inv = cloneInv(char.inventory);
-        const item = findItem(inv.items, itemQ);
+        const item = findInventoryItem(inv.items, itemQ);
         if (!item) {
             const list = inv.items.map(i => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(', ') || 'none';
             return textResult(`${char.name} doesn't have "${params.item}". Inventory: ${list}`);
@@ -521,7 +636,7 @@ export const useConsumable = defineAction({
         const inv = char.inventory;
         if (!inv || inv.items.length === 0) return textResult(`${char.name} has no items to use.`);
 
-        const item = findItem(inv.items, params.item || '');
+        const item = findInventoryItem(inv.items, params.item || '');
         if (!item) {
             const list = inv.items.map(i => `${i.name} ×${i.quantity}`).join(', ') || 'none';
             return textResult(`${char.name} doesn't have "${params.item}". Inventory: ${list}`);

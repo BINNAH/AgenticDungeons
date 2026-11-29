@@ -106,6 +106,26 @@ export interface Enemy {
     damage: string;       // dice formula, e.g. "1d6+2"
     cr: number;           // challenge rating
     srd_index?: string;   // links to SRD monster for multi-action lookup
+    /** Set when this enemy is a campaign template NPC (links combat state back to GameState.npcs). */
+    npcId?: string;
+}
+
+/** An item held by a campaign NPC (personal gear, gifted item, or merchant stock). */
+export interface NpcItem extends InventoryItem {
+    /** Asking price in gp when for sale. Undefined = personal possession, not listed for sale. */
+    price?: number;
+}
+
+/** Live per-campaign state for a template NPC (HP, status, attitude, gold, inventory). */
+export interface NpcState {
+    status: 'alive' | 'dead';
+    hp: number;
+    hp_max: number;
+    hostile?: boolean;
+    gold: number;
+    items: NpcItem[];
+    /** Prevents dropping death loot more than once. */
+    lootDropped?: boolean;
 }
 
 export interface CombatantEntry {
@@ -171,15 +191,17 @@ export interface GameState {
     notes?: SceneNote[];
     /** The id the next scene note gets. */
     nextNoteId?: number;
+    /** Live state for campaign template NPCs, initialized lazily on interaction: npcId → state. */
+    npcs?: Record<string, NpcState>;
 }
 
-/** An item lying somewhere in the world rather than in someone's inventory. */
+/** An item (or pile of gold) lying somewhere in the world rather than in someone's inventory. */
 export interface GroundItem {
     index: string;
     name: string;
-    type: InventoryItem['type'];
+    type: InventoryItem['type'] | 'gold';
     quantity: number;
-    /** Where it ended up, in the DM's words: "in the blackberry bushes". */
+    /** Where it ended up, in the DM's words: "in the blackberry bushes", "on Elder Maren". */
     where?: string;
 }
 

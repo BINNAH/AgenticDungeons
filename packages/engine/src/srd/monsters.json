@@ -307,5 +307,174 @@
         "damage_type": "slashing"
       }
     ]
+  },
+  {
+    "index": "commoner",
+    "name": "Commoner",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any alignment",
+    "armor_class": 10,
+    "hit_points": 4,
+    "hit_dice": "1d8",
+    "speed": { "walk": 30 },
+    "str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10,
+    "challenge_rating": 0,
+    "xp": 10,
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Club",
+        "desc": "Melee Weapon Attack: +2 to hit, reach 5 ft., one target. Hit: 2 (1d4) bludgeoning damage.",
+        "attack_bonus": 2,
+        "damage_dice": "1d4",
+        "damage_type": "bludgeoning"
+      }
+    ]
+  },
+  {
+    "index": "guard",
+    "name": "Guard",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any alignment",
+    "armor_class": 16,
+    "hit_points": 11,
+    "hit_dice": "2d8+2",
+    "speed": { "walk": 30 },
+    "str": 13, "dex": 12, "con": 12, "int": 10, "wis": 11, "cha": 10,
+    "challenge_rating": 0.125,
+    "xp": 25,
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Spear",
+        "desc": "Melee or Ranged Weapon Attack: +3 to hit, reach 5 ft. or range 20/60 ft., one target. Hit: 4 (1d6 + 1) piercing damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d6+1",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "noble",
+    "name": "Noble",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any alignment",
+    "armor_class": 15,
+    "hit_points": 9,
+    "hit_dice": "2d8",
+    "speed": { "walk": 30 },
+    "str": 11, "dex": 12, "con": 11, "int": 12, "wis": 14, "cha": 16,
+    "challenge_rating": 0.125,
+    "xp": 25,
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Rapier",
+        "desc": "Melee Weapon Attack: +3 to hit, reach 5 ft., one target. Hit: 5 (1d8 + 1) piercing damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d8+1",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "scout",
+    "name": "Scout",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any alignment",
+    "armor_class": 13,
+    "hit_points": 16,
+    "hit_dice": "3d8+3",
+    "speed": { "walk": 30 },
+    "str": 11, "dex": 14, "con": 12, "int": 11, "wis": 13, "cha": 11,
+    "challenge_rating": 0.5,
+    "xp": 100,
+    "special_abilities": [
+      { "name": "Keen Hearing and Sight", "desc": "The scout has advantage on Wisdom (Perception) checks that rely on hearing or sight." }
+    ],
+    "actions": [
+      {
+        "name": "Shortsword",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "piercing"
+      },
+      {
+        "name": "Longbow",
+        "desc": "Ranged Weapon Attack: +4 to hit, range 150/600 ft., one target. Hit: 6 (1d8 + 2) piercing damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d8+2",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "thug",
+    "name": "Thug",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any non-good alignment",
+    "armor_class": 11,
+    "hit_points": 32,
+    "hit_dice": "5d8+10",
+    "speed": { "walk": 30 },
+    "str": 15, "dex": 11, "con": 14, "int": 10, "wis": 10, "cha": 11,
+    "challenge_rating": 0.5,
+    "xp": 100,
+    "special_abilities": [
+      { "name": "Pack Tactics", "desc": "The thug has advantage on an attack roll against a creature if at least one of the thug's allies is within 5 ft. of the creature and the ally isn't incapacitated." }
+    ],
+    "actions": [
+      {
+        "name": "Mace",
+        "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) bludgeoning damage.",
+        "attack_bonus": 4,
+        "damage_dice": "1d6+2",
+        "damage_type": "bludgeoning"
+      },
+      {
+        "name": "Heavy Crossbow",
+        "desc": "Ranged Weapon Attack: +2 to hit, range 100/400 ft., one target. Hit: 5 (1d10) piercing damage.",
+        "attack_bonus": 2,
+        "damage_dice": "1d10",
+        "damage_type": "piercing"
+      }
+    ]
+  },
+  {
+    "index": "veteran",
+    "name": "Veteran",
+    "size": "Medium",
+    "type": "humanoid",
+    "alignment": "any alignment",
+    "armor_class": 17,
+    "hit_points": 58,
+    "hit_dice": "9d8+18",
+    "speed": { "walk": 30 },
+    "str": 16, "dex": 13, "con": 14, "int": 10, "wis": 11, "cha": 10,
+    "challenge_rating": 3,
+    "xp": 700,
+    "special_abilities": [],
+    "actions": [
+      {
+        "name": "Longsword",
+        "desc": "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 7 (1d8 + 3) slashing damage.",
+        "attack_bonus": 5,
+        "damage_dice": "1d8+3",
+        "damage_type": "slashing"
+      },
+      {
+        "name": "Heavy Crossbow",
+        "desc": "Ranged Weapon Attack: +3 to hit, range 100/400 ft., one target. Hit: 5 (1d10) piercing damage.",
+        "attack_bonus": 3,
+        "damage_dice": "1d10",
+        "damage_type": "piercing"
+      }
+    ]
   }
 ]

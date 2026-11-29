@@ -18,6 +18,7 @@ import {
 } from '../srd';
 import type { NpcBrain, NpcDecision } from '../npc/brain';
 import { abilityModifier, calculateHpMax, getMod, xpForNextLevel } from './character';
+import { ensureNpcState, findNpcHere, npcToEnemy, syncNpcFromEnemy } from './npc';
 import { debug, findByName, findCharacter } from '../util';
 
 /** What the combat rules need from the host. `ActionContext` satisfies this. */
@@ -431,11 +432,15 @@ async function resolveNpcTurn(
         }
 
         let chosenAction: SrdMonsterAction | undefined;
-        if (decision?.actionName && monster) {
-            const wanted = decision.actionName.toLowerCase();
-            chosenAction = monster.actions.find(a => a.name.toLowerCase() === wanted);
+        const hasCustomAttack = !!enemy.npcId && !!monster?.actions?.[0]
+            && (enemy.attack_bonus !== monster.actions[0].attack_bonus || enemy.damage !== monster.actions[0].damage_dice);
+        if (!hasCustomAttack) {
+            if (decision?.actionName && monster) {
+                const wanted = decision.actionName.toLowerCase();
+                chosenAction = monster.actions.find(a => a.name.toLowerCase() === wanted);
+            }
+            if (!chosenAction && monster?.actions?.length) chosenAction = monster.actions[0];
         }
-        if (!chosenAction && monster?.actions?.length) chosenAction = monster.actions[0];
 
         resolveNpcAttack(enemy, target, chosenAction, state, deps, collector);
     } else if (decision.action === 'dodge') {
@@ -530,6 +535,7 @@ async function resolveAllyTurn(
         subRolls: buildSubRolls(dmgRoll),
     });
     collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atk.attackBonus}) vs AC ${target.ac}. HIT for ${damage} damage. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
+    syncNpcFromEnemy(state, target, collector);
 }
 
 // ── Turn flow ────────────────────────────────────────────────────────
@@ -589,6 +595,7 @@ function checkCombatEnd(combat: CombatState, characters: CampaignCharacter[], de
  */
 function finishCombat(state: GameState): void {
     const combat = state.combat!;
+    for (const enemy of combat.enemies) syncNpcFromEnemy(state, enemy);
     combat.active = false;
     state.enemies = combat.enemies.filter(e => e.hp > 0).map(e => ({ ...e }));
 }
@@ -838,6 +845,70 @@ function findEnemyTarget(state: GameState, targetName: string): Enemy | null {
 }
 
 /**
+ * Add an enemy (e.g. a newly-hostile NPC or reinforcement) into an active fight,
+ * rolling initiative and preserving `currentTurn` so the acting character doesn't shift.
+ */
+export function joinActiveCombat(state: GameState, enemy: Enemy, collector: CombatEventCollector): Enemy {
+    const combat = state.combat!;
+    const existing = combat.enemies.find(e => e.id === enemy.id || (enemy.npcId && e.npcId === enemy.npcId));
+    if (existing) return existing;
+
+    const added: Enemy = { ...enemy };
+    combat.enemies.push(added);
+
+    const initRoll = roll('1d20');
+    const dexProxy = Math.floor(added.attack_bonus / 2);
+    const total = initRoll.total + dexProxy;
+    const entry: CombatantEntry = { id: added.id, name: added.name, type: 'npc', initiative: total };
+
+    // Insert in descending initiative order (ties go PCs > allies > enemies).
+    let insertAt = combat.initiative.findIndex(e => e.initiative < total);
+    if (insertAt === -1) insertAt = combat.initiative.length;
+    combat.initiative.splice(insertAt, 0, entry);
+    if (insertAt <= combat.currentTurn) combat.currentTurn++;
+
+    collector.add({
+        type: 'enemy_status',
+        enemies: [{ name: added.name, hp: added.hp, hp_max: added.hp_max, ac: added.ac }],
+    });
+    collector.text(`${added.name} joins the fight (initiative ${total})!`);
+    return added;
+}
+
+/**
+ * Promote a campaign NPC at the current location into a combatant enemy.
+ * Returns `{ deadMessage }` if the NPC is already dead, `{ enemy }` if promoted
+ * or already present, or `{}` if no NPC here matched.
+ */
+export function promoteNpcToEnemy(
+    state: GameState, targetName: string, collector?: CombatEventCollector,
+): { enemy?: Enemy; deadMessage?: string } {
+    const found = findNpcHere(state, targetName);
+    if (!found) return {};
+    const { npc } = found;
+    if (found.state.status === 'dead') {
+        return { deadMessage: `${npc.name} is already dead.` };
+    }
+
+    const npcState = ensureNpcState(state, npc);
+    npcState.hostile = true;
+    if (state.engagedNpc?.npcId === npc.id) delete state.engagedNpc;
+
+    if (state.combat?.active) {
+        const existing = state.combat.enemies.find(e => e.npcId === npc.id && e.hp > 0);
+        if (existing) return { enemy: existing };
+        const enemy = npcToEnemy(npc, npcState);
+        return { enemy: collector ? joinActiveCombat(state, enemy, collector) : enemy };
+    }
+
+    const existing = state.enemies.find(e => e.npcId === npc.id && e.hp > 0);
+    if (existing) return { enemy: existing };
+    const enemy = npcToEnemy(npc, npcState);
+    state.enemies.push(enemy);
+    return { enemy };
+}
+
+/**
  * Resolve a weapon attack by a party member. Returns false when nothing happened
  * (no target, or no one by that name), so the caller doesn't spend the turn.
  */
@@ -850,9 +921,17 @@ export function resolveAttack(
         return false;
     }
 
-    const targetEnemy = findEnemyTarget(state, targetName);
+    let targetEnemy = findEnemyTarget(state, targetName);
     let targetChar: CampaignCharacter | null = null;
     let targetAC: number;
+    if (!targetEnemy) {
+        const promoted = promoteNpcToEnemy(state, targetName, collector);
+        if (promoted.deadMessage) {
+            collector.text(`${promoted.deadMessage} Nothing happened; ${attacker.name} can still act.`);
+            return false;
+        }
+        if (promoted.enemy) targetEnemy = promoted.enemy;
+    }
     if (targetEnemy) {
         targetAC = targetEnemy.ac;
     } else {
@@ -898,6 +977,7 @@ export function resolveAttack(
             killed: targetEnemy.hp <= 0, subRolls: buildSubRolls(dmgRoll),
         });
         collector.text(`${rolledLine} HIT for ${damage} damage (${atk.damageDice}+${abilityMod}). ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+        syncNpcFromEnemy(state, targetEnemy, collector);
     } else if (targetChar) {
         const consequences = new CombatEventCollector();
         const result = damagePC(targetChar, damage, isCrit, state, deps, consequences);
@@ -930,21 +1010,41 @@ export function resolveCast(
 
     // Find the target first, so a wrong name or an empty room costs nothing.
     let healTarget: CampaignCharacter | null = null;
+    let healNpc: ReturnType<typeof findNpcHere> = undefined;
     let targetEnemy: Enemy | null = null;
+    let targetNpcToPromote: string | null = null;
     let targetChar: CampaignCharacter | null = null;
     if (spell.healing) {
         healTarget = targetName ? findCharacter(characters, targetName) : caster;
-        if (!healTarget) {
-            collector.text(`${caster.name} can't cast ${spell.name} on "${targetName}": no party member by that name. Nothing happened; ${caster.name} can still act.`);
+        if (!healTarget && targetName) {
+            healNpc = findNpcHere(state, targetName);
+            if (healNpc && healNpc.state.status === 'dead' && spell.healing.set_hp == null) {
+                collector.text(`${healNpc.npc.name} is dead. Healing has no effect — they need revivify. Nothing happened; ${caster.name} can still act.`);
+                return false;
+            }
+        }
+        if (!healTarget && !healNpc) {
+            collector.text(`${caster.name} can't cast ${spell.name} on "${targetName}": no party member or NPC here by that name. Nothing happened; ${caster.name} can still act.`);
             return false;
         }
     } else if (spell.damage) {
         if (targetName) {
             targetEnemy = findEnemyTarget(state, targetName);
-            targetChar = targetEnemy ? null : findCharacter(characters, targetName);
-            if (!targetEnemy && !targetChar) {
-                collector.text(noSuchTarget(caster.name, targetName, state));
-                return false;
+            if (!targetEnemy) {
+                const npcMatch = findNpcHere(state, targetName);
+                if (npcMatch) {
+                    if (npcMatch.state.status === 'dead') {
+                        collector.text(`${npcMatch.npc.name} is already dead. Nothing happened; ${caster.name} can still act.`);
+                        return false;
+                    }
+                    targetNpcToPromote = targetName;
+                } else {
+                    targetChar = findCharacter(characters, targetName);
+                    if (!targetChar) {
+                        collector.text(noSuchTarget(caster.name, targetName, state));
+                        return false;
+                    }
+                }
             }
         } else if (spell.attack_type) {
             collector.text(`${caster.name} tries to cast ${spell.name}... at what target? Nothing happened; ${caster.name} can still act.`);
@@ -984,6 +1084,11 @@ export function resolveCast(
         onCharacterUpdated?.(caster.id);
     }
 
+    // Promote a targeted scene NPC now that the spell is definitely going off.
+    if (targetNpcToPromote) {
+        targetEnemy = promoteNpcToEnemy(state, targetNpcToPromote, collector).enemy ?? null;
+    }
+
     // ── Healing ──
     if (healTarget && spell.healing) {
         if (spell.healing.set_hp != null) {
@@ -1016,6 +1121,32 @@ export function resolveCast(
         return true;
     }
 
+    if (healNpc && spell.healing) {
+        const npcState = ensureNpcState(state, healNpc.npc);
+        if (spell.healing.set_hp != null) {
+            const hp = Math.min(npcState.hp_max, spell.healing.set_hp);
+            npcState.status = 'alive';
+            npcState.hp = hp;
+            collector.text(`${caster.name} casts ${spell.name} on ${healNpc.npc.name}! ${healNpc.npc.name} returns with ${hp} HP.`);
+        } else {
+            const healRoll = spell.healing.healing_dice !== '0' ? roll(spell.healing.healing_dice) : { total: 0 };
+            let bonus = 0;
+            if (spell.healing.add_modifier) {
+                const ability = getSpellcastingAbility(caster.class || '');
+                if (ability && caster.stats) bonus = getMod(caster.stats, ability);
+            }
+            const healed = Math.max(1, healRoll.total + bonus);
+            npcState.hp = Math.min(npcState.hp_max, npcState.hp + healed);
+            for (const e of [...state.enemies, ...(state.combat?.enemies ?? [])]) {
+                if (e.npcId === healNpc.npc.id) e.hp = npcState.hp;
+            }
+            const formula = spell.healing.healing_dice + (bonus > 0 ? `+${bonus}` : '');
+            collector.add({ type: 'heal', caster: caster.name, target: healNpc.npc.name, amount: healed, formula, hp: npcState.hp, hp_max: npcState.hp_max });
+            collector.text(`${caster.name} casts ${spell.name} on ${healNpc.npc.name}, restoring ${healed} HP (${formula} = ${healed}). ${healNpc.npc.name} HP: ${npcState.hp}/${npcState.hp_max}.`);
+        }
+        return true;
+    }
+
     // ── Utility / buff ──
     if (!spell.damage) {
         collector.text(`${caster.name} casts ${spell.name}. ${spell.desc}`);
@@ -1042,6 +1173,7 @@ export function resolveCast(
                 hp: targetEnemy.hp, hp_max: targetEnemy.hp_max, killed: targetEnemy.hp <= 0, subRolls,
             });
             collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetEnemy.name} for ${totalDamage} ${spellDamage.damage_type} damage. ${targetEnemy.name} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
+            syncNpcFromEnemy(state, targetEnemy, collector);
         } else if (targetChar) {
             collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetChar.name} for ${totalDamage} ${spellDamage.damage_type} damage.`);
             damagePC(targetChar, totalDamage, false, state, deps, collector);
@@ -1093,6 +1225,7 @@ export function resolveCast(
                 subRolls: buildSubRolls(dmgRoll),
             });
             collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${spellAttackBonus}) vs AC ${targetAC}. HIT for ${damage} ${spellDamage.damage_type} damage. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+            syncNpcFromEnemy(state, targetEnemy, collector);
         } else if (targetChar) {
             collector.text(`${caster.name} casts ${spell.name} at ${targetDisplayName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${spellAttackBonus}) vs AC ${targetAC}. HIT for ${damage} ${spellDamage.damage_type} damage.`);
             damagePC(targetChar, damage, isCrit, state, deps, collector);
@@ -1127,6 +1260,7 @@ export function resolveCast(
                 subRolls: buildSubRolls(dmgRoll),
             });
             collector.text(`${targetEnemy.name} ${saved ? 'SAVES' : 'FAILS'} (rolled ${saveTotal}) — takes ${finalDamage} damage. HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetEnemy.name} is slain!` : ''}`);
+            syncNpcFromEnemy(state, targetEnemy, collector);
         };
 
         const applyToPc = (targetPc: CampaignCharacter) => {

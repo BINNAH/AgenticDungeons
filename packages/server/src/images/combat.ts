@@ -54,11 +54,15 @@ export function combatPrompt(moment: Moment, before: CombatSnapshot, after: Game
     const location = template?.locations.find(l => l.id === after.currentLocationId);
     const cast = moment.actors.map(name => {
         const pc = before.party.find(c => c.name === name);
-        if (!pc) return name;
-        const gear = pc.inventory?.equipped;
-        return [name, pc.race, pc.class, pc.appearance_expanded || pc.appearance,
-            gear?.weapon && `carrying ${gear.weapon}`, gear?.armor && `wearing ${gear.armor}`,
-            gear?.shield && 'carrying a shield'].filter(Boolean).join(', ');
+        if (pc) {
+            const gear = pc.inventory?.equipped;
+            return [name, pc.race, pc.class, pc.appearance_expanded || pc.appearance,
+                gear?.weapon && `carrying ${gear.weapon}`, gear?.armor && `wearing ${gear.armor}`,
+                gear?.shield && 'carrying a shield'].filter(Boolean).join(', ');
+        }
+        const npc = template?.npcs.find(n => n.name === name);
+        if (npc) return `${npc.name}, ${npc.description}`;
+        return name;
     });
     return [
         'Fantasy adventure illustration, detailed digital painting, cinematic lighting, rich color, wide composition.',

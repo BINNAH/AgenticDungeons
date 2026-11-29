@@ -4,6 +4,7 @@ import { endConversation, moveTo, takeItem, talkToNpc } from './exploration';
 import { dropItem, equipItem, giveItem, readCharacter, rest, skillCheck, stabilize, useConsumable } from './character';
 import { loadEncounter, spawnEnemies } from './encounters';
 import { sceneNote } from './notes';
+import { tradeWithNpc } from './npc';
 import { rollDice } from './roll';
 
 export * from './types';
@@ -12,7 +13,7 @@ export {
     startCombat, unitAction,
     moveTo, talkToNpc, endConversation, takeItem,
     readCharacter, skillCheck, equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
-    spawnEnemies, loadEncounter, sceneNote, rollDice,
+    spawnEnemies, loadEncounter, sceneNote, rollDice, tradeWithNpc,
 };
 
 /**
@@ -39,5 +40,6 @@ export const dmActions: GameAction<any>[] = [
     stabilize,
     talkToNpc,
     endConversation,
+    tradeWithNpc,
     sceneNote,
 ];

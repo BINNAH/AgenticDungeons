@@ -67,13 +67,23 @@ function SceneCard() {
                             return url ? (
                                 <button key={n.id} type="button"
                                     onClick={() => setLightbox({ key: n.id, label: `${n.name} · ${role}`, url })}
-                                    className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg bg-surface2 hover:bg-raised border border-transparent hover:border-gold/30 text-xs transition-colors cursor-zoom-in">
-                                    <Avatar name={n.name} url={url} size="sm" tone="dm" />
-                                    <span className="text-ink">{n.name}</span><span className="text-dim">· {role}</span>
+                                    className={cx(
+                                        'inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg border text-xs transition-colors cursor-zoom-in',
+                                        n.hostile
+                                            ? 'bg-red-500/10 hover:bg-red-500/15 border-red-500/30 hover:border-red-400/50'
+                                            : 'bg-surface2 hover:bg-raised border-transparent hover:border-gold/30',
+                                    )}>
+                                    <Avatar name={n.name} url={url} size="sm" tone={n.hostile ? 'npc' : 'dm'} />
+                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
+                                    <span className={n.hostile ? 'text-red-300/80' : 'text-dim'}>· {n.hostile ? 'hostile' : role}</span>
                                 </button>
                             ) : (
-                                <span key={n.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface2 text-xs">
-                                    <span className="text-ink">{n.name}</span><span className="text-dim">· {role}</span>
+                                <span key={n.id} className={cx(
+                                    'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border',
+                                    n.hostile ? 'bg-red-500/10 border-red-500/30' : 'bg-surface2 border-transparent',
+                                )}>
+                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
+                                    <span className={n.hostile ? 'text-red-300/80' : 'text-dim'}>· {n.hostile ? 'hostile' : role}</span>
                                 </span>
                             );
                         })}

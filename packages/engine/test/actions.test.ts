@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     addCampaignDir, buildStateNote, createPlayerTurn, dmActions, dropItem, endConversation, equipItem, getCampaignTemplate,
     giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
-    sceneNote, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, unitAction, useConsumable, type ActionContext,
+    sceneNote, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, tradeWithNpc, unitAction, useConsumable,
+    type ActionContext,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -32,7 +33,7 @@ describe('action definitions', () => {
         expect(dmActions.map(a => a.name)).toEqual([
             'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
-            'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation', 'scene_note',
+            'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation', 'trade_with_npc', 'scene_note',
         ]);
     });
 });
@@ -431,6 +432,83 @@ describe('NPC conversations', () => {
         expect(talk.text).toMatch(/Can't act for Aria: this message is from Bram/);
         expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
     });
+
+    it('transfers items and gold between PCs and NPCs in both directions', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const aria = addCharacter(db, campaignId, FIGHTER); // 10gp, shield equipped (AC 18)
+        const bram = addCharacter(db, campaignId, WIZARD);
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        // PC → NPC: Aria gives gold and her equipped shield to Brin
+        const toNpcGold = await run(giveItem, ctx, { from_character: 'Aria', to_character: 'Brin', item: 'gold', quantity: 3 });
+        expect(toNpcGold.text).toContain('Aria gives 3gp to Brin the Smith.');
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(7);
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.gold).toBe(43);
+
+        const toNpcItem = await run(giveItem, ctx, { from_character: 'Aria', to_character: 'Brin', item: 'shield' });
+        expect(toNpcItem.text).toContain('shield lowered');
+        expect(db.getCharacter(aria.id)?.ac).toBe(16);
+
+        // PlayerTurn still gates giving away another player's gear to an NPC
+        const blocked = await run(giveItem, { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) }, {
+            from_character: 'Aria', to_character: 'Brin', item: 'gold', quantity: 1,
+        });
+        expect(blocked.text).toMatch(/Can't act for Aria/);
+
+        // NPC → PC: Elder Maren pays her 50gp quest reward, then has no more gold to pay again
+        const reward = await run(giveItem, ctx, { from_character: 'Elder Maren', to_character: 'Aria', item: 'gold', quantity: 50 });
+        expect(reward.text).toContain('Elder Maren gives 50gp to Aria.');
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(57);
+        expect(db.loadGameState(campaignId).npcs?.elder_maren?.gold).toBe(0);
+
+        const broke = await run(giveItem, ctx, { from_character: 'Elder Maren', to_character: 'Aria', item: 'gold', quantity: 10 });
+        expect(broke.text).toMatch(/only has 0gp/);
+    });
+
+    it('browses, buys from, and sells to merchants with SRD pricing', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const aria = addCharacter(db, campaignId, {
+            ...FIGHTER,
+            inventory: {
+                equipped: { weapon: 'longsword', armor: 'chain-mail', shield: true },
+                items: [
+                    { index: 'longsword', name: 'Longsword', quantity: 1, type: 'weapon' },
+                    { index: 'chain-mail', name: 'Chain Mail', quantity: 1, type: 'armor' },
+                    { index: 'shield', name: 'Shield', quantity: 1, type: 'shield' },
+                ],
+                gold: 10,
+            },
+        });
+        await run(moveTo, ctx, { location: 'millhaven' });
+
+        const browse = await run(tradeWithNpc, ctx, { action: 'browse', character_name: 'Aria', npc: 'Brin' });
+        expect(browse.text).toContain('Brin the Smith');
+        expect(browse.text).toContain('Dagger ×2: 2gp');
+        expect(browse.text).toContain('Potion Of Healing ×2: 50gp');
+
+        // Too expensive
+        const tooExpensive = await run(tradeWithNpc, ctx, { action: 'buy', character_name: 'Aria', npc: 'Brin', item: 'longsword' });
+        expect(tooExpensive.text).toContain('Aria has 10gp, but Longsword costs 15gp');
+
+        // Buy a dagger (2gp)
+        const bought = await run(tradeWithNpc, ctx, { action: 'buy', character_name: 'Aria', npc: 'Brin', item: 'dagger' });
+        expect(bought.text).toContain('Aria buys Dagger from Brin the Smith for 2gp.');
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(8);
+        expect(db.getCharacter(aria.id)?.inventory?.items.find(i => i.index === 'dagger')?.quantity).toBe(1);
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.gold).toBe(42);
+
+        // Sell equipped shield (10gp market → 5gp sell) unequips shield and updates AC
+        const sold = await run(tradeWithNpc, ctx, { action: 'sell', character_name: 'Aria', npc: 'Brin', item: 'shield' });
+        expect(sold.text).toContain('Aria sells Shield to Brin the Smith for 5gp');
+        expect(sold.text).toContain('shield lowered');
+        expect(db.getCharacter(aria.id)?.inventory?.gold).toBe(13);
+        expect(db.getCharacter(aria.id)?.ac).toBe(16);
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.gold).toBe(37);
+
+        // Non-merchants don't buy gear
+        const notMerchant = await run(tradeWithNpc, ctx, { action: 'sell', character_name: 'Aria', npc: 'Elder Maren', item: 'dagger' });
+        expect(notMerchant.text).toMatch(/isn't a merchant/);
+    });
 });
 
 describe('encounters', () => {
@@ -474,6 +552,25 @@ describe('encounters', () => {
         expect((await run(loadEncounter, ctx, { encounter_id: 'list' })).text).toMatch(/goblin_ambush/);
         await run(loadEncounter, ctx, { encounter_id: 'goblin ambush' });
         expect(db.loadGameState(campaignId).enemies[0]).toMatchObject({ name: 'Goblin', hp: 7, ac: 15 });
+    });
+
+    it('spawns improvised NPCs using humanoid SRD statblocks and custom display_name', async () => {
+        const { db, campaignId, ctx } = setup();
+        const { text } = await run(spawnEnemies, ctx, {
+            enemies: [
+                { name: 'Commoner', display_name: 'Farmer Garrett' },
+                { name: 'Guard', display_name: 'Millhaven Watchman', count: 2 },
+            ],
+        });
+        expect(text).toContain('Farmer Garrett');
+        expect(text).toContain('Millhaven Watchman 1');
+        expect(text).toContain('Millhaven Watchman 2');
+        const enemies = db.loadGameState(campaignId).enemies;
+        expect(enemies.map(e => [e.name, e.srd_index, e.hp, e.ac])).toEqual([
+            ['Farmer Garrett', 'commoner', 4, 10],
+            ['Millhaven Watchman 1', 'guard', 11, 16],
+            ['Millhaven Watchman 2', 'guard', 11, 16],
+        ]);
     });
 });
 

@@ -10,8 +10,9 @@ import { randomUUID } from 'node:crypto';
 import { getCampaignTemplate } from '../campaigns';
 import { CombatEventCollector } from '../events';
 import { autoStartCombat } from '../rules/combat';
+import { classifyItem, formatNpcWares, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
 import { formatGroundItem, formatNotes, lootAt, notesAt, removeGroundItem, sceneKey } from '../rules/scene';
-import { getArmor, getMonster, getWeapon } from '../srd';
+import { getMonster } from '../srd';
 import type { CharacterInventory, Enemy, GameState, GroundItem, InventoryItem } from '../types';
 import { findCharacter } from '../util';
 import { checkActor, checkCanAct, useAction } from './gates';
@@ -71,7 +72,9 @@ export const moveTo = defineAction({
         // Save any surviving enemies left behind at the previous location so they
         // stay put instead of following the party into already-visited rooms.
         if (leavingLocation && prevLocationId) {
-            const remaining = (state.combat?.active ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
+            const activeList = state.combat?.active ? state.combat.enemies : state.enemies;
+            for (const e of activeList) syncNpcFromEnemy(state, e);
+            const remaining = activeList.filter(e => e.hp > 0);
             const byLoc = { ...(state.enemiesByLocation ?? {}) };
             if (remaining.length > 0) byLoc[prevLocationId] = remaining.map(e => ({ ...e }));
             else delete byLoc[prevLocationId];
@@ -123,15 +126,22 @@ export const moveTo = defineAction({
 
         const lines: string[] = [`## ${target.name}`, `*${target.type}*`, '', target.description];
 
-        const npcs = (target.npcs ?? [])
-            .map(npcId => template.npcs.find(n => n.id === npcId))
-            .filter(n => n !== undefined);
-        if (npcs.length > 0) {
+        const npcRecords = npcsAtLocation(state, template, target.id);
+        const livingNpcs = npcRecords.filter(r => r.state.status === 'alive');
+        const deadNpcs = npcRecords.filter(r => r.state.status === 'dead');
+        if (livingNpcs.length > 0) {
             lines.push('', '**NPCs present:**');
-            for (const npc of npcs) {
-                lines.push(`- **${npc.name}** (${npc.role}): ${npc.description}`);
-                if (npc.dialogue.greeting) lines.push(`  > "${npc.dialogue.greeting}"`);
+            for (const { npc, state: npcState } of livingNpcs) {
+                const tags: string[] = [npc.role];
+                if (npcState.hostile) tags.push('HOSTILE');
+                if (npcState.hp < npcState.hp_max) tags.push(`HP ${npcState.hp}/${npcState.hp_max}`);
+                lines.push(`- **${npc.name}** (${tags.join(', ')}): ${npc.description}`);
+                if (!npcState.hostile && npc.dialogue.greeting) lines.push(`  > "${npc.dialogue.greeting}"`);
             }
+        }
+        if (deadNpcs.length > 0) {
+            lines.push('', '**Fallen here:**');
+            for (const { npc } of deadNpcs) lines.push(`- ${npc.name} (dead)`);
         }
 
         if (spawnedEnemies.length > 0) {
@@ -212,19 +222,28 @@ export const talkToNpc = defineAction({
         const location = template?.locations.find(l => l.id === locId);
         if (!template || !location) return textResult(`Current location "${locId}" not found in template.`);
 
-        const locNpcIds = new Set(location.npcs ?? []);
-        if (locNpcIds.size === 0) return textResult(`There's no one to talk to at ${location.name}.`);
+        const candidates = npcsAtLocation(state, template, locId);
+        if (candidates.length === 0) return textResult(`There's no one to talk to at ${location.name}.`);
 
         // Only NPCs actually at this location
         const q = params.npc.toLowerCase().trim();
-        const candidates = template.npcs.filter(n => locNpcIds.has(n.id));
-        const npc = candidates.find(n => n.id === q)
-            || candidates.find(n => n.name.toLowerCase() === q)
-            || candidates.find(n => n.name.toLowerCase().startsWith(q))
-            || candidates.find(n => n.name.toLowerCase().includes(q))
-            || candidates.find(n => n.id.includes(q));
-        if (!npc) {
-            return textResult(`"${params.npc}" isn't here. Present: ${candidates.map(n => `${n.name} (${n.role})`).join(', ')}`);
+        const match = candidates.find(r => r.npc.id === q)
+            || candidates.find(r => r.npc.name.toLowerCase() === q)
+            || candidates.find(r => r.npc.name.toLowerCase().startsWith(q))
+            || candidates.find(r => r.npc.name.toLowerCase().includes(q))
+            || candidates.find(r => r.npc.id.includes(q));
+        if (!match) {
+            const living = candidates.filter(r => r.state.status === 'alive');
+            if (living.length === 0) return textResult(`"${params.npc}" isn't here. No living NPCs remain at ${location.name}.`);
+            return textResult(`"${params.npc}" isn't here. Present: ${living.map(r => `${r.npc.name} (${r.npc.role})`).join(', ')}`);
+        }
+
+        const { npc, state: npcState } = match;
+        if (npcState.status === 'dead') {
+            return textResult(`${npc.name} is dead.`);
+        }
+        if (state.combat?.active && state.combat.enemies.some(e => e.npcId === npc.id && e.hp > 0)) {
+            return textResult(`${npc.name} is fighting you right now — resolve combat or flee.`);
         }
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
@@ -240,8 +259,16 @@ export const talkToNpc = defineAction({
         });
 
         // The dialogue bank is raw roleplay material; the DM picks what fits.
-        const lines: string[] = [`${char.name} approaches ${npc.name}.`, `**${npc.name}** — ${npc.role}`];
+        const lines: string[] = [`${char.name} approaches ${npc.name}.`, `**${npc.name}** — ${npc.role}${npcState.hostile ? ' [HOSTILE]' : ''}`];
         if (npc.description) lines.push(npc.description);
+        if (npcState.hostile) {
+            lines.push('*Hostile toward the party — won\'t trade or give favors easily unless calmed.*');
+        }
+        if (npcState.gold > 0) lines.push(`Gold on hand: ${npcState.gold}gp.`);
+        const wares = formatNpcWares(npcState);
+        if (wares.length > 0) {
+            lines.push('', 'Wares for sale (`trade_with_npc` to buy/sell):', ...wares);
+        }
         const dialogue = npc.dialogue || {};
         const keys = Object.keys(dialogue);
         if (keys.length > 0) {
@@ -271,20 +298,6 @@ export const endConversation = defineAction({
 });
 
 // ── take_item ────────────────────────────────────────────────────────
-
-/** "potion-of-healing" → "Potion Of Healing" */
-function humanize(slug: string): string {
-    return slug.split(/[-_ ]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
-}
-
-/** Classify an item slug into an inventory type. */
-function classifyItem(slug: string): { type: InventoryItem['type']; name: string } {
-    const w = getWeapon(slug);
-    if (w) return { type: 'weapon', name: w.name };
-    const a = getArmor(slug);
-    if (a) return { type: a.armor_category === 'Shield' ? 'shield' : 'armor', name: a.name };
-    return { type: 'item', name: humanize(slug) };
-}
 
 export const takeItem = defineAction({
     name: 'take_item',
@@ -328,10 +341,12 @@ export const takeItem = defineAction({
 
         // Exact matches first (either kind), then partial ones.
         const groundName = (g: GroundItem) => g.name.toLowerCase();
+        const groundText = (g: GroundItem) => formatGroundItem(g).toLowerCase();
+        const isGoldQuery = q === 'gold' || q === 'gp' || q === 'coins' || /^\d+\s*gp$/.test(q);
         const exactPlaced = placed.find(e => e.loot.description.toLowerCase() === q || e.loot.item === q);
-        const exactGround = ground.find(g => groundName(g) === q || g.index === q || formatGroundItem(g).toLowerCase() === q);
+        const exactGround = ground.find(g => groundName(g) === q || g.index === q || groundText(g) === q || (g.type === 'gold' && isGoldQuery));
         const partialPlaced = placed.find(e => e.loot.description.toLowerCase().includes(q) || (e.loot.item || '').toLowerCase().includes(q));
-        const partialGround = ground.find(g => groundName(g).includes(q) || q.includes(groundName(g)));
+        const partialGround = ground.find(g => groundName(g).includes(q) || q.includes(groundName(g)) || groundText(g).includes(q));
         const pickedPlaced = exactPlaced ?? (exactGround ? undefined : partialPlaced);
         const pickedGround = pickedPlaced ? undefined : (exactGround ?? partialGround);
         if (!pickedPlaced && !pickedGround) return textResult(`"${params.item}" isn't in the loot here. Available:\n${availableList}`);
@@ -363,9 +378,15 @@ export const takeItem = defineAction({
             taken = `${changes.length > 0 ? changes.join(', ') : loot.description} (${loot.description})`;
         } else {
             const g = pickedGround!;
-            addItem(g.index, g.name, g.type, g.quantity);
-            removeGroundItem(state, key, g);
-            taken = g.quantity > 1 ? `${g.quantity}× ${g.name}` : g.name;
+            if (g.type === 'gold') {
+                inv.gold += g.quantity;
+                removeGroundItem(state, key, g);
+                taken = `+${g.quantity}gp${g.where ? ` (${g.where})` : ''}`;
+            } else {
+                addItem(g.index, g.name, g.type, g.quantity);
+                removeGroundItem(state, key, g);
+                taken = g.quantity > 1 ? `${g.quantity}× ${g.name}` : g.name;
+            }
         }
 
         db.updateCharacter(char.id, { inventory: inv });

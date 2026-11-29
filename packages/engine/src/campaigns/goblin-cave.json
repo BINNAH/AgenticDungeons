@@ -14,6 +14,11 @@
       "voice": { "id": "bf_alice", "gender": "female", "accent": "British" },
       "description": "A weathered, no-nonsense village elder in her sixties. Missing her left eye from an old goblin raid twenty years ago. Wears a faded green shawl and carries a gnarled walking stick. Tough but fair — she's held Millhaven together through worse.",
       "location": "Millhaven village square",
+      "stats": { "srd_index": "commoner", "hp": 6, "ac": 10, "attack_bonus": 2, "damage": "1d4", "cr": 0 },
+      "gold": 50,
+      "inventory": [
+        { "item": "club", "name": "Gnarled Walking Stick", "quantity": 1 }
+      ],
       "dialogue": {
         "greeting": "Those green-skinned devils took my best dairy cow last night. Third raid this month. The militia's stretched thin guarding the farms — we need someone to go to the source.",
         "quest_offer": "50 gold pieces to whoever clears out that cave northeast of here, past the old mill. Follow the creek upstream — you'll smell them before you see the entrance.",
@@ -29,6 +34,20 @@
       "voice": { "id": "bm_george", "gender": "male", "accent": "British" },
       "description": "A burly half-orc blacksmith with kind eyes and soot-stained hands. Runs the only forge in Millhaven. Will buy or sell weapons and basic supplies.",
       "location": "Millhaven forge",
+      "stats": { "srd_index": "thug", "hp": 26, "ac": 12, "attack_bonus": 5, "damage": "1d8+3", "cr": 0.5 },
+      "gold": 40,
+      "inventory": [
+        { "item": "dagger", "quantity": 2, "price": 2 },
+        { "item": "handaxe", "quantity": 1, "price": 5 },
+        { "item": "shortsword", "quantity": 1, "price": 10 },
+        { "item": "longsword", "quantity": 1, "price": 15 },
+        { "item": "warhammer", "quantity": 1, "price": 15 },
+        { "item": "shortbow", "quantity": 1, "price": 25 },
+        { "item": "shield", "quantity": 1, "price": 10 },
+        { "item": "leather-armor", "quantity": 1, "price": 10 },
+        { "item": "chain-shirt", "quantity": 1, "price": 50 },
+        { "item": "potion-of-healing", "quantity": 2, "price": 50 }
+      ],
       "dialogue": {
         "greeting": "Need something sharp? I've got blades, and I can fix armor too. Prices are fair.",
         "if_asked_about_cave": "I sharpened old Garrett's sword last week — he tried to scout the cave alone. Came back with a goblin arrow in his shoulder and said there were at least a dozen of them in there."

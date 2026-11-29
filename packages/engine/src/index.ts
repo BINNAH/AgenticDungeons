@@ -17,9 +17,14 @@ export {
     type CombatDeps,
     damagePC, healPC, rollPcSave, getAttackDetails,
     getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
-    beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, resolveAttack, resolveCast,
+    beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, joinActiveCombat, promoteNpcToEnemy,
+    resolveAttack, resolveCast,
     markDodging, markHelped,
 } from './rules/combat';
+export {
+    getNpcState, npcsAtLocation, findNpcHere, npcToEnemy, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
+    type NpcRecord,
+} from './rules/npc';
 export * from './npc/brain';
 export * from './actions';
 export * from './dm';

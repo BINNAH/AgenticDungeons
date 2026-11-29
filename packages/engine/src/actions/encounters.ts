@@ -30,11 +30,12 @@ const monsterNames = listMonsters().map(m => m.name).join(', ');
 export const spawnEnemies = defineAction({
     name: 'spawn_enemies',
     label: 'Spawn Enemies',
-    description: `Place enemies into the current scene. Only available outside combat. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, etc. Then narrate the scene and let the player decide what to do. Available monsters: ${monsterNames}`,
+    description: `Place enemies (or improvised hostile NPCs) into the current scene. Only available outside combat. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, village guards, etc. Use optional display_name to name an improvised NPC (e.g. name: "Commoner", display_name: "Farmer Garrett"). Available monsters: ${monsterNames}`,
     parameters: Type.Object({
         enemies: Type.Array(
             Type.Object({
-                name: Type.String({ description: 'Monster name (e.g. "Goblin", "Wolf", "Bugbear")' }),
+                name: Type.String({ description: 'SRD statblock name (e.g. "Goblin", "Wolf", "Commoner", "Guard", "Thug")' }),
+                display_name: Type.Optional(Type.String({ description: 'Optional custom name for an improvised NPC (e.g. "Farmer Garrett", "Millhaven Militia")' })),
                 count: Type.Optional(Type.Number({ description: 'How many of this monster (default 1)' })),
             }),
             { description: 'List of enemies to place in the scene' },
@@ -59,11 +60,12 @@ export const spawnEnemies = defineAction({
                 notFound.push(entry.name);
                 continue;
             }
+            const baseName = entry.display_name?.trim() || monster.name;
             const primaryAction = monster.actions?.[0];
             for (let i = 0; i < count; i++) {
                 spawned.push({
                     id: newEnemyId(),
-                    name: count > 1 ? `${monster.name} ${i + 1}` : monster.name,
+                    name: count > 1 ? `${baseName} ${i + 1}` : baseName,
                     hp: monster.hit_points,
                     hp_max: monster.hit_points,
                     ac: monster.armor_class,

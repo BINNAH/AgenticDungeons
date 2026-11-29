@@ -9,6 +9,7 @@
  */
 import { getCampaignTemplate } from './campaigns';
 import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
+import { npcsAtLocation } from './rules/npc';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
 import type { GameDB } from './db';
 import type { Campaign, CampaignCharacter } from './types';
@@ -38,17 +39,18 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **skill_check**: when a character attempts something uncertain. You pick the skill and DC; the tool rolls.
 - **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
-- **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy outside combat starts combat.
-- **load_encounter** / **spawn_enemies**: bring enemies into the scene when the adventure's notes or the story call for them (a prepared encounter by id, or monsters by name). **start_combat** if they attack first.
-- **equip_item**, **take_item**, **give_item**: gear and loot. Only items listed as loot at the location can be taken.
+- **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy or NPC here outside combat starts combat.
+- **load_encounter** / **spawn_enemies**: bring enemies or improvised NPCs into the scene (use \`display_name\` with Commoner, Guard, Thug, etc. for unnamed townsfolk). **start_combat** starts a fight with enemies or NPCs here, or pulls bystanders into an active fight.
+- **equip_item**, **take_item**, **give_item**: gear and loot. Only items listed as loot at the location can be taken. **give_item** transfers items or gold between party members and living NPCs here (either direction — e.g. paying a quest reward from an NPC's gold).
 - **drop_item**: a character drops, throws, or leaves an item behind. It stays at the location as loot until someone takes it.
 - **use_consumable**: potions and other consumables. Never narrate healing from a potion without it.
 - **stabilize**: help a dying ally at 0 HP.
 - **rest**: short (one character spends hit dice) or long (whole party recovers). Not during combat.
-- **talk_to_npc** / **end_conversation**: start and end a conversation with an NPC at the current location.
+- **talk_to_npc** / **end_conversation**: start and end a conversation with a living NPC here.
+- **trade_with_npc**: browse, buy from, or sell items to a merchant NPC here.
 - **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
 
-Tools only act for the player who is speaking, and in combat only on that character's turn, once per message. If a tool refuses, do what it says: narrate and let the right player decide.
+Tools only act for the player who is speaking, and in combat only on that character's turn, once per message. If a tool refuses, do what it says: narrate and let the right player decide. Players have full agency — if they attack, rob, or provoke an NPC, resolve it with the tools and let the world react with natural consequences.
 
 ## Combat
 Combat starts on its own (an ambush on arrival, or a player attacking), or with start_combat when enemies you brought in strike first. The tools roll initiative, run enemy turns, and tell you whose turn it is.
@@ -119,8 +121,27 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
     if (template && location) {
         const exits = location.connections.map(id => template.locations.find(l => l.id === id)?.name ?? id).join(', ');
         lines.push(`Location: ${location.name} (${location.type}). Exits: ${exits || 'none'}.`);
-        const npcs = (location.npcs ?? []).map(id => template.npcs.find(n => n.id === id)).filter(n => n !== undefined);
-        if (npcs.length) lines.push(`NPCs here: ${npcs.map(n => `${n.name} (${n.role})`).join('; ')}.`);
+        const fightingNpcIds = new Set(
+            state.combat?.active
+                ? state.combat.enemies.filter(e => e.hp > 0 && e.npcId).map(e => e.npcId!)
+                : [],
+        );
+        const npcRecords = npcsAtLocation(state, template, location.id);
+        const livingNpcs = npcRecords.filter(r => r.state.status === 'alive' && !fightingNpcIds.has(r.npc.id));
+        const deadNpcs = npcRecords.filter(r => r.state.status === 'dead');
+        if (livingNpcs.length) {
+            const parts = livingNpcs.map(({ npc, state: s }) => {
+                const details: string[] = [npc.role];
+                if (s.hostile) details.push('hostile');
+                if (s.hp < s.hp_max) details.push(`${s.hp}/${s.hp_max} HP`);
+                if (s.gold > 0) details.push(`${s.gold}gp`);
+                return `${npc.name} (${details.join(', ')})`;
+            });
+            lines.push(`NPCs here: ${parts.join('; ')}.`);
+        }
+        if (deadNpcs.length) {
+            lines.push(`Fallen NPCs here: ${deadNpcs.map(r => r.npc.name).join(', ')}.`);
+        }
     }
 
     const loot = lootAt(state, location);
