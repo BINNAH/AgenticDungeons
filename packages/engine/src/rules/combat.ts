@@ -970,7 +970,6 @@ export function promoteNpcToEnemy(
 
     const npcState = ensureNpcState(state, npc);
     npcState.hostile = true;
-    if (state.engagedNpc?.npcId === npc.id) delete state.engagedNpc;
 
     if (state.combat?.active) {
         const existing = state.combat.enemies.find(e => e.npcId === npc.id && e.hp > 0);

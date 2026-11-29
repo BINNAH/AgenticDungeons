@@ -206,7 +206,7 @@ describe('MCP server', () => {
 
             const refused = await call('unit_action', { character_name: 'Bram', action_type: 'dodge' });
             expect(refused.text).toContain("Can't act for Bram: this message is from Alice");
-            expect((await call('talk_to_npc', { character_name: 'Bram', npc: 'maren' })).text).toContain("Can't act for Bram");
+            expect((await call('trade_with_npc', { character_name: 'Bram', npc: 'brin', action: 'buy', item: 'dagger' })).text).toContain("Can't act for Bram");
             expect((await call('unit_action', { character_name: 'Aria', action_type: 'dodge' })).text).toContain('Aria takes the Dodge action');
             expect(asked).toHaveLength(1); // settled until the campaign is opened again
         });

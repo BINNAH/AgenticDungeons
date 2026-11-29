@@ -1,5 +1,5 @@
 /**
- * Exploration actions: move_to, talk_to_npc, end_conversation, take_item.
+ * Exploration actions: move_to, take_item.
  *
  * These work on a campaign template (structured locations, NPCs, and loot);
  * the template id lives in GameState.templateId. take_item also picks up
@@ -10,10 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { getCampaignTemplate } from '../campaigns';
 import { CombatEventCollector } from '../events';
 import { autoStartCombat } from '../rules/combat';
-import { classifyItem, formatNpcWares, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
+import { classifyItem, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
 import { formatGroundItem, formatNotes, lootAt, notesAt, removeGroundItem, sceneKey } from '../rules/scene';
 import { getMonster } from '../srd';
-import type { CharacterInventory, Enemy, GameState, GroundItem, InventoryItem } from '../types';
+import type { CharacterInventory, Enemy, GroundItem, InventoryItem } from '../types';
 import { findCharacter } from '../util';
 import { checkActor, checkCanAct, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
@@ -86,9 +86,8 @@ export const moveTo = defineAction({
         const firstVisit = !state.visitedLocations.includes(target.id);
         if (firstVisit) state.visitedLocations.push(target.id);
 
-        // Moving ends any combat and any NPC conversation
+        // Moving ends any combat
         if (state.combat?.active) state.combat = null;
-        if (leavingLocation && state.engagedNpc) delete state.engagedNpc;
 
         // Spawn the location's encounter on the first visit, or restore enemies still waiting here
         let spawnedEnemies: Enemy[] = [];
@@ -197,103 +196,6 @@ export const moveTo = defineAction({
         if (combatStarted) useAction(ctx);
 
         return combatStarted ? collectorResult(collector, lines.join('\n')) : textResult(lines.join('\n'));
-    },
-});
-
-// ── talk_to_npc / end_conversation ───────────────────────────────────
-
-export const talkToNpc = defineAction({
-    name: 'talk_to_npc',
-    label: 'Talk to NPC',
-    description: 'Start a conversation with an NPC at the current location. Returns the NPC role, description, and their dialogue bank so you can roleplay the scene. Use fuzzy match on the NPC name or id.',
-    parameters: Type.Object({
-        character_name: Type.String({ description: 'Which party character is initiating the conversation' }),
-        npc: Type.String({ description: 'NPC name or id to talk to (must be at current location)' }),
-    }),
-    async execute(ctx, params) {
-        const { db, campaignId } = ctx;
-        if (!campaignId) return NO_CAMPAIGN;
-
-        const state = db.loadGameState(campaignId);
-        const locId = state.currentLocationId;
-        if (!locId || !state.templateId) return textResult('No current location. Use move_to first.');
-
-        const template = getCampaignTemplate(state.templateId);
-        const location = template?.locations.find(l => l.id === locId);
-        if (!template || !location) return textResult(`Current location "${locId}" not found in template.`);
-
-        const candidates = npcsAtLocation(state, template, locId);
-        if (candidates.length === 0) return textResult(`There's no one to talk to at ${location.name}.`);
-
-        // Only NPCs actually at this location
-        const q = params.npc.toLowerCase().trim();
-        const match = candidates.find(r => r.npc.id === q)
-            || candidates.find(r => r.npc.name.toLowerCase() === q)
-            || candidates.find(r => r.npc.name.toLowerCase().startsWith(q))
-            || candidates.find(r => r.npc.name.toLowerCase().includes(q))
-            || candidates.find(r => r.npc.id.includes(q));
-        if (!match) {
-            const living = candidates.filter(r => r.state.status === 'alive');
-            if (living.length === 0) return textResult(`"${params.npc}" isn't here. No living NPCs remain at ${location.name}.`);
-            return textResult(`"${params.npc}" isn't here. Present: ${living.map(r => `${r.npc.name} (${r.npc.role})`).join(', ')}`);
-        }
-
-        const { npc, state: npcState } = match;
-        if (npcState.status === 'dead') {
-            return textResult(`${npc.name} is dead.`);
-        }
-        if (state.combat?.active && state.combat.enemies.some(e => e.npcId === npc.id && e.hp > 0)) {
-            return textResult(`${npc.name} is fighting you right now — resolve combat or flee.`);
-        }
-
-        const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
-        if (!char) return textResult(`Character "${params.character_name}" not found.`);
-        const notTheirs = checkActor(ctx, char);
-        if (notTheirs) return notTheirs;
-        const cannot = checkCanAct(char);
-        if (cannot) return cannot;
-
-        db.saveGameState(campaignId, {
-            ...state,
-            engagedNpc: { npcId: npc.id, characterId: char.id, startedAt: Date.now() },
-        });
-
-        // The dialogue bank is raw roleplay material; the DM picks what fits.
-        const lines: string[] = [`${char.name} approaches ${npc.name}.`, `**${npc.name}** — ${npc.role}${npcState.hostile ? ' [HOSTILE]' : ''}`];
-        if (npc.description) lines.push(npc.description);
-        if (npcState.hostile) {
-            lines.push('*Hostile toward the party — won\'t trade or give favors easily unless calmed.*');
-        }
-        if (npcState.gold > 0) lines.push(`Gold on hand: ${npcState.gold}gp.`);
-        const wares = formatNpcWares(npcState);
-        if (wares.length > 0) {
-            lines.push('', 'Wares for sale (`trade_with_npc` to buy/sell):', ...wares);
-        }
-        const dialogue = npc.dialogue || {};
-        const keys = Object.keys(dialogue);
-        if (keys.length > 0) {
-            lines.push('', 'Dialogue bank (pick what fits the beat):');
-            for (const key of keys) lines.push(`- *${key}*: "${dialogue[key]}"`);
-        }
-        lines.push('', `Roleplay the scene (format spoken lines on their own line as \`**${npc.name}:** "..."\`). Call \`end_conversation\` when done, or \`move_to\` to walk away.`);
-
-        return textResult(lines.join('\n'), { npcId: npc.id, characterId: char.id });
-    },
-});
-
-export const endConversation = defineAction({
-    name: 'end_conversation',
-    label: 'End Conversation',
-    description: 'End the current NPC conversation. Clears the engaged NPC from game state. Call this when the scene naturally wraps or the party steps away.',
-    parameters: Type.Object({}),
-    async execute(ctx) {
-        const { db, campaignId } = ctx;
-        if (!campaignId) return NO_CAMPAIGN;
-        const state = db.loadGameState(campaignId);
-        if (!state.engagedNpc) return textResult('No active conversation.');
-        const { engagedNpc: _drop, ...rest } = state;
-        db.saveGameState(campaignId, rest as GameState);
-        return textResult('Conversation ended.');
     },
 });
 

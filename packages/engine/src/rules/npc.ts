@@ -213,7 +213,6 @@ export function syncNpcFromEnemy(state: GameState, enemy: Enemy, collector?: Com
 
     if (enemy.hp <= 0) {
         npcState.status = 'dead';
-        if (state.engagedNpc?.npcId === npc.id) delete state.engagedNpc;
         dropNpcLoot(state, npc.name, npcState, collector);
     }
 }

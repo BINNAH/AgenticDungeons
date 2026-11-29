@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-    addCampaignDir, buildStateNote, createPlayerTurn, dmActions, dropItem, endConversation, equipItem, getCampaignTemplate,
+    addCampaignDir, buildStateNote, buildSystemPrompt, createPlayerTurn, dmActions, dropItem, equipItem, getCampaignTemplate,
     giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
-    sceneNote, setRandomSource, skillCheck, spawnEnemies, stabilize, takeItem, talkToNpc, tradeWithNpc, unitAction,
+    sceneNote, setRandomSource, skillCheck, spawnEnemies, stabilize, takeItem, tradeWithNpc, unitAction,
     useConsumable, useFeature,
     type ActionContext,
 } from '../src';
@@ -34,7 +34,7 @@ describe('action definitions', () => {
         expect(dmActions.map(a => a.name)).toEqual([
             'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'use_feature', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
-            'rest', 'use_consumable', 'stabilize', 'talk_to_npc', 'end_conversation', 'trade_with_npc', 'scene_note',
+            'rest', 'use_consumable', 'stabilize', 'trade_with_npc', 'scene_note',
         ]);
     });
 });
@@ -409,29 +409,15 @@ describe('stabilize', () => {
     });
 });
 
-describe('NPC conversations', () => {
-    it('only talks to NPCs at the current location, and ends cleanly', async () => {
-        const { db, campaignId, ctx } = inGoblinCave();
-        addCharacter(db, campaignId, FIGHTER);
-        await run(moveTo, ctx, { location: 'millhaven' });
-
-        const talk = await run(talkToNpc, ctx, { character_name: 'Aria', npc: 'maren' });
-        expect(talk.text).toMatch(/Aria approaches Elder Maren/);
-        expect(db.loadGameState(campaignId).engagedNpc?.npcId).toBe('elder_maren');
-
-        await run(endConversation, ctx, {});
-        expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
-    });
-
-    it("won't start a conversation for a character whose player didn't speak", async () => {
-        const { db, campaignId, ctx } = inGoblinCave();
-        addCharacter(db, campaignId, FIGHTER);
-        const bram = addCharacter(db, campaignId, WIZARD);
-        await run(moveTo, ctx, { location: 'millhaven' });
-
-        const talk = await run(talkToNpc, { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) }, { character_name: 'Aria', npc: 'maren' });
-        expect(talk.text).toMatch(/Can't act for Aria: this message is from Bram/);
-        expect(db.loadGameState(campaignId).engagedNpc).toBeUndefined();
+describe('NPC interactions', () => {
+    it('includes template NPC descriptions and dialogue cues in the DM system prompt', () => {
+        const { db, campaignId } = inGoblinCave();
+        const campaign = db.getCampaign(campaignId)!;
+        const prompt = buildSystemPrompt(db, campaign, db.getCampaignCharacters(campaignId));
+        expect(prompt).toContain('## NPCs');
+        expect(prompt).toContain('**Elder Maren** (quest giver)');
+        expect(prompt).toContain('*quest_offer*');
+        expect(prompt).toContain('**Brin the Smith** (merchant)');
     });
 
     it('transfers items and gold between PCs and NPCs in both directions', async () => {

@@ -1,6 +1,6 @@
 import type { GameAction } from './types';
 import { startCombat, unitAction } from './combat';
-import { endConversation, moveTo, takeItem, talkToNpc } from './exploration';
+import { moveTo, takeItem } from './exploration';
 import { dropItem, equipItem, giveItem, readCharacter, rest, skillCheck, stabilize, useConsumable } from './character';
 import { loadEncounter, spawnEnemies } from './encounters';
 import { useFeature } from './features';
@@ -12,7 +12,7 @@ export * from './types';
 export { MAX_NOTES } from './notes';
 export {
     startCombat, unitAction, useFeature,
-    moveTo, talkToNpc, endConversation, takeItem,
+    moveTo, takeItem,
     readCharacter, skillCheck, equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
     spawnEnemies, loadEncounter, sceneNote, rollDice, tradeWithNpc,
 };
@@ -40,8 +40,6 @@ export const dmActions: GameAction<any>[] = [
     rest,
     useConsumable,
     stabilize,
-    talkToNpc,
-    endConversation,
     tradeWithNpc,
     sceneNote,
 ];

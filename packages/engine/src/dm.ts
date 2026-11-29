@@ -47,7 +47,6 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **use_consumable**: potions and other consumables. Never narrate healing from a potion without it.
 - **stabilize**: help a dying ally at 0 HP.
 - **rest**: short (one character spends hit dice) or long (whole party recovers). Not during combat.
-- **talk_to_npc** / **end_conversation**: start and end a conversation with a living NPC here.
 - **trade_with_npc**: browse, buy from, or sell items to a merchant NPC here.
 - **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
 
@@ -93,6 +92,14 @@ export function buildSystemPrompt(
         parts.push(`## Adventure: ${template.name}\n${template.description}`);
         if (template.dm_guidance) parts.push(`## DM Guidance\n${template.dm_guidance}`);
         parts.push(`## Quest: ${template.quest.name}\n${template.quest.description}\nReward: ${template.quest.rewards.description}`);
+        if (template.npcs.length > 0) {
+            const npcLines = template.npcs.map(n => {
+                const head = `- **${n.name}** (${n.role.replace(/_/g, ' ')}): ${n.description}`;
+                const cues = Object.entries(n.dialogue || {}).map(([k, v]) => `  - *${k}*: "${v}"`);
+                return cues.length ? `${head}\n${cues.join('\n')}` : head;
+            });
+            parts.push(`## NPCs\n${npcLines.join('\n')}`);
+        }
     } else if (campaign.dm_notes) {
         parts.push(`## DM Notes\n${campaign.dm_notes}`);
     }
@@ -151,11 +158,6 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
     const notes = notesAt(state, sceneKey(state));
     if (notes.here.length) lines.push(`Notes here: ${formatNotes(notes.here)}`);
     if (notes.everywhere.length) lines.push(`Notes: ${formatNotes(notes.everywhere)}`);
-
-    if (template && state.engagedNpc) {
-        const npc = template.npcs.find(n => n.id === state.engagedNpc!.npcId);
-        if (npc) lines.push(`In conversation with ${npc.name}.`);
-    }
 
     if (state.combat?.active) {
         const c = state.combat;

@@ -182,11 +182,6 @@ export interface GameState {
     /** Death save state per character at 0 HP. Cleared on healing. Absent = not dying. */
     dyingPCs?: Record<string, DyingState>;
     /**
-     * Active NPC conversation. Set by `talk_to_npc`, cleared by `end_conversation`
-     * or automatically when the party moves to a different location.
-     */
-    engagedNpc?: { npcId: string; characterId: string; startedAt: number };
-    /**
      * Per-NPC TTS voice ids, picked lazily on first speech. NPC templates live in
      * static JSON so voices can't be persisted there; this map is the backing store.
      */

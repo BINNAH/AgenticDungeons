@@ -21,8 +21,6 @@ export interface SceneView {
     location: { id: string; name: string; type: string };
     exits: { id: string; name: string; visited: boolean }[];
     npcs: { id: string; name: string; role: string; portraitUrl?: string | null; hostile?: boolean }[];
-    /** The NPC the party is talking to, if any. */
-    talkingTo: string | null;
     /**
      * Pictures of the places the party has been (and is), by location name.
      * Never places ahead: those may already be painted, but they'd spoil the way.
@@ -83,9 +81,6 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
                 ...(s.hostile ? { hostile: true } : {}),
             };
         });
-    const talkingTo = state.engagedNpc
-        ? template.npcs.find(n => n.id === state.engagedNpc!.npcId)?.name ?? null
-        : null;
     const pictures: Record<string, string> = {};
     if (pictureUrl) {
         for (const place of template.locations) {
@@ -154,7 +149,6 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
             visited: visited.has(id),
         })),
         npcs,
-        talkingTo,
         pictures,
         ...(Object.keys(portraits).length > 0 ? { portraits } : {}),
     };

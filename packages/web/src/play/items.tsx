@@ -202,15 +202,15 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
 const TOOL_ICONS: Record<string, string> = {
     read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', use_feature: '⚡', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
-    talk_to_npc: '💬', end_conversation: '👋', trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
+    trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
     drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲',
 };
 
 const TOOL_LABELS: Record<string, string> = {
     read_character: 'Character sheet', skill_check: 'Skill check', move_to: 'Travel', unit_action: 'Action', use_feature: 'Class feature',
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
-    use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest', talk_to_npc: 'Conversation',
-    end_conversation: 'End conversation', trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
+    use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest',
+    trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
     drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll',
 };
 
@@ -356,44 +356,6 @@ function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     );
 }
 
-const NPC_HEADER = /^\*\*(.+?)\*\*\s*[\u2014-]\s*(.+)$/m;
-
-function Conversation({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
-    const result = item.result ?? '';
-    const portraits = usePlay(s => s.portraits);
-    const [open, setOpen] = useState(false);
-    const m = NPC_HEADER.exec(result);
-    if (!m || item.isError) return <GenericTool item={item} />;
-    const [, npcName, rawRole] = m;
-    const role = rawRole.trim().replace(/_/g, ' ');
-    const portrait = findEntityPortrait(npcName, portraits);
-    const intro = firstLine(result);
-    return (
-        <>
-            <ToolShell
-                icon="💬"
-                title={<span>Talking with <span className="text-gold font-display text-[14px]">{npcName}</span> <span className="text-dim">· {role}</span></span>}
-                details={<MarkdownText text={result} className="text-[13px] text-ink/90" />}
-            >
-                {portrait && (
-                    <div className="flex items-center gap-4 pt-1 pb-0.5">
-                        <button type="button" onClick={() => setOpen(true)} aria-label={`View ${npcName}'s portrait`}
-                            className="group shrink-0 rounded-2xl overflow-hidden border border-gold/30 hover:border-gold/60 shadow-md transition-colors cursor-zoom-in">
-                            <img src={portrait} alt={npcName} className="w-36 h-36 sm:w-52 sm:h-52 object-cover block group-hover:scale-[1.02] transition-transform duration-200" draggable={false} />
-                        </button>
-                        <div className="min-w-0">
-                            <div className="font-display text-base sm:text-lg text-ink truncate">{npcName}</div>
-                            <div className="text-xs text-dim capitalize">{role}</div>
-                            {intro && <div className="text-xs sm:text-sm text-dim/85 mt-1.5 line-clamp-3">{intro}</div>}
-                        </div>
-                    </div>
-                )}
-            </ToolShell>
-            {open && portrait && <Lightbox images={[{ key: npcName, label: `${npcName} · ${role}`, url: portrait }]} start={0} onClose={() => setOpen(false)} />}
-        </>
-    );
-}
-
 function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const label = TOOL_LABELS[item.name] ?? item.name.replace(/_/g, ' ');
     const result = item.result === null ? null : readableResult(item.result);
@@ -443,7 +405,6 @@ export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<I
     }
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
-    if (item.name === 'talk_to_npc' && item.result !== null) return <Conversation item={item} />;
     return <GenericTool item={item} />;
 });
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, moveTo,
-    resolveAttack, resolveCast, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem, talkToNpc,
+    resolveAttack, resolveCast, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem,
     tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
@@ -554,8 +554,7 @@ describe('campaign NPC combat and consequences', () => {
         expect(note).toContain('50gp (on Elder Maren)');
         expect(note).toContain('Gnarled Walking Stick (on Elder Maren)');
 
-        // Can't talk to, trade with, or re-attack dead Elder Maren
-        expect((await run(talkToNpc, ctx, { character_name: 'Aria', npc: 'Elder Maren' })).text).toContain('Elder Maren is dead.');
+        // Can't trade with or re-attack dead Elder Maren
         expect((await run(tradeWithNpc, ctx, { action: 'browse', character_name: 'Aria', npc: 'Elder Maren' })).text).toContain('Elder Maren is dead.');
         expect((await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'Elder Maren' })).text).toContain('already dead');
 

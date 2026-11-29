@@ -36,7 +36,6 @@ function SceneCard() {
             </Card>
         );
     }
-    const talkingPortrait = scene.talkingTo ? findEntityPortrait(scene.talkingTo, portraits) : null;
     return (
         <Card>
             {picture && <LocationPicture name={scene.location.name} url={picture} className="mb-3 anim-fade-in" />}
@@ -46,17 +45,6 @@ function SceneCard() {
                 <h2 className="font-display text-xl text-gold leading-tight">{scene.location.name}</h2>
                 <Badge className="ml-auto">{scene.location.type}</Badge>
             </div>
-            {scene.talkingTo && (
-                <div className="mt-2 flex items-center gap-2 text-xs text-violet-200 bg-violet-500/10 border border-violet-500/20 rounded-lg px-2.5 py-1.5">
-                    {talkingPortrait ? (
-                        <button type="button" onClick={() => setLightbox({ key: scene.talkingTo!, label: scene.talkingTo!, url: talkingPortrait })}
-                            className="shrink-0 cursor-zoom-in" aria-label={`View ${scene.talkingTo}'s portrait`}>
-                            <Avatar name={scene.talkingTo} url={talkingPortrait} size="xs" tone="dm" />
-                        </button>
-                    ) : <span aria-hidden>💬</span>}
-                    <span className="truncate">Talking with {scene.talkingTo}</span>
-                </div>
-            )}
             {scene.npcs.length > 0 && (
                 <div className="mt-3">
                     <div className="text-[10px] uppercase tracking-wider text-dim font-semibold mb-1.5">Here</div>
