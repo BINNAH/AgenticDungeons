@@ -139,4 +139,26 @@ describe('Qwen3-TTS GPU voice', () => {
         const { tts } = make({ port: 3599, model: 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign' });
         expect(tts.defaultVoice).toBe('narrator_british');
     });
+
+    it('streams PCM chunks with instructions and returns null when falling back to a non-streaming provider', async () => {
+        const port = await freePort();
+        const { tts } = make({ port, command: fakeCommand });
+        expect(await tts.ready()).toBe('gpu');
+
+        const stream = await tts.synthesizeStream!('The door creaks open.', 'Ryan', { instructions: 'hushed' });
+        expect(stream).not.toBeNull();
+        expect(stream!.sampleRate).toBe(24000);
+        expect(stream!.channels).toBe(1);
+        const chunks: Buffer[] = [];
+        for await (const c of stream!.chunks) chunks.push(c);
+        expect(chunks.length).toBeGreaterThanOrEqual(2);
+        const all = Buffer.concat(chunks);
+        expect(all.subarray(0, 6).toString('utf8')).toBe('hushed');
+        expect(all.subarray(-4)).toEqual(Buffer.from([0x01, 0x00, 0x02, 0x00]));
+
+        const fallback = cpuFallback();
+        const { tts: fbTts } = make({ port: await freePort(), command: missingCommand, fallback });
+        expect(await fbTts.ready()).toBe('fallback');
+        expect(await fbTts.synthesizeStream!('Hello.', 'Ryan')).toBeNull();
+    });
 });

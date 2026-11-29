@@ -196,48 +196,226 @@ export class Narration {
     }
 }
 
+/** True for live streaming PCM URLs (`/api/audio/live/<hash>`). */
+export function isLiveAudioUrl(url: string): boolean {
+    return /\/audio\/live\/[a-f0-9]{20}(?:\?|$)/.test(url);
+}
+
 /**
- * Browser playback through one reused <audio> element. Phones only let a
- * page play sound after a tap, and iOS ties that permission to the element,
- * so `unlock()` plays silence on the first tap and every clip reuses it.
+ * Decode interleaved signed 16-bit little-endian PCM chunks with carry-over
+ * for frames split across network chunk boundaries.
+ */
+export function takePcm16Frames(
+    incoming: Uint8Array,
+    carry: Uint8Array | null,
+    channels = 1,
+): { channelsData: Float32Array[]; frames: number; remainder: Uint8Array | null } {
+    const buf = carry && carry.byteLength > 0
+        ? (() => {
+            const combined = new Uint8Array(carry.byteLength + incoming.byteLength);
+            combined.set(carry, 0);
+            combined.set(incoming, carry.byteLength);
+            return combined;
+        })()
+        : incoming;
+    const ch = Math.max(1, channels);
+    const frameBytes = ch * 2;
+    const frames = Math.floor(buf.byteLength / frameBytes);
+    const usableBytes = frames * frameBytes;
+    const remainder = usableBytes < buf.byteLength ? buf.slice(usableBytes) : null;
+    if (frames === 0) return { channelsData: [], frames: 0, remainder };
+
+    const view = new DataView(buf.buffer, buf.byteOffset, usableBytes);
+    const channelsData = Array.from({ length: ch }, () => new Float32Array(frames));
+    for (let f = 0; f < frames; f++) {
+        for (let c = 0; c < ch; c++) {
+            channelsData[c][f] = view.getInt16((f * ch + c) * 2, true) / 32768;
+        }
+    }
+    return { channelsData, frames, remainder };
+}
+
+function appendWavFormat(url: string): string {
+    return `${url}${url.includes('?') ? '&' : '?'}format=wav`;
+}
+
+/**
+ * Browser playback through one reused <audio> element (plus Web Audio API for
+ * low-latency live PCM streams). Phones only let a page play sound after a tap,
+ * and iOS ties that permission to the element/context, so `unlock()` primes both
+ * on the first tap.
  */
 export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     let audio: HTMLAudioElement | null = null;
+    let audioCtx: AudioContext | null = null;
     const el = () => (audio ??= new Audio());
+    const ctx = () => {
+        if (audioCtx) return audioCtx;
+        const Ctor = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Ctor) return null;
+        try {
+            audioCtx = new Ctor();
+        } catch {
+            return null;
+        }
+        return audioCtx;
+    };
     /** Ends the clip playing now. A clip that was cut off can still reject its play() later; that must not end the next one. */
     let current: (() => void) | null = null;
+    let cancelStream: (() => void) | null = null;
+
+    const stopCurrent = () => {
+        current = null;
+        const cancel = cancelStream;
+        cancelStream = null;
+        cancel?.();
+        if (audio) {
+            audio.pause();
+            audio.onended = null;
+            audio.onerror = null;
+        }
+    };
+
+    const playElement = (url: string, rate: number, end: () => void) => {
+        const a = el();
+        a.onended = end;
+        a.onerror = end;
+        a.defaultPlaybackRate = rate;
+        a.src = url;
+        a.playbackRate = rate;
+        a.play().catch(end);
+    };
+
+    const playPcmStream = (url: string, end: () => void) => {
+        const ac = ctx();
+        if (!ac) {
+            playElement(appendWavFormat(url), 1, end);
+            return;
+        }
+        const abort = new AbortController();
+        const active = new Set<AudioBufferSourceNode>();
+        let stopped = false;
+
+        cancelStream = () => {
+            stopped = true;
+            abort.abort();
+            for (const src of active) {
+                src.onended = null;
+                try { src.stop(); } catch { /* already stopped */ }
+                try { src.disconnect(); } catch { /* ignore */ }
+            }
+            active.clear();
+        };
+
+        void (async () => {
+            try {
+                if (ac.state === 'suspended') {
+                    await ac.resume().catch(() => {});
+                }
+                if (stopped || current !== end) return;
+                if (ac.state !== 'running') {
+                    // Autoplay blocked AudioContext; fall back to the unlocked <audio> element.
+                    cancelStream = null;
+                    playElement(appendWavFormat(url), 1, end);
+                    return;
+                }
+
+                const res = await fetch(url, { signal: abort.signal });
+                if (stopped || current !== end) return;
+                if (!res.ok || !res.body) {
+                    end();
+                    return;
+                }
+
+                const sampleRate = Number(res.headers.get('x-sample-rate')) || 24000;
+                const channels = Math.max(1, Number(res.headers.get('x-channels')) || 1);
+                const reader = res.body.getReader();
+                let carry: Uint8Array | null = null;
+                let nextTime = 0;
+                let readerDone = false;
+                let scheduledAny = false;
+
+                try {
+                    while (!stopped && current === end) {
+                        const { done: eof, value } = await reader.read();
+                        if (eof) break;
+                        if (!value || value.byteLength === 0) continue;
+
+                        const { channelsData, frames, remainder } = takePcm16Frames(value, carry, channels);
+                        carry = remainder;
+                        if (frames === 0) continue;
+
+                        const buffer = ac.createBuffer(channels, frames, sampleRate);
+                        for (let c = 0; c < channels; c++) {
+                            buffer.getChannelData(c).set(channelsData[c]);
+                        }
+                        const src = ac.createBufferSource();
+                        src.buffer = buffer;
+                        src.connect(ac.destination);
+                        const startAt = Math.max(ac.currentTime + 0.02, nextTime);
+                        nextTime = startAt + buffer.duration;
+                        active.add(src);
+                        src.onended = () => {
+                            active.delete(src);
+                            try { src.disconnect(); } catch { /* ignore */ }
+                            if (!stopped && readerDone && active.size === 0) end();
+                        };
+                        src.start(startAt);
+                        scheduledAny = true;
+                    }
+                } finally {
+                    reader.releaseLock();
+                }
+
+                readerDone = true;
+                if (!stopped && current === end && (!scheduledAny || active.size === 0)) {
+                    end();
+                }
+            } catch {
+                if (!stopped && current === end) end();
+            }
+        })();
+    };
+
     return {
         play(url, done, speed) {
-            const a = el();
+            stopCurrent();
             const rate = typeof speed === 'number' && Number.isFinite(speed)
                 ? Math.max(0.5, Math.min(2.0, speed))
                 : 1;
             const end = () => {
                 if (current !== end) return;
                 current = null;
+                cancelStream = null;
                 done();
             };
             current = end;
-            a.onended = end;
-            a.onerror = end;
-            a.defaultPlaybackRate = rate;
-            a.src = url;
-            a.playbackRate = rate;
-            a.play().catch(end);
+            if (isLiveAudioUrl(url)) {
+                // Use Web Audio PCM streaming at 1.0x for instant playback; at custom
+                // speeds fall back to progressive WAV on <audio> so pitch is preserved.
+                if (Math.abs(rate - 1) < 0.005) {
+                    playPcmStream(url, end);
+                } else {
+                    playElement(appendWavFormat(url), rate, end);
+                }
+                return;
+            }
+            playElement(url, rate, end);
         },
         stop() {
-            current = null;
-            const a = el();
-            a.pause();
-            a.onended = null;
-            a.onerror = null;
+            stopCurrent();
         },
         unlock() {
             const a = el();
-            if (a.src) return;
-            // A tiny silent WAV.
-            a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
-            a.play().catch(() => {});
+            if (!a.src) {
+                // A tiny silent WAV.
+                a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+                a.play().catch(() => {});
+            }
+            const ac = ctx();
+            if (ac && ac.state === 'suspended') {
+                ac.resume().catch(() => {});
+            }
         },
     };
 }

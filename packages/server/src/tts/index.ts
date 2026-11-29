@@ -3,7 +3,7 @@
  * that turns streamed DM narration into speakable pieces.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface TtsVoice {
@@ -18,6 +18,16 @@ export interface TtsSynthesizeOptions {
     instructions?: string;
 }
 
+/** A live stream of raw signed 16-bit little-endian PCM audio chunks. */
+export interface TtsAudioStream {
+    /** PCM sample rate in Hz (e.g. 24000). */
+    sampleRate: number;
+    /** Channel count (1 = mono). */
+    channels: number;
+    /** Async iterable of raw s16le PCM buffers. */
+    chunks: AsyncIterable<Buffer>;
+}
+
 export interface TtsProvider {
     readonly name: string;
     /** Voice used when nothing else is set (the narrator). */
@@ -26,7 +36,119 @@ export interface TtsProvider {
     readonly supportsInstructions?: boolean;
     listVoices(): Promise<TtsVoice[]>;
     synthesize(text: string, voice: string, options?: TtsSynthesizeOptions): Promise<{ data: Buffer; extension: 'wav' | 'mp3' }>;
+    /** Optional streaming synthesis; return null to fall back to `synthesize()`. */
+    synthesizeStream?(text: string, voice: string, options?: TtsSynthesizeOptions): Promise<TtsAudioStream | null>;
 }
+
+/** Standard 44-byte PCM_16 RIFF/WAVE header. Pass `null` for unknown-length streaming WAV. */
+export function buildWavHeader(dataBytes: number | null, sampleRate: number, channels = 1): Buffer {
+    const bitsPerSample = 16;
+    const blockAlign = channels * (bitsPerSample / 8);
+    const byteRate = sampleRate * blockAlign;
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0, 'ascii');
+    header.writeUInt32LE(dataBytes === null ? 0xffffffff : 36 + dataBytes, 4);
+    header.write('WAVE', 8, 'ascii');
+    header.write('fmt ', 12, 'ascii');
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(channels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36, 'ascii');
+    header.writeUInt32LE(dataBytes === null ? 0xffffffff : dataBytes, 40);
+    return header;
+}
+
+/** Extract sampleRate, channels, and raw PCM bytes from a PCM_16 WAV buffer, or null if invalid. */
+export function parseWavPcm(wav: Buffer): { sampleRate: number; channels: number; pcm: Buffer } | null {
+    if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
+        return null;
+    }
+    let offset = 12;
+    let sampleRate = 24000;
+    let channels = 1;
+    while (offset + 8 <= wav.length) {
+        const id = wav.toString('ascii', offset, offset + 4);
+        const size = wav.readUInt32LE(offset + 4);
+        const bodyStart = offset + 8;
+        if (id === 'fmt ' && bodyStart + 16 <= wav.length) {
+            channels = wav.readUInt16LE(bodyStart + 2) || 1;
+            sampleRate = wav.readUInt32LE(bodyStart + 4) || 24000;
+        } else if (id === 'data') {
+            const end = Math.min(wav.length, bodyStart + size);
+            return { sampleRate, channels, pcm: wav.subarray(bodyStart, end) };
+        }
+        offset = bodyStart + size + (size % 2);
+    }
+    return null;
+}
+
+interface LiveSubscriber {
+    onChunk(chunk: Buffer): void;
+    onEnd(): void;
+    onError(err: Error): void;
+}
+
+/** Multi-subscriber in-memory PCM stream that replays from byte 0 for late joiners. */
+export class LiveAudioStream {
+    private chunks: Buffer[] = [];
+    private totalBytes = 0;
+    private ended = false;
+    private error: Error | null = null;
+    private listeners = new Set<LiveSubscriber>();
+
+    constructor(
+        readonly hash: string,
+        readonly sampleRate: number,
+        readonly channels: number,
+    ) {}
+
+    push(chunk: Buffer): void {
+        if (this.ended || this.error || chunk.length === 0) return;
+        this.chunks.push(chunk);
+        this.totalBytes += chunk.length;
+        for (const sub of [...this.listeners]) sub.onChunk(chunk);
+    }
+
+    finish(): void {
+        if (this.ended || this.error) return;
+        this.ended = true;
+        for (const sub of [...this.listeners]) sub.onEnd();
+        this.listeners.clear();
+    }
+
+    fail(err: Error): void {
+        if (this.ended || this.error) return;
+        this.error = err;
+        for (const sub of [...this.listeners]) sub.onError(err);
+        this.listeners.clear();
+    }
+
+    toWav(): Buffer {
+        return Buffer.concat([buildWavHeader(this.totalBytes, this.sampleRate, this.channels), ...this.chunks]);
+    }
+
+    subscribe(sub: LiveSubscriber): () => void {
+        for (const chunk of this.chunks) sub.onChunk(chunk);
+        if (this.error) {
+            sub.onError(this.error);
+            return () => {};
+        }
+        if (this.ended) {
+            sub.onEnd();
+            return () => {};
+        }
+        this.listeners.add(sub);
+        return () => this.listeners.delete(sub);
+    }
+}
+
+export type NarratedAudio =
+    | { kind: 'file'; file: string }
+    | { kind: 'live'; hash: string; done: Promise<string> };
 
 /**
  * Generated audio on disk, keyed by a hash of voice + text (+ optional
@@ -35,21 +157,33 @@ export interface TtsProvider {
 export class AudioCache {
     /** Lines being synthesized right now, so a replay of a line still being voiced waits for it instead of doing it twice. */
     private pending = new Map<string, Promise<string>>();
+    /** Active (or recently finished) streaming clips, keyed by cache hash. */
+    private live = new Map<string, LiveAudioStream>();
 
     constructor(private readonly dir: string) {
         mkdirSync(dir, { recursive: true });
     }
 
-    /** Synthesize (or reuse) audio; returns the cached file name. */
-    async get(provider: TtsProvider, text: string, voice: string, options?: TtsSynthesizeOptions): Promise<string> {
-        const instructions = options?.instructions?.trim() || '';
+    private hashKey(provider: TtsProvider, text: string, voice: string, instructions: string): string {
         const key = instructions
             ? `${provider.name}\n${voice}\n${text}\n${instructions}`
             : `${provider.name}\n${voice}\n${text}`;
-        const hash = createHash('sha1').update(key).digest('hex').slice(0, 20);
+        return createHash('sha1').update(key).digest('hex').slice(0, 20);
+    }
+
+    private existingFile(hash: string): string | null {
         for (const ext of ['wav', 'mp3']) {
             if (existsSync(join(this.dir, `${hash}.${ext}`))) return `${hash}.${ext}`;
         }
+        return null;
+    }
+
+    /** Synthesize (or reuse) audio; returns the cached file name. */
+    async get(provider: TtsProvider, text: string, voice: string, options?: TtsSynthesizeOptions): Promise<string> {
+        const instructions = options?.instructions?.trim() || '';
+        const hash = this.hashKey(provider, text, voice, instructions);
+        const cached = this.existingFile(hash);
+        if (cached) return cached;
         const running = this.pending.get(hash);
         if (running) return running;
         const call = instructions
@@ -74,6 +208,92 @@ export class AudioCache {
         }
     }
 
+    /**
+     * Start voicing a line with streaming when the provider supports it.
+     * Returns immediately once either a cached file is found or the live stream
+     * headers/first chunk are ready, while writing the completed WAV to disk in
+     * the background for replays.
+     */
+    async startStream(provider: TtsProvider, text: string, voice: string, options?: TtsSynthesizeOptions): Promise<NarratedAudio> {
+        const instructions = options?.instructions?.trim() || '';
+        const hash = this.hashKey(provider, text, voice, instructions);
+        const cached = this.existingFile(hash);
+        if (cached) return { kind: 'file', file: cached };
+        if (this.live.has(hash)) {
+            return { kind: 'live', hash, done: this.pending.get(hash) ?? Promise.resolve(`${hash}.wav`) };
+        }
+        const running = this.pending.get(hash);
+        if (running) return { kind: 'file', file: await running };
+        if (!provider.synthesizeStream) {
+            return { kind: 'file', file: await this.get(provider, text, voice, options) };
+        }
+
+        const audioStream = await provider.synthesizeStream(
+            text,
+            voice,
+            instructions ? { instructions } : undefined,
+        );
+        if (!audioStream) {
+            return { kind: 'file', file: await this.get(provider, text, voice, options) };
+        }
+
+        const live = new LiveAudioStream(hash, audioStream.sampleRate, audioStream.channels);
+        this.live.set(hash, live);
+
+        const job = (async () => {
+            try {
+                for await (const chunk of audioStream.chunks) {
+                    live.push(chunk);
+                }
+                const file = `${hash}.wav`;
+                const finalPath = join(this.dir, file);
+                const tmpPath = join(this.dir, `${hash}.${process.pid}.${Date.now()}.tmp`);
+                try {
+                    writeFileSync(tmpPath, live.toWav());
+                    renameSync(tmpPath, finalPath);
+                } catch (err) {
+                    try { unlinkSync(tmpPath); } catch { /* ignore */ }
+                    throw err;
+                }
+                live.finish();
+                const timer = setTimeout(() => {
+                    if (this.live.get(hash) === live) this.live.delete(hash);
+                }, 30_000);
+                timer.unref();
+                return file;
+            } catch (err) {
+                const error = err instanceof Error ? err : new Error(String(err));
+                live.fail(error);
+                if (this.live.get(hash) === live) this.live.delete(hash);
+                throw error;
+            }
+        })().finally(() => this.pending.delete(hash));
+        // Prevent unhandled rejections if the caller stops awaiting `done` early.
+        job.catch(() => {});
+        this.pending.set(hash, job);
+        return { kind: 'live', hash, done: job };
+    }
+
+    /** Voice a line using streaming when available, falling back to the provider's default voice on unknown voices. */
+    async narrateStream(provider: TtsProvider, text: string, voice: string, options?: TtsSynthesizeOptions): Promise<NarratedAudio> {
+        try {
+            return await this.startStream(provider, text, voice, options);
+        } catch (err) {
+            if (voice === provider.defaultVoice) throw err;
+            return this.startStream(provider, text, provider.defaultVoice, options);
+        }
+    }
+
+    /** Resolve an active live stream (or its completed cached WAV) by hash. */
+    resolveLive(hash: string): { kind: 'live'; stream: LiveAudioStream } | { kind: 'wav'; path: string } | null {
+        if (!/^[a-f0-9]{20}$/.test(hash)) return null;
+        const active = this.live.get(hash);
+        if (active) return { kind: 'live', stream: active };
+        const wavPath = join(this.dir, `${hash}.wav`);
+        if (existsSync(wavPath)) return { kind: 'wav', path: wavPath };
+        return null;
+    }
+
     /** Resolve a cached file to an absolute path and MIME type; null for unknown or unsafe names. */
     resolveFile(file: string): { path: string; contentType: string } | null {
         const match = /^([a-f0-9]{20})\.(wav|mp3)$/.exec(file);
@@ -93,8 +313,9 @@ export class AudioCache {
 
 /**
  * Splits streamed text into speakable chunks at sentence boundaries. The
- * first chunk is short so audio starts quickly; later chunks are longer so
- * the voice doesn't sound choppy.
+ * first chunk is short (and may break a long opening sentence at a clause
+ * boundary) so audio starts quickly; later chunks are longer so the voice
+ * doesn't sound choppy.
  */
 export class SentenceChunker {
     private buffer = '';
@@ -102,31 +323,60 @@ export class SentenceChunker {
 
     constructor(
         private readonly onChunk: (text: string) => void,
-        private readonly firstMinWords = 6,
+        private readonly firstMinWords = 3,
         private readonly minWords = 25,
+        private readonly firstClauseMinWords = 10,
     ) {}
 
     push(delta: string): void {
         this.buffer += delta;
-        const min = this.emitted === 0 ? this.firstMinWords : this.minWords;
-        // Last sentence end (., !, ? optionally followed by a closing quote/bracket) followed by whitespace.
-        const re = /[.!?]["'”’)\]]?\s+/g;
-        let cut = -1;
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(this.buffer)) !== null) {
-            const candidate = this.buffer.slice(0, m.index + m[0].length);
-            if (wordCount(candidate) >= min) cut = m.index + m[0].length;
-        }
-        if (cut > 0) {
+        while (true) {
+            const cut = this.nextCut();
+            if (cut <= 0) break;
             this.emit(this.buffer.slice(0, cut));
             this.buffer = this.buffer.slice(cut);
         }
+    }
+
+    private nextCut(): number {
+        const min = this.emitted === 0 ? this.firstMinWords : this.minWords;
+        // Earliest sentence end (., !, ? optionally followed by a closing quote/bracket) followed by whitespace.
+        const sentenceRe = /[.!?]["'”’)\]]?\s+/g;
+        let sentenceCut = -1;
+        let m: RegExpExecArray | null;
+        while ((m = sentenceRe.exec(this.buffer)) !== null) {
+            const end = m.index + m[0].length;
+            if (wordCount(this.buffer.slice(0, end)) >= min) {
+                sentenceCut = end;
+                break;
+            }
+        }
+
+        // For the very first chunk, also allow breaking a long opening sentence on a
+        // clause boundary (comma, semicolon, colon, em/en dash) so TTS starts quickly.
+        if (this.emitted === 0 && this.firstClauseMinWords > 0) {
+            const clauseRe = /[,;:—–]["'”’)\]]?\s+/g;
+            while ((m = clauseRe.exec(this.buffer)) !== null) {
+                const end = m.index + m[0].length;
+                if (sentenceCut > 0 && end >= sentenceCut) break;
+                if (wordCount(this.buffer.slice(0, end)) >= this.firstClauseMinWords) {
+                    return end;
+                }
+            }
+        }
+
+        return sentenceCut;
     }
 
     /** Emit whatever is left (end of message, or before a tool call). */
     flush(): void {
         this.emit(this.buffer);
         this.buffer = '';
+    }
+
+    /** Reset chunk pacing so the next segment starts with a fast first chunk. */
+    resetPacing(): void {
+        this.emitted = 0;
     }
 
     private emit(text: string): void {
@@ -272,8 +522,9 @@ export class NarrationChunker {
 
     constructor(
         private readonly onChunk: (chunk: VoicedChunk) => void,
-        firstMinWords = 6,
+        firstMinWords = 3,
         minWords = 25,
+        firstClauseMinWords = 10,
     ) {
         this.inner = new SentenceChunker(
             text => this.onChunk({
@@ -283,6 +534,7 @@ export class NarrationChunker {
             }),
             firstMinWords,
             minWords,
+            firstClauseMinWords,
         );
     }
 
@@ -394,6 +646,12 @@ export class NarrationChunker {
         this.speaker = null;
         this.direction = null;
         this.mode = 'line_start';
+    }
+
+    /** Flush current text and reset first-chunk pacing for a new narration segment (e.g. after a tool call). */
+    resetSegment(): void {
+        this.flush();
+        this.inner.resetPacing();
     }
 }
 

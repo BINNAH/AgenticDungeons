@@ -15,7 +15,7 @@ import { createLlmNpcBrain } from '../src/npc-brain';
 import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
 import { SessionStore } from '../src/store';
-import { AudioCache, NarrationChunker, narrationChunks, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from '../src/tts';
+import { AudioCache, NarrationChunker, narrationChunks, parseWavPcm, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from '../src/tts';
 import { createVoiceCaster, DEFAULT_DM_STYLE } from '../src/tts/voices';
 import { FAKE_MODEL, scriptedLlm, TINY_PNG } from './helpers';
 
@@ -132,6 +132,33 @@ describe('SentenceChunker', () => {
         live.flush();
         expect(streamed.length).toBeGreaterThan(1);
         expect(narrationChunks(text)).toEqual(streamed);
+    });
+
+    it('breaks a long opening sentence at a clause boundary so TTS starts quickly, matching replay', () => {
+        const text = 'The late afternoon sun leans low over the dusty village square, casting long amber shadows from the blacksmith awning across the cobblestones.';
+        const streamed: string[] = [];
+        const live = new SentenceChunker(t => streamed.push(t));
+        for (const token of text.match(/\s*[^\s]{1,4}/g)!) live.push(token);
+        live.flush();
+        expect(streamed).toEqual([
+            'The late afternoon sun leans low over the dusty village square,',
+            'casting long amber shadows from the blacksmith awning across the cobblestones.',
+        ]);
+        expect(narrationChunks(text)).toEqual(streamed);
+    });
+
+    it('resets fast first-chunk pacing on NarrationChunker.resetSegment() after a tool call', () => {
+        const chunks: VoicedChunk[] = [];
+        const c = new NarrationChunker(chunk => chunks.push(chunk));
+        c.push('Let us see if you spot anything hidden here. ');
+        c.resetSegment();
+        c.push('A loose stone shifts. Below it lies a narrow iron-bound coffer buried in centuries of cold ash and dust.');
+        c.flush();
+        expect(chunks.map(x => x.text)).toEqual([
+            'Let us see if you spot anything hidden here.',
+            'A loose stone shifts.',
+            'Below it lies a narrow iron-bound coffer buried in centuries of cold ash and dust.',
+        ]);
     });
 });
 
@@ -385,6 +412,83 @@ describe('AudioCache', () => {
             expect(await cache.get(provider, 'Run.', 'a', { instructions: 'whispering' })).toBe(whisper);
             expect(synthesize).toHaveBeenCalledTimes(3);
             expect(synthesize).toHaveBeenNthCalledWith(2, 'Run.', 'a', { instructions: 'whispering' });
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('streams PCM live to multiple subscribers and writes a reusable WAV file to cache', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-audio-'));
+        try {
+            const cache = new AudioCache(dir);
+            let releaseSecond!: () => void;
+            const secondReady = new Promise<void>(r => { releaseSecond = r; });
+            const chunk1 = Buffer.from([0x10, 0x00, 0x20, 0x00]);
+            const chunk2 = Buffer.from([0x30, 0x00, 0x40, 0x00]);
+            const synthesizeStream = vi.fn(async (_text: string, voice: string) => {
+                if (voice !== 'a') throw new Error(`Unknown voice ${voice}`);
+                return {
+                    sampleRate: 24000,
+                    channels: 1,
+                    chunks: (async function* () {
+                        yield chunk1;
+                        await secondReady;
+                        yield chunk2;
+                    })(),
+                };
+            });
+            const provider: TtsProvider = {
+                name: 'streaming-fake',
+                defaultVoice: 'a',
+                listVoices: async () => [],
+                synthesize: async () => ({ data: Buffer.alloc(0), extension: 'wav' }),
+                synthesizeStream,
+            };
+
+            // Invalid voice falls back to defaultVoice and starts live streaming immediately.
+            const res = await cache.narrateStream(provider, 'Roll initiative.', 'missing');
+            expect(res.kind).toBe('live');
+            if (res.kind !== 'live') throw new Error('expected live stream');
+
+            const hit = cache.resolveLive(res.hash);
+            expect(hit?.kind).toBe('live');
+            if (!hit || hit.kind !== 'live') throw new Error('expected active live stream');
+
+            const subA: Buffer[] = [];
+            let subAEnded = false;
+            hit.stream.subscribe({
+                onChunk: c => subA.push(c),
+                onEnd: () => { subAEnded = true; },
+                onError: () => {},
+            });
+
+            // Wait for chunk1 to arrive, then attach a second late subscriber.
+            await vi.waitFor(() => expect(subA.length).toBe(1));
+            const subB: Buffer[] = [];
+            let subBEnded = false;
+            hit.stream.subscribe({
+                onChunk: c => subB.push(c),
+                onEnd: () => { subBEnded = true; },
+                onError: () => {},
+            });
+
+            releaseSecond();
+            const file = await res.done;
+            expect(file).toBe(`${res.hash}.wav`);
+            expect(subAEnded).toBe(true);
+            expect(subBEnded).toBe(true);
+            expect(Buffer.concat(subA)).toEqual(Buffer.concat([chunk1, chunk2]));
+            expect(Buffer.concat(subB)).toEqual(Buffer.concat([chunk1, chunk2]));
+
+            // Cached WAV is valid and reused on subsequent calls without re-streaming.
+            const cached = cache.read(file);
+            expect(cached?.contentType).toBe('audio/wav');
+            const parsed = parseWavPcm(cached!.data);
+            expect(parsed).toEqual({ sampleRate: 24000, channels: 1, pcm: Buffer.concat([chunk1, chunk2]) });
+
+            const second = await cache.narrateStream(provider, 'Roll initiative.', 'a');
+            expect(second).toEqual({ kind: 'file', file });
+            expect(synthesizeStream).toHaveBeenCalledTimes(2); // 1 rejected 'missing' + 1 'a'
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

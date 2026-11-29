@@ -495,26 +495,30 @@ export class Table {
             const clip = { index: index++, segment };
             chain = chain.then(async () => {
                 const resolved = await caster.resolve(speaker, direction);
-                const file = await audio.narrate(
+                const narrated = await audio.narrateStream(
                     tts,
                     text,
                     resolved.voice,
                     resolved.instructions ? { instructions: resolved.instructions } : undefined,
                 );
+                const url = narrated.kind === 'file'
+                    ? this.deps.audioUrl(narrated.file)
+                    : this.deps.audioUrl(`live/${narrated.hash}`);
                 this.broadcast({
                     type: 'tts',
                     ...clip,
                     text,
-                    url: this.deps.audioUrl(file),
+                    url,
                     ...(speaker ? { speaker } : {}),
                     ...(resolved.speed !== 1 ? { speed: resolved.speed } : {}),
                 });
+                if (narrated.kind === 'live') await narrated.done;
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
         });
         return {
             push: delta => chunker.push(delta),
             toolCall: () => {
-                chunker.flush(); // a tool call is a natural pause in the narration
+                chunker.resetSegment(); // a tool call is a natural pause in the narration
                 segment++;
             },
             flush: () => chunker.flush(),

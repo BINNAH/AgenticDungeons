@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import warnings
+from collections.abc import Iterator
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -38,7 +39,7 @@ import soundfile as sf
 import torch
 import uvicorn
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from transformers.utils import logging as hf_logging
 
@@ -238,13 +239,101 @@ def synthesize(text: str, voice: str, instructions: str | None) -> tuple[bytes, 
     return buf.getvalue(), len(samples) / float(sr)
 
 
+def float_to_pcm16(samples: np.ndarray) -> bytes:
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return b""
+    return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+
+
+def open_stream(
+    text: str,
+    voice: str,
+    instructions: str | None,
+    chunk_size: int,
+    started: float,
+) -> tuple[int, float, Iterator[bytes]]:
+    """Start streaming PCM_16 audio chunks; waits only for the first chunk before returning."""
+    assert tts_model is not None
+    profile = active_voices[voice]
+    frames = max(4, min(24, chunk_size))
+    lock.acquire()
+    try:
+        if model_mode == "voice-design":
+            instruct = compose_voice_design_instruct(profile["description"], instructions)
+            gen = tts_model.generate_voice_design_streaming(
+                text=text,
+                language="English",
+                instruct=instruct,
+                chunk_size=frames,
+            )
+        else:
+            extra = (instructions or "").strip() or None
+            gen = tts_model.generate_custom_voice_streaming(
+                text=text,
+                language="English",
+                speaker=voice,
+                instruct=extra,
+                chunk_size=frames,
+            )
+
+        first_pcm = b""
+        sample_rate = 0
+        first_samples = 0
+        with torch.inference_mode():
+            for audio_chunk, sr, _timing in gen:
+                pcm = float_to_pcm16(audio_chunk)
+                if pcm:
+                    first_pcm = pcm
+                    sample_rate = int(sr)
+                    first_samples = len(pcm) // 2
+                    break
+        if not first_pcm:
+            gen.close()
+            raise ValueError("Nothing to say in that text.")
+    except Exception:
+        lock.release()
+        raise
+
+    first_audio_s = time.perf_counter() - started
+    cue = f', "{instructions.strip()}"' if instructions and instructions.strip() else ""
+
+    def body() -> Iterator[bytes]:
+        total_samples = first_samples
+        try:
+            yield first_pcm
+            with torch.inference_mode():
+                for audio_chunk, _sr, _timing in gen:
+                    pcm = float_to_pcm16(audio_chunk)
+                    if pcm:
+                        total_samples += len(pcm) // 2
+                        yield pcm
+        finally:
+            try:
+                gen.close()
+            except Exception:
+                pass
+            lock.release()
+            elapsed = time.perf_counter() - started
+            seconds = total_samples / float(sample_rate) if sample_rate > 0 else 0.0
+            rtf = elapsed / seconds if seconds > 0 else 0.0
+            say(
+                f"[qwen3-tts] {seconds:.1f}s of audio in {elapsed:.2f}s "
+                f"(first audio {first_audio_s:.2f}s, RTF {rtf:.2f}, {voice}, {len(text)} chars{cue})"
+            )
+
+    return sample_rate, first_audio_s, body()
+
+
 class SpeechRequest(BaseModel):
     input: str
     voice: str = "Ryan"
     instructions: str | None = None
     speed: float = 1.0
     model: str | None = None
-    response_format: str | None = None  # always WAV; the Content-Type says so
+    response_format: str | None = None  # "wav" (default) or "pcm" when stream=True
+    stream: bool = False
+    chunk_size: int = 8  # codec frames per streamed chunk (12.5 Hz -> 8 frames ~= 0.64s)
 
 
 @app.post("/v1/audio/speech")
@@ -258,6 +347,22 @@ def speech(req: SpeechRequest):
             status_code=400,
         )
     started = time.perf_counter()
+    if req.stream:
+        try:
+            sr, first_audio_s, stream = open_stream(text, req.voice, req.instructions, req.chunk_size, started)
+        except ValueError as err:
+            return JSONResponse({"error": str(err)}, status_code=400)
+        return StreamingResponse(
+            stream,
+            media_type="audio/pcm",
+            headers={
+                "X-Sample-Rate": str(sr),
+                "X-Channels": "1",
+                "X-Sample-Format": "s16le",
+                "X-First-Audio-Time": f"{first_audio_s:.3f}",
+                "Cache-Control": "no-store",
+            },
+        )
     try:
         wav, seconds = synthesize(text, req.voice, req.instructions)
     except ValueError as err:

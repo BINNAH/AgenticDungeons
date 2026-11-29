@@ -243,17 +243,19 @@ describe('playing at the table', () => {
         expect(firstCall.tools?.map(t => t.name)).toEqual(dmActions.map(a => a.name));
         expect(firstCall.systemPrompt).toMatch(/## Quest:/);
 
-        // Voice: the narration arrives as audio the client can fetch.
-        const voiced = await bob.waitFor('tts', () => true, since);
-        expect(voiced.text).toBe('Trees close in. Something watches.');
-        expect(voiced.segment).toBe(1); // the text after the move_to call
-        const audio = await fetch(`${base}${voiced.url}`);
+        // Voice: the narration arrives as audio the client can fetch (first sentence starts right away).
+        const voiced0 = await bob.waitFor('tts', m => m.index === 0, since);
+        const voiced1 = await bob.waitFor('tts', m => m.index === 1, since);
+        expect(voiced0.text).toBe('Trees close in.');
+        expect(voiced1.text).toBe('Something watches.');
+        expect(voiced0.segment).toBe(1); // the text after the move_to call
+        const audio = await fetch(`${base}${voiced0.url}`);
         expect(audio.headers.get('content-type')).toBe('audio/wav');
-        expect(await audio.text()).toBe('AUDIO:Trees close in. Something watches.');
+        expect(await audio.text()).toBe('AUDIO:Trees close in.');
     });
 
     it('voices a message again on request, reusing the audio the live narration made', async () => {
-        const live = bob.all('tts').at(-1)!;
+        const live = bob.all('tts').slice(-2);
         const synthesized = synthesize.mock.calls.length;
         const res = await fetch(`${base}/api/campaigns/${campaignId}/narration`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -261,7 +263,10 @@ describe('playing at the table', () => {
         });
         expect(res.headers.get('content-type')).toMatch(/ndjson/);
         const clips = (await res.text()).trim().split('\n').map(line => JSON.parse(line));
-        expect(clips).toEqual([{ index: 0, text: 'Trees close in. Something watches.', url: live.url }]);
+        expect(clips).toEqual([
+            { index: 0, text: 'Trees close in.', url: live[0].url },
+            { index: 1, text: 'Something watches.', url: live[1].url },
+        ]);
         expect(synthesize.mock.calls.length).toBe(synthesized);
 
         const fresh = await fetch(`${base}/api/campaigns/${campaignId}/narration`, {
@@ -270,7 +275,7 @@ describe('playing at the table', () => {
         });
         const lines = (await fresh.text()).trim().split('\n').map(line => JSON.parse(line));
         expect(lines.map(c => c.index)).toEqual([0, 1]);
-        expect(lines.map(c => c.text)).toEqual(['A crow caws. It circles twice, then lands on a branch above you.', 'Its eyes are wrong.']);
+        expect(lines.map(c => c.text)).toEqual(['A crow caws.', 'It circles twice, then lands on a branch above you. Its eyes are wrong.']);
 
         expect((await api('POST', `/campaigns/${campaignId}/narration`, {})).body.error).toMatch(/"text" is required/);
     });
@@ -592,6 +597,96 @@ describe('without a model', () => {
             await new Promise(resolve => s.close(resolve));
         } finally {
             bare.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('streaming TTS', () => {
+    it('broadcasts a live PCM stream before synthesis finishes, supports WAV streaming, and caches for replay', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-stream-tts-'));
+        let releaseRest!: () => void;
+        const restReady = new Promise<void>(r => { releaseRest = r; });
+        const part1 = Buffer.from([0x11, 0x00, 0x22, 0x00]);
+        const part2 = Buffer.from([0x33, 0x00, 0x44, 0x00]);
+        const synthesizeStream = vi.fn(async () => ({
+            sampleRate: 24000,
+            channels: 1,
+            chunks: (async function* () {
+                yield part1;
+                await restReady;
+                yield part2;
+            })(),
+        }));
+        const streamTts: TtsProvider = {
+            name: 'stream-tts',
+            defaultVoice: 'Ryan',
+            supportsInstructions: true,
+            listVoices: async () => [{ id: 'Ryan', name: 'Ryan' }],
+            synthesize: async () => ({ data: Buffer.alloc(0), extension: 'wav' }),
+            synthesizeStream,
+        };
+        const scripted = scriptedLlm(() => ({ text: 'The ancient gate groans open.' }));
+        const srvGame = createGameServer({ dataDir: dir, llm: scripted.binding, npcBrain: null, tts: streamTts, locationPictures: false, combatPictures: false });
+        const app = express();
+        app.use('/api', srvGame.router);
+        const s = createServer(app);
+        srvGame.attachWebSocket(s);
+        let client: TestClient | undefined;
+        try {
+            await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+            const port = (s.address() as AddressInfo).port;
+            const http = `http://127.0.0.1:${port}`;
+            const camp = await (await fetch(`${http}/api/campaigns`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Stream Camp' }),
+            })).json() as { campaign: { id: string } };
+            await fetch(`${http}/api/campaigns/${camp.campaign.id}/tts`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }),
+            });
+            const sess = await (await fetch(`${http}/api/campaigns/${camp.campaign.id}/sessions`, { method: 'POST' })).json() as { session: { id: string } };
+
+            client = await TestClient.connect(`ws://127.0.0.1:${port}/ws`);
+            client.send({ type: 'hello', clientId: 'stream-client', name: 'Aria' });
+            client.send({ type: 'join', sessionId: sess.session.id });
+            await client.waitFor('table');
+
+            const since = client.mark();
+            client.send({ type: 'say', text: 'I push the gate.' });
+
+            // TTS event arrives while part2 is still blocked (before synthesis completes).
+            const clip = await client.waitFor('tts', () => true, since);
+            expect(clip.url).toMatch(/^\/api\/audio\/live\/[a-f0-9]{20}$/);
+
+            // Start fetching both PCM and WAV live endpoints before releasing part2.
+            const pcmRes = await fetch(`${http}${clip.url}`);
+            expect(pcmRes.status).toBe(200);
+            expect(pcmRes.headers.get('content-type')).toMatch(/audio\/pcm/);
+            expect(pcmRes.headers.get('x-sample-rate')).toBe('24000');
+
+            const wavRes = await fetch(`${http}${clip.url}?format=wav`);
+            expect(wavRes.status).toBe(200);
+            expect(wavRes.headers.get('content-type')).toMatch(/audio\/wav/);
+
+            releaseRest();
+            const pcmBytes = Buffer.from(await pcmRes.arrayBuffer());
+            expect(pcmBytes).toEqual(Buffer.concat([part1, part2]));
+            const wavBytes = Buffer.from(await wavRes.arrayBuffer());
+            expect(wavBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+            expect(wavBytes.subarray(44)).toEqual(Buffer.concat([part1, part2]));
+
+            // Replay now hits the disk WAV cache without calling synthesizeStream again.
+            const replay = await fetch(`${http}/api/campaigns/${camp.campaign.id}/narration`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: 'The ancient gate groans open.' }),
+            });
+            const lines = (await replay.text()).trim().split('\n').map(l => JSON.parse(l));
+            expect(lines).toHaveLength(1);
+            expect(lines[0].url).toMatch(/^\/api\/audio\/[a-f0-9]{20}\.wav$/);
+            expect(synthesizeStream).toHaveBeenCalledTimes(1);
+        } finally {
+            client?.close();
+            srvGame.close();
+            await new Promise(resolve => s.close(resolve));
             rmSync(dir, { recursive: true, force: true });
         }
     });

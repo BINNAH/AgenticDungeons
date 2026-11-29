@@ -73,7 +73,7 @@ export function createQwenTtsGpu(opts: QwenTtsGpuOptions = {}): QwenTtsGpu {
     const baseUrl = `http://127.0.0.1:${port}`;
     const log = opts.log ?? (line => console.log(line));
     const defaultVoice = opts.voice ?? defaultVoiceFor(model);
-    const client = createOpenAiTts({ baseUrl: `${baseUrl}/v1`, model, voice: defaultVoice, format: 'wav' });
+    const client = createOpenAiTts({ baseUrl: `${baseUrl}/v1`, model, voice: defaultVoice, format: 'wav', streaming: true });
     let child: ChildProcess | null = null;
     let starting: Promise<'gpu' | 'fallback'> | null = null;
     let closed = false;
@@ -176,6 +176,19 @@ export function createQwenTtsGpu(opts: QwenTtsGpuOptions = {}): QwenTtsGpu {
                 starting = null;
                 if (await ensure() === 'fallback') return opts.fallback!.synthesize(text, voice, options);
                 return client.synthesize(text, voice, options);
+            }
+        },
+
+        async synthesizeStream(text, voice, options) {
+            if (await ensure() === 'fallback') return opts.fallback?.synthesizeStream?.(text, voice, options) ?? null;
+            try {
+                return await client.synthesizeStream!(text, voice, options);
+            } catch (err) {
+                if (!isConnectionError(err) || closed) throw err;
+                log('[qwen3-tts] lost the voice server; restarting it');
+                starting = null;
+                if (await ensure() === 'fallback') return opts.fallback?.synthesizeStream?.(text, voice, options) ?? null;
+                return client.synthesizeStream!(text, voice, options);
             }
         },
 

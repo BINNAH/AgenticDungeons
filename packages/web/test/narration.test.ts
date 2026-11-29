@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Narration, type ClipPlayer, type NarrationState } from '../src/audio/narration';
+import { isLiveAudioUrl, Narration, takePcm16Frames, type ClipPlayer, type NarrationState } from '../src/audio/narration';
 
 /** A fake player: records what's played; `finish()` ends the current clip. */
 function fakePlayer() {
@@ -189,5 +189,27 @@ describe('Narration', () => {
         p.finish();
         expect(p.played).toEqual(['dm', 'npc']);
         expect(p.speeds).toEqual([1.25, 0.9]);
+    });
+});
+
+describe('live PCM helpers', () => {
+    it('recognizes live streaming audio URLs and ignores cached files', () => {
+        expect(isLiveAudioUrl('/api/audio/live/0123456789abcdef0123')).toBe(true);
+        expect(isLiveAudioUrl('/api/audio/live/0123456789abcdef0123?format=wav')).toBe(true);
+        expect(isLiveAudioUrl('/api/audio/0123456789abcdef0123.wav')).toBe(false);
+        expect(isLiveAudioUrl('/api/audio/live/short')).toBe(false);
+    });
+
+    it('decodes s16le PCM frames cleanly across odd-byte chunk boundaries', () => {
+        // Two mono samples: +16384 (0x00, 0x40) and -16384 (0x00, 0xc0), split 3 bytes + 1 byte.
+        const first = takePcm16Frames(new Uint8Array([0x00, 0x40, 0x00]), null, 1);
+        expect(first.frames).toBe(1);
+        expect(first.channelsData[0][0]).toBeCloseTo(0.5, 4);
+        expect(Array.from(first.remainder ?? [])).toEqual([0x00]);
+
+        const second = takePcm16Frames(new Uint8Array([0xc0]), first.remainder, 1);
+        expect(second.frames).toBe(1);
+        expect(second.channelsData[0][0]).toBeCloseTo(-0.5, 4);
+        expect(second.remainder).toBeNull();
     });
 });

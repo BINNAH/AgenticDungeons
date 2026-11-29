@@ -3,7 +3,7 @@
  * Live play (messages, streaming, claims) goes over the WebSocket; see hub.ts.
  */
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import {
     CHARACTER_CREATION_NOTE, getCreationClass,
@@ -17,7 +17,7 @@ import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
-import { voicedChunks, type AudioCache, type TtsProvider } from './tts';
+import { buildWavHeader, parseWavPcm, voicedChunks, type AudioCache, type TtsProvider } from './tts';
 import { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster } from './tts/voices';
 
 export interface RouteDeps {
@@ -280,21 +280,25 @@ export function createRoutes(deps: RouteDeps): Router {
             if (gone) return;
             try {
                 const resolved = await caster.resolve(speaker, direction);
-                const file = await audio.narrate(
+                const narrated = await audio.narrateStream(
                     tts,
                     text,
                     resolved.voice,
                     resolved.instructions ? { instructions: resolved.instructions } : undefined,
                 );
+                const url = narrated.kind === 'file'
+                    ? deps.audioUrl(narrated.file)
+                    : deps.audioUrl(`live/${narrated.hash}`);
                 const clip: NarrationClip = {
                     index: index++,
                     text,
-                    url: deps.audioUrl(file),
+                    url,
                     ...(speaker ? { speaker } : {}),
                     ...(resolved.speed !== 1 ? { speed: resolved.speed } : {}),
                 };
                 if (!res.headersSent) res.type('application/x-ndjson').set('Cache-Control', 'no-store');
                 res.write(`${JSON.stringify(clip)}\n`);
+                if (narrated.kind === 'live') await narrated.done;
             } catch (err) {
                 failure = err as Error;
                 console.warn(`[tts] replay chunk failed: ${failure.message}`);
@@ -483,6 +487,50 @@ export function createRoutes(deps: RouteDeps): Router {
     router.get('/voices', async (_req, res) => {
         if (!tts) return void res.json({ voices: [], enabled: false });
         res.json({ voices: await tts.listVoices(), defaultVoice: tts.defaultVoice, enabled: true });
+    });
+
+    router.get('/audio/live/:hash', (req, res, next) => {
+        const hit = audio.resolveLive(req.params.hash);
+        if (!hit) throw new HttpError(404, 'Audio not found.');
+        const asWav = req.query.format === 'wav';
+        if (hit.kind === 'wav') {
+            if (asWav) {
+                sendImmutableFile(res, next, hit.path, 'audio/wav');
+                return;
+            }
+            const parsed = parseWavPcm(readFileSync(hit.path));
+            if (!parsed) throw new HttpError(500, 'Cached audio is invalid.');
+            res.set({
+                'Content-Type': 'audio/pcm',
+                'X-Sample-Rate': String(parsed.sampleRate),
+                'X-Channels': String(parsed.channels),
+                'X-Sample-Format': 's16le',
+                'Cache-Control': 'public, max-age=31536000, immutable',
+            });
+            res.send(parsed.pcm);
+            return;
+        }
+        const { stream } = hit;
+        if (asWav) {
+            res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+            res.flushHeaders();
+            res.write(buildWavHeader(null, stream.sampleRate, stream.channels));
+        } else {
+            res.set({
+                'Content-Type': 'audio/pcm',
+                'X-Sample-Rate': String(stream.sampleRate),
+                'X-Channels': String(stream.channels),
+                'X-Sample-Format': 's16le',
+                'Cache-Control': 'no-store',
+            });
+            res.flushHeaders();
+        }
+        const unsubscribe = stream.subscribe({
+            onChunk: chunk => { if (!res.writableEnded) res.write(chunk); },
+            onEnd: () => { if (!res.writableEnded) res.end(); },
+            onError: err => { if (!res.writableEnded) res.destroy(err); },
+        });
+        res.on('close', unsubscribe);
     });
 
     router.get('/audio/:file', (req, res, next) => {

@@ -32,9 +32,26 @@ const server = createServer((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
         req.on('end', () => {
-            const { input, voice, instructions } = JSON.parse(body);
+            const { input, voice, instructions, stream } = JSON.parse(body);
             if (voice !== 'Ryan' && voice !== 'Vivian') {
                 return json(400, { error: `Unknown voice '${voice}'.` });
+            }
+            if (stream) {
+                const raw = Buffer.from(instructions ?? '', 'utf8');
+                // Pad to even length so PCM_16 sample boundaries stay aligned.
+                const padded = raw.length % 2 === 0 ? raw : Buffer.concat([raw, Buffer.from([0])]);
+                const first = padded.length > 0 ? padded : Buffer.alloc(4);
+                const second = Buffer.from([0x01, 0x00, 0x02, 0x00]);
+                res.writeHead(200, {
+                    'Content-Type': 'audio/pcm',
+                    'X-Sample-Rate': '24000',
+                    'X-Channels': '1',
+                    'X-Sample-Format': 's16le',
+                    'X-Input': encodeURIComponent(input),
+                });
+                res.write(first);
+                setTimeout(() => res.end(second), 15);
+                return;
             }
             // Append instructions marker after header so tests can assert it was forwarded.
             const payload = Buffer.concat([WAV_HEADER, Buffer.from(instructions ?? '', 'utf8')]);
