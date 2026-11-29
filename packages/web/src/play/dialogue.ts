@@ -77,3 +77,17 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
     flushNarration();
     return blocks;
 }
+
+/**
+ * Rebuild `**Speaker:** "..."` lines for one dialogue block so replaying a
+ * single character card routes through the server's NarrationChunker with
+ * that character's voice (and hits the audio cache).
+ */
+export function dialogueVoiceText(speaker: string, text: string): string {
+    return text
+        .split(/\n{2,}/)
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => `**${speaker}:** ${part}`)
+        .join('\n');
+}

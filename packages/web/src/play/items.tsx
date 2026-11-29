@@ -15,7 +15,7 @@ import { finishAnimation, hasAnimated, useAnimations } from '../store/animation'
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
-import { splitDialogueBlocks } from './dialogue';
+import { dialogueVoiceText, splitDialogueBlocks } from './dialogue';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { splitThink, type Item } from './transcript';
@@ -66,27 +66,26 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
 
 // ── DM ───────────────────────────────────────────────────────────────
 
-function Thinking({ text, live }: { text: string; live: boolean }) {
-    const [open, setOpen] = useState(false);
+function ThinkingToggle({ live, open, onToggle }: { live: boolean; open: boolean; onToggle: () => void }) {
     return (
-        <div className="mb-2">
-            <button type="button" onClick={() => setOpen(o => !o)}
-                className="inline-flex items-center gap-1.5 text-[11px] text-dim hover:text-ink transition-colors">
-                <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
-                <span>{live ? 'Thinking…' : 'Thought'}</span>
-                {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-            </button>
-            {open && (
-                <div className="mt-1.5 pl-3 border-l-2 border-violet-400/20 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
-                    {text}
-                </div>
-            )}
-        </div>
+        <button type="button" onClick={onToggle}
+            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 -my-0.5 rounded-md text-[11px] text-dim hover:text-ink hover:bg-surface2/70 transition-colors">
+            <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
+            <span>{live ? 'Thinking…' : 'Thought'}</span>
+            {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+        </button>
     );
 }
 
-/** Read this message aloud, or stop. Shown when the campaign's narration is on. */
-function VoiceButton({ itemKey, text, streaming }: { itemKey: string; text: string; streaming: boolean }) {
+/** Read this message (or character line) aloud, or stop. Shown when the campaign's narration is on. */
+function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud', className }: {
+    itemKey: string;
+    text: string;
+    streaming: boolean;
+    subtle?: boolean;
+    idleLabel?: string;
+    className?: string;
+}) {
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignVoice = usePlay(s => s.ttsEnabled);
     const narrate = usePlay(s => s.narrate);
@@ -95,29 +94,35 @@ function VoiceButton({ itemKey, text, streaming }: { itemKey: string; text: stri
     if (!serverVoice || !campaignVoice || !text.trim()) return null;
     // The live narration can start before the message has finished streaming: it can be stopped, not replayed yet.
     if (state === 'idle' && streaming) return null;
-    const label = state === 'idle' ? 'Read aloud' : 'Stop reading';
+    const label = state === 'idle' ? idleLabel : 'Stop reading';
     return (
         <button type="button" aria-label={label} title={label}
             onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
             className={cx(
-                'ml-auto -my-2 -mr-2 inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors',
-                state === 'idle' ? 'text-dim hover:text-ink hover:bg-surface2' : 'text-gold bg-surface2/60 hover:bg-surface2',
+                'ml-auto inline-flex items-center justify-center w-7 h-7 rounded-lg transition-[opacity,color,background-color]',
+                state === 'idle'
+                    ? cx('text-dim hover:text-ink hover:bg-surface2', subtle && 'sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-visible:opacity-100')
+                    : 'text-gold bg-surface2/70 hover:bg-surface2',
+                className,
             )}>
-            {state === 'idle' ? <IconPlay size={15} /> : state === 'loading' ? <Spinner size={15} /> : <IconStop size={15} />}
+            {state === 'idle' ? <IconPlay size={14} /> : state === 'loading' ? <Spinner size={14} /> : <IconStop size={14} />}
         </button>
     );
 }
 
-function DialogueCallout({ speaker, text, portraitUrl, streaming }: {
+function DialogueCard({ speaker, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice }: {
     speaker: string;
     text: string;
     portraitUrl: string | null;
     streaming: boolean;
+    voiceKey: string;
+    voiceText: string;
+    subtleVoice: boolean;
 }) {
     const [open, setOpen] = useState(false);
     return (
         <>
-            <div className="flex items-start gap-3 rounded-xl bg-surface2/75 border border-gold/20 px-3 py-2.5">
+            <div className="group/dialogue flex items-start gap-3.5 rounded-2xl bg-surface border border-gold/20 px-4 py-3.5 shadow-sm">
                 {portraitUrl ? (
                     <button
                         type="button"
@@ -128,17 +133,27 @@ function DialogueCallout({ speaker, text, portraitUrl, streaming }: {
                         <img
                             src={portraitUrl}
                             alt={speaker}
-                            className="w-11 h-11 sm:w-13 sm:h-13 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
+                            className="w-12 h-12 sm:w-14 sm:h-14 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
                             loading="lazy"
                             draggable={false}
                         />
                     </button>
                 ) : (
-                    <Avatar name={speaker} size="md" tone="dm" className="mt-0.5" />
+                    <Avatar name={speaker} size="lg" tone="dm" className="sm:w-14 sm:h-14" />
                 )}
                 <div className="min-w-0 flex-1">
-                    <div className="font-display text-[13px] font-semibold tracking-wide text-gold leading-tight mb-0.5 truncate">
-                        {speaker}
+                    <div className="flex items-center gap-2 mb-1">
+                        <div className="font-display text-[14px] font-semibold tracking-wide text-gold leading-tight truncate">
+                            {speaker}
+                        </div>
+                        <VoiceButton
+                            itemKey={voiceKey}
+                            text={voiceText}
+                            streaming={streaming}
+                            subtle={subtleVoice}
+                            idleLabel={`Read ${speaker}'s line aloud`}
+                            className="-my-1.5 -mr-1.5"
+                        />
                     </div>
                     <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
                 </div>
@@ -154,30 +169,52 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
     item: Extract<Item, { kind: 'dm' }>;
     portrait?: (name: string) => string | null;
 }) {
+    const [thinkingOpen, setThinkingOpen] = useState(false);
     const inline = splitThink(item.text);
     const thinking = [item.thinking, inline.thinking].filter(Boolean).join('\n\n');
     const text = inline.text;
     const stillThinking = item.streaming && !text;
     const blocks = splitDialogueBlocks(text);
+    const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
+    const showDmLabel = !singleDialogue;
+    const showHeader = showDmLabel || !!thinking;
+    const startsWithDialogue = blocks[0]?.kind === 'dialogue';
+
     return (
-        <div className="rounded-2xl bg-surface border border-line px-4 py-3.5">
-            <div className="flex items-center gap-2 mb-1.5">
-                <span className="font-display text-[13px] tracking-wide text-gold">Dungeon Master</span>
-                <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />
-            </div>
-            {thinking && <Thinking text={thinking} live={stillThinking} />}
+        <div className={cx(showHeader && 'pt-1')}>
+            {showHeader && (
+                <div className={cx('flex items-center gap-2.5 px-1', thinkingOpen ? 'mb-1.5' : startsWithDialogue ? 'mb-2' : 'mb-1.5')}>
+                    {showDmLabel && (
+                        <span className="font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
+                    )}
+                    {thinking && (
+                        <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={() => setThinkingOpen(o => !o)} />
+                    )}
+                    {showDmLabel && (
+                        <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="-my-1 -mr-1" />
+                    )}
+                </div>
+            )}
+            {thinking && thinkingOpen && (
+                <div className="mb-2.5 mx-1 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                    {thinking}
+                </div>
+            )}
             {blocks.length > 0 ? (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                     {blocks.map((block, idx) => {
                         const isLastStreaming = item.streaming && idx === blocks.length - 1;
                         if (block.kind === 'dialogue') {
                             return (
-                                <DialogueCallout
+                                <DialogueCard
                                     key={idx}
                                     speaker={block.speaker}
                                     text={block.text}
                                     portraitUrl={portrait?.(block.speaker) ?? null}
                                     streaming={isLastStreaming}
+                                    voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
+                                    voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.text)}
+                                    subtleVoice={!singleDialogue}
                                 />
                             );
                         }
@@ -185,13 +222,13 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                             <MarkdownText
                                 key={idx}
                                 text={block.text}
-                                className={cx('text-[15px] text-ink', isLastStreaming && 'stream-caret')}
+                                className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret')}
                             />
                         );
                     })}
                 </div>
             ) : (
-                item.streaming && !thinking && <span className="stream-caret text-dim text-sm" />
+                item.streaming && !thinking && <span className="px-1 stream-caret text-dim text-sm" />
             )}
         </div>
     );

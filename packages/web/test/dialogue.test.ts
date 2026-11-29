@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDialogueLine, splitDialogueBlocks } from '../src/play/dialogue';
+import { dialogueVoiceText, parseDialogueLine, splitDialogueBlocks } from '../src/play/dialogue';
 
 describe('parseDialogueLine', () => {
     it('parses bold speaker prefixes with straight or curly quotes', () => {
@@ -64,5 +64,14 @@ describe('splitDialogueBlocks', () => {
     it('does not parse bold lines inside fenced code blocks', () => {
         const text = '```\n**Elder Maren:** "Not a callout."\n```';
         expect(splitDialogueBlocks(text)).toEqual([{ kind: 'narration', text }]);
+    });
+});
+
+describe('dialogueVoiceText', () => {
+    it('prefixes each spoken paragraph with the character name for multi-voice TTS', () => {
+        expect(dialogueVoiceText('Elder Maren', '"Third raid this month."')).toBe('**Elder Maren:** "Third raid this month."');
+        expect(dialogueVoiceText('Elder Maren', '"Third raid this month."\n\n"50 gold pieces to clear the cave."')).toBe(
+            '**Elder Maren:** "Third raid this month."\n**Elder Maren:** "50 gold pieces to clear the cave."',
+        );
     });
 });
