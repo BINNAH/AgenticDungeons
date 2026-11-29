@@ -186,7 +186,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                         <Transcript />
                     )}
                     <SeatBar />
-                    <Composer />
+                    <Composer key={sessionId} sessionId={sessionId} />
                 </main>
                 <aside className="hidden lg:block w-[360px] xl:w-[400px] shrink-0 border-l border-line overflow-y-auto p-3 bg-bg">
                     <TablePanel onOpenCharacter={openCharacter} />

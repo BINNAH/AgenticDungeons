@@ -156,4 +156,27 @@ describe('Narration', () => {
         n.push(turn, 3, 'd', 'm1');
         expect(p.played).toEqual(['d']);
     });
+
+    it('keeps new turns and replays silent during dictation, without playing a backlog afterwards', () => {
+        const { p, n } = setup();
+        const first = n.start();
+        n.push(first, 0, 'first', 'm1');
+        n.setSuppressed(true);
+        expect(p.stops()).toBe(1);
+        n.push(first, 1, 'late', 'm1');
+        const during = n.start();
+        n.push(during, 0, 'during', 'm2');
+        let cancelled = false;
+        const replay = n.start({ key: 'm1', onCancel: () => { cancelled = true; } });
+        n.push(replay, 0, 'replay', 'm1');
+        expect(cancelled).toBe(true);
+        expect(n.state).toEqual({ key: null, playing: false });
+        n.setSuppressed(false);
+        n.push(replay, 1, 'late-replay', 'm1');
+        n.push(during, 1, 'late-during', 'm2');
+        expect(p.played).toEqual(['first']);
+        const next = n.start();
+        n.push(next, 0, 'next', 'm3');
+        expect(p.played).toEqual(['first', 'next']);
+    });
 });

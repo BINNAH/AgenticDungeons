@@ -44,6 +44,24 @@ an optional dependency that pulls in an ML runtime (a few hundred MB). The
 model itself (~90 MB) downloads on first use. Skip it with
 `npm install --omit=optional` if you use an external TTS server or no voice.
 
+### Voice input
+
+Tap the mic beside the message box to dictate your turn, then tap it again to
+stop. Your words appear as a draft: review or edit them and tap **Send** when
+ready. Nothing is sent automatically. **Cancel** restores the draft from before
+you started. Narration stays quiet while the mic is active; leaving the page
+stops the mic, and a recording stops after two minutes at most.
+
+This uses your browser’s speech recognition, independently of the server’s
+narrator voice. No extra API key or server is needed. Browser support varies,
+and the browser may send audio to its online speech service; offline operation
+is not guaranteed. Only the text you send goes to the game server.
+
+The in-app mic requires **HTTPS** (or localhost on the same device). A phone
+opening a plain `http://` LAN address needs an HTTPS address for the game, or
+can use the phone keyboard’s dictation button instead. The mic control shows
+help when the page or browser cannot use in-app dictation.
+
 ### Voice on an NVIDIA GPU
 
 `TTS_PROVIDER=kokoro-gpu` runs the same Kokoro voices on the GPU, around 100×

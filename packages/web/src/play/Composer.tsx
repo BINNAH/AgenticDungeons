@@ -5,10 +5,11 @@
  * another.
  */
 import { useEffect, useRef, useState } from 'react';
-import { IconStop, IconSend } from '../components/icons';
+import { IconMic, IconStop, IconSend } from '../components/icons';
 import { Avatar, Button, cx } from '../components/ui';
 import { useApp } from '../store/app';
 import { myCharacterIds, usePlay } from '../store/play';
+import { useDictation } from './useDictation';
 
 /** Shown when you're at the table but not as your character. */
 export function SeatBar() {
@@ -31,16 +32,19 @@ export function SeatBar() {
     );
 }
 
-export function Composer() {
+export function Composer({ sessionId }: { sessionId: string }) {
     const say = usePlay(s => s.say);
     const abort = usePlay(s => s.abort);
     const busy = usePlay(s => s.busy);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const combat = usePlay(s => s.gameState?.combat);
-    const sessionId = usePlay(s => s.sessionId);
     const dm = useApp(s => s.status?.dm);
-    const [text, setText] = useState(() => sessionStorage.getItem(`draft.${sessionId}`) ?? '');
+    const [text, setText] = useState(() => {
+        try { return sessionStorage.getItem(`draft.${sessionId}`) ?? ''; } catch { return ''; }
+    });
+    const dictation = useDictation(setText);
+    const [voiceHelp, setVoiceHelp] = useState(false);
     const box = useRef<HTMLTextAreaElement>(null);
 
     const myIds = myCharacterIds(players);
@@ -57,22 +61,36 @@ export function Composer() {
     useEffect(() => {
         const el = box.current;
         if (!el) return;
-        el.style.height = 'auto';
-        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-    }, [text]);
+        const resize = () => {
+            el.style.height = 'auto';
+            el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+        };
+        resize();
+        window.addEventListener('resize', resize);
+        return () => window.removeEventListener('resize', resize);
+    }, [text, busy]);
 
     const send = () => {
-        if (!text.trim()) return;
+        if (!text.trim() || dictation.isActive()) return;
         say(text);
         setText('');
-        box.current?.focus();
+        dictation.clearNotice();
+        setVoiceHelp(false);
+        if (!voiceHelp) box.current?.focus();
     };
 
     const placeholder = myTurn ? `Your turn! What does ${current!.name} do?`
         : me.length ? `What does ${me.map(c => c.name).join(' & ')} do?` : 'Say something to the table…';
+    const micLabel = dictation.phase === 'starting' ? 'Cancel microphone access'
+        : dictation.phase === 'stopping' ? 'Finishing dictation'
+            : dictation.active ? 'Stop dictation' : dictation.available ? 'Start dictation' : 'Voice input help';
+    const voiceStatus = dictation.phase === 'starting' ? 'Starting mic… Allow access if your browser asks.'
+        : dictation.phase === 'listening' ? 'Listening… Tap the mic to finish.'
+            : dictation.phase === 'stopping' ? 'Finishing your words…'
+                : dictation.notice;
 
     return (
-        <div className="border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
+        <div className="shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
             <div className="max-w-3xl mx-auto">
                 {dm && !dm.ready && (
                     <div className="mb-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
@@ -100,7 +118,8 @@ export function Composer() {
                     <textarea
                         ref={box}
                         value={text}
-                        onChange={e => setText(e.target.value)}
+                        readOnly={dictation.active}
+                        onChange={e => { setText(e.target.value); setVoiceHelp(false); dictation.clearNotice(); }}
                         onKeyDown={e => {
                             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                                 e.preventDefault();
@@ -111,19 +130,43 @@ export function Composer() {
                         enterKeyHint="send"
                         placeholder={placeholder}
                         aria-label="Message"
-                        className="flex-1 resize-none bg-transparent px-2 py-2 text-[15px] text-ink placeholder:text-dim/70 focus:outline-none focus-visible:outline-none max-h-40"
+                        className="flex-1 min-w-0 resize-none bg-transparent px-2 py-2 text-base text-ink placeholder:text-dim/70 focus:outline-none focus-visible:outline-none max-h-40"
                     />
+                    <button type="button" aria-label={micLabel} title={micLabel} aria-pressed={dictation.active}
+                        disabled={dictation.phase === 'stopping'}
+                        onClick={() => {
+                            setVoiceHelp(true);
+                            if (!dictation.available) return;
+                            if (dictation.phase === 'starting') dictation.cancel();
+                            else if (dictation.active) dictation.stop();
+                            else { box.current?.blur(); dictation.start(text); }
+                        }}
+                        className={cx('relative w-11 h-11 shrink-0 rounded-xl flex items-center justify-center touch-manipulation transition-colors disabled:opacity-50',
+                            dictation.active ? 'bg-red-500/20 text-red-200 ring-1 ring-red-400/50' : 'text-dim hover:text-ink hover:bg-surface2')}>
+                        <IconMic size={20} />
+                        {dictation.active && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-red-300 motion-safe:animate-pulse" />}
+                    </button>
                     {busy && (
                         <button type="button" onClick={abort} aria-label="Stop the DM" title="Stop the DM"
-                            className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
+                            className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
                             <IconStop size={15} />
                         </button>
                     )}
-                    <button type="button" onClick={send} disabled={!text.trim()} aria-label="Send" title={busy ? 'Send (queued after the current reply)' : 'Send'}
-                        className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 disabled:opacity-30 transition-colors">
+                    <button type="button" onClick={send} disabled={!text.trim() || dictation.active} aria-label="Send" title={busy ? 'Send (queued after the current reply)' : 'Send'}
+                        className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 disabled:opacity-30 transition-colors">
                         <IconSend size={16} />
                     </button>
                 </div>
+                {(voiceHelp || voiceStatus) && (
+                    <div className="px-2 pt-1.5 text-xs text-dim">
+                        <div className="flex items-center gap-2">
+                            <p role="status" className="flex-1 min-w-0">{dictation.hint ?? voiceStatus ?? 'Tap the mic, speak, then tap again to review and send.'}</p>
+                            {dictation.active && <button type="button" onClick={dictation.cancel}
+                                className="min-h-11 px-2 text-ink hover:underline touch-manipulation">Cancel</button>}
+                        </div>
+                        {voiceHelp && dictation.available && <p className="mt-1 text-[11px]">Your browser handles dictation and may use an online speech service.</p>}
+                    </div>
+                )}
             </div>
         </div>
     );

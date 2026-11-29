@@ -68,6 +68,7 @@ export class Narration {
     private onCancel: (() => void) | null = null;
     private gapTimer: unknown = null;
     private last: NarrationState = { key: null, playing: false };
+    private suppressed = false;
 
     constructor(private readonly opts: NarrationOptions) {}
 
@@ -89,8 +90,16 @@ export class Narration {
         this.replay = opts.key !== undefined;
         this.key = opts.key ?? null;
         this.onCancel = opts.onCancel ?? null;
+        if (this.suppressed) this.stop();
         this.notify();
         return this.ticket;
+    }
+
+    /** Keep narration quiet while dictating, including new turns and replays. */
+    setSuppressed(suppressed: boolean): void {
+        if (this.suppressed === suppressed) return;
+        this.suppressed = suppressed;
+        this.stop();
     }
 
     /** Go quiet. Clips still arriving for what was playing are ignored. */
@@ -104,7 +113,7 @@ export class Narration {
 
     /** A clip for this ticket; `key` is the DM message it voices. */
     push(ticket: number, index: number, url: string, key: string | null): void {
-        if (ticket !== this.ticket || index < this.expected) return;
+        if (this.suppressed || ticket !== this.ticket || index < this.expected) return;
         this.waiting.set(index, { url, key });
         this.pump();
     }

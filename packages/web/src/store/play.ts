@@ -29,6 +29,12 @@ const narration = new Narration({
     // The DM's lines after a combat card wait, like its text, until the dice have rolled.
     held: key => isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key),
 });
+
+/** Dictation never changes the saved voice preference. */
+export function setDictationActive(active: boolean): void {
+    narration.setSuppressed(active);
+}
+
 useSettings.subscribe((s, prev) => {
     if (prev.voice && !s.voice) narration.stop();
 });
