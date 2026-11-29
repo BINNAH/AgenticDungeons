@@ -72,15 +72,21 @@ function PortraitStep({ character, campaignId, back, onChanged }: {
 
                 <div className="text-center">
                     <h1 className="font-display text-2xl text-ink">
-                        {hasPortrait ? `${character.name} is ready` : `Paint ${character.name}'s portrait`}
+                        {hasPortrait
+                            ? `${character.name} is ready`
+                            : running
+                                ? `Painting ${character.name}'s portrait`
+                                : `Paint ${character.name}'s portrait`}
                     </h1>
                     <p className="text-sm text-dim mt-1">
                         {campaignId ? 'They joined the party. ' : ''}
                         {hasPortrait
                             ? (hasExpressions
                                 ? 'Portrait and expressions are ready. You can tweak the look anytime from their sheet.'
-                                : 'Looking good! Jump in now, tweak the look, or paint a full expression set.')
-                            : 'Create a portrait before stepping into the adventure. Edit the description or shuffle for another look.'}
+                                : 'Looking good! Jump in now, tweak the look and repaint, or paint a full expression set.')
+                            : running
+                                ? "Painting your first portrait now. Once it appears, you can jump in, tweak the look and repaint, or generate a full expression set."
+                                : 'Create a portrait before stepping into the adventure. Edit the description or shuffle for another look.'}
                     </p>
                 </div>
 
@@ -169,6 +175,9 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     const [busy, setBusy] = useState(false);
     const portraitsOn = useApp(s => s.status?.images.enabled);
     const chooseCharacter = useApp(s => s.chooseCharacter);
+    const clearPortraitError = useApp(s => s.clearPortraitError);
+    const setPortraitError = useApp(s => s.setPortraitError);
+    const toast = useApp(s => s.toast);
 
     const back = campaignId ? `/campaigns/${campaignId}` : '/';
     const steps = portraitsOn ? PORTRAIT_STEPS : BASE_STEPS;
@@ -211,9 +220,25 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
             name: name.trim(), race, class: cls, level, stats,
             appearance: finalAppearance || undefined, backstory: backstory.trim() || undefined,
         }));
-        if (character && campaignId) await attempt(() => api.addToParty(campaignId, character.id));
+        if (!character) {
+            setBusy(false);
+            return;
+        }
+        if (campaignId) await attempt(() => api.addToParty(campaignId, character.id));
+        let next = character;
+        if (portraitsOn) {
+            clearPortraitError(character.id);
+            try {
+                await api.generatePortraits(character.id, 'preview');
+                next = { ...character, portraitsGenerating: true };
+            } catch (err) {
+                const msg = (err as Error).message;
+                setPortraitError(character.id, msg);
+                toast(msg, 'error');
+            }
+        }
         setBusy(false);
-        if (character) setCreated(character);
+        setCreated(next);
     };
 
     if (created) {
