@@ -247,6 +247,25 @@ describe('createVoiceCaster', () => {
             db.close();
         }
     });
+
+    it('uses character gender as a voice hint when a PC has no saved voice', async () => {
+        const db = new GameDB(':memory:');
+        try {
+            const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const pcMale = db.createCharacter({ name: 'Bram', gender: 'Male', class: 'fighter' });
+            const pcFemale = db.createCharacter({ name: 'Lyra', gender: 'Female', class: 'wizard' });
+            db.addCharacterToCampaign(campaign.id, pcMale.id);
+            db.addCharacterToCampaign(campaign.id, pcFemale.id);
+
+            const caster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
+            const maleVoice = await caster.voiceFor('Bram');
+            const femaleVoice = await caster.voiceFor('Lyra');
+            expect(kokoroVoices.find(v => v.id === maleVoice)?.gender).toBe('Male');
+            expect(kokoroVoices.find(v => v.id === femaleVoice)?.gender).toBe('Female');
+        } finally {
+            db.close();
+        }
+    });
 });
 
 describe('AudioCache', () => {

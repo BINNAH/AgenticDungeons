@@ -100,7 +100,7 @@ export function buildSystemPrompt(
     const party = characters.filter(c => c.is_active);
     if (party.length > 0) {
         const lines = party.map(c => {
-            const identity = [c.race, c.class].filter(Boolean).join(' ');
+            const identity = [c.gender, c.race, c.class].filter(Boolean).join(' ');
             const ally = c.auto_combat ? ' (AI-controlled ally: their combat turns run automatically)' : '';
             return `- ${c.name}: level ${c.level}${identity ? ` ${identity}` : ''}${ally}`;
         });

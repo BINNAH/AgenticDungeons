@@ -106,7 +106,7 @@ function StatsTab({ c, dying, gameState }: { c: CharacterView; dying?: DyingStat
                     : <div className="w-20 h-20 rounded-xl bg-surface2 border border-line flex items-center justify-center text-3xl font-display text-dim">{c.name.charAt(0)}</div>}
                 <div className="min-w-0">
                     <h2 className="font-display text-xl text-ink truncate">{c.name}</h2>
-                    <div className="text-xs text-dim">{[c.race, c.class, `Level ${c.level}`].filter(Boolean).join(' · ')}</div>
+                    <div className="text-xs text-dim">{[c.gender, c.race, c.class, `Level ${c.level}`].filter(Boolean).join(' · ')}</div>
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
                         {dead && <Badge tone="red"><IconSkull size={10} /> Dead</Badge>}
                         {dying && !dead && <Badge tone="red">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}

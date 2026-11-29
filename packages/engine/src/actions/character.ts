@@ -71,7 +71,7 @@ function signed(n: number): string {
 function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
     const lines: string[] = [`# ${c.name}`];
 
-    const identity = [c.race, c.class].filter(Boolean).join(' ');
+    const identity = [c.gender, c.race, c.class].filter(Boolean).join(' ');
     const raging = state?.raging?.includes(c.id) ? ' [RAGING]' : '';
     lines.push(`${identity ? `Level ${c.level} ${identity}` : `Level ${c.level}`}${raging}`);
 

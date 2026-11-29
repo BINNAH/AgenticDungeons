@@ -284,6 +284,7 @@ export function createRoutes(deps: RouteDeps): Router {
         if (!charClass) throw new HttpError(400, CHARACTER_CREATION_NOTE);
         const character = db.createCharacter({
             name: requireText(b.name, 'name', 60),
+            gender: optionalText(b.gender, 40)?.trim() || undefined,
             race: optionalText(b.race, 60),
             class: charClass,
             level: optionalNumber(b.level),
@@ -310,20 +311,24 @@ export function createRoutes(deps: RouteDeps): Router {
         const existing = characterOr404(req.params.id);
         const b = req.body ?? {};
         const appearance = optionalText(b.appearance, 2000);
+        const gender = b.gender === null ? null : typeof b.gender === 'string' ? (b.gender.trim().slice(0, 40) || null) : undefined;
         const charClass = b.class === undefined ? undefined : getCreationClass(b.class);
         // Preserve legacy classes on ordinary edits, but don't introduce a new
         // unsupported class through the edit form or a direct API request.
         const sameClass = typeof b.class === 'string' && b.class.trim().toLowerCase() === (existing.class ?? '').trim().toLowerCase();
         if (b.class !== undefined && !sameClass && !charClass) throw new HttpError(400, CHARACTER_CREATION_NOTE);
+        const lookChanged = (appearance !== undefined && appearance !== existing.appearance)
+            || (gender !== undefined && gender !== existing.gender);
         const character = db.updateCharacter(existing.id, {
             name: typeof b.name === 'string' ? requireText(b.name, 'name', 60) : undefined,
+            gender,
             race: optionalText(b.race, 60),
             class: sameClass ? undefined : charClass,
             level: optionalNumber(b.level),
             backstory: optionalText(b.backstory),
             appearance,
-            // A new description means the pinned-down look is stale.
-            appearance_expanded: appearance !== undefined && appearance !== existing.appearance ? null : undefined,
+            // A new description or gender means the pinned-down look is stale.
+            appearance_expanded: lookChanged ? null : undefined,
             stats: parseStats(b.stats),
             hp_max: optionalNumber(b.hp_max),
             ac: optionalNumber(b.ac),

@@ -105,10 +105,10 @@ export function PortraitStudio({ character, onSaved }: { character: CharacterVie
 
     const shuffle = () => {
         let next = lookSeed;
-        let suggested = suggestAppearance(character.race ?? '', character.class ?? '', next);
+        let suggested = suggestAppearance(character.race ?? '', character.class ?? '', next, character.gender ?? '');
         if (suggested === appearance.trim()) {
             next += 1;
-            suggested = suggestAppearance(character.race ?? '', character.class ?? '', next);
+            suggested = suggestAppearance(character.race ?? '', character.class ?? '', next, character.gender ?? '');
         }
         setLookSeed(next + 1);
         setAppearance(suggested);

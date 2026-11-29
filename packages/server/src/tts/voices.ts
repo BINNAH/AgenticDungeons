@@ -139,10 +139,10 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
             const pc = party.find(c => c.name.toLowerCase() === q);
             if (pc?.voice_id && voiceIds.has(pc.voice_id)) return pc.voice_id;
 
-            // 2. Template NPC or improvised NPC.
+            // 2. Template NPC, improvised NPC, or party character without a saved voice.
             const state = db.loadGameState(campaignId);
             const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
-            const npc = template ? matchTemplateNpc(speaker, template.npcs) : undefined;
+            const npc = pc ? undefined : (template ? matchTemplateNpc(speaker, template.npcs) : undefined);
             const cacheKey = npc ? npc.id : q;
 
             const saved = state.npcVoices?.[cacheKey];
@@ -151,7 +151,9 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
             }
 
             const used = new Set(Object.values(state.npcVoices ?? {}));
-            const chosen = castVoice(voices, dmVoice, used, cacheKey, normalizeHint(npc?.voice));
+            const pcGender = pc?.gender?.trim().toLowerCase();
+            const pcHint: NpcVoiceHint | null = pcGender === 'male' || pcGender === 'female' ? { gender: pcGender } : null;
+            const chosen = castVoice(voices, dmVoice, used, cacheKey, normalizeHint(npc?.voice) ?? pcHint);
             db.setNpcVoice(campaignId, cacheKey, chosen);
             return chosen;
         },

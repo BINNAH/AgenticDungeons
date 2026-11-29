@@ -56,7 +56,7 @@ export function combatPrompt(moment: Moment, before: CombatSnapshot, after: Game
         const pc = before.party.find(c => c.name === name);
         if (pc) {
             const gear = pc.inventory?.equipped;
-            return [name, pc.race, pc.class, pc.appearance_expanded || pc.appearance,
+            return [name, pc.gender, pc.race, pc.class, pc.appearance_expanded || pc.appearance,
                 gear?.weapon && `carrying ${gear.weapon}`, gear?.armor && `wearing ${gear.armor}`,
                 gear?.shield && 'carrying a shield'].filter(Boolean).join(', ');
         }

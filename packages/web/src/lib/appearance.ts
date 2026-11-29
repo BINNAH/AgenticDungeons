@@ -115,22 +115,45 @@ const CLASS_ACCENTS: Record<string, string[]> = {
     ],
 };
 
+const DWARF_BRAIDED_LOOKS: string[] = [
+    'Broad-shouldered dwarf with thick braided auburn hair clasped with iron rings, ruddy weathered cheeks, and bright steady eyes',
+    'Stout, sturdy dwarf with heavy dark brows, wild charcoal hair woven with copper beads, a broad nose, and a nicked eyebrow scar',
+    'Compact, iron-jawed dwarf with braided silver-gray hair, sun-creased laugh lines, and fierce deep-set eyes',
+];
+
+const RACE_NOUN_RE = /\b(wood elf|high elf|forest gnome|human|elf|dwarf|halfling|gnome|half-elf|half-orc|tiefling|dragonborn)\b/i;
+
+function applyGender(look: string, gender: string): string {
+    const clean = gender.trim();
+    if (!clean) return look;
+    const gLower = clean.toLowerCase();
+    const possessive = gLower === 'male' ? 'his' : gLower === 'female' ? 'her' : 'their';
+    return look
+        .replace(RACE_NOUN_RE, `${gLower} $1`)
+        .replace(/\btheir\b/g, possessive);
+}
+
 /**
- * Build a vivid, editable starter appearance prompt from a race and class.
+ * Build a vivid, editable starter appearance prompt from a race, class, and optional gender.
  * Incrementing `variant` cycles smoothly through distinct race/class pairings.
  */
-export function suggestAppearance(race: string, className: string, variant = 0): string {
+export function suggestAppearance(race: string, className: string, variant = 0, gender = ''): string {
     const rKey = race.trim().toLowerCase();
     const cKey = className.trim().toLowerCase();
-    const rList = RACE_LOOKS[rKey];
+    const gClean = gender.trim();
+    const gKey = gClean.toLowerCase();
+    const rList = rKey === 'dwarf' && (gKey === 'female' || gKey === 'non-binary')
+        ? DWARF_BRAIDED_LOOKS
+        : RACE_LOOKS[rKey];
     const cList = CLASS_ACCENTS[cKey];
     const n = Math.abs(Math.trunc(variant));
 
+    const gPrefix = gClean ? `${gKey} ` : '';
     const racePart = rList
-        ? rList[n % rList.length]
+        ? applyGender(rList[n % rList.length], gClean)
         : race.trim()
-            ? `Distinctive ${race.trim().toLowerCase()} adventurer with expressive eyes and travel-worn features`
-            : 'Weathered fantasy adventurer with sharp eyes and distinctive features';
+            ? `Distinctive ${gPrefix}${race.trim().toLowerCase()} adventurer with expressive eyes and travel-worn features`
+            : `Weathered ${gPrefix}fantasy adventurer with sharp eyes and distinctive features`;
 
     if (!cList) {
         if (!className.trim()) return `${racePart}.`;

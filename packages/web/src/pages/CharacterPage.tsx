@@ -10,25 +10,27 @@ import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { AppHeader } from '../components/shell';
 import { Button, confirmDialog, cx, Field, IconButton, inputClass, Modal, Spinner } from '../components/ui';
 import { api, type CharacterInput } from '../lib/api';
-import { CLASSES, RACES } from '../lib/rules';
+import { CLASSES, GENDERS, RACES } from '../lib/rules';
 import type { CharacterView } from '../lib/types';
 import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 
 function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () => void; onSaved: (c: CharacterView) => void }) {
     const [name, setName] = useState(c.name);
+    const [gender, setGender] = useState(c.gender ?? '');
     const [race, setRace] = useState(c.race ?? '');
     const [cls, setCls] = useState(c.class ?? '');
     const [level, setLevel] = useState(c.level);
     const [stats, setStats] = useState(c.stats ?? { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 });
     const [backstory, setBackstory] = useState(c.backstory ?? '');
     const [busy, setBusy] = useState(false);
+    const genders = GENDERS.some(g => g === gender) || !gender ? [...GENDERS] : [gender, ...GENDERS];
     const races = RACES.some(r => r.name === race) || !race ? RACES.map(r => r.name) : [race, ...RACES.map(r => r.name)];
     const classes = CLASSES.some(k => k.name === c.class) || !c.class ? CLASSES.map(k => k.name) : [c.class, ...CLASSES.map(k => k.name)];
 
     const save = async () => {
         setBusy(true);
-        const input: CharacterInput = { name: name.trim(), race, class: cls, level, stats, backstory };
+        const input: CharacterInput = { name: name.trim(), gender: gender || null, race, class: cls, level, stats, backstory };
         const updated = await attempt(() => api.updateCharacter(c.id, input));
         setBusy(false);
         if (updated) { onSaved(updated); onClose(); }
@@ -39,6 +41,23 @@ function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () 
             footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button><Button tone="violet" busy={busy} disabled={!name.trim()} onClick={save}>Save</Button></>}>
             <div className="space-y-4">
                 <Field label="Name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} maxLength={60} /></Field>
+                <div>
+                    <div className="text-[11px] font-semibold text-dim uppercase tracking-wider mb-1.5">Gender</div>
+                    <div className="flex flex-wrap gap-2">
+                        {genders.map(g => (
+                            <button key={g} type="button" aria-pressed={gender === g}
+                                onClick={() => setGender(curr => (curr === g ? '' : g))}
+                                className={cx(
+                                    'px-3 py-1.5 rounded-full border text-xs font-medium transition-colors',
+                                    gender === g
+                                        ? 'bg-violet-500/20 border-violet-400/60 text-violet-200'
+                                        : 'bg-surface border-line text-dim hover:border-dim/50 hover:text-ink',
+                                )}>
+                                {g}
+                            </button>
+                        ))}
+                    </div>
+                </div>
                 <div className="grid grid-cols-3 gap-2">
                     <Field label="Race">
                         <select className={inputClass} value={race} onChange={e => setRace(e.target.value)}>

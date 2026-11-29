@@ -77,7 +77,7 @@ function formatStats(stats: CharacterStats | null): string {
 }
 
 function describeCharacter(c: Character | CampaignCharacter): string {
-    const identity = [c.race, c.class].filter(Boolean).join(' ');
+    const identity = [c.gender, c.race, c.class].filter(Boolean).join(' ');
     const status = c.died_at != null ? 'DEAD' : `HP ${c.hp_current ?? c.hp_max}/${c.hp_max}, AC ${c.ac}`;
     return `${c.name}: level ${c.level}${identity ? ` ${identity}` : ''}, ${status}`;
 }
@@ -97,6 +97,7 @@ const Score = (ability: string) => Type.Integer({ minimum: 1, maximum: 30, descr
 const NewCharacter = Type.Object({
     name: Type.String({ minLength: 1, description: 'Character name' }),
     class: Type.String({ description: `Choose one of: ${CHARACTER_CREATION_CLASSES.join(', ')}. Other classes are not available yet.` }),
+    gender: Type.Optional(Type.String({ description: 'e.g. Male, Female, Non-Binary' })),
     race: Type.Optional(Type.String({ description: 'e.g. Human, Elf, Dwarf, Halfling, Half-Orc, Tiefling' })),
     level: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: 'Default 1' })),
     stats: Type.Optional(Type.Object({
@@ -361,6 +362,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
         const created = db.createCharacter({
             name,
             class: charClass,
+            gender: args.gender?.trim() || undefined,
             race: args.race?.trim() || undefined,
             level: args.level ?? 1,
             stats: args.stats ?? suggestStats(charClass),

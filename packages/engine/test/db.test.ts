@@ -60,6 +60,21 @@ describe('GameDB characters', () => {
         expect(member.auto_combat).toBe(true);
     });
 
+    it('persists, updates, and clears character gender', () => {
+        const { db } = setup();
+        const created = db.createCharacter({ name: 'Lyra', gender: 'Female', race: 'Elf', class: 'Wizard' });
+        expect(created.gender).toBe('Female');
+        expect(db.getCharacter(created.id)?.gender).toBe('Female');
+
+        const updated = db.updateCharacter(created.id, { gender: 'Non-Binary' });
+        expect(updated?.gender).toBe('Non-Binary');
+        expect(db.getCharacter(created.id)?.gender).toBe('Non-Binary');
+
+        const cleared = db.updateCharacter(created.id, { gender: null });
+        expect(cleared?.gender).toBeNull();
+        expect(db.getCharacter(created.id)?.gender).toBeNull();
+    });
+
     it('persists and accumulates XP', () => {
         const { db, campaignId } = setup();
         const c = addCharacter(db, campaignId, FIGHTER);

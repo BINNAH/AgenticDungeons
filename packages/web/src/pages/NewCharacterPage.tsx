@@ -15,7 +15,7 @@ import { AppHeader } from '../components/shell';
 import { Button, cx, Field, inputClass, Spinner } from '../components/ui';
 import { api } from '../lib/api';
 import { suggestAppearance } from '../lib/appearance';
-import { ABILITIES, CLASSES, classInfo, modifier, previewHp, RACES, signed, suggestStats } from '../lib/rules';
+import { ABILITIES, CLASSES, classInfo, GENDERS, modifier, previewHp, RACES, signed, suggestStats } from '../lib/rules';
 import type { CharacterStats, CharacterView } from '../lib/types';
 import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
@@ -161,6 +161,7 @@ function PortraitStep({ character, campaignId, back, onChanged }: {
 export function NewCharacterPage({ campaignId }: { campaignId: string | null }) {
     const [step, setStep] = useState(0);
     const [name, setName] = useState('');
+    const [gender, setGender] = useState('');
     const [race, setRace] = useState('');
     const [cls, setCls] = useState('');
     const [level, setLevel] = useState(1);
@@ -189,13 +190,13 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
         if (createdId && version) api.character(createdId).then(r => setCreated(r.character)).catch(() => {});
     }, [createdId, version]);
 
-    // Auto-fill a vivid starter appearance whenever race/class changes, until the player edits it.
+    // Auto-fill a vivid starter appearance whenever gender/race/class changes, until the player edits it.
     useEffect(() => {
         if (appearanceTouched) return;
         if (!race && !cls) return;
         setLookSeed(0);
-        setAppearance(suggestAppearance(race, cls, 0));
-    }, [race, cls, appearanceTouched]);
+        setAppearance(suggestAppearance(race, cls, 0, gender));
+    }, [gender, race, cls, appearanceTouched]);
 
     const pickClass = (nextClass: string) => {
         if (!getCreationClass(nextClass)) return;
@@ -207,7 +208,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     const shuffleLook = () => {
         const next = lookSeed + 1;
         setLookSeed(next);
-        setAppearance(suggestAppearance(race, cls, next));
+        setAppearance(suggestAppearance(race, cls, next, gender));
         setAppearanceTouched(false);
     };
 
@@ -215,9 +216,9 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
 
     const create = async () => {
         setBusy(true);
-        const finalAppearance = appearance.trim() || suggestAppearance(race, cls, lookSeed);
+        const finalAppearance = appearance.trim() || suggestAppearance(race, cls, lookSeed, gender);
         const character = await attempt(() => api.createCharacter({
-            name: name.trim(), race, class: cls, level, stats,
+            name: name.trim(), gender: gender || undefined, race, class: cls, level, stats,
             appearance: finalAppearance || undefined, backstory: backstory.trim() || undefined,
         }));
         if (!character) {
@@ -283,6 +284,23 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                         <Field label="Name">
                             <input className={inputClass} value={name} onChange={e => setName(e.target.value)} placeholder="Aria Swiftwind" maxLength={60} autoFocus />
                         </Field>
+                        <div>
+                            <div className="text-[11px] font-semibold text-dim uppercase tracking-wider mb-2">Gender</div>
+                            <div className="flex flex-wrap gap-2">
+                                {GENDERS.map(g => (
+                                    <button key={g} type="button" aria-pressed={gender === g}
+                                        onClick={() => setGender(curr => (curr === g ? '' : g))}
+                                        className={cx(
+                                            'px-3.5 py-2 rounded-full border text-sm font-medium transition-colors',
+                                            gender === g
+                                                ? 'bg-violet-500/20 border-violet-400/60 text-violet-200'
+                                                : 'bg-surface border-line text-dim hover:border-dim/50 hover:text-ink',
+                                        )}>
+                                        {g}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
                         <div>
                             <div className="text-[11px] font-semibold text-dim uppercase tracking-wider mb-2">Race</div>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -374,7 +392,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                                 <span className="w-12 h-12 rounded-xl bg-surface2 flex items-center justify-center text-2xl">{info?.icon ?? '🧙'}</span>
                                 <div>
                                     <div className="font-display text-lg text-ink">{name}</div>
-                                    <div className="text-xs text-dim">{race} {cls} · Level {level} · {previewHp(cls, level, stats)} HP</div>
+                                    <div className="text-xs text-dim">{[gender, race, cls].filter(Boolean).join(' ')} · Level {level} · {previewHp(cls, level, stats)} HP</div>
                                 </div>
                             </div>
                             <div className="grid grid-cols-6 gap-1.5">

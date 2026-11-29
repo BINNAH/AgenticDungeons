@@ -60,6 +60,7 @@ async function narrate(campaignId: string, text: string, onClip: (clip: Narratio
 
 export interface CharacterInput {
     name?: string;
+    gender?: string | null;
     race?: string;
     class?: string;
     level?: number;

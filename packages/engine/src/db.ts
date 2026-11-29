@@ -19,6 +19,7 @@ import {
 
 export interface CreateCharacterInput {
     name: string;
+    gender?: string;
     race?: string;
     class?: string;
     level?: number;
@@ -32,6 +33,7 @@ export interface CreateCharacterInput {
 
 export interface UpdateCharacterInput {
     name?: string;
+    gender?: string | null;
     race?: string;
     class?: string;
     level?: number;
@@ -128,6 +130,7 @@ export class GameDB {
         };
 
         const charCols = columnNames('characters');
+        addColumn('characters', charCols, 'gender', 'TEXT');
         addColumn('characters', charCols, 'hp_current', 'INTEGER');
         addColumn('characters', charCols, 'appearance', 'TEXT');
         addColumn('characters', charCols, 'portrait', 'TEXT');
@@ -277,11 +280,13 @@ export class GameDB {
 
         const spell_state = data.class ? getDefaultSpellState(data.class, level) : null;
 
+        const gender = data.gender?.trim() || null;
+
         this.db.prepare(`
-            INSERT INTO characters (id, name, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO characters (id, name, gender, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-            id, data.name, data.race || null, data.class || null, level,
+            id, data.name, gender, data.race || null, data.class || null, level,
             data.backstory || null, data.appearance || null, null,
             data.stats ? JSON.stringify(data.stats) : null,
             hp_max, hp_current, ac,
@@ -291,7 +296,7 @@ export class GameDB {
         );
 
         return {
-            id, name: data.name,
+            id, name: data.name, gender,
             race: data.race || null, class: data.class || null,
             level, backstory: data.backstory || null,
             appearance: data.appearance || null, appearance_expanded: null, portrait: null,
@@ -305,6 +310,7 @@ export class GameDB {
         const { deleted_at: _deleted, campaign_id: _campaign, is_active: _active, joined_at: _joined, auto_combat: _auto, player: _player, ...rest } = row;
         return {
             ...rest,
+            gender: row.gender ?? null,
             xp: row.xp ?? 0,
             stats: row.stats ? JSON.parse(row.stats) : null,
             inventory: row.inventory ? JSON.parse(row.inventory) : null,
@@ -362,6 +368,7 @@ export class GameDB {
 
         const updated = {
             name: data.name ?? existing.name,
+            gender: data.gender !== undefined ? (data.gender?.trim() || null) : existing.gender,
             race: data.race !== undefined ? data.race : existing.race,
             class: charClass,
             level,
@@ -378,12 +385,12 @@ export class GameDB {
         };
 
         this.db.prepare(`
-            UPDATE characters SET name = ?, race = ?, class = ?, level = ?, backstory = ?,
+            UPDATE characters SET name = ?, gender = ?, race = ?, class = ?, level = ?, backstory = ?,
                 appearance = ?, appearance_expanded = ?, portrait = ?, stats = ?, hp_max = ?, hp_current = ?, ac = ?,
                 inventory = ?, spell_state = ?, updated_at = ?
             WHERE id = ?
         `).run(
-            updated.name, updated.race, updated.class, updated.level, updated.backstory,
+            updated.name, updated.gender, updated.race, updated.class, updated.level, updated.backstory,
             updated.appearance, updated.appearance_expanded, updated.portrait,
             updated.stats ? JSON.stringify(updated.stats) : null,
             updated.hp_max, updated.hp_current, updated.ac,

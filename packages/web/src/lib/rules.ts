@@ -41,6 +41,8 @@ export const CLASSES: ClassInfo[] = [
     { name: 'Wizard', hitDie: 6, role: 'Scholar of arcane magic with a deep spellbook.', priority: ['int', 'con', 'dex', 'wis', 'cha', 'str'], gear: 'Quarterstaff, dagger', icon: '📜' },
 ];
 
+export const GENDERS = ['Male', 'Female', 'Non-Binary'] as const;
+
 export const RACES: { name: string; blurb: string }[] = [
     { name: 'Human', blurb: 'Adaptable and ambitious.' },
     { name: 'Elf', blurb: 'Graceful, long-lived, keen-sensed.' },

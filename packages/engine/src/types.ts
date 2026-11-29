@@ -62,6 +62,7 @@ export interface Campaign {
 export interface Character {
     id: string;
     name: string;
+    gender: string | null;
     race: string | null;
     class: string | null;
     level: number;

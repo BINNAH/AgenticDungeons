@@ -21,9 +21,13 @@ RULES:
 - Concrete visual language, not poetry. 2-3 dense sentences.
 - Do NOT describe clothing, gear, weapons, background, lighting, or camera.`;
 
-export async function expandAppearance(llm: LlmBinding, char: Pick<Character, 'appearance' | 'race' | 'class'>): Promise<string> {
+export async function expandAppearance(
+    llm: LlmBinding,
+    char: Pick<Character, 'appearance' | 'race' | 'class'> & { gender?: string | null },
+): Promise<string> {
     const model = { ...llm.getModel(), reasoning: false };
     const lines = [
+        char.gender ? `Gender: ${char.gender}` : '',
         char.race ? `Race: ${char.race}` : '',
         char.class ? `Class: ${char.class}` : '',
         `Player's description: "${char.appearance ?? ''}"`,
@@ -146,7 +150,7 @@ export function pickStyle(): PortraitStyle {
 }
 
 export function portraitPrompt(
-    char: Pick<Character, 'appearance' | 'appearance_expanded' | 'race' | 'class'>,
+    char: Pick<Character, 'appearance' | 'appearance_expanded' | 'race' | 'class'> & { gender?: string | null },
     variant: PortraitVariantDef,
     style: PortraitStyle,
 ): string {
@@ -154,9 +158,17 @@ export function portraitPrompt(
     if (char.appearance_expanded) {
         parts.push(char.appearance_expanded);
     } else {
+        const gender = (char.gender ?? '').trim();
+        const genderKey = gender.toLowerCase();
         const race = (char.race ?? '').toLowerCase();
-        if (RACE_TRAITS[race]) parts.push(RACE_TRAITS[race]);
-        else if (char.race) parts.push(`${char.race} fantasy race`);
+        if (gender) parts.push(char.race ? `${gender} ${char.race}` : gender);
+        if (race === 'dwarf' && (genderKey === 'female' || genderKey === 'non-binary')) {
+            parts.push('stout and broad-shouldered, strong jawline, braided hair');
+        } else if (RACE_TRAITS[race]) {
+            parts.push(RACE_TRAITS[race]);
+        } else if (char.race) {
+            parts.push(`${char.race} fantasy race`);
+        }
         if (char.appearance?.trim()) parts.push(char.appearance.trim());
     }
     const cls = (char.class ?? '').toLowerCase();
