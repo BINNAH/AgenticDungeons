@@ -43,6 +43,10 @@ from pydantic import BaseModel
 from transformers.utils import logging as hf_logging
 
 hf_logging.set_verbosity_error()
+# Pre-import qwen_tts before --exit-with-stdin starts reading sys.stdin:
+# qwen_tts imports `sox`, whose __init__ runs `os.popen('sox -h')`, which
+# deadlocks on Windows if another thread is already blocked on a piped stdin.
+import qwen_tts as _qwen_tts  # noqa: E402, F401
 from faster_qwen3_tts import FasterQwen3TTS  # noqa: E402
 
 DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
