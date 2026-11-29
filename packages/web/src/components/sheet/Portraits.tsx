@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../lib/api';
+import { suggestAppearance } from '../../lib/appearance';
 import type { CharacterView, PortraitInfo } from '../../lib/types';
 import { attempt, useApp } from '../../store/app';
-import { IconImage, IconSparkle, IconX } from '../icons';
+import { IconDice, IconImage, IconSparkle, IconX } from '../icons';
 import { Button, cx, inputClass } from '../ui';
 
 export function Lightbox({ images, start, onClose }: { images: PortraitInfo[]; start: number; onClose: () => void }) {
@@ -84,39 +85,68 @@ export function PortraitGallery({ character, portraits }: { character: Character
 export function PortraitStudio({ character, onSaved }: { character: CharacterView; onSaved?: (c: CharacterView) => void }) {
     const status = useApp(s => s.status);
     const progress = useApp(s => s.portraits[character.id]);
+    const setPortraitError = useApp(s => s.setPortraitError);
+    const clearPortraitError = useApp(s => s.clearPortraitError);
+    const toast = useApp(s => s.toast);
     const [appearance, setAppearance] = useState(character.appearance ?? '');
     const [starting, setStarting] = useState<false | 'preview' | 'full'>(false);
+    const [lookSeed, setLookSeed] = useState(1);
     const running = !!progress || character.portraitsGenerating;
 
     useEffect(() => { setAppearance(character.appearance ?? ''); }, [character.id, character.appearance]);
 
-    const save = useCallback(async () => {
-        const trimmed = appearance.trim();
+    const save = useCallback(async (nextValue?: string) => {
+        const trimmed = (nextValue ?? appearance).trim();
         if (trimmed === (character.appearance ?? '')) return character;
         const updated = await attempt(() => api.updateCharacter(character.id, { appearance: trimmed }));
         if (updated) onSaved?.(updated);
         return updated;
     }, [appearance, character, onSaved]);
 
+    const shuffle = () => {
+        let next = lookSeed;
+        let suggested = suggestAppearance(character.race ?? '', character.class ?? '', next);
+        if (suggested === appearance.trim()) {
+            next += 1;
+            suggested = suggestAppearance(character.race ?? '', character.class ?? '', next);
+        }
+        setLookSeed(next + 1);
+        setAppearance(suggested);
+    };
+
     const generate = async (mode: 'preview' | 'full') => {
         setStarting(mode);
         try {
             if (!(await save())) return;
-            await attempt(() => api.generatePortraits(character.id, mode));
+            clearPortraitError(character.id);
+            await api.generatePortraits(character.id, mode);
+        } catch (err) {
+            const msg = (err as Error).message;
+            setPortraitError(character.id, msg);
+            toast(msg, 'error');
         } finally {
             setStarting(false);
         }
     };
 
     const enabled = status?.images.enabled;
+    const canSuggest = !!(character.race || character.class);
     return (
-        <div className="space-y-2">
-            <label className="block">
-                <span className="block text-[11px] font-semibold text-dim uppercase tracking-wider mb-1.5">Appearance</span>
-                <textarea value={appearance} onChange={e => setAppearance(e.target.value)} onBlur={() => void save()} rows={3}
+        <div className="space-y-2.5">
+            <div className="block">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor={`appearance-${character.id}`} className="text-[11px] font-semibold text-dim uppercase tracking-wider">Appearance</label>
+                    {canSuggest && (
+                        <button type="button" onClick={shuffle} disabled={running}
+                            className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 disabled:opacity-40 transition-colors">
+                            <IconDice size={12} /> Shuffle look
+                        </button>
+                    )}
+                </div>
+                <textarea id={`appearance-${character.id}`} value={appearance} onChange={e => setAppearance(e.target.value)} onBlur={() => void save()} rows={3}
                     placeholder="Tall half-elf, copper hair in a braid, green cloak, a scar across one eyebrow…"
                     className={cx(inputClass, 'resize-none')} />
-            </label>
+            </div>
             {character.appearance_expanded && (
                 <details className="text-xs text-dim">
                     <summary className="select-none hover:text-ink">The look the portraits use</summary>

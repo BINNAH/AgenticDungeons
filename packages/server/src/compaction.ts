@@ -102,7 +102,7 @@ export function createCompactor(opts: CompactorOptions) {
                     systemPrompt: SUMMARY_PROMPT,
                     messages: [{ role: 'user', content: previous + transcriptFor(messages.slice(from, split)), timestamp: Date.now() }],
                 },
-                { maxTokens: 1200 },
+                { maxTokens: 4000 },
             );
             const text = assistantText(result.content);
             if (!text) return current;

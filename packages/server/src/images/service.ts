@@ -77,9 +77,14 @@ export class PortraitService {
         let character = db.getCharacter(characterId)!;
 
         // Pin down the full look once (while the LLM is still loaded), so every image is the same person.
+        // Fall back to the written description + race/class traits if the model fails, so portraits still paint.
         if (!character.appearance_expanded && llm) {
-            const expanded = await expandAppearance(llm, character);
-            character = db.updateCharacter(characterId, { appearance_expanded: expanded }) ?? character;
+            try {
+                const expanded = await expandAppearance(llm, character);
+                character = db.updateCharacter(characterId, { appearance_expanded: expanded }) ?? character;
+            } catch (err) {
+                console.warn(`[portraits] ${character.name}: painting from written appearance (${(err as Error).message})`);
+            }
         }
 
         const variants = mode === 'preview' ? [MAIN_VARIANT] : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];

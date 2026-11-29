@@ -25,6 +25,8 @@ interface AppState {
     meLoading: boolean;
     /** characterId → progress of a running portrait batch. */
     portraits: Record<string, { done: number; total: number; variant: string }>;
+    /** characterId → last portrait generation error (cleared when a new run starts or succeeds). */
+    portraitErrors: Record<string, string>;
     /** Bumped when a character changes anywhere, so open screens can reload it. */
     characterVersion: Record<string, number>;
     toasts: Toast[];
@@ -34,6 +36,8 @@ interface AppState {
     chooseCharacter(c: CharacterView): void;
     /** Back to choosing (your character died, was deleted, or is taken here). */
     forgetCharacter(): void;
+    setPortraitError(characterId: string, error: string): void;
+    clearPortraitError(characterId: string): void;
     toast(text: string, tone?: Toast['tone']): void;
     dismissToast(id: number): void;
 }
@@ -47,11 +51,21 @@ export const useApp = create<AppState>((set, get) => {
     socket.subscribe(msg => {
         switch (msg.type) {
             case 'portrait_progress':
-                set(s => ({ portraits: { ...s.portraits, [msg.characterId]: { done: msg.done, total: msg.total, variant: msg.variant } } }));
+                set(s => {
+                    const { [msg.characterId]: _, ...restErrors } = s.portraitErrors;
+                    return {
+                        portraits: { ...s.portraits, [msg.characterId]: { done: msg.done, total: msg.total, variant: msg.variant } },
+                        portraitErrors: restErrors,
+                    };
+                });
                 return;
             case 'portrait_done': {
                 const { [msg.characterId]: _, ...rest } = get().portraits;
-                set({ portraits: rest });
+                const { [msg.characterId]: _err, ...restErrors } = get().portraitErrors;
+                set({
+                    portraits: rest,
+                    portraitErrors: msg.error ? { ...restErrors, [msg.characterId]: msg.error } : restErrors,
+                });
                 bump(msg.characterId);
                 if (msg.characterId === get().me?.id) void get().loadMe();
                 if (msg.error) get().toast(`Portrait failed: ${msg.error}`, 'error');
@@ -76,6 +90,7 @@ export const useApp = create<AppState>((set, get) => {
         me: null,
         meLoading: !!getCharacterId(),
         portraits: {},
+        portraitErrors: {},
         characterVersion: {},
         toasts: [],
 
@@ -109,6 +124,18 @@ export const useApp = create<AppState>((set, get) => {
         forgetCharacter() {
             setCharacterId(null);
             set({ me: null, meLoading: false });
+        },
+
+        setPortraitError(characterId, error) {
+            set(s => ({ portraitErrors: { ...s.portraitErrors, [characterId]: error } }));
+        },
+
+        clearPortraitError(characterId) {
+            set(s => {
+                if (!(characterId in s.portraitErrors)) return s;
+                const { [characterId]: _, ...rest } = s.portraitErrors;
+                return { portraitErrors: rest };
+            });
         },
 
         toast(text, tone = 'info') {

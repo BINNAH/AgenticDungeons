@@ -30,7 +30,8 @@ export function createLlmNpcBrain(llm: LlmBinding, opts: NpcBrainOptions = {}): 
             let result: AssistantMessage;
             try {
                 result = await completeWith(llm, model, { systemPrompt, messages, tools: NPC_DECISION_TOOLS }, {
-                    maxTokens: 500,
+                    // Plenty of room for models that think first before emitting a tool call.
+                    maxTokens: 2000,
                     signal: AbortSignal.timeout(timeoutMs),
                 });
             } catch (err) {

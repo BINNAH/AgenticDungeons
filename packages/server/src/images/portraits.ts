@@ -32,10 +32,14 @@ export async function expandAppearance(llm: LlmBinding, char: Pick<Character, 'a
         llm,
         model,
         { systemPrompt: EXPAND_PROMPT, messages: [{ role: 'user', content: lines.join('\n'), timestamp: Date.now() }] },
-        { maxTokens: 400 },
+        // Plenty of room for reasoning models that still think first even when asked not to.
+        { maxTokens: 4000 },
     );
     const text = assistantText(result.content);
-    if (!text) throw new Error(`The model returned no appearance description${result.errorMessage ? `: ${result.errorMessage}` : ''}.`);
+    if (!text) {
+        const detail = result.errorMessage ?? `stopped: ${result.stopReason}`;
+        throw new Error(`The model returned no appearance description (${detail}).`);
+    }
     return text;
 }
 

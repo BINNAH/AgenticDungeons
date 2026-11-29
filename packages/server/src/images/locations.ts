@@ -58,8 +58,8 @@ export async function writeLocationBrief(llm: LlmBinding, place: Place): Promise
             systemPrompt: BRIEF_PROMPT,
             messages: [{ role: 'user', content: `${place.name} (${place.type})\n\n${place.description}`, timestamp: Date.now() }],
         },
-        // Room for models that think first even when asked not to; the brief itself is ~100 tokens.
-        { maxTokens: 2000 },
+        // Plenty of room for models that think first even when asked not to; the brief itself is ~100 tokens.
+        { maxTokens: 4000 },
     );
     const text = assistantText(result.content);
     if (!text) throw new Error(`the model wrote no description (${result.errorMessage ?? `stopped: ${result.stopReason}`})`);

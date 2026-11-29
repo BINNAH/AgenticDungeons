@@ -377,7 +377,7 @@ function SpellsTab({ c }: { c: CharacterView }) {
     );
 }
 
-function VoicePicker({ c, onChanged }: { c: CharacterView; onChanged?: (c: CharacterView) => void }) {
+export function VoicePicker({ c, onChanged }: { c: CharacterView; onChanged?: (c: CharacterView) => void }) {
     const tts = useApp(s => s.status?.tts);
     const [voices, setVoices] = useState<TtsVoice[]>([]);
     const [value, setValue] = useState(c.voice_id ?? '');

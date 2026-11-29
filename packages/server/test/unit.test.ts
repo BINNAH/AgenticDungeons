@@ -1,20 +1,23 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { GameDB, startCampaignFromTemplate, type CampaignCharacter, type Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
-import { matchExpression } from '../src/images/portraits';
+import { expandAppearance, matchExpression } from '../src/images/portraits';
+import { PortraitService } from '../src/images/service';
 import { resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
 import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
+import { SessionStore } from '../src/store';
 import { AudioCache, NarrationChunker, narrationChunks, SentenceChunker, speakable, voicedChunks, type TtsProvider, type TtsVoice, type VoicedChunk } from '../src/tts';
 import { createVoiceCaster } from '../src/tts/voices';
-import { FAKE_MODEL, scriptedLlm } from './helpers';
+import { FAKE_MODEL, scriptedLlm, TINY_PNG } from './helpers';
 
 describe('resolveModel', () => {
     it('uses the catalog entry for a known model', () => {
@@ -318,6 +321,52 @@ describe('matchExpression', () => {
         expect(matchExpression('I charge the orc!', all, { current: 3, max: 12 })).toBe('hurt');
         expect(matchExpression('I look around.', all)).toBeNull();
         expect(matchExpression('I laugh', new Set(['main']))).toBeNull();
+    });
+});
+
+describe('portrait appearance expansion', () => {
+    it('gives reasoning models generous maxTokens and reports stopReason when empty', async () => {
+        let seenMaxTokens: number | undefined;
+        const llm = scriptedLlm(() => ({ text: '' }));
+        const origStream = llm.binding.streamFn!;
+        llm.binding.streamFn = (m, ctx, opts) => {
+            seenMaxTokens = opts?.maxTokens;
+            return origStream(m, ctx, opts);
+        };
+        await expect(expandAppearance(llm.binding, { race: 'Elf', class: 'Wizard', appearance: 'Tall and tired' }))
+            .rejects.toThrow(/stopped: stop/);
+        expect(seenMaxTokens).toBeGreaterThanOrEqual(2000);
+    });
+
+    it('falls back to the written appearance when expansion fails, so portraits still paint', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-portraits-'));
+        const sqlite = new Database(':memory:');
+        const db = new GameDB(sqlite);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const store = new SessionStore(sqlite);
+            const char = db.createCharacter({ name: 'Bram', race: 'Dwarf', class: 'Fighter', appearance: 'Braided auburn beard and a chipped nose' });
+            const llm = scriptedLlm(() => ({ text: '' }));
+            const generate = vi.fn(async () => TINY_PNG);
+            const events: unknown[] = [];
+            const service = new PortraitService({
+                db, store, llm: llm.binding,
+                images: { name: 'fake', generate, release: async () => {} },
+                dir, size: 64,
+                emit: msg => events.push(msg),
+            });
+            service.start(char.id, 'preview');
+            await vi.waitFor(() => expect(events).toContainEqual({ type: 'portrait_done', characterId: char.id }));
+
+            expect(generate).toHaveBeenCalledOnce();
+            expect((generate.mock.calls as unknown as [{ prompt: string }][])[0][0].prompt).toContain('Braided auburn beard and a chipped nose');
+            expect(db.getCharacter(char.id)?.portrait).toBe(`portraits/portrait-${char.id}.png`);
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('painting from written appearance'));
+        } finally {
+            warn.mockRestore();
+            db.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 
