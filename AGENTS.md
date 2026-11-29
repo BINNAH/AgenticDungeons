@@ -136,10 +136,10 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   with the openai-compatible client. uv-managed, `uv.lock` committed, `.venv`
   ignored.
 - `TTS_PROVIDER=qwen3-tts`: `tts/qwen-gpu.ts` runs `uv run server.py` in
-  `packages/server/qwen-tts-gpu` (FastAPI + PyTorch `qwen-tts`, defaulting to
-  `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` on port 3502) and forwards per-chunk
+  `packages/server/qwen-tts-gpu` (FastAPI + `faster-qwen3-tts` CUDA Graphs, defaulting to
+  `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` on port 3502) and forwards per-chunk
   stage directions via the OpenAI-style `instructions` field. Also supports
-  `CustomVoice` checkpoints via `TTS_MODEL`.
+  `VoiceDesign` checkpoints via `TTS_MODEL`.
 - kokoro/misaki and qwen-tts need Python ≤ 3.12 (`.python-version` pins 3.12). Torch comes
   from the cu128 index on Windows/Linux. `en-core-web-sm` is a direct
   dependency in `kokoro-gpu` because misaki otherwise `pip install`s it at runtime, which

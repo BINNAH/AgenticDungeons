@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Qwen3-TTS expressive text-to-speech on an NVIDIA GPU for AgenticDungeons, behind an OpenAI-style /v1/audio/speech endpoint with natural-language instructions."
 requires-python = ">=3.10,<3.13"
 dependencies = [
-    "qwen-tts",
+    "faster-qwen3-tts",
+    # transformers 5.x turned MimiModel.upsample into a read-only property, breaking qwen-tts-hf.
+    "transformers>=4.57,<5",
     "torch>=2.7",
     "torchaudio>=2.7",
     "fastapi>=0.115",

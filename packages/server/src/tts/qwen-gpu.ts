@@ -16,7 +16,7 @@ import { createOpenAiTts } from './openai';
 
 /** The Python project: server.py, pyproject.toml, uv.lock. */
 export const QWEN_TTS_GPU_DIR = fileURLToPath(new URL('../../qwen-tts-gpu', import.meta.url));
-export const DEFAULT_QWEN_TTS_MODEL = 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign';
+export const DEFAULT_QWEN_TTS_MODEL = 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice';
 const SERVICE = 'agentic-dungeons-qwen3-tts';
 /** Harmless startup chatter from torch/sox/flash-attn on Windows. */
 const NOISE = /Redirects are currently not supported|flash-attn is not installed|^\*{4,}$|'sox' is not recognized|operable program or batch file|SoX could not be found|If you do not have SoX|http:\/\/sox\.sourceforge\.net|double-check your|path variables\.|Xet Storage is enabled/;
@@ -24,9 +24,9 @@ const NOISE = /Redirects are currently not supported|flash-attn is not installed
 export interface QwenTtsGpuOptions {
     /** Local port for the Python server (default 3502). */
     port?: number;
-    /** Narrator voice (default narrator_british for VoiceDesign, Ryan for CustomVoice). */
+    /** Narrator voice (default Ryan for CustomVoice, narrator_british for VoiceDesign). */
     voice?: string;
-    /** Hugging Face model repo id (default Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign). */
+    /** Hugging Face model repo id (default Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice). */
     model?: string;
     /** Used when the GPU server can't start. */
     fallback?: TtsProvider | null;

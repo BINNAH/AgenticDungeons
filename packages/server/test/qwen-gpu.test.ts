@@ -76,15 +76,15 @@ describe('Qwen3-TTS GPU voice', () => {
         expect(await tts.ready()).toBe('gpu');
         expect(logs).toContain('[qwen3-tts] ready on Fake GPU');
 
-        const audio = await tts.synthesize('The door creaks open.', 'narrator_british', { instructions: 'hushed, ominous' });
+        const audio = await tts.synthesize('The door creaks open.', 'Ryan', { instructions: 'hushed, ominous' });
         expect(audio.extension).toBe('wav');
         expect(audio.data.subarray(0, 4).toString()).toBe('RIFF');
         expect(audio.data.subarray(16).toString('utf8')).toBe('hushed, ominous');
         expect(await tts.listVoices()).toContainEqual({
-            id: 'female_british_elder',
-            name: 'Maren',
+            id: 'Vivian',
+            name: 'Vivian',
             gender: 'Female',
-            accent: 'British',
+            accent: 'Chinese',
         });
         await expect(tts.synthesize('Hi.', 'zz_nobody')).rejects.toThrow(/Unknown voice/);
 
@@ -106,11 +106,11 @@ describe('Qwen3-TTS GPU voice', () => {
         const port = await freePort();
         const external = await startExternal(port);
         const { tts, logs } = make({ port, command: fakeCommand });
-        await tts.synthesize('One.', 'narrator_british');
+        await tts.synthesize('One.', 'Ryan');
 
         external.kill();
         await waitFor(async () => !(await isUp(port)));
-        const audio = await tts.synthesize('Two.', 'narrator_british', { instructions: 'urgent' });
+        const audio = await tts.synthesize('Two.', 'Ryan', { instructions: 'urgent' });
         expect(audio.extension).toBe('wav');
         expect(audio.data.subarray(16).toString('utf8')).toBe('urgent');
         expect(logs.join('\n')).toMatch(/restarting/);
@@ -121,7 +121,7 @@ describe('Qwen3-TTS GPU voice', () => {
         const { tts, logs } = make({ port: await freePort(), command: missingCommand, fallback });
         expect(await tts.ready()).toBe('fallback');
         expect(logs.join('\n')).toMatch(/fallback voice instead: .*isn't installed.*uv/);
-        await tts.synthesize('Hello.', 'narrator_british', { instructions: 'warm' });
+        await tts.synthesize('Hello.', 'Ryan', { instructions: 'warm' });
         expect(fallback.calls).toEqual([{ text: 'Hello.', options: { instructions: 'warm' } }]);
         expect(await tts.listVoices()).toEqual([{ id: 'af_heart', name: 'Heart' }]);
     });
@@ -135,8 +135,8 @@ describe('Qwen3-TTS GPU voice', () => {
         expect(logs.join('\n')).toMatch(/TTS_GPU_PORT/);
     });
 
-    it('uses Ryan as default voice for CustomVoice checkpoints', () => {
-        const { tts } = make({ port: 3599, model: 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice' });
-        expect(tts.defaultVoice).toBe('Ryan');
+    it('uses narrator_british as default voice for VoiceDesign checkpoints', () => {
+        const { tts } = make({ port: 3599, model: 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign' });
+        expect(tts.defaultVoice).toBe('narrator_british');
     });
 });

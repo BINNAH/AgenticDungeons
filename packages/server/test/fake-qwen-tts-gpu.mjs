@@ -16,15 +16,15 @@ const server = createServer((req, res) => {
             service: 'agentic-dungeons-qwen3-tts',
             device: 'cuda',
             gpu: 'Fake GPU',
-            model: 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign',
-            mode: 'voice-design',
+            model: 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice',
+            mode: 'custom-voice',
         });
     }
     if (req.url === '/v1/audio/voices') {
         return json(200, {
             voices: [
-                { id: 'narrator_british', name: 'Narrator', gender: 'Male', accent: 'British' },
-                { id: 'female_british_elder', name: 'Maren', gender: 'Female', accent: 'British' },
+                { id: 'Ryan', name: 'Ryan', gender: 'Male', accent: 'American' },
+                { id: 'Vivian', name: 'Vivian', gender: 'Female', accent: 'Chinese' },
             ],
         });
     }
@@ -33,7 +33,7 @@ const server = createServer((req, res) => {
         req.on('data', c => { body += c; });
         req.on('end', () => {
             const { input, voice, instructions } = JSON.parse(body);
-            if (voice !== 'narrator_british' && voice !== 'female_british_elder') {
+            if (voice !== 'Ryan' && voice !== 'Vivian') {
                 return json(400, { error: `Unknown voice '${voice}'.` });
             }
             // Append instructions marker after header so tests can assert it was forwarded.

@@ -1,16 +1,16 @@
 """
-Qwen3-TTS expressive text-to-speech on an NVIDIA GPU for AgenticDungeons.
+Qwen3-TTS expressive text-to-speech on an NVIDIA GPU for AgenticDungeons,
+accelerated with faster-qwen3-tts (CUDA Graphs + static KV cache).
 
 Speaks the OpenAI audio API plus natural-language `instructions`, so the
 server's openai-compatible TTS client talks to it unchanged:
-    POST /v1/audio/speech   {"input": "...", "voice": "narrator_british", "instructions": "hushed, ominous"} -> audio/wav
+    POST /v1/audio/speech   {"input": "...", "voice": "Ryan", "instructions": "hushed, ominous"} -> audio/wav
     GET  /v1/audio/voices   -> {"voices": [{"id", "name", "gender", "accent"}]}
     GET  /health            -> {"status": "ok", "service": "agentic-dungeons-qwen3-tts", ...}
 
-Default model: Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign (combines a saved voice
-persona description with per-line acting directions). Also supports CustomVoice
-checkpoints (e.g. Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice or 0.6B-CustomVoice) via
---model.
+Default model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice (locked speaker identities
+with natural-language acting directions). Also supports VoiceDesign checkpoints
+(e.g. Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) via --model.
 
 The AgenticDungeons server starts this itself when TTS_PROVIDER=qwen3-tts. To
 run it by hand:
@@ -43,9 +43,9 @@ from pydantic import BaseModel
 from transformers.utils import logging as hf_logging
 
 hf_logging.set_verbosity_error()
-from qwen_tts import Qwen3TTSModel  # noqa: E402
+from faster_qwen3_tts import FasterQwen3TTS  # noqa: E402
 
-DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 SERVICE = "agentic-dungeons-qwen3-tts"
 
 # Curated fantasy/tabletop personas for VoiceDesign mode. Each id maps to a
@@ -190,9 +190,9 @@ def say(line: str) -> None:
 
 
 app = FastAPI(title="AgenticDungeons Qwen3-TTS (GPU)")
-tts_model: Qwen3TTSModel | None = None
+tts_model: FasterQwen3TTS | None = None
 model_id: str = DEFAULT_MODEL
-model_mode: str = "voice-design"
+model_mode: str = "custom-voice"
 device: str = "cpu"
 gpu_name: str | None = None
 active_voices: dict[str, dict[str, str]] = {}
@@ -219,11 +219,12 @@ def synthesize(text: str, voice: str, instructions: str | None) -> tuple[bytes, 
                 instruct=instruct,
             )
         else:
+            extra = (instructions or "").strip() or None
             wavs, sr = tts_model.generate_custom_voice(
                 text=text,
                 language="English",
                 speaker=voice,
-                instruct=(instructions or "").strip(),
+                instruct=extra,
             )
     if not wavs or len(wavs[0]) == 0:
         raise ValueError("Nothing to say in that text.")
@@ -235,7 +236,7 @@ def synthesize(text: str, voice: str, instructions: str | None) -> tuple[bytes, 
 
 class SpeechRequest(BaseModel):
     input: str
-    voice: str = "narrator_british"
+    voice: str = "Ryan"
     instructions: str | None = None
     speed: float = 1.0
     model: str | None = None
@@ -311,20 +312,28 @@ def detect_mode(repo_id: str, requested: str) -> str:
     return "voice-design" if "voicedesign" in repo_id.lower() else "custom-voice"
 
 
-def load_model(repo_id: str, target_device: str) -> Qwen3TTSModel:
+def load_model(repo_id: str, target_device: str) -> FasterQwen3TTS:
     dtype = torch.bfloat16 if target_device == "cuda" else torch.float32
-    kwargs: dict[str, object] = {
-        "device_map": "cuda:0" if target_device == "cuda" else "cpu",
-        "dtype": dtype,
-    }
-    if target_device == "cuda":
-        if importlib.util.find_spec("flash_attn") is not None:
-            try:
-                return Qwen3TTSModel.from_pretrained(repo_id, attn_implementation="flash_attention_2", **kwargs)
-            except Exception as err:
-                say(f"[qwen3-tts] flash_attention_2 unavailable ({err}); using PyTorch SDPA")
-        kwargs["attn_implementation"] = "sdpa"
-    return Qwen3TTSModel.from_pretrained(repo_id, **kwargs)
+    dev = "cuda" if target_device == "cuda" else "cpu"
+    attn = "sdpa"
+    if target_device == "cuda" and importlib.util.find_spec("flash_attn") is not None:
+        try:
+            return FasterQwen3TTS.from_pretrained(
+                repo_id,
+                device=dev,
+                dtype=dtype,
+                attn_implementation="flash_attention_2",
+                max_seq_len=1024,
+            )
+        except Exception as err:
+            say(f"[qwen3-tts] flash_attention_2 unavailable ({err}); using PyTorch SDPA")
+    return FasterQwen3TTS.from_pretrained(
+        repo_id,
+        device=dev,
+        dtype=dtype,
+        attn_implementation=attn,
+        max_seq_len=1024,
+    )
 
 
 def main() -> None:
