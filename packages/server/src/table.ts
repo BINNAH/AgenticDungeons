@@ -571,7 +571,7 @@ export class Table {
                 });
                 if (narrated.kind === 'live') await narrated.done;
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
-        });
+        }, tts.synthesizeStream ? 'paragraph' : 'sentence');
         return {
             push: delta => chunker.push(delta),
             toolCall: () => {

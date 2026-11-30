@@ -626,7 +626,10 @@ describe('streaming TTS', () => {
             synthesize: async () => ({ data: Buffer.alloc(0), extension: 'wav' }),
             synthesizeStream,
         };
-        const scripted = scriptedLlm(() => ({ text: 'The ancient gate groans open.' }));
+        const narration = 'The ancient gate groans open. Beyond it, a winding path leads through the overgrown courtyard, '
+            + 'past a dry fountain and a row of broken statues. A pale light burns in the highest window of the tower. '
+            + 'For a moment everything is still, and then you hear footsteps on the other side of the wall.';
+        const scripted = scriptedLlm(() => ({ text: narration }));
         const srvGame = createGameServer({ dataDir: dir, llm: scripted.binding, npcBrain: null, tts: streamTts, locationPictures: false, combatPictures: false });
         const app = express();
         app.use('/api', srvGame.router);
@@ -656,6 +659,9 @@ describe('streaming TTS', () => {
             // TTS event arrives while part2 is still blocked (before synthesis completes).
             const clip = await client.waitFor('tts', () => true, since);
             expect(clip.url).toMatch(/^\/api\/audio\/live\/[a-f0-9]{20}$/);
+            expect(clip.text).toBe(narration);
+            expect(synthesizeStream).toHaveBeenCalledTimes(1);
+            expect(synthesizeStream.mock.calls[0]).toEqual([narration, 'Ryan', expect.any(Object)]);
 
             // Start fetching both PCM and WAV live endpoints before releasing part2.
             const pcmRes = await fetch(`${http}${clip.url}`);
@@ -677,13 +683,14 @@ describe('streaming TTS', () => {
             // Replay now hits the disk WAV cache without calling synthesizeStream again.
             const replay = await fetch(`${http}/api/campaigns/${camp.campaign.id}/narration`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: 'The ancient gate groans open.' }),
+                body: JSON.stringify({ text: narration }),
             });
             const lines = (await replay.text()).trim().split('\n').map(l => JSON.parse(l));
             expect(lines).toHaveLength(1);
             expect(lines[0].url).toMatch(/^\/api\/audio\/[a-f0-9]{20}\.wav$/);
             expect(synthesizeStream).toHaveBeenCalledTimes(1);
         } finally {
+            releaseRest();
             client?.close();
             srvGame.close();
             await new Promise(resolve => s.close(resolve));

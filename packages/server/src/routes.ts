@@ -270,7 +270,7 @@ export function createRoutes(deps: RouteDeps): Router {
     router.post('/campaigns/:id/narration', async (req, res) => {
         const campaign = campaignOr404(req.params.id);
         if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
-        const chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000));
+        const chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
         const caster = createVoiceCaster(db, campaign.id, tts);
 
         let gone = false;

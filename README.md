@@ -146,7 +146,10 @@ packages/
 3. The DM calls tools (`move_to`, `unit_action`, `skill_check`, ...). The
    engine resolves them: dice, damage, enemy turns. Everyone at the table sees
    the stream, tool results, and combat events live.
-4. Narration is split at sentence boundaries and voiced as it streams.
+4. Streaming voices (Qwen3-TTS) read whole paragraphs or NPC lines together for
+   more consistent delivery, with audio playing as it is generated. Very long
+   passages still split at sentence boundaries (or words when necessary).
+   Other voices use shorter sentence chunks to start playback quickly.
 
 ### Fair play
 

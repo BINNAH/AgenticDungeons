@@ -164,7 +164,7 @@ describe('SentenceChunker', () => {
     });
 });
 
-describe('NarrationChunker', () => {
+describe.each(['sentence', 'paragraph'] as const)('NarrationChunker (%s)', chunking => {
     it('separates DM narration and spoken NPC lines, stripping the speaker label from speech', () => {
         const text = [
             'Maren leans on her walking stick.',
@@ -175,7 +175,7 @@ describe('NarrationChunker', () => {
             'Smoke rises from the forge.',
         ].join('\n');
         const streamed: VoicedChunk[] = [];
-        const live = new NarrationChunker(c => streamed.push(c));
+        const live = new NarrationChunker(c => streamed.push(c), chunking);
         for (const token of text.match(/\s*[^\s]{1,4}/g)!) live.push(token);
         live.flush();
         expect(streamed).toEqual([
@@ -185,7 +185,7 @@ describe('NarrationChunker', () => {
             { speaker: null, text: 'Smoke rises from the forge.' },
         ]);
         // Replay must produce identical chunks so AudioCache hits.
-        expect(voicedChunks(text)).toEqual(streamed);
+        expect(voicedChunks(text, chunking)).toEqual(streamed);
     });
 
     it('keeps non-dialogue bold labels, narrator labels, and code blocks as DM narration', () => {
@@ -197,7 +197,7 @@ describe('NarrationChunker', () => {
             '**Elder Maren:** "Not dialogue inside code."',
             '```',
         ].join('\n');
-        const chunks = voicedChunks(text);
+        const chunks = voicedChunks(text, chunking);
         expect(chunks.every(c => c.speaker === null)).toBe(true);
         expect(chunks.map(c => c.text).join(' ')).toContain('Loot: A dented iron dagger.');
         expect(chunks.map(c => c.text).join(' ')).toContain('A locked chest.');
@@ -213,7 +213,7 @@ describe('NarrationChunker', () => {
             'Dust rains from the ceiling.',
         ].join('\n');
         const streamed: VoicedChunk[] = [];
-        const live = new NarrationChunker(c => streamed.push(c));
+        const live = new NarrationChunker(c => streamed.push(c), chunking);
         for (const token of text.match(/\s*[^\s]{1,3}/g)!) live.push(token);
         live.flush();
         expect(streamed).toEqual([
@@ -222,7 +222,66 @@ describe('NarrationChunker', () => {
             { speaker: 'Elder Maren', direction: 'weary sigh', text: '"We warned you not to touch the seal."' },
             { speaker: null, text: 'Dust rains from the ceiling.' },
         ]);
-        expect(voicedChunks(text)).toEqual(streamed);
+        expect(voicedChunks(text, chunking)).toEqual(streamed);
+    });
+});
+
+describe('paragraph narration', () => {
+    it('keeps sentences and clauses together until a paragraph ends, including soft line wraps', () => {
+        const first = 'The late afternoon sun leans low over the dusty village square, casting long amber shadows.\nA bell rings. Nobody stirs.';
+        const second = 'Then a shutter opens. Someone is watching you.';
+        const chunks: VoicedChunk[] = [];
+        const live = new NarrationChunker(c => chunks.push(c), 'paragraph');
+        for (const ch of first) live.push(ch);
+        expect(chunks).toEqual([]);
+        for (const ch of '\r\n \t\r\n') live.push(ch);
+        expect(chunks).toEqual([{ speaker: null, text: speakable(first) }]);
+        live.push(second);
+        expect(chunks).toHaveLength(1);
+        live.flush();
+        expect(chunks).toEqual([
+            { speaker: null, text: speakable(first) },
+            { speaker: null, text: second },
+        ]);
+        expect(voicedChunks(`${first}\r\n \t\r\n${second}`, 'paragraph')).toEqual(chunks);
+    });
+
+    it('flushes at tool calls and clears delivery cues for the following segment', () => {
+        const chunks: VoicedChunk[] = [];
+        const live = new NarrationChunker(c => chunks.push(c), 'paragraph');
+        live.push('*(hushed)* You lift the latch. The door resists.');
+        expect(chunks).toEqual([]);
+        live.resetSegment();
+        expect(chunks).toEqual([{ speaker: null, direction: 'hushed', text: 'You lift the latch. The door resists.' }]);
+        live.push('The lock gives way. Beyond it lies an empty room.');
+        expect(chunks).toHaveLength(1);
+        live.flush();
+        expect(chunks[1]).toEqual({ speaker: null, text: 'The lock gives way. Beyond it lies an empty room.' });
+    });
+
+    it('bounds long passages without losing words, with identical splits for live text and replay', () => {
+        const sentence = 'The winding road leads past the old mill and into a forest of ancient trees. ';
+        const texts = [
+            sentence.repeat(24),
+            'fog '.repeat(260), // no sentence boundary: fall back to whole words
+            'weather-beaten '.repeat(160), // character ceiling before the word ceiling
+            `${'fog '.repeat(119)}mist\n\n${sentence}`, // paragraph at the size ceiling
+            `${sentence}${'weather-beaten '.repeat(60)}\n${' '.repeat(50)}\n${sentence}`, // padded paragraph break near the character ceiling
+        ];
+        for (const text of texts) {
+            const replay = voicedChunks(text, 'paragraph');
+            expect(replay.length).toBeGreaterThan(1);
+            expect(replay.map(c => c.text).join(' ')).toBe(speakable(text));
+            expect(replay.every(c => c.text.length <= 1000 && c.text.split(/\s+/).length <= 120)).toBe(true);
+            for (const size of [1, 4, 73, text.length]) {
+                const chunks: VoicedChunk[] = [];
+                const live = new NarrationChunker(c => chunks.push(c), 'paragraph');
+                for (let i = 0; i < text.length; i += size) live.push(text.slice(i, i + size));
+                live.flush();
+                expect(chunks).toEqual(replay);
+            }
+        }
+        expect(voicedChunks(sentence.repeat(24), 'paragraph').every(c => c.text.endsWith('.'))).toBe(true);
     });
 });
 

@@ -387,6 +387,60 @@ export class SentenceChunker {
     }
 }
 
+const PARAGRAPH_MAX_WORDS = 120;
+const PARAGRAPH_MAX_CHARS = 1000;
+
+/**
+ * Streaming audio can start before a whole clip is synthesized, so keep the
+ * paragraph's context together. Bound unusually long paragraphs for Qwen's
+ * finite text + audio KV cache, preferring a sentence end over a word boundary.
+ */
+class ParagraphChunker {
+    private buffer = '';
+
+    constructor(private readonly onChunk: (text: string) => void) {}
+
+    push(delta: string): void {
+        this.buffer += delta;
+        while (true) {
+            const cut = this.nextCut();
+            if (cut <= 0) break;
+            this.emit(this.buffer.slice(0, cut));
+            this.buffer = this.buffer.slice(cut);
+        }
+    }
+
+    private nextCut(): number {
+        const paragraph = /\r?\n[ \t]*\r?\n/.exec(this.buffer);
+        const paragraphCut = paragraph ? paragraph.index + paragraph[0].length : -1;
+        // Examine a fixed prefix so token-sized deltas and replay split alike.
+        const prefix = this.buffer.slice(0, PARAGRAPH_MAX_CHARS);
+        const words = [...prefix.matchAll(/\S+\s/g)];
+        const wordLimit = words[PARAGRAPH_MAX_WORDS - 1];
+        const limitReachedAt = wordLimit ? wordLimit.index + wordLimit[0].length
+            : this.buffer.length >= PARAGRAPH_MAX_CHARS ? PARAGRAPH_MAX_CHARS : -1;
+        if (paragraphCut > 0 && (limitReachedAt < 0 || paragraphCut <= limitReachedAt)) return paragraphCut;
+        if (limitReachedAt < 0) return -1;
+        const lastWord = words.at(-1);
+        const limit = wordLimit ? limitReachedAt : lastWord ? lastWord.index + lastWord[0].length : limitReachedAt;
+        const sentences = [...this.buffer.slice(0, limit).matchAll(/[.!?]["'”’)\]]?\s/g)];
+        const lastSentence = sentences.at(-1);
+        return lastSentence ? lastSentence.index + lastSentence[0].length : limit;
+    }
+
+    flush(): void {
+        this.emit(this.buffer);
+        this.buffer = '';
+    }
+
+    private emit(text: string): void {
+        const clean = speakable(text);
+        if (clean.length >= 2) this.onChunk(clean);
+    }
+}
+
+export type NarrationChunking = 'sentence' | 'paragraph';
+
 /** A chunk of text to synthesize, attributed to an NPC speaker or null for the DM narrator. */
 export interface VoicedChunk {
     text: string;
@@ -510,7 +564,8 @@ function couldBeNarrationDirection(buf: string): boolean {
  * `**Name** *(tone)*: "..."`, and `*(mood)* Narration...` lines. Narration uses
  * `speaker: null`; spoken NPC lines strip the speaker label and stage direction
  * and emit under that speaker's name, flushing cleanly at every speaker or mood
- * transition so different voices/deliveries never share one audio clip.
+ * transition so different voices/deliveries never share one audio clip. Use
+ * paragraph chunking for streaming audio, sentence chunking for buffered audio.
  */
 export class NarrationChunker {
     private mode: 'line_start' | 'narration' | 'dialogue' = 'line_start';
@@ -518,24 +573,18 @@ export class NarrationChunker {
     private speaker: string | null = null;
     private direction: string | null = null;
     private inCodeFence = false;
-    private inner: SentenceChunker;
+    private inner: SentenceChunker | ParagraphChunker;
 
     constructor(
         private readonly onChunk: (chunk: VoicedChunk) => void,
-        firstMinWords = 3,
-        minWords = 25,
-        firstClauseMinWords = 10,
+        chunking: NarrationChunking = 'sentence',
     ) {
-        this.inner = new SentenceChunker(
-            text => this.onChunk({
-                text,
-                speaker: this.speaker,
-                ...(this.direction ? { direction: this.direction } : {}),
-            }),
-            firstMinWords,
-            minWords,
-            firstClauseMinWords,
-        );
+        const emit = (text: string) => this.onChunk({
+            text,
+            speaker: this.speaker,
+            ...(this.direction ? { direction: this.direction } : {}),
+        });
+        this.inner = chunking === 'paragraph' ? new ParagraphChunker(emit) : new SentenceChunker(emit);
     }
 
     push(delta: string): void {
@@ -651,7 +700,7 @@ export class NarrationChunker {
     /** Flush current text and reset first-chunk pacing for a new narration segment (e.g. after a tool call). */
     resetSegment(): void {
         this.flush();
-        this.inner.resetPacing();
+        if (this.inner instanceof SentenceChunker) this.inner.resetPacing();
     }
 }
 
@@ -659,9 +708,9 @@ export class NarrationChunker {
  * A finished message cut into the same speaker-attributed chunks live narration
  * made while it streamed, so replaying it reuses the cached audio.
  */
-export function voicedChunks(text: string): VoicedChunk[] {
+export function voicedChunks(text: string, chunking: NarrationChunking = 'sentence'): VoicedChunk[] {
     const chunks: VoicedChunk[] = [];
-    const chunker = new NarrationChunker(chunk => chunks.push(chunk));
+    const chunker = new NarrationChunker(chunk => chunks.push(chunk), chunking);
     for (const piece of text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
     chunker.flush();
     return chunks;
