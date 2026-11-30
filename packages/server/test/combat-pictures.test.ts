@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameDB, type CombatEvent } from '@agentic-dungeons/engine';
-import { CombatPictures, combatMoment, combatPrompt, type CombatSnapshot } from '../src/images/combat';
+import { CombatPictures, combatMoment, combatPrompt, combatPromptFromBrief, writeCombatBrief, type CombatSnapshot } from '../src/images/combat';
 import { ImageQueue } from '../src/images/queue';
 import type { ImageRequest } from '../src/images/comfyui';
+import type { LlmBinding } from '../src/llm';
 import { SessionStore } from '../src/store';
-import { TINY_PNG } from './helpers';
+import { scriptedLlm, TINY_PNG } from './helpers';
 
 const opening: CombatEvent[] = [
     { type: 'combat_start', round: 1 },
@@ -40,11 +41,16 @@ beforeEach(() => {
 });
 afterEach(() => { sqlite.close(); rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); });
 
-function setup(generate: (request: ImageRequest) => Promise<Buffer> = async () => TINY_PNG) {
+function setup(
+    generate: (request: ImageRequest) => Promise<Buffer> = async () => TINY_PNG,
+    opts?: { llm?: LlmBinding | null; hooks?: { before?: () => Promise<void>; after?: () => Promise<void> } },
+) {
     const images = { name: 'fake', generate: vi.fn(generate), release: vi.fn(async () => {}) };
     const updates = vi.fn();
-    const queue = new ImageQueue(images);
-    const pictures = new CombatPictures({ store, queue, dir, width: 96, height: 64, urlFor: f => `/pics/${f}`, onUpdate: updates });
+    const queue = new ImageQueue(images, opts?.hooks);
+    const pictures = new CombatPictures({
+        store, queue, llm: opts?.llm, dir, width: 96, height: 64, urlFor: f => `/pics/${f}`, onUpdate: updates,
+    });
     const capture = (id: string, events: CombatEvent[], round = 1) => {
         const before = { ...snapshot, state: { ...snapshot.state, combat: { active: true, round, currentTurn: 0, enemies: [], initiative: [], log: [] } } };
         pictures.capture(sessionId, id, events, before, snapshot.state);
@@ -60,17 +66,91 @@ describe('combat artwork selection', () => {
         expect(combatMoment([crit])).toMatchObject({ kind: 'critical', eventIndex: 0 });
         expect(combatMoment([crit, kill])).toMatchObject({ kind: 'finisher', eventIndex: 1, action: expect.stringContaining('Fire Bolt') });
         expect(combatMoment([{ ...kill, spell: 'Magic Missile' }])).toMatchObject({ kind: 'finisher', action: expect.stringContaining('casts Magic Missile') });
-        expect(combatMoment([...opening, crit, kill])).toMatchObject({ kind: 'opening', actors: ['Aria', 'Goblin'] });
+        expect(combatMoment([...opening, crit, kill])).toMatchObject({
+            kind: 'opening', actors: ['Aria', 'Goblin'], allies: ['Aria'], enemies: ['Goblin'],
+        });
     });
 
-    it('keeps the opening cast and appearances even when the action already ended combat', () => {
+    it('stages opposing sides separately, enriches SRD enemies, and excludes secrets', () => {
         const prompt = combatPrompt(combatMoment([...opening, kill])!, snapshot, snapshot.state);
+        expect(prompt).toContain('Left side of frame');
+        expect(prompt).toContain('Right side of frame');
         expect(prompt).toContain('copper braid, green eyes');
-        expect(prompt).toContain('Goblin');
+        expect(prompt).toContain('small hostile goblin');
+        expect(prompt).toContain('scrawny green-skinned goblin');
+        expect(prompt).toContain('scimitar');
         expect(prompt).toContain('Forest Trail');
         expect(prompt).toContain('before any attacks land');
+        expect(prompt).not.toContain('Aria');
         expect(prompt).not.toContain('SECRET');
-        expect(prompt).not.toContain('falls defeated');
+        expect(prompt).not.toContain('collapses defeated');
+    });
+
+    it('includes matching encounter positioning on openings and skips unrelated encounters', () => {
+        const caveState = {
+            ...snapshot.state,
+            currentLocationId: 'cave_entrance',
+            enemies: [{ id: 'g1', name: 'Goblin Lookout', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25, srd_index: 'goblin' }],
+        };
+        const lookoutOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'Aria', characterType: 'pc', roll: 15, modifier: 2, total: 17 },
+                { name: 'Goblin Lookout', characterType: 'npc', roll: 12, modifier: 2, total: 14 },
+            ] },
+        ];
+        const matchingPrompt = combatPrompt(combatMoment(lookoutOpening)!, { ...snapshot, state: caveState }, caveState);
+        expect(matchingPrompt).toContain('Enemy positioning: A single goblin crouches behind a rock near the entrance');
+        expect(matchingPrompt).toContain('small hostile goblin');
+        expect(matchingPrompt).not.toContain('Perception DC 12');
+
+        const unrelatedOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'Aria', characterType: 'pc', roll: 15, modifier: 2, total: 17 },
+                { name: 'Wolf', characterType: 'npc', roll: 12, modifier: 2, total: 14 },
+            ] },
+        ];
+        const unrelatedState = {
+            ...snapshot.state,
+            currentLocationId: 'cave_entrance',
+            enemies: [{ id: 'w1', name: 'Wolf', hp: 11, hp_max: 11, ac: 13, attack_bonus: 4, damage: '2d4+2', cr: 0.25, srd_index: 'wolf' }],
+        };
+        const unrelatedPrompt = combatPrompt(combatMoment(unrelatedOpening)!, { ...snapshot, state: unrelatedState }, unrelatedState);
+        expect(unrelatedPrompt).not.toContain('crouches behind a rock');
+        expect(unrelatedPrompt).toContain('snarling gray timber wolf');
+    });
+
+    it('groups duplicate enemies cleanly and frames directional clashes for highlights', () => {
+        const hordeOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'Aria', characterType: 'pc', roll: 18, modifier: 2, total: 20 },
+                { name: 'Goblin 1', characterType: 'npc', roll: 12, modifier: 2, total: 14 },
+                { name: 'Goblin 2', characterType: 'npc', roll: 11, modifier: 2, total: 13 },
+                { name: 'Goblin 3', characterType: 'npc', roll: 10, modifier: 2, total: 12 },
+            ] },
+        ];
+        const openingPrompt = combatPrompt(combatMoment(hordeOpening)!, snapshot, snapshot.state);
+        expect(openingPrompt).toContain('three small hostile goblins');
+        expect(openingPrompt).not.toContain('Goblin 1');
+
+        const critPrompt = combatPrompt(combatMoment([crit])!, snapshot, snapshot.state);
+        expect(critPrompt).toContain('Attacker (left');
+        expect(critPrompt).toContain('Target (right');
+        expect(critPrompt).toContain('Fire Bolt');
+        expect(critPrompt).not.toContain('Aria');
+    });
+
+    it('rewrites combat prompts through the optional LLM brief helper', async () => {
+        const llm = scriptedLlm(() => ({ text: 'From over the fighter’s shoulder on the left, a small snarling goblin aims a shortbow across the mossy cavern.' }));
+        const draft = combatPrompt(combatMoment(opening)!, snapshot, snapshot.state);
+        const brief = await writeCombatBrief(llm.binding, draft);
+        expect(brief).toContain('snarling goblin');
+        expect(llm.calls[0].systemPrompt).toContain('opposing sides');
+        const finalPrompt = combatPromptFromBrief(brief, 'opening');
+        expect(finalPrompt).toContain('Dramatic fantasy battle illustration');
+        expect(finalPrompt).toContain(brief);
     });
 });
 
@@ -168,6 +248,36 @@ describe('CombatPictures', () => {
             expect(existsSync(join(dir, file))).toBe(false);
             expect(updates).toHaveBeenCalledOnce(); // pending only
         }
+    });
+
+    it('rewrites combat prompts via llm before running GPU unload hooks, and falls back on llm failure', async () => {
+        const order: string[] = [];
+        const llm = scriptedLlm(() => {
+            order.push('llm-brief');
+            return { text: 'The copper-braided fighter braces on the left as a snarling goblin aims from the cave shadows on the right.' };
+        });
+        const first = setup(async () => { order.push('paint'); return TINY_PNG; }, {
+            llm: llm.binding,
+            hooks: {
+                before: async () => { order.push('gpu-before'); },
+                after: async () => { order.push('gpu-after'); },
+            },
+        });
+        first.capture('start', opening);
+        await first.pictures.idle();
+        expect(order).toEqual(['llm-brief', 'gpu-before', 'paint', 'gpu-after']);
+        expect(first.images.generate.mock.calls[0][0].prompt).toContain('copper-braided fighter braces on the left');
+
+        // Empty/failed brief falls back to structured prompt without failing the picture or tripping backoff.
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const brokenLlm = scriptedLlm(() => ({ text: '' }));
+        const second = setup(async () => TINY_PNG, { llm: brokenLlm.binding });
+        second.capture('start-2', opening);
+        await second.pictures.idle();
+        expect(second.images.generate).toHaveBeenCalledOnce();
+        expect(second.images.generate.mock.calls[0][0].prompt).toContain('Left side of frame');
+        expect(second.pictures.list(sessionId).find(p => p.toolCallId === 'start-2')?.status).toBe('ready');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('painting combat from structured prompt'));
     });
 });
 

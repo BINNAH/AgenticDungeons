@@ -116,7 +116,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         : null;
 
     const combatPictures = imageQueue && opts.combatPictures !== false ? new CombatPictures({
-        store, queue: imageQueue, dir: combatPictureDir,
+        store, queue: imageQueue, llm, dir: combatPictureDir,
         width: opts.combatPictureSize?.width ?? 1344, height: opts.combatPictureSize?.height ?? 768,
         urlFor: file => `${mountPath}/combat-pictures/${file}`,
         onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'combat_picture', sessionId, picture }),
