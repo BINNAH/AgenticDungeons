@@ -328,7 +328,7 @@ describe('createVoiceCaster', () => {
         const db = new GameDB(':memory:');
         try {
             const campaign = startCampaignFromTemplate(db, 'goblin_cave')!;
-            db.setCampaignDmVoice(campaign.id, 'bf_alice');
+            db.setDmVoiceSettings({ voice: 'bf_alice' });
             const caster = createVoiceCaster(db, campaign.id, fakeTts(kokoroVoices));
 
             // Elder Maren's preferred voice is taken by the DM -> picks another British Female voice.
@@ -387,6 +387,48 @@ describe('createVoiceCaster', () => {
             expect(kokoroVoices.find(v => v.id === femaleVoice)?.gender).toBe('Female');
         } finally {
             db.close();
+        }
+    });
+
+    it('shares DM settings across existing/new campaigns and restarts, while keeping NPC tuning separate', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-voices-'));
+        const path = join(dir, 'game.db');
+        let db = new GameDB(path);
+        const provider: TtsProvider = { ...fakeTts(kokoroVoices), supportsInstructions: true };
+        try {
+            const first = startCampaignFromTemplate(db, 'goblin_cave')!;
+            const second = startCampaignFromTemplate(db, 'goblin_cave')!;
+            // Existing campaign overrides must not shadow later global edits.
+            db.setCampaignDmVoice(second.id, 'bf_alice');
+            db.setVoiceProfile(second.id, '__dm__', { speed: 0.8, style: 'Old style' });
+            const firstCaster = createVoiceCaster(db, first.id, provider);
+            const secondCaster = createVoiceCaster(db, second.id, provider);
+            await firstCaster.update('Brin', { voice: 'am_onyx', speed: 0.9, style: 'Gruff' });
+            const saved = { voice: 'bm_daniel', speed: 1.2, style: 'Quick and warm' };
+            await firstCaster.update(null, saved);
+            expect(await secondCaster.resolve(null, 'hushed')).toMatchObject({
+                ...saved, instructions: 'Quick and warm. Delivery: hushed.',
+            });
+            const third = db.createCampaign({ name: 'New campaign' });
+            expect(await createVoiceCaster(db, third.id, provider).resolve(null)).toMatchObject(saved);
+            expect(await firstCaster.resolve('Brin')).toMatchObject({ voice: 'am_onyx', speed: 0.9, style: 'Gruff' });
+            expect(await secondCaster.resolve('Brin')).toMatchObject({ speed: 1, style: '' });
+
+            db.close();
+            db = new GameDB(path);
+            const reopened = createVoiceCaster(db, second.id, provider);
+            expect(await reopened.resolve(null)).toMatchObject(saved);
+            // Partial edits preserve the other values, and empty style explicitly opts out.
+            expect(await reopened.update(null, { style: '' })).toMatchObject({ ...saved, style: '' });
+            expect((await reopened.resolve(null)).instructions).toBeUndefined();
+            const defaults = { voice: provider.defaultVoice, speed: 1, style: DEFAULT_DM_STYLE };
+            expect(await reopened.update(null, { voice: null, speed: null, style: null })).toMatchObject(defaults);
+            db.close();
+            db = new GameDB(path);
+            expect(await createVoiceCaster(db, first.id, provider).resolve(null)).toMatchObject(defaults);
+        } finally {
+            db.close();
+            rmSync(dir, { recursive: true, force: true });
         }
     });
 

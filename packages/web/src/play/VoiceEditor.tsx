@@ -121,7 +121,7 @@ export function VoiceEditorModal({ campaignId, speaker, onClose, onSaved }: {
                 speed,
                 style: initial.supportsInstructions ? style : undefined,
             });
-            toast(`Saved ${isDm ? 'Dungeon Master' : `${updated.speaker}'s`} voice`, 'success');
+            toast(isDm ? 'Saved Dungeon Master voice for all campaigns' : `Saved ${updated.speaker}'s voice`, 'success');
             onSaved?.(updated);
             onClose();
         } catch (err) {
@@ -138,7 +138,7 @@ export function VoiceEditorModal({ campaignId, speaker, onClose, onSaved }: {
                 <>
                     <Button tone="ghost" onClick={onClose}>Cancel</Button>
                     <Button tone="amber" onClick={handleSave} disabled={loading || saving || !initial}>
-                        {saving ? 'Saving…' : 'Save'}
+                        {saving ? 'Saving…' : isDm ? 'Save for all campaigns' : 'Save'}
                     </Button>
                 </>
             }
@@ -150,6 +150,7 @@ export function VoiceEditorModal({ campaignId, speaker, onClose, onSaved }: {
             ) : (
                 <div className="space-y-4">
                     {error && <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">{error}</p>}
+                    {isDm && <p className="text-xs text-dim">Voice, speed, and style are saved for all campaigns on this server, across devices and restarts.</p>}
 
                     {/* Voice picker */}
                     <div>

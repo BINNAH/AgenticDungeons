@@ -163,7 +163,7 @@ export interface DyingState {
     stable: boolean;
 }
 
-/** Per-speaker voice tuning (DM narrator, NPC, or PC) stored in GameState. */
+/** Voice tuning for the shared DM narrator or a campaign's NPC/PC. */
 export interface VoiceProfile {
     /** Playback speed multiplier (0.5–2.0, default 1.0). */
     speed?: number;
@@ -195,9 +195,9 @@ export interface GameState {
      */
     npcVoices?: Record<string, string>;
     /**
-     * Per-speaker voice tuning (speed + baseline style) keyed by "__dm__" for
-     * the Dungeon Master, template NPC id, party character id, or lowercase
-     * improvised NPC name.
+     * Per-speaker voice tuning (speed + baseline style) keyed by template NPC id,
+     * party character id, or lowercase improvised NPC name. Legacy "__dm__"
+     * entries are migrated to shared narrator settings when opening the database.
      */
     voiceProfiles?: Record<string, VoiceProfile>;
     /**

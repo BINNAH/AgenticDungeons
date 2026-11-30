@@ -56,6 +56,13 @@ an optional dependency that pulls in an ML runtime (a few hundred MB). The
 model itself (~90 MB) downloads on first use. Skip it with
 `npm install --omit=optional` if you use an external TTS server or no voice.
 
+The Dungeon Master voice editor saves the narrator's voice, talking speed,
+and baseline style for **all campaigns on the server**. These settings live
+in the game database and survive restarts and switching devices. Existing
+installations carry over the saved DM configuration from the most recently
+updated campaign that has one. NPC voice tuning and the narration on/off
+switch remain per campaign; each player can also mute their own device.
+
 ### Voice input
 
 Tap the mic beside the message box to dictate your turn, then tap it again to

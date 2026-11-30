@@ -17,7 +17,7 @@ import {
 } from '@agentic-dungeons/engine';
 import type { TtsProvider, TtsVoice } from './index';
 
-/** Profile key in `GameState.voiceProfiles` for the Dungeon Master narrator. */
+/** Resolved speaker key for the shared Dungeon Master narrator. */
 export const DM_VOICE_KEY = '__dm__';
 
 /** Default baseline delivery prompt for the DM narrator when a provider supports `instructions`. */
@@ -141,7 +141,7 @@ function castVoice(
 }
 
 export interface ResolvedVoice {
-    /** Normalized key in `GameState.voiceProfiles` (`__dm__`, template NPC id, PC id, or lowercase NPC name). */
+    /** Speaker key (`__dm__` for the shared narrator; otherwise a campaign voice profile key). */
     key: string;
     /** Resolved speaker display name, or null for the DM narrator. */
     speaker: string | null;
@@ -170,7 +170,7 @@ export interface VoiceCaster {
     voiceFor(speaker: string | null): Promise<string>;
     /** Resolve voice id, speed, baseline style, and combined delivery instructions for a speaker + optional cue. */
     resolve(speaker: string | null, direction?: string): Promise<ResolvedVoice>;
-    /** Update a speaker's cast voice, speed, and/or baseline style, returning the updated resolved settings. */
+    /** Update shared DM settings or a campaign speaker's tuning, returning the resolved settings. */
     update(speaker: string | null, patch: VoiceSettingsUpdate): Promise<ResolvedVoice>;
 }
 
@@ -185,15 +185,13 @@ function effectiveStyle(profile: VoiceProfile | undefined, defaultStyle: string)
  */
 export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvider): VoiceCaster {
     async function resolve(speaker: string | null, direction?: string): Promise<ResolvedVoice> {
-        const dmVoice = db.getCampaignDmVoice(campaignId) ?? tts.defaultVoice;
-        const state = db.loadGameState(campaignId);
-        const profiles = state.voiceProfiles ?? {};
+        const dmSettings = db.getDmVoiceSettings();
+        const dmVoice = dmSettings.voice ?? tts.defaultVoice;
         const trimmed = speaker?.trim() || '';
 
         if (!trimmed) {
-            const profile = profiles[DM_VOICE_KEY];
-            const speed = clampVoiceSpeed(profile?.speed);
-            const style = effectiveStyle(profile, DEFAULT_DM_STYLE);
+            const speed = clampVoiceSpeed(dmSettings.speed);
+            const style = effectiveStyle(dmSettings, DEFAULT_DM_STYLE);
             const instructions = tts.supportsInstructions
                 ? composeVoiceInstructions(style, direction)
                 : (direction?.trim() || undefined);
@@ -208,6 +206,8 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
             };
         }
 
+        const state = db.loadGameState(campaignId);
+        const profiles = state.voiceProfiles ?? {};
         const voices = await getVoices(tts);
         const voiceIds = new Set(voices.map(v => v.id));
 
@@ -268,11 +268,18 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
 
         async update(speaker: string | null, patch: VoiceSettingsUpdate): Promise<ResolvedVoice> {
             const current = await resolve(speaker);
+            if (current.speaker === null) {
+                const prev = db.getDmVoiceSettings();
+                db.setDmVoiceSettings({
+                    voice: patch.voice === undefined ? prev.voice : patch.voice,
+                    speed: patch.speed === undefined ? prev.speed : (patch.speed ?? undefined),
+                    style: patch.style === undefined ? prev.style : (patch.style ?? undefined),
+                });
+                return resolve(null);
+            }
             if (patch.voice !== undefined) {
                 const nextVoice = patch.voice?.trim() || null;
-                if (current.speaker === null) {
-                    db.setCampaignDmVoice(campaignId, nextVoice);
-                } else if (current.characterId) {
+                if (current.characterId) {
                     db.setCharacterVoice(current.characterId, nextVoice);
                 } else if (nextVoice) {
                     db.setNpcVoice(campaignId, current.key, nextVoice);

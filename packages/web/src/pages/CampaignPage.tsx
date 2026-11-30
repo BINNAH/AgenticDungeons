@@ -147,7 +147,10 @@ function VoiceSettings({ detail, onChange }: { detail: CampaignDetail; onChange:
                 <Toggle label="Narration" checked={detail.tts.enabled} onChange={v => update({ enabled: v })} />
             </div>
             <div className="flex items-center gap-2 px-4 py-3">
-                <div className="flex-1 text-sm text-ink">Narrator voice</div>
+                <div className="flex-1">
+                    <div className="text-sm text-ink">Narrator voice</div>
+                    <div className="text-[11px] text-dim">Saved for all campaigns on this server.</div>
+                </div>
                 <select className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink max-w-48" disabled={!detail.tts.enabled}
                     value={detail.tts.dmVoice ?? ''} onChange={e => update({ dmVoice: e.target.value || null })}>
                     <option value="">Default ({status.tts.defaultVoice})</option>

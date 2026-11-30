@@ -124,6 +124,35 @@ describe('REST setup', () => {
         expect((await api('GET', '/campaigns/nope')).status).toBe(404);
     });
 
+    it('saves DM tuning globally through both voice controls and uses it for another campaign narration', async () => {
+        const other = (await api('POST', '/campaigns', { name: 'Shared voice' })).body.campaign;
+        const saved = { voice: 'bm_george', speed: 1.2, style: 'Warm and brisk' };
+        try {
+            const updated = await api('PUT', `/campaigns/${campaignId}/voice-settings`, { speaker: null, ...saved });
+            expect(updated.status).toBe(200);
+            expect((await api('GET', `/campaigns/${other.id}/voice-settings`)).body).toMatchObject(saved);
+            expect((await api('GET', `/campaigns/${other.id}`)).body.tts.dmVoice).toBe(saved.voice);
+            const fresh = (await api('POST', '/campaigns', { name: 'After saving voice' })).body.campaign;
+            expect((await api('GET', `/campaigns/${fresh.id}/voice-settings`)).body).toMatchObject(saved);
+
+            const replay = await api('POST', `/campaigns/${other.id}/narration`, { text: 'A shared narrator greets you.' });
+            expect(replay.status).toBe(200);
+            expect(replay.body).toMatchObject({ speed: 1.2 });
+            expect(synthesize).toHaveBeenLastCalledWith('A shared narrator greets you.', 'bm_george');
+
+            // The quick voice picker updates only the shared voice, while the toggle stays local.
+            const quick = await api('PUT', `/campaigns/${other.id}/tts`, { enabled: false, dmVoice: 'bf_alice' });
+            expect(quick.body).toEqual({ enabled: false, dmVoice: 'bf_alice' });
+            expect((await api('GET', `/campaigns/${campaignId}/voice-settings`)).body).toMatchObject({ ...saved, voice: 'bf_alice' });
+            expect((await api('GET', `/campaigns/${campaignId}`)).body.tts).toEqual({ enabled: true, dmVoice: 'bf_alice' });
+
+            expect((await api('PUT', `/campaigns/${other.id}/voice-settings`, { voice: 'bad', speed: 3 })).status).toBe(400);
+            expect((await api('GET', `/campaigns/${campaignId}/voice-settings`)).body).toMatchObject({ ...saved, voice: 'bf_alice' });
+        } finally {
+            await api('PUT', `/campaigns/${campaignId}/voice-settings`, { voice: null, speed: null, style: null });
+        }
+    });
+
     it('creates the focused roster and rejects unavailable or missing classes without saving a character', async () => {
         for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric']) {
             const res = await api('POST', '/characters', { name: `Roster ${cls}`, class: ` ${cls.toUpperCase()} ` });

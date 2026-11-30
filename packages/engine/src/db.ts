@@ -15,7 +15,7 @@ import { getArmor, calculateArmorAC } from './srd';
 import {
     emptyGameState,
     type Campaign, type CampaignCharacter, type Character, type CharacterInventory,
-    type CharacterStats, type GameState, type SpellSlotState,
+    type CharacterStats, type GameState, type SpellSlotState, type VoiceProfile,
 } from './types';
 
 export interface CreateCharacterInput {
@@ -182,6 +182,30 @@ export class GameDB {
         const ccCols = columnNames('campaign_characters');
         addColumn('campaign_characters', ccCols, 'auto_combat', 'INTEGER NOT NULL DEFAULT 0');
         addColumn('campaign_characters', ccCols, 'player', 'TEXT');
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS dm_voice_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                voice_id TEXT,
+                speed REAL,
+                style TEXT
+            )
+        `);
+        // Seed once from the most recently updated campaign with saved DM tuning.
+        // Keep legacy campaign data intact; future edits use this shared row.
+        if (!this.db.prepare('SELECT id FROM dm_voice_settings WHERE id = 1').get()) {
+            let settings: VoiceProfile & { voice?: string | null } = {};
+            for (const campaign of this.listCampaigns()) {
+                const voice = this.getCampaignDmVoice(campaign.id);
+                const profile = this.loadGameState(campaign.id).voiceProfiles?.__dm__;
+                if (voice || profile) {
+                    settings = { voice, ...profile };
+                    break;
+                }
+            }
+            // Save even the defaults so a later reset never reimports legacy settings.
+            this.setDmVoiceSettings(settings);
+        }
     }
 
     // ── Campaign CRUD ────────────────────────────────────────────
@@ -642,18 +666,42 @@ export class GameDB {
         return recovered;
     }
 
-    // ── Voice & TTS settings (stored on campaign/character rows) ──
+    // ── Voice & TTS settings ────────────────────────────────────
+
+    /** Shared narrator settings for every campaign on this server. */
+    getDmVoiceSettings(): VoiceProfile & { voice: string | null } {
+        const row = this.db.prepare('SELECT voice_id, speed, style FROM dm_voice_settings WHERE id = 1').get() as
+            { voice_id: string | null; speed: number | null; style: string | null };
+        return {
+            voice: row.voice_id,
+            ...(row.speed !== null ? { speed: row.speed } : {}),
+            ...(row.style !== null ? { style: row.style } : {}),
+        };
+    }
+
+    /** Replace shared narrator settings; omitted fields use provider/application defaults. */
+    setDmVoiceSettings(settings: VoiceProfile & { voice?: string | null }): void {
+        const speed = typeof settings.speed === 'number' && Number.isFinite(settings.speed)
+            ? Math.round(Math.max(0.5, Math.min(2, settings.speed)) * 100) / 100
+            : null;
+        this.db.prepare(`
+            INSERT INTO dm_voice_settings (id, voice_id, speed, style) VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET voice_id = excluded.voice_id, speed = excluded.speed, style = excluded.style
+        `).run(settings.voice?.trim() || null, speed, settings.style?.trim() ?? null);
+    }
 
     setCharacterVoice(characterId: string, voiceId: string | null): void {
         this.db.prepare('UPDATE characters SET voice_id = ?, updated_at = ? WHERE id = ?')
             .run(voiceId, Date.now(), characterId);
     }
 
+    /** Legacy campaign override, retained for database compatibility. Use setDmVoiceSettings for new edits. */
     setCampaignDmVoice(campaignId: string, voiceId: string | null): void {
         this.db.prepare('UPDATE campaigns SET dm_voice_id = ?, updated_at = ? WHERE id = ?')
             .run(voiceId, Date.now(), campaignId);
     }
 
+    /** Legacy value used only when migrating to shared narrator settings. */
     getCampaignDmVoice(campaignId: string): string | null {
         const row = this.db.prepare('SELECT dm_voice_id FROM campaigns WHERE id = ?').get(campaignId) as { dm_voice_id: string | null } | undefined;
         return row?.dm_voice_id ?? null;

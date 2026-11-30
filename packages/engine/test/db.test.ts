@@ -118,6 +118,32 @@ describe('GameDB characters', () => {
 });
 
 describe('GameDB schema compatibility', () => {
+    it('migrates the latest saved DM configuration once without changing campaign data', () => {
+        const raw = new Database(':memory:');
+        try {
+            raw.exec(`
+                CREATE TABLE campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL, setting TEXT, dm_notes TEXT,
+                    dm_voice_id TEXT, game_state TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+            `);
+            const insert = raw.prepare('INSERT INTO campaigns VALUES (?, ?, NULL, NULL, ?, ?, 1, ?, ?)');
+            const legacyState = { combat: null, enemies: [], voiceProfiles: { __dm__: { speed: 1.2, style: '' }, brin: { speed: 0.9 } } };
+            insert.run('older', 'Older', 'old-voice', JSON.stringify({ voiceProfiles: { __dm__: { speed: 1.5, style: 'Slow' } } }), 1, null);
+            insert.run('saved', 'Saved', 'Ryan', JSON.stringify(legacyState), 2, null);
+            insert.run('untuned', 'Untuned', null, null, 3, null);
+            insert.run('deleted', 'Deleted', 'deleted-voice', null, 4, 5);
+
+            const db = new GameDB(raw);
+            expect(db.getDmVoiceSettings()).toEqual({ voice: 'Ryan', speed: 1.2, style: '' });
+            expect(db.loadGameState('saved')).toEqual(legacyState);
+            expect(db.getCampaignDmVoice('older')).toBe('old-voice');
+
+            db.setDmVoiceSettings({});
+            expect(new GameDB(raw).getDmVoiceSettings()).toEqual({ voice: null });
+        } finally {
+            raw.close();
+        }
+    });
+
     it('upgrades a database created with the original minimal schema', () => {
         const raw = new Database(':memory:');
         raw.exec(`

@@ -146,7 +146,7 @@ export function createRoutes(deps: RouteDeps): Router {
             sessions: sessionsOf(campaign.id),
             gameState,
             scene: describeScene(gameState, deps.pictureUrl, deps.campaignAssetUrl),
-            tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getCampaignDmVoice(campaign.id) },
+            tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getDmVoiceSettings().voice },
         });
     });
 
@@ -188,8 +188,10 @@ export function createRoutes(deps: RouteDeps): Router {
     router.put('/campaigns/:id/tts', (req, res) => {
         campaignOr404(req.params.id);
         if (typeof req.body?.enabled === 'boolean') db.setTtsEnabled(req.params.id, req.body.enabled);
-        if (req.body?.dmVoice !== undefined) db.setCampaignDmVoice(req.params.id, optionalText(req.body.dmVoice, 100) || null);
-        res.json({ enabled: db.isTtsEnabled(req.params.id), dmVoice: db.getCampaignDmVoice(req.params.id) });
+        if (req.body?.dmVoice !== undefined) {
+            db.setDmVoiceSettings({ ...db.getDmVoiceSettings(), voice: optionalText(req.body.dmVoice, 100) || null });
+        }
+        res.json({ enabled: db.isTtsEnabled(req.params.id), dmVoice: db.getDmVoiceSettings().voice });
     });
 
     /** Read resolved voice settings (cast voice, speed, baseline style) for the DM or any NPC/PC. */
@@ -209,7 +211,7 @@ export function createRoutes(deps: RouteDeps): Router {
         });
     });
 
-    /** Update voice id, talking speed, and/or baseline style for the DM or any NPC/PC. */
+    /** Update shared DM voice/speed/style, or campaign-specific tuning for any NPC/PC. */
     router.put('/campaigns/:id/voice-settings', async (req, res) => {
         const campaign = campaignOr404(req.params.id);
         if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
