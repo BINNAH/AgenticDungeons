@@ -25,8 +25,8 @@ import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
 import type { CombatPictures, CombatSnapshot } from './images/combat';
 import {
-    ILLUSTRATE_SCENE_DESCRIPTION, ILLUSTRATE_SCENE_RULES, ILLUSTRATE_SCENE_TOOL_NAME,
-    illustrateSceneParameters, type ScenePictures,
+    GENERATE_IMAGE_DESCRIPTION, GENERATE_IMAGE_RULES, GENERATE_IMAGE_TOOL_NAME,
+    generateImageParameters, type ScenePictures,
 } from './images/scene';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
@@ -341,10 +341,10 @@ export class Table {
         }));
         if (scenePictures) {
             tools.push({
-                name: ILLUSTRATE_SCENE_TOOL_NAME,
-                label: 'Illustrate Scene',
-                description: ILLUSTRATE_SCENE_DESCRIPTION,
-                parameters: illustrateSceneParameters,
+                name: GENERATE_IMAGE_TOOL_NAME,
+                label: 'Generate Image',
+                description: GENERATE_IMAGE_DESCRIPTION,
+                parameters: generateImageParameters,
                 execute: async (toolCallId: string, rawParams: unknown) => {
                     if (this.illustratedThisTurn) {
                         return {
@@ -384,7 +384,7 @@ export class Table {
             });
         }
 
-        const rules = scenePictures ? `${DM_SYSTEM_PROMPT}\n\n${ILLUSTRATE_SCENE_RULES}` : DM_SYSTEM_PROMPT;
+        const rules = scenePictures ? `${DM_SYSTEM_PROMPT}\n\n${GENERATE_IMAGE_RULES}` : DM_SYSTEM_PROMPT;
 
         this.agent = new Agent({
             initialState: {

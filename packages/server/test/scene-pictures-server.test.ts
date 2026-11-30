@@ -77,7 +77,7 @@ async function joinTable(sessionId: string, characterId?: string): Promise<TestC
     return client;
 }
 
-it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broadcasts to the right table, and survives reload & restart', async () => {
+it('queues generate_image without blocking the turn, enforces 1 per turn, broadcasts to the right table, and survives reload & restart', async () => {
     let finish!: (png: Buffer) => void;
     let delayed = true;
     const images = {
@@ -95,7 +95,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
         {
             toolCalls: [
                 {
-                    name: 'illustrate_scene',
+                    name: 'generate_image',
                     args: {
                         caption: 'The Obsidian Key',
                         description: 'Aria inspects an obsidian key glowing faintly on a stone pedestal.',
@@ -103,7 +103,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
                     },
                 },
                 {
-                    name: 'illustrate_scene',
+                    name: 'generate_image',
                     args: {
                         caption: 'Second Picture Same Turn',
                         description: 'Another angle of the same room.',
@@ -115,13 +115,13 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
     );
 
     player.send({ type: 'say', text: 'I examine the pedestal.' });
-    const firstTool = await player.waitFor('tool_end', m => m.name === 'illustrate_scene');
-    const secondTool = await player.waitFor('tool_end', m => m.name === 'illustrate_scene' && m.id !== firstTool.id);
+    const firstTool = await player.waitFor('tool_end', m => m.name === 'generate_image');
+    const secondTool = await player.waitFor('tool_end', m => m.name === 'generate_image' && m.id !== firstTool.id);
     await player.waitFor('dm_done');
     await player.waitFor('busy', m => !m.busy);
 
-    expect(llm.calls[0].tools?.some(t => t.name === 'illustrate_scene')).toBe(true);
-    expect(llm.calls[0].systemPrompt).toContain('## Illustrations');
+    expect(llm.calls[0].tools?.some(t => t.name === 'generate_image')).toBe(true);
+    expect(llm.calls[0].systemPrompt).toContain('## Images');
     expect(firstTool.result).toContain('Painting "The Obsidian Key"');
     expect(secondTool.result).toContain('limit: 1 per turn');
 
@@ -156,7 +156,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
     replies.push(
         {
             toolCalls: [{
-                name: 'illustrate_scene',
+                name: 'generate_image',
                 args: {
                     caption: 'The Hidden Door',
                     description: 'Stone blocks slide apart revealing a torchlit stairwell.',
@@ -166,7 +166,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
         { text: 'The wall grinds open.' },
     );
     player.send({ type: 'say', text: 'I turn the key in the slot.' });
-    const nextTool = await player.waitFor('tool_end', m => m.name === 'illustrate_scene', since);
+    const nextTool = await player.waitFor('tool_end', m => m.name === 'generate_image', since);
     const nextPainted = await player.waitFor('scene_picture', m => m.picture.toolCallId === nextTool.id && m.picture.status === 'ready', since);
     await player.waitFor('dm_done', () => true, since);
     expect(images.generate).toHaveBeenCalledTimes(2);
@@ -174,7 +174,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
     // Persists through REST reload, WS reconnect, and server restart with images disabled.
     const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { scenePictures: ScenePicture[]; transcript: TranscriptEntry[] };
     expect(history.scenePictures).toEqual([painted.picture, nextPainted.picture]);
-    expect(history.transcript.filter(e => e.kind === 'tool').filter(e => e.name === 'illustrate_scene').map(e => e.toolCallId))
+    expect(history.transcript.filter(e => e.kind === 'tool').filter(e => e.name === 'generate_image').map(e => e.toolCallId))
         .toEqual([firstTool.id, secondTool.id, nextTool.id]);
 
     const reconnected = await joinTable(sessionId);
@@ -188,7 +188,7 @@ it('queues illustrate_scene without blocking the turn, enforces 1 per turn, broa
     expect((await fetch(`${base}${nextPainted.picture.url}`)).status).toBe(200);
 });
 
-it('omits illustrate_scene when scenePictures is disabled or images are unconfigured', async () => {
+it('omits generate_image when scenePictures is disabled or images are unconfigured', async () => {
     for (const [images, enabled] of [[{ name: 'fake', generate: vi.fn(async () => TINY_PNG) }, false], [null, true]] as const) {
         await start(images, enabled);
         const { sessionId, characterId } = setup();
@@ -196,8 +196,8 @@ it('omits illustrate_scene when scenePictures is disabled or images are unconfig
         replies.push({ text: 'You see a quiet village.' });
         player.send({ type: 'say', text: 'I look around.' });
         await player.waitFor('dm_done');
-        expect(llm.calls[0].tools?.some(t => t.name === 'illustrate_scene')).toBe(false);
-        expect(llm.calls[0].systemPrompt).not.toContain('## Illustrations');
+        expect(llm.calls[0].tools?.some(t => t.name === 'generate_image')).toBe(false);
+        expect(llm.calls[0].systemPrompt).not.toContain('## Images');
         await stop();
     }
 });

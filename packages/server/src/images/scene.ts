@@ -1,6 +1,6 @@
 /**
  * DM-requested custom illustrations: wide fantasy paintings queued asynchronously
- * via the `illustrate_scene` tool so the DM can keep narrating while ComfyUI renders.
+ * via the `generate_image` tool so the DM can keep narrating while ComfyUI renders.
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -11,20 +11,20 @@ import type { ScenePicture } from '../protocol';
 import type { SavedScenePicture, SessionStore } from '../store';
 import type { ImageQueue } from './queue';
 
-export const ILLUSTRATE_SCENE_TOOL_NAME = 'illustrate_scene';
+export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 
-export const ILLUSTRATE_SCENE_RULES = `## Illustrations
-- **${ILLUSTRATE_SCENE_TOOL_NAME}**: paint a custom wide fantasy illustration for the players (shown inline in the chat). Use sparingly — at most once per turn — for dramatic reveals, unique artifacts or clues, improvised NPCs, or major scene shifts. Skip routine travel and combat highlights (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls.`;
+export const GENERATE_IMAGE_RULES = `## Images
+- **${GENERATE_IMAGE_TOOL_NAME}**: generate a custom fantasy illustration for the players (shown inline in the chat) of anything in the game — an item, clue, symbol, improvised NPC, creature, or dramatic scene. Use sparingly (max 1 per turn) for memorable reveals or when a player asks to see something; skip routine travel and combat highlights (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls.`;
 
-export const ILLUSTRATE_SCENE_DESCRIPTION =
-    'Paint a wide fantasy illustration for the players (shown inline in the chat). Use sparingly — at most once per turn — for dramatic reveals, unique objects or clues, improvised NPCs, or major scene shifts. Do NOT use for routine location arrivals or combat highlights (those are already illustrated). Only depict what is already true and visible right now, after any needed rolls.';
+export const GENERATE_IMAGE_DESCRIPTION =
+    'Generate a custom fantasy illustration for the players (shown inline in the chat) of anything in the game: an item, clue, symbol, improvised NPC, creature, or dramatic scene. Use sparingly — at most once per turn — for memorable reveals or when a player asks to see something. Do NOT use for routine location arrivals or combat highlights (those are already illustrated). Only depict what is already true and visible right now, after any needed rolls.';
 
-export const illustrateSceneParameters = Type.Object({
+export const generateImageParameters = Type.Object({
     caption: Type.String({
-        description: 'Short player-facing title shown under the picture (3-8 words, e.g. "The Obsidian Key" or "Fire in the Tavern")',
+        description: 'Short player-facing title shown under the picture (3-8 words, e.g. "The Obsidian Key", "The Hooded Merchant", or "Fire in the Tavern")',
     }),
     description: Type.String({
-        description: 'Concrete visual description of what is visible right now: subjects, pose, lighting, setting, and mood. Focus on visible details; avoid text or letters in the artwork.',
+        description: 'Concrete visual description of what is visible right now: subject, framing/details, lighting, setting, and mood. Focus on visible details; avoid text or letters in the artwork.',
     }),
     characters: Type.Optional(Type.Array(Type.String(), {
         description: 'Optional names of party members or known NPCs visible in the picture, so their saved appearances and equipped gear are matched.',
@@ -80,7 +80,7 @@ export function scenePrompt(input: ScenePictureInput, snapshot: ScenePictureSnap
         'Fantasy adventure illustration, detailed digital painting, cinematic lighting, rich color, wide composition.',
         ...(location ? [`Setting context: ${location.name} (${location.type}).`] : []),
         ...(cast.length ? [`Characters depicted: ${cast.join('; ')}.`] : []),
-        `Scene: ${input.description.trim().slice(0, MAX_DESCRIPTION_CHARS)}`,
+        `Subject: ${input.description.trim().slice(0, MAX_DESCRIPTION_CHARS)}`,
         'Preserve any described appearances and equipment. No text, letters, numbers, captions, watermark, border, or graphic gore.',
     ];
     return lines.join('\n');

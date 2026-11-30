@@ -253,7 +253,7 @@ const TOOL_ICONS: Record<string, string> = {
     read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', use_feature: '⚡', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
-    drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲', illustrate_scene: '🎨',
+    drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲', generate_image: '🎨',
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -261,7 +261,7 @@ const TOOL_LABELS: Record<string, string> = {
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest',
     trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
-    drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll', illustrate_scene: 'Illustration',
+    drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll', generate_image: 'Image',
 };
 
 const MARKER = '<!--COMBAT_EVENTS-->';
@@ -291,7 +291,7 @@ function argSummary(name: string, args: unknown): string {
         case 'unit_action': return [who, a.action_type, a.target ? `→ ${a.target}` : '', a.detail ? `(${a.detail})` : ''].filter(Boolean).join(' ');
         case 'use_feature': return [who, typeof a.feature === 'string' ? a.feature.replace(/_/g, ' ') : '', a.target ? `→ ${a.target}` : ''].filter(Boolean).join(' ');
         case 'trade_with_npc': return [who, a.action, a.item, a.npc ? `(${a.npc})` : ''].filter(Boolean).join(' ');
-        case 'illustrate_scene': return typeof a.caption === 'string' ? a.caption : 'Painting scene…';
+        case 'generate_image': return typeof a.caption === 'string' ? a.caption : 'Painting image…';
         default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');
     }
 }
@@ -456,7 +456,7 @@ export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<I
     }
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
-    if (item.name === 'illustrate_scene') {
+    if (item.name === 'generate_image') {
         const refusal = item.result !== null && /^(can't|cannot)/i.test(item.result.trim());
         if (!item.isError && !refusal) {
             const caption = typeof (item.args as { caption?: unknown } | undefined)?.caption === 'string'

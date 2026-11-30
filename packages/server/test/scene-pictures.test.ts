@@ -72,6 +72,7 @@ describe('scenePrompt', () => {
             characters: ['aria', 'ARIA', 'Elder Maren', 'Unnamed Peddler'],
         }, snapshot);
         expect(prompt).toContain('wide composition');
+        expect(prompt).toContain('Subject: A glowing obsidian key');
         expect(prompt).toContain('Millhaven');
         expect(prompt).toContain('copper braid, green eyes');
         expect(prompt).toContain('carrying Longsword');

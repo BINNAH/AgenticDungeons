@@ -14,7 +14,7 @@ export function SceneArtwork({ toolCallId, fallbackCaption, running }: {
         if (!running) return null;
         return (
             <div role="status" className="flex items-center gap-2 py-2 text-[11px] text-dim">
-                <Spinner size={12} /> {fallbackCaption ? `Painting "${fallbackCaption}"…` : 'Painting the scene…'}
+                <Spinner size={12} /> {fallbackCaption ? `Painting "${fallbackCaption}"…` : 'Painting image…'}
             </div>
         );
     }

@@ -51,7 +51,7 @@ export interface GameServerOptions {
     combatPictures?: boolean;
     /** Combat picture size in pixels. Default 1344×768. */
     combatPictureSize?: { width: number; height: number };
-    /** Let the DM paint custom scene illustrations via `illustrate_scene`. Default true (needs `images`). */
+    /** Let the DM paint custom illustrations via `generate_image`. Default true (needs `images`). */
     scenePictures?: boolean;
     /** Custom scene picture size in pixels. Default 1344×768. */
     scenePictureSize?: { width: number; height: number };
