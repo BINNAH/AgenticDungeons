@@ -133,7 +133,7 @@ describe('ScenePictures', () => {
         const first = pictures.request(sessionId, 'call-1', { caption: 'Runes', description: 'Carved runes glow softly.' }, snapshot);
         expect(first.queued).toBe(true);
         await pictures.idle();
-        expect(pictures.list(sessionId)[0].status).toBe('failed');
+        expect(pictures.list(sessionId)[0]).toMatchObject({ status: 'failed', error: 'comfy offline' });
         expect(images.release).toHaveBeenCalled();
 
         const second = pictures.request(sessionId, 'call-2', { caption: 'Door', description: 'A heavy iron door.' }, snapshot);
@@ -159,7 +159,7 @@ describe('ScenePictures', () => {
         const restarted = new SessionStore(sqlite);
         const rows = restarted.listScenePictures(sessionId);
         expect(rows).toHaveLength(8);
-        expect(rows.every(r => r.status === 'failed')).toBe(true);
+        expect(rows.every(r => r.status === 'failed' && !!r.error)).toBe(true);
     });
 
     it('discards files for deleted sessions and after shutdown', async () => {

@@ -108,7 +108,7 @@ export class SessionStore {
         `);
         for (const row of db.prepare('SELECT data FROM scene_pictures').all() as { data: string }[]) {
             const picture = JSON.parse(row.data) as SavedScenePicture;
-            if (picture.status === 'pending') this.saveScenePicture({ ...picture, status: 'failed' });
+            if (picture.status === 'pending') this.saveScenePicture({ ...picture, status: 'failed', error: 'Server restarted before this illustration finished.' });
         }
     }
 

@@ -11,7 +11,7 @@ export function withScenePictures(current: Record<string, ScenePicture>, incomin
     return next;
 }
 
-/** Hide failed or missing pictures so an offline image server doesn't clutter the transcript. */
+/** Show pending, ready, and failed illustrations so render errors surface inline in chat. */
 export function showScenePicture(picture: ScenePicture | undefined): boolean {
-    return !!picture && picture.status !== 'failed';
+    return !!picture;
 }

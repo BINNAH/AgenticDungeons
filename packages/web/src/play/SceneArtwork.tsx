@@ -1,3 +1,4 @@
+import { IconAlert } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { usePlay } from '../store/play';
 import { LocationPicture } from './LocationPicture';
@@ -23,6 +24,17 @@ export function SceneArtwork({ toolCallId, fallbackCaption, running }: {
         return (
             <div role="status" className="flex items-center gap-2 py-2 text-[11px] text-dim">
                 <Spinner size={12} /> Painting &ldquo;{picture.caption}&rdquo;…
+            </div>
+        );
+    }
+    if (picture.status === 'failed') {
+        return (
+            <div role="alert" className="my-1.5 max-w-xl flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.07] px-3 py-2 text-[12px] text-red-200">
+                <IconAlert size={14} className="shrink-0 mt-0.5 text-red-400" />
+                <div className="min-w-0">
+                    <div className="font-medium">Couldn&rsquo;t paint &ldquo;{picture.caption}&rdquo;</div>
+                    {picture.error && <div className="mt-0.5 text-[11px] text-red-200/80 break-words">{picture.error}</div>}
+                </div>
             </div>
         );
     }

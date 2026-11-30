@@ -59,6 +59,7 @@ export interface ScenePicture {
     caption: string;
     status: 'pending' | 'ready' | 'failed';
     url: string | null;
+    error?: string;
 }
 
 export type ServerMessage =

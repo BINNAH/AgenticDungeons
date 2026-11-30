@@ -201,3 +201,37 @@ it('omits generate_image when scenePictures is disabled or images are unconfigur
         await stop();
     }
 });
+
+it('broadcasts and persists the failure error when generate_image fails in the background', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const images = {
+        name: 'fake',
+        generate: vi.fn(async () => { throw new Error("Can't reach ComfyUI at http://127.0.0.1:8188"); }),
+    };
+    await start(images);
+    const { sessionId, characterId } = setup();
+    const player = await joinTable(sessionId, characterId);
+
+    replies.push(
+        {
+            toolCalls: [{
+                name: 'generate_image',
+                args: { caption: 'The Village Well', description: 'A stone well in a muddy village square.' },
+            }],
+        },
+        { text: 'You gaze down into the well.' },
+    );
+    player.send({ type: 'say', text: 'Show me the well.' });
+
+    const failed = await player.waitFor('scene_picture', m => m.picture.status === 'failed');
+    await player.waitFor('dm_done');
+    expect(failed.picture).toMatchObject({
+        caption: 'The Village Well',
+        status: 'failed',
+        url: null,
+        error: "Can't reach ComfyUI at http://127.0.0.1:8188",
+    });
+
+    const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { scenePictures: ScenePicture[] };
+    expect(history.scenePictures).toEqual([failed.picture]);
+});

@@ -11,13 +11,14 @@ describe('scene pictures', () => {
         const merged = withScenePictures(current, [pending, { ...pending, toolCallId: 'scene-2' }]);
         expect(merged['scene-1']).toEqual(ready);
         expect(merged['scene-2'].status).toBe('pending');
-        expect(withScenePictures(merged, [{ ...pending, toolCallId: 'scene-2', status: 'failed' }])['scene-2'].status).toBe('failed');
+        const failed = withScenePictures(merged, [{ ...pending, toolCallId: 'scene-2', status: 'failed', error: 'ComfyUI offline' }]);
+        expect(failed['scene-2']).toMatchObject({ status: 'failed', error: 'ComfyUI offline' });
     });
 
-    it('shows pending and ready artwork and hides failed or missing pictures', () => {
+    it('shows pending, ready, and failed artwork and hides missing pictures', () => {
         expect(showScenePicture(pending)).toBe(true);
         expect(showScenePicture(ready)).toBe(true);
-        expect(showScenePicture({ ...pending, status: 'failed' })).toBe(false);
+        expect(showScenePicture({ ...pending, status: 'failed', error: 'ComfyUI offline' })).toBe(true);
         expect(showScenePicture(undefined)).toBe(false);
     });
 });

@@ -101,6 +101,7 @@ export class ScenePictures {
     private readonly jobs = new Set<Promise<void>>();
     private closed = false;
     private retryAt = 0;
+    private lastError: string | null = null;
 
     constructor(private readonly deps: ScenePicturesDeps) {
         mkdirSync(deps.dir, { recursive: true });
@@ -149,18 +150,21 @@ export class ScenePictures {
         const job = this.deps.queue.run(async images => {
             if (this.closed || !this.deps.store.getSession(sessionId)) return;
             if (Date.now() < this.retryAt) {
-                this.save({ ...picture, status: 'failed' });
+                this.save({ ...picture, status: 'failed', error: this.lastError ?? 'Image generation is temporarily unavailable after a recent error.' });
                 return;
             }
             const png = await images.generate({ prompt, width: this.deps.width, height: this.deps.height });
             if (this.closed || !this.deps.store.getSession(sessionId)) return;
             writeFileSync(join(this.deps.dir, picture.file), png);
+            this.lastError = null;
             this.save({ ...picture, status: 'ready' });
         }).catch(err => {
             if (this.closed) return;
+            const message = (err as Error).message || 'Image generation failed.';
             this.retryAt = Date.now() + (this.deps.retryMs ?? 60_000);
-            console.warn(`[images] couldn't paint scene "${caption}": ${(err as Error).message}`);
-            if (this.deps.store.getSession(sessionId)) this.save({ ...picture, status: 'failed' });
+            this.lastError = message;
+            console.warn(`[images] couldn't paint scene "${caption}": ${message}`);
+            if (this.deps.store.getSession(sessionId)) this.save({ ...picture, status: 'failed', error: message });
         }).finally(() => this.jobs.delete(job));
         this.jobs.add(job);
 
@@ -176,6 +180,7 @@ export class ScenePictures {
             caption: p.caption,
             status: p.status,
             url: p.status === 'ready' ? this.deps.urlFor(p.file) : null,
+            ...(p.error ? { error: p.error } : {}),
         };
     }
 
