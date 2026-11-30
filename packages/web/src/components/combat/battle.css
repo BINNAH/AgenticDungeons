@@ -16,7 +16,7 @@
 .battle-versus { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); color: #827c75; font: italic 12px var(--font-display); }
 .battle-unit { display: flex; align-items: center; flex-direction: column; min-width: 0; padding-bottom: 4px; }
 .battle-overhead { height: 50px; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; z-index: 2; }
-.battle-feedback { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #c9d9f4; text-align: center; animation: battle-float .25s ease-out both; }
+.battle-feedback { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #c9d9f4; text-align: center; animation: battle-float .5s ease-out both; }
 .battle-effect-label { font-size: 9px; line-height: 1.15; overflow-wrap: anywhere; }
 .battle-feedback.is-bad { color: #ff8d93; }
 .battle-feedback.is-good { color: #83eac0; }
@@ -32,19 +32,40 @@
 .battle-unit[data-side="npc"] .battle-name { color: #edcdd0; }
 .battle-health { width: 100%; max-width: 92px; margin-top: 5px; }
 .battle-health > span { display: block; text-align: center; font: 9px var(--font-mono); color: #c5ccda; margin-top: 4px; }
+.battle-health > div > div { transition-duration: 2s; }
 .battle-condition { font-size: 8px; color: #9b9fae; line-height: 1.2; margin-top: 3px; }
 .battle-status { min-height: 39px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 14px; font-size: 12px; color: #bdcbe0; background: #1c2534; border-top: 1px solid #ffffff0a; }
 .battle-status.is-your-turn { color: #b7e1ff; background: #183249; }
 .battle-status.is-victory { color: #a3efc9; background: #18352c; }
 .battle-log { font-size: 11px; background: #10151d; }
 .battle-log > summary { padding: 9px 14px; color: #c2ccda; user-select: none; }
-.battle-log ol { list-style: none; padding: 0 14px 10px; }
-.battle-log li { padding: 6px 0; line-height: 1.5; border-top: 1px solid #ffffff08; overflow-wrap: anywhere; white-space: pre-wrap; }
+.battle-log-hint { color: #8290a4; font-size: 10px; margin-left: 8px; }
+.battle-log ol { list-style: none; padding: 0 8px 8px; }
+.battle-log li { line-height: 1.5; overflow-wrap: anywhere; }
+.battle-log-round { display: flex; align-items: center; gap: 10px; padding: 10px 6px 6px; color: #9aabc2; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+.battle-log-round::after { content: ''; flex: 1; height: 1px; background: #ffffff10; }
+.battle-log-action { border-bottom: 1px solid #ffffff08; }
+.battle-log-action > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 8px 6px; border-radius: 5px; list-style: none; }
+.battle-log-action > summary::-webkit-details-marker { display: none; }
+.battle-log-action > summary:hover { background: #ffffff05; }
+.battle-log-description { color: #a8b4c6; }
+.battle-log-description strong { color: #e0e8f4; font-weight: 600; }
+.battle-log-result { font-size: 10px; font-weight: 600; border-radius: 4px; padding: 1px 5px; }
+.battle-log-result.is-damage { color: #ffabad; background: #ef707014; }
+.battle-log-result.is-heal { color: #93e9be; background: #60d99b14; }
+.battle-log-result.is-crit { color: #ffe09a; background: #e6b85518; }
+.battle-log-result.is-muted { color: #a7b0bf; background: #ffffff08; }
+.battle-log-roll { margin-left: auto; color: #8392a9; font: 9px var(--font-mono); }
+.battle-log-expand { color: #718199; margin-left: auto; }
+.battle-log-roll + .battle-log-expand { margin-left: 0; }
+.battle-log-action[open] .battle-log-expand { transform: rotate(180deg); }
+.battle-log-details { margin: 0 6px 8px; padding: 4px 10px; border-left: 2px solid #34435a; color: #95a5bb; font-size: 10px; }
+.battle-log-details p { margin: 4px 0; white-space: pre-wrap; }
 @keyframes battle-float { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes battle-impact { 25% { transform: translateX(-3px); filter: brightness(1.5); } 65% { transform: translateX(3px); } }
 @keyframes battle-heal { 50% { box-shadow: 0 0 24px #83eac066; } }
-.battle-impact { animation: battle-impact .3s ease-out; }
-.battle-heal { animation: battle-heal .6s ease-out; }
+.battle-impact { animation: battle-impact .6s ease-out; }
+.battle-heal { animation: battle-heal 1.2s ease-out; }
 @container (max-width: 600px) {
     .battle-field { padding: 10px 10px 5px; gap: 22px; }
     .battle-formation { grid-template-columns: repeat(auto-fit, minmax(42px, 1fr)); gap: 2px 6px; }

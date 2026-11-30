@@ -9,7 +9,7 @@ const finished = new Set<string>();
 const safety = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** A card can't hold the chat forever (e.g. a stuck tab): give up after this long. */
-const MAX_HOLD_MS = 60_000;
+const MAX_HOLD_MS = 120_000;
 
 export const useAnimations = create<{ queue: string[] }>(() => ({ queue: [] }));
 

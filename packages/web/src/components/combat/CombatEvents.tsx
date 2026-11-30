@@ -6,6 +6,7 @@ import { useSettings } from '../../store/settings';
 import { IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
 import { InlineDie } from './DiceAnimation';
+import { combatLogRows } from './combat-log';
 import { applyBattleEvents, battleBeats, emptyBattle, eventText, prepareBattle, settleBattle, type BattleState, type Fighter, type Side } from './battle';
 import './battle.css';
 
@@ -17,11 +18,22 @@ export interface CombatCast {
 export const hasCombatEvents = (events: CombatEvent[]) => events.some(e => e.type !== 'text');
 
 export function CombatLog({ events, label = 'Combat log' }: { events: CombatEvent[]; label?: string }) {
+    const rows = useMemo(() => combatLogRows(events), [events]);
     return (
         <details className="battle-log">
-            <summary>{label}<span className="text-dim font-normal ml-2">Rolls & details</span></summary>
-            <ol className="max-h-44 overflow-y-auto">
-                {events.map((e, i) => <li key={i} className={e.type === 'text' ? 'text-dim' : undefined}>{eventText(e)}</li>)}
+            <summary>{label}<span className="battle-log-hint">Actions & outcomes</span></summary>
+            <ol className="max-h-56 overflow-y-auto">
+                {rows.map(row => <li key={row.key} className={row.kind === 'round' ? 'battle-log-round' : 'battle-log-row'}>
+                    {row.kind === 'round' ? <span>{row.action}</span> : <details className="battle-log-action">
+                        <summary>
+                            <span className="battle-log-description"><strong>{row.actor}</strong>{row.actor && ' '}{row.action}{row.target && <> <strong>{row.target}</strong></>}</span>
+                            {row.result && <span className={`battle-log-result is-${row.tone ?? 'muted'}`}>{row.result}</span>}
+                            {row.roll && <span className="battle-log-roll">{row.roll}</span>}
+                            <span className="battle-log-expand" aria-hidden="true">⌄</span>
+                        </summary>
+                        <div className="battle-log-details">{row.details.map((line, i) => <p key={i}>{line}</p>)}</div>
+                    </details>}
+                </li>)}
             </ol>
         </details>
     );
@@ -139,7 +151,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const completed = useRef(false);
     const callbacks = useRef({ onFinished, onHp, cast });
     callbacks.current = { onFinished, onHp, cast };
-    const rollMs = dice === 'quick' ? 180 : 600;
+    const rollMs = dice === 'quick' ? 360 : 1200;
     const finish = useCallback(() => {
         setPlaying(false);
         if (!completed.current) { completed.current = true; callbacks.current.onFinished?.(); }
@@ -166,7 +178,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
             return () => clearTimeout(t);
         }
         const quiet = current.type === 'party_status' || current.type === 'enemy_status';
-        const t = setTimeout(() => { setCursor(c => c + 1); setLanded(false); }, quiet ? 0 : dice === 'quick' ? 400 : 800);
+        const t = setTimeout(() => { setCursor(c => c + 1); setLanded(false); }, quiet ? 0 : dice === 'quick' ? 800 : 1600);
         return () => clearTimeout(t);
     }, [playing, cursor, current, landed, dice, reducedMotion, animate, rollMs, finish]);
 
