@@ -19,6 +19,7 @@ import { Hub } from './hub';
 import type { ImageProvider } from './images/comfyui';
 import { LocationPictures } from './images/locations';
 import { CombatPictures } from './images/combat';
+import { ScenePictures } from './images/scene';
 import { ImageQueue } from './images/queue';
 import { PortraitService, type ImageHooks } from './images/service';
 import type { LlmBinding } from './llm';
@@ -50,6 +51,10 @@ export interface GameServerOptions {
     combatPictures?: boolean;
     /** Combat picture size in pixels. Default 1344×768. */
     combatPictureSize?: { width: number; height: number };
+    /** Let the DM paint custom scene illustrations via `illustrate_scene`. Default true (needs `images`). */
+    scenePictures?: boolean;
+    /** Custom scene picture size in pixels. Default 1344×768. */
+    scenePictureSize?: { width: number; height: number };
     /** Extra folders of campaign JSON files. */
     campaignDirs?: string[];
     /** Where `router` is mounted, for the audio and portrait links sent to clients. Default "/api". */
@@ -84,6 +89,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     const portraitDir = join(opts.dataDir, 'portraits');
     const pictureDir = join(opts.dataDir, 'locations');
     const combatPictureDir = join(opts.dataDir, 'combat');
+    const scenePictureDir = join(opts.dataDir, 'scenes');
     const imageQueue = opts.images ? new ImageQueue(opts.images, opts.imageHooks) : undefined;
     const audio = new AudioCache(join(opts.dataDir, 'tts'));
     const llm = opts.llm;
@@ -116,7 +122,14 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'combat_picture', sessionId, picture }),
     }) : null;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures });
+    const scenePictures = imageQueue && opts.scenePictures !== false ? new ScenePictures({
+        store, queue: imageQueue, dir: scenePictureDir,
+        width: opts.scenePictureSize?.width ?? 1344, height: opts.scenePictureSize?.height ?? 768,
+        urlFor: file => `${mountPath}/scene-pictures/${file}`,
+        onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'scene_picture', sessionId, picture }),
+    }) : null;
+
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures });
 
     const portraits = new PortraitService({
         db, store, llm,
@@ -128,13 +141,13 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     });
 
     const router = createRoutes({
-        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir,
+        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir,
         pictureUrl: locationPictures?.url,
         campaignAssetUrl,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
-            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits, location pictures, and combat illustrations.' },
+            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits, location pictures, combat art, and DM scene illustrations.' },
         }),
     });
 
@@ -152,6 +165,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
             });
         },
         close() {
+            scenePictures?.close();
             combatPictures?.close();
             imageQueue?.close();
             hub.close();

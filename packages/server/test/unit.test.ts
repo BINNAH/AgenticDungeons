@@ -56,6 +56,8 @@ describe('loadSettings', () => {
         expect(s.port).toBe(4000);
         expect(s.combatPictures).toBe(true);
         expect(loadSettings({ COMBAT_PICTURES: 'false' }).combatPictures).toBe(false);
+        expect(s.scenePictures).toBe(true);
+        expect(loadSettings({ SCENE_PICTURES: 'false' }).scenePictures).toBe(false);
     });
 
     it('leaves the DM unset when no model is given', () => {

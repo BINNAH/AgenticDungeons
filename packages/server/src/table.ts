@@ -17,13 +17,17 @@
 import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions, getCampaignTemplate, samePlayer,
+    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, samePlayer,
     type ActionContext, type CombatEvent, type GameDB, type GameState, type NpcBrain, type PlayerTurn,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
 import type { CombatPictures, CombatSnapshot } from './images/combat';
+import {
+    ILLUSTRATE_SCENE_DESCRIPTION, ILLUSTRATE_SCENE_RULES, ILLUSTRATE_SCENE_TOOL_NAME,
+    illustrateSceneParameters, type ScenePictures,
+} from './images/scene';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
@@ -46,6 +50,7 @@ export interface TableDeps {
     /** Bundled campaign artwork (NPC/monster portraits). */
     campaignAssetUrl?: CampaignAssetUrl;
     combatPictures?: CombatPictures | null;
+    scenePictures?: ScenePictures | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
 }
@@ -74,6 +79,7 @@ export class Table {
     private queue: Promise<void> = Promise.resolve();
     private pending = 0;
     private pictureBefore: CombatSnapshot | null = null;
+    private illustratedThisTurn = false;
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -123,6 +129,7 @@ export class Table {
             gameState,
             scene: this.scene(gameState),
             combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
+            scenePictures: this.deps.scenePictures?.list(this.sessionId) ?? [],
         });
         this.paintAhead(gameState);
         this.broadcast({ type: 'players', players: this.players() });
@@ -324,19 +331,67 @@ export class Table {
         });
 
         const getApiKey = async (provider: string) => (await llm.getApiKey?.(provider)) ?? 'none';
+        const scenePictures = this.deps.scenePictures ?? null;
+        const tools = dmActions.map(action => ({
+            name: action.name,
+            label: action.label,
+            description: action.description,
+            parameters: action.parameters,
+            execute: (_id: string, params: unknown) => action.execute(getContext(), params),
+        }));
+        if (scenePictures) {
+            tools.push({
+                name: ILLUSTRATE_SCENE_TOOL_NAME,
+                label: 'Illustrate Scene',
+                description: ILLUSTRATE_SCENE_DESCRIPTION,
+                parameters: illustrateSceneParameters,
+                execute: async (toolCallId: string, rawParams: unknown) => {
+                    if (this.illustratedThisTurn) {
+                        return {
+                            content: [{ type: 'text' as const, text: "Can't paint another illustration this turn (limit: 1 per turn). Describe this moment in words instead." }],
+                            details: { refused: true },
+                        };
+                    }
+                    const p = (rawParams && typeof rawParams === 'object' ? rawParams : {}) as Record<string, unknown>;
+                    const characters = Array.isArray(p.characters)
+                        ? p.characters.filter((c): c is string => typeof c === 'string')
+                        : undefined;
+                    const outcome = scenePictures.request(
+                        this.sessionId,
+                        toolCallId,
+                        {
+                            caption: typeof p.caption === 'string' ? p.caption : '',
+                            description: typeof p.description === 'string' ? p.description : '',
+                            characters,
+                        },
+                        {
+                            state: db.loadGameState(this.campaignId),
+                            party: db.getCampaignCharacters(this.campaignId),
+                        },
+                    );
+                    if (!outcome.queued) {
+                        return {
+                            content: [{ type: 'text' as const, text: `Can't paint illustration: ${outcome.reason}` }],
+                            details: { refused: true },
+                        };
+                    }
+                    this.illustratedThisTurn = true;
+                    return {
+                        content: [{ type: 'text' as const, text: `Painting "${outcome.caption}" for the players now (arrives in the background). Continue narrating.` }],
+                        details: { caption: outcome.caption },
+                    };
+                },
+            });
+        }
+
+        const rules = scenePictures ? `${DM_SYSTEM_PROMPT}\n\n${ILLUSTRATE_SCENE_RULES}` : DM_SYSTEM_PROMPT;
 
         this.agent = new Agent({
             initialState: {
-                systemPrompt: buildSystemPrompt(db, campaign, db.getCampaignCharacters(this.campaignId)),
+                systemPrompt: buildSystemPrompt(db, campaign, db.getCampaignCharacters(this.campaignId), rules),
                 model: llm.getModel(),
                 messages: session.messages,
-                tools: dmActions.map(action => ({
-                    name: action.name,
-                    label: action.label,
-                    description: action.description,
-                    parameters: action.parameters,
-                    execute: (_id: string, params: unknown) => action.execute(getContext(), params),
-                })),
+                tools,
             },
             // Game actions read and write shared state: never run two at once.
             toolExecution: 'sequential',
@@ -403,6 +458,7 @@ export class Table {
 
         const narration = this.startNarration();
         this.turn = createPlayerTurn(speaker, characterIds);
+        this.illustratedThisTurn = false;
         this.broadcast({ type: 'dm_start' });
 
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
@@ -413,6 +469,7 @@ export class Table {
         } finally {
             unsubscribe();
             this.turn = undefined;
+            this.illustratedThisTurn = false;
             narration?.flush();
             store.saveMessages(this.sessionId, agent.state.messages);
         }

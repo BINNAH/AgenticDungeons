@@ -7,12 +7,17 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import type { CombatPicture } from './protocol';
+import type { CombatPicture, ScenePicture } from './protocol';
 
 export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
     sessionId: string;
     encounterId: string;
     round: number;
+    file: string;
+}
+
+export interface SavedScenePicture extends Omit<ScenePicture, 'url'> {
+    sessionId: string;
     file: string;
 }
 
@@ -92,6 +97,19 @@ export class SessionStore {
             const picture = JSON.parse(row.data) as SavedCombatPicture;
             if (picture.status === 'pending') this.saveCombatPicture({ ...picture, status: 'failed' });
         }
+
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS scene_pictures (
+                session_id TEXT NOT NULL,
+                tool_call_id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY (session_id, tool_call_id)
+            )
+        `);
+        for (const row of db.prepare('SELECT data FROM scene_pictures').all() as { data: string }[]) {
+            const picture = JSON.parse(row.data) as SavedScenePicture;
+            if (picture.status === 'pending') this.saveScenePicture({ ...picture, status: 'failed' });
+        }
     }
 
     // ── Sessions ──────────────────────────────────────────────
@@ -131,6 +149,7 @@ export class SessionStore {
 
     deleteSession(id: string): boolean {
         this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
+        this.db.prepare('DELETE FROM scene_pictures WHERE session_id = ?').run(id);
         return this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
     }
 
@@ -143,6 +162,17 @@ export class SessionStore {
     listCombatPictures(sessionId: string): SavedCombatPicture[] {
         return (this.db.prepare('SELECT data FROM combat_pictures WHERE session_id = ? ORDER BY rowid').all(sessionId) as { data: string }[])
             .map(row => JSON.parse(row.data) as SavedCombatPicture);
+    }
+
+    saveScenePicture(picture: SavedScenePicture): void {
+        this.db.prepare(`INSERT INTO scene_pictures (session_id, tool_call_id, data)
+            VALUES (?, ?, ?) ON CONFLICT (session_id, tool_call_id) DO UPDATE SET data = excluded.data`)
+            .run(picture.sessionId, picture.toolCallId, JSON.stringify(picture));
+    }
+
+    listScenePictures(sessionId: string): SavedScenePicture[] {
+        return (this.db.prepare('SELECT data FROM scene_pictures WHERE session_id = ? ORDER BY rowid').all(sessionId) as { data: string }[])
+            .map(row => JSON.parse(row.data) as SavedScenePicture);
     }
 
     loadSummary(id: string): CompactionSummary | null {

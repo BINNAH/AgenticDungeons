@@ -71,6 +71,8 @@ export interface ServerSettings {
     images: ImageSettings;
     /** Generate combat illustrations when an image provider is configured. */
     combatPictures: boolean;
+    /** Let the DM paint custom scene illustrations when an image provider is configured. */
+    scenePictures: boolean;
     /** Extra folders of campaign JSON files. */
     campaignDirs: string[];
 }
@@ -165,6 +167,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         tts,
         images,
         combatPictures: bool(env.COMBAT_PICTURES) ?? true,
+        scenePictures: bool(env.SCENE_PICTURES) ?? true,
         campaignDirs: env.CAMPAIGN_DIRS ? env.CAMPAIGN_DIRS.split(/[;,]/).map(d => d.trim()).filter(Boolean) : [],
     };
 }

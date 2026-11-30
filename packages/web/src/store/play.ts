@@ -12,8 +12,9 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, PartyMember, PlayerInfo, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, PartyMember, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
+import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
 import { applyLive, fromTranscript, isHeldBack, segmentKey, type Item } from '../play/transcript';
 import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
@@ -86,6 +87,7 @@ interface PlayState {
      */
     portraits: Record<string, string>;
     combatPictures: Record<string, CombatPicture>;
+    scenePictures: Record<string, ScenePicture>;
     party: PartyMember[];
     ttsEnabled: boolean;
     context: { tokens: number | null; window: number } | null;
@@ -113,6 +115,7 @@ const empty = {
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
     party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
     combatPictures: {} as Record<string, CombatPicture>,
+    scenePictures: {} as Record<string, ScenePicture>,
 };
 
 /** `pictures` plus any new ones from a scene (the same object when nothing is new). */
@@ -142,7 +145,7 @@ export function myCharacterIds(players: PlayerInfo[]): string[] {
 
 export const usePlay = create<PlayState>((set, get) => {
     async function load(sessionId: string): Promise<void> {
-        const { session, transcript, busy, startLocation, combatPictures } = await api.session(sessionId);
+        const { session, transcript, busy, startLocation, combatPictures, scenePictures } = await api.session(sessionId);
         const detail = session.campaign_id ? await api.campaign(session.campaign_id) : null;
         if (get().sessionId !== sessionId) return; // navigated away meanwhile
         set({
@@ -158,6 +161,7 @@ export const usePlay = create<PlayState>((set, get) => {
             pictures: withPictures(get().pictures, detail?.scene),
             portraits: withPortraits(get().portraits, detail?.scene),
             combatPictures: withCombatPictures(get().combatPictures, combatPictures ?? []),
+            scenePictures: withScenePictures(get().scenePictures, scenePictures ?? []),
             ttsEnabled: detail?.tts.enabled ?? false,
         });
     }
@@ -223,6 +227,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     portraits: withPortraits(state.portraits, msg.scene),
                     seated: true,
                     combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []),
+                    scenePictures: withScenePictures(state.scenePictures, msg.scenePictures ?? []),
                 });
                 // A reconnect may have missed events; a running turn is only partly visible.
                 if (msg.busy) resyncAfterTurn = true;
@@ -278,6 +283,9 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'combat_picture':
                 if (msg.sessionId === state.sessionId) set({ combatPictures: withCombatPictures(state.combatPictures, [msg.picture]) });
+                return;
+            case 'scene_picture':
+                if (msg.sessionId === state.sessionId) set({ scenePictures: withScenePictures(state.scenePictures, [msg.picture]) });
                 return;
             case 'portrait_done':
                 if (state.party.some(c => c.id === msg.characterId)) void get().refreshParty();

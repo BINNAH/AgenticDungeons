@@ -1,0 +1,180 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GameDB } from '@agentic-dungeons/engine';
+import type { ImageRequest } from '../src/images/comfyui';
+import { ImageQueue } from '../src/images/queue';
+import { ScenePictures, scenePrompt, type ScenePictureSnapshot } from '../src/images/scene';
+import { SessionStore } from '../src/store';
+import { TINY_PNG } from './helpers';
+
+let dir: string;
+let sqlite: Database.Database;
+let store: SessionStore;
+let sessionId: string;
+let snapshot: ScenePictureSnapshot;
+
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'agentic-scene-pictures-'));
+    sqlite = new Database(':memory:');
+    store = new SessionStore(sqlite);
+    const db = new GameDB(sqlite);
+    const campaign = db.createCampaign({ name: 'Test', dm_notes: 'SECRET villain plot' });
+    const pc = db.createCharacter({
+        name: 'Aria',
+        gender: 'female',
+        race: 'Elf',
+        class: 'Fighter',
+        appearance: 'copper braid, green eyes',
+    });
+    db.updateCharacter(pc.id, {
+        inventory: {
+            gold: 10,
+            items: [],
+            equipped: { weapon: 'Longsword', armor: 'Chain Mail', shield: true },
+        },
+    });
+    db.addCharacterToCampaign(campaign.id, pc.id);
+    sessionId = store.createSession(campaign.id, 'Test');
+    snapshot = {
+        state: {
+            combat: null,
+            enemies: [],
+            templateId: 'goblin_cave',
+            currentLocationId: 'millhaven',
+            notes: [{ id: 1, text: 'SECRET trapdoor under the rug' }],
+        },
+        party: db.getCampaignCharacters(campaign.id),
+    };
+});
+
+afterEach(() => {
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+});
+
+function setup(generate: (request: ImageRequest) => Promise<Buffer> = async () => TINY_PNG, retryMs = 60_000) {
+    const images = { name: 'fake', generate: vi.fn(generate), release: vi.fn(async () => {}) };
+    const updates = vi.fn();
+    const queue = new ImageQueue(images);
+    const pictures = new ScenePictures({ store, queue, dir, width: 128, height: 72, urlFor: f => `/scenes/${f}`, onUpdate: updates, retryMs });
+    return { images, updates, queue, pictures };
+}
+
+describe('scenePrompt', () => {
+    it('includes wide style, location context, and matched PC/NPC descriptions without leaking secret notes', () => {
+        const prompt = scenePrompt({
+            caption: 'The Obsidian Key',
+            description: 'A glowing obsidian key resting on a cracked altar beside a weathered lantern.',
+            characters: ['aria', 'ARIA', 'Elder Maren', 'Unnamed Peddler'],
+        }, snapshot);
+        expect(prompt).toContain('wide composition');
+        expect(prompt).toContain('Millhaven');
+        expect(prompt).toContain('copper braid, green eyes');
+        expect(prompt).toContain('carrying Longsword');
+        expect(prompt).toContain('wearing Chain Mail');
+        expect(prompt).toContain('carrying a shield');
+        expect(prompt).toContain('Elder Maren');
+        expect(prompt).not.toContain('Unnamed Peddler');
+        expect(prompt).not.toContain('SECRET');
+        // Aria is only injected once despite duplicate entries.
+        expect(prompt.match(/copper braid, green eyes/g)).toHaveLength(1);
+    });
+});
+
+describe('ScenePictures', () => {
+    it('rejects empty caption or description without queuing a job', () => {
+        const { images, pictures } = setup();
+        expect(pictures.request(sessionId, 'c1', { caption: '   ', description: 'A glowing door' }, snapshot)).toMatchObject({ queued: false });
+        expect(pictures.request(sessionId, 'c2', { caption: 'Glowing Door', description: '' }, snapshot)).toMatchObject({ queued: false });
+        expect(images.generate).not.toHaveBeenCalled();
+        expect(pictures.list(sessionId)).toEqual([]);
+    });
+
+    it('returns immediately, snapshots the prompt, saves PNG, and stays idempotent per toolCallId', async () => {
+        let finish!: (png: Buffer) => void;
+        const { images, pictures } = setup(() => new Promise(resolve => { finish = resolve; }));
+
+        const res = pictures.request(sessionId, 'call-1', {
+            caption: 'The Glowing Relic',
+            description: 'Aria holds up a glowing blue crystal.',
+            characters: ['Aria'],
+        }, snapshot);
+        expect(res).toEqual({ queued: true, caption: 'The Glowing Relic' });
+        expect(pictures.list(sessionId)[0]).toMatchObject({ toolCallId: 'call-1', caption: 'The Glowing Relic', status: 'pending', url: null });
+
+        // Later character edits cannot alter the already-snapshotted prompt.
+        snapshot.party[0].appearance = 'changed later';
+        await vi.waitFor(() => expect(images.generate).toHaveBeenCalledOnce());
+        expect(images.generate.mock.calls[0][0].prompt).toContain('copper braid');
+        expect(images.generate.mock.calls[0][0]).toMatchObject({ width: 128, height: 72 });
+
+        finish(TINY_PNG);
+        await pictures.idle();
+
+        const saved = store.listScenePictures(sessionId)[0];
+        expect(existsSync(join(dir, saved.file))).toBe(true);
+        expect(pictures.list(sessionId)[0]).toMatchObject({ status: 'ready', url: `/scenes/${saved.file}` });
+
+        // Duplicate toolCallId returns queued without regenerating.
+        expect(pictures.request(sessionId, 'call-1', { caption: 'Again', description: 'Again' }, snapshot)).toEqual({ queued: true, caption: 'The Glowing Relic' });
+        await pictures.idle();
+        expect(images.generate).toHaveBeenCalledOnce();
+        expect(new SessionStore(sqlite).listScenePictures(sessionId)[0].status).toBe('ready');
+    });
+
+    it('backs off after provider errors and settles pending pictures to failed', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { images, pictures } = setup(async () => { throw new Error('comfy offline'); });
+        const first = pictures.request(sessionId, 'call-1', { caption: 'Runes', description: 'Carved runes glow softly.' }, snapshot);
+        expect(first.queued).toBe(true);
+        await pictures.idle();
+        expect(pictures.list(sessionId)[0].status).toBe('failed');
+        expect(images.release).toHaveBeenCalled();
+
+        const second = pictures.request(sessionId, 'call-2', { caption: 'Door', description: 'A heavy iron door.' }, snapshot);
+        expect(second).toMatchObject({ queued: false });
+        expect(images.generate).toHaveBeenCalledOnce();
+    });
+
+    it('bounds queued jobs and marks leftover pending rows failed on store restart', async () => {
+        let finish!: (png: Buffer) => void;
+        const { images, pictures } = setup(() => new Promise(resolve => { finish = resolve; }));
+        const results = [];
+        for (let i = 0; i < 10; i++) {
+            results.push(pictures.request(sessionId, `call-${i}`, { caption: `Scene ${i}`, description: `Detail ${i}` }, snapshot));
+        }
+        expect(results.filter(r => r.queued)).toHaveLength(8);
+        expect(results.filter(r => !r.queued)).toHaveLength(2);
+        await vi.waitFor(() => expect(images.generate).toHaveBeenCalledOnce());
+
+        pictures.close();
+        finish(TINY_PNG);
+        await pictures.idle();
+
+        const restarted = new SessionStore(sqlite);
+        const rows = restarted.listScenePictures(sessionId);
+        expect(rows).toHaveLength(8);
+        expect(rows.every(r => r.status === 'failed')).toBe(true);
+    });
+
+    it('discards files for deleted sessions and after shutdown', async () => {
+        for (const close of [false, true]) {
+            let finish!: (png: Buffer) => void;
+            const { images, pictures, updates } = setup(() => new Promise(resolve => { finish = resolve; }));
+            const sid = store.createSession('campaign', 'Ephemeral');
+            pictures.request(sid, 'call-1', { caption: 'Portal', description: 'A swirling arcane portal.' }, snapshot);
+            await vi.waitFor(() => expect(images.generate).toHaveBeenCalledOnce());
+            const file = store.listScenePictures(sid)[0].file;
+            if (close) pictures.close();
+            else store.deleteSession(sid);
+            finish(TINY_PNG);
+            await pictures.idle();
+            expect(existsSync(join(dir, file))).toBe(false);
+            expect(updates).toHaveBeenCalledOnce(); // pending only
+        }
+    });
+});

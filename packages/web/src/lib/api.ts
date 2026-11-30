@@ -4,7 +4,7 @@
  */
 import type {
     CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture,
-    NarrationClip, PartyMember, PortraitInfo, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
+    NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
 
@@ -111,7 +111,7 @@ export const api = {
     createSession: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),
     session: (id: string) =>
-        request<{ session: SessionSummary; transcript: TranscriptEntry[]; busy: boolean; startLocation?: StartLocation | null; combatPictures?: CombatPicture[] }>('GET', `/sessions/${id}`),
+        request<{ session: SessionSummary; transcript: TranscriptEntry[]; busy: boolean; startLocation?: StartLocation | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[] }>('GET', `/sessions/${id}`),
     renameSession: (id: string, title: string) => request<{ ok: true }>('PUT', `/sessions/${id}`, { title }),
     deleteSession: (id: string) => request<{ ok: boolean }>('DELETE', `/sessions/${id}`),
 

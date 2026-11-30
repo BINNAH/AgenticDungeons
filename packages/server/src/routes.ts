@@ -33,6 +33,7 @@ export interface RouteDeps {
     /** Folder of location pictures. */
     pictureDir: string;
     combatPictureDir: string;
+    scenePictureDir: string;
     /** A location's picture, when location pictures are on. */
     pictureUrl?: PictureUrl;
     /** A campaign-bundled image (NPC/monster portrait). */
@@ -336,6 +337,10 @@ export function createRoutes(deps: RouteDeps): Router {
             combatPictures: store.listCombatPictures(session.id).map(p => ({
                 toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption, status: p.status,
                 url: p.status === 'ready' ? `${req.baseUrl}/combat-pictures/${p.file}` : null,
+            })),
+            scenePictures: store.listScenePictures(session.id).map(p => ({
+                toolCallId: p.toolCallId, caption: p.caption, status: p.status,
+                url: p.status === 'ready' ? `${req.baseUrl}/scene-pictures/${p.file}` : null,
             })) });
     });
 
@@ -466,6 +471,14 @@ export function createRoutes(deps: RouteDeps): Router {
         const file = req.params.file;
         if (!/^combat-[0-9a-f-]{36}\.png$/.test(file)) throw new HttpError(404, 'Picture not found.');
         const path = join(deps.combatPictureDir, file);
+        if (!existsSync(path)) throw new HttpError(404, 'Picture not found.');
+        sendImmutableFile(res, next, path, 'png');
+    });
+
+    router.get('/scene-pictures/:file', (req, res, next) => {
+        const file = req.params.file;
+        if (!/^scene-[0-9a-f-]{36}\.png$/.test(file)) throw new HttpError(404, 'Picture not found.');
+        const path = join(deps.scenePictureDir, file);
         if (!existsSync(path)) throw new HttpError(404, 'Picture not found.');
         sendImmutableFile(res, next, path, 'png');
     });
