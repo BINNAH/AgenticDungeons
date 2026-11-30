@@ -18,7 +18,7 @@ import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, samePlayer,
-    type ActionContext, type CombatEvent, type GameDB, type GameState, type NpcBrain, type PlayerTurn,
+    type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { createCompactor } from './compaction';
@@ -35,6 +35,7 @@ import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView }
 import type { SessionStore } from './store';
 import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
+import { InitiativeGate } from './initiative';
 
 export interface TableDeps {
     db: GameDB;
@@ -80,6 +81,7 @@ export class Table {
     private pending = 0;
     private pictureBefore: CombatSnapshot | null = null;
     private illustratedThisTurn = false;
+    private initiative: InitiativeGate | null = null;
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -119,6 +121,7 @@ export class Table {
             seat.name = name;
             this.restoreClaims(seat, renamed);
         }
+        this.initiative?.refresh();
         const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
@@ -130,6 +133,7 @@ export class Table {
             scene: this.scene(gameState),
             combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
             scenePictures: this.deps.scenePictures?.list(this.sessionId) ?? [],
+            initiative: this.initiative?.snapshot() ?? null,
         });
         this.paintAhead(gameState);
         this.broadcast({ type: 'players', players: this.players() });
@@ -169,6 +173,7 @@ export class Table {
     stand(playerId: string, ws: WebSocket): void {
         this.seats.get(playerId)?.sockets.delete(ws);
         this.broadcast({ type: 'players', players: this.players() });
+        this.initiative?.refresh();
     }
 
     /**
@@ -233,6 +238,7 @@ export class Table {
         const name = this.seats.get(playerId)?.name;
         if (name) this.deps.db.setCharacterPlayer(this.campaignId, characterId, name);
         this.broadcast({ type: 'players', players: this.players() });
+        this.initiative?.refresh();
         return null;
     }
 
@@ -241,6 +247,7 @@ export class Table {
             this.claims.delete(characterId);
             this.deps.db.setCharacterPlayer(this.campaignId, characterId, null);
             this.broadcast({ type: 'players', players: this.players() });
+            this.initiative?.refresh();
         }
     }
 
@@ -294,6 +301,31 @@ export class Table {
 
     abort(): void {
         this.agent?.abort();
+        this.initiative?.cancel();
+    }
+
+    rollInitiative(playerId: string, initiativeId: string, characterId: string): void {
+        if (!this.initiative || this.initiative.id !== initiativeId) {
+            throw new Error('That initiative roll has finished. Use the current Roll initiative button.');
+        }
+        this.initiative.roll(playerId, characterId);
+    }
+
+    private async waitForInitiative(toolCallId: string, request: InitiativeRequest): Promise<void> {
+        const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
+        if (!request.participants.some(p => p.characterType === 'pc' && ownerOf(p.id))) return;
+        const gate = new InitiativeGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'initiative', prompt }));
+        this.initiative = gate;
+        this.broadcast({ type: 'initiative', prompt: gate.snapshot() });
+        try { await gate.done; }
+        catch (error) {
+            if (this.initiative === gate) {
+                this.initiative = null;
+                this.broadcast({ type: 'initiative', prompt: null });
+            }
+            throw error;
+        }
+        // Keep the landed dice visible until the tool delivers its combat events.
     }
 
     /** Queue a player's message as a DM turn. Resolves when that turn is finished. */
@@ -318,7 +350,7 @@ export class Table {
         const session = store.getSession(this.sessionId);
         if (!session) throw new Error('This session no longer exists.');
 
-        const getContext = (): ActionContext => ({
+        const getContext = (toolCallId: string): ActionContext => ({
             db,
             campaignId: this.campaignId,
             turn: this.turn,
@@ -328,6 +360,7 @@ export class Table {
                 if (character) this.deps.broadcastAll({ type: 'character_updated', character });
             },
             playerAway: id => this.playerAway(id),
+            onInitiative: request => this.waitForInitiative(toolCallId, request),
         });
 
         const getApiKey = async (provider: string) => (await llm.getApiKey?.(provider)) ?? 'none';
@@ -337,7 +370,7 @@ export class Table {
             label: action.label,
             description: action.description,
             parameters: action.parameters,
-            execute: (_id: string, params: unknown) => action.execute(getContext(), params),
+            execute: (id: string, params: unknown) => action.execute(getContext(id), params),
         }));
         if (scenePictures) {
             tools.push({
@@ -509,6 +542,7 @@ export class Table {
                 this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args });
                 break;
             case 'tool_execution_end': {
+                if (this.initiative?.toolCallId === event.toolCallId) this.initiative = null;
                 const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[] } } | undefined;
                 const text = (result?.content ?? []).map(c => c.text ?? '').join('\n');
                 this.broadcast({

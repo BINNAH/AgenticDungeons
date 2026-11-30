@@ -43,6 +43,14 @@ export interface InitiativeEntry {
     total: number;
 }
 
+/** The host may wait for players to click; dice and modifiers still belong to the engine. */
+export interface InitiativeRequest {
+    participants: { id: string; name: string; characterType: InitiativeEntry['characterType']; modifier: number }[];
+    opening: CombatEvent[];
+    /** Rolls once per participant. Repeated calls return the same authoritative result. */
+    roll(characterId: string): InitiativeEntry;
+}
+
 export interface CombatEventPayload {
     combatEvents: CombatEvent[];
     summary: string; // Plain text fallback

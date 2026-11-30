@@ -6,7 +6,7 @@
  * plays, and sends what its character says or does. Everyone at the table
  * receives the DM's streamed reply.
  */
-import type { Character, CombatEvent, GameState } from '@agentic-dungeons/engine';
+import type { Character, CombatEvent, GameState, InitiativeEntry } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
 
 export type ClientMessage =
@@ -23,6 +23,7 @@ export type ClientMessage =
     | { type: 'claim'; characterId: string }
     | { type: 'release'; characterId: string }
     | { type: 'say'; text: string }
+    | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'abort' };
 
 export interface PlayerInfo {
@@ -30,6 +31,20 @@ export interface PlayerInfo {
     name: string;
     online: boolean;
     characterIds: string[];
+}
+
+export interface InitiativePrompt {
+    id: string;
+    toolCallId: string;
+    opening: CombatEvent[];
+    entries: {
+        characterId: string;
+        name: string;
+        characterType: InitiativeEntry['characterType'];
+        playerId: string | null;
+        /** Absent until that participant actually rolls. */
+        result?: InitiativeEntry;
+    }[];
 }
 
 /** One voiced piece of DM narration, in playing order (`index`). */
@@ -64,7 +79,8 @@ export interface ScenePicture {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[] }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; initiative?: InitiativePrompt | null }
+    | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {

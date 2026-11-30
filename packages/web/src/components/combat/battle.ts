@@ -1,4 +1,4 @@
-import type { CombatEvent, GameState, PartyMember } from '../../lib/types';
+import type { CombatEvent, GameState, InitiativePrompt, PartyMember } from '../../lib/types';
 import type { Item } from '../../play/transcript';
 import { combatActionGroups, find } from './combat-actions';
 
@@ -18,6 +18,12 @@ export interface BattleState {
     outcome?: 'victory' | 'tpk';
 }
 export const emptyBattle = (): BattleState => ({ fighters: [], round: 1 });
+
+/** Only rolled participants have results; pending players never expose a die or total. */
+export function initiativeBattle(prompt: InitiativePrompt): BattleState {
+    const baseline = prepareBattle(emptyBattle(), prompt.opening, name => prompt.entries.find(e => e.name === name)?.characterType ?? 'npc');
+    return applyBattleEvents(baseline, [...prompt.opening, { type: 'initiative', entries: prompt.entries.flatMap(e => e.result ? [e.result] : []) }]);
+}
 
 /** Authoritative idle updates keep the same formation, including fallen foes. */
 export function settleBattle(shown: BattleState, table: BattleState): BattleState {
@@ -169,6 +175,11 @@ export function battleBeats(events: CombatEvent[]) {
     });
 }
 export type BattleBeat = ReturnType<typeof battleBeats>[number];
+
+export function afterInitiative(beats: BattleBeat[]): number {
+    const index = beats.findIndex(b => b.event.type === 'initiative');
+    return index < 0 ? 0 : index + 1;
+}
 
 /** Slow playback: a weapon roll + hit still takes 4.4 seconds at normal speed. */
 export function battleTiming(beat: BattleBeat, quick: boolean) {

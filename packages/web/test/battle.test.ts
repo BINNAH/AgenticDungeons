@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { CombatEvent } from '../src/lib/types';
+import type { CombatEvent, InitiativePrompt } from '../src/lib/types';
 import type { Item } from '../src/play/transcript';
-import { applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, selectBattle, settleBattle } from '../src/components/combat/battle';
+import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, initiativeBattle, prepareBattle, revealedBattleEvents, selectBattle, settleBattle } from '../src/components/combat/battle';
 
 const side = (name: string) => name.startsWith('Goblin') ? 'npc' as const : 'pc' as const;
 const opening: CombatEvent[] = [
@@ -21,6 +21,22 @@ const heal: CombatEvent = { type: 'heal', caster: 'Bram', target: 'Aria', amount
 const tool = (key: string, events: CombatEvent[]): Item => ({ kind: 'tool', key, name: 'unit_action', args: {}, result: 'resolved', isError: false, live: true, timestamp: 0, events });
 
 describe('battle presentation', () => {
+    it('shows only clicked initiative results and hands off without replaying the ready-up roll', () => {
+        const prompt: InitiativePrompt = { id: 'ready', toolCallId: 'start', opening: opening.filter(e => e.type !== 'initiative'), entries: [
+            { characterId: 'a', name: 'Aria', characterType: 'pc', playerId: 'alice' },
+            { characterId: 'b', name: 'Bram', characterType: 'ally', playerId: null, result: { name: 'Bram', characterType: 'ally', roll: 8, modifier: 1, total: 9 } },
+        ] };
+        const state = initiativeBattle(prompt);
+        expect(state.fighters.find(f => f.name === 'Aria')?.initiative).toBeUndefined();
+        expect(state.fighters.find(f => f.name === 'Bram')).toMatchObject({ side: 'ally', initiative: 9 });
+        expect(state.turn).toBeUndefined();
+        const events = [...opening, hit, damage];
+        const beats = battleBeats(events);
+        const cursor = afterInitiative(beats);
+        expect(beats[cursor].event.type).toBe('party_status');
+        expect(revealedBattleEvents(events, beats[cursor], 'windup', true)).toEqual(opening.slice(0, 2));
+        expect(afterInitiative(battleBeats([hit, damage]))).toBe(0);
+    });
     it('lands a melee roll, damage, and unconsciousness together, without revealing later actions', () => {
         const events: CombatEvent[] = [hit, damage, { type: 'dying_start', characterId: 'a', name: 'Aria' }, heal];
         const [beat, next] = battleBeats(events);

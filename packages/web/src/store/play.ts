@@ -12,7 +12,7 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, PartyMember, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
@@ -58,6 +58,10 @@ const isBusy = (key: string) => key === runningTool || useAnimations.getState().
 let liveTicket: number | null = null;
 
 interface PlayState {
+    initiative: InitiativePrompt | null;
+    /** Live rolls already shown on the ready-up board; playback starts after those rolls. */
+    revealedInitiatives: string[];
+    rollInitiative(initiativeId: string, characterId: string): void;
     sessionId: string | null;
     campaignId: string | null;
     sessionTitle: string;
@@ -109,6 +113,7 @@ interface PlayState {
 }
 
 const empty = {
+    initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
     gameState: null, scene: null, startLocation: null as StartLocation | null,
@@ -212,6 +217,7 @@ export const usePlay = create<PlayState>((set, get) => {
         if (s.queue === prev.queue) return;
         releaseHeld();
         narration.resume();
+        if (!s.queue.length && !get().busy && resyncAfterTurn) void resync();
     });
 
     function onMessage(msg: ServerMessage): void {
@@ -221,7 +227,10 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
                 tablesSeen++;
+                if (msg.initiative) runningTool = msg.initiative.toolCallId;
                 set({
+                    initiative: msg.initiative ?? null,
+                    revealedInitiatives: msg.initiative ? [...new Set([...state.revealedInitiatives, msg.initiative.toolCallId])] : state.revealedInitiatives,
                     players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene,
                     pictures: withPictures(state.pictures, msg.scene),
                     portraits: withPortraits(state.portraits, msg.scene),
@@ -235,13 +244,20 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             }
+            case 'initiative':
+                if (msg.prompt) runningTool = msg.prompt.toolCallId;
+                set({ initiative: msg.prompt,
+                    revealedInitiatives: msg.prompt ? [...new Set([...state.revealedInitiatives, msg.prompt.toolCallId])] : state.revealedInitiatives });
+                return;
             case 'players':
                 set({ players: msg.players });
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             case 'busy':
                 set({ busy: msg.busy });
-                if (!msg.busy && resyncAfterTurn) void resync();
+                // Rejoining during initiative must not let the history refresh skip
+                // the first attack or reveal its HP/narration before impact.
+                if (!msg.busy && resyncAfterTurn && !useAnimations.getState().queue.length) void resync();
                 return;
             case 'dm_start':
                 // A new turn takes over from whatever was playing (unless voice is off here: then a replay keeps going).
@@ -254,7 +270,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 releaseHeld();
                 return;
             case 'dm_error':
-                set({ dmActive: false, items: applyLive(state.items, msg) });
+                set({ dmActive: false, initiative: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
                 return;
@@ -266,7 +282,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 // Combat cards animate one at a time; later chat (and the panel) waits for them.
                 if (msg.events?.some(e => e.type !== 'text') && useSettings.getState().dice !== 'off') enqueueAnimation(msg.id);
                 runningTool = null;
-                set({ items: applyLive(get().items, msg) });
+                set({ items: applyLive(get().items, msg), initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative });
                 releaseHeld();
                 return;
             case 'player_message':
@@ -308,12 +324,12 @@ export const usePlay = create<PlayState>((set, get) => {
 
         async open(sessionId) {
             if (get().sessionId === sessionId) return;
+            resyncAfterTurn = false;
             narration.stop();
             liveTicket = null;
             dropHeld();
             resetAnimations();
             tablesSeen = 0;
-            resyncAfterTurn = false;
             set({ ...empty, sessionId, loading: true });
             try {
                 await load(sessionId);
@@ -326,6 +342,7 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         close() {
+            resyncAfterTurn = false;
             socket.leave();
             narration.stop();
             liveTicket = null;
@@ -337,6 +354,10 @@ export const usePlay = create<PlayState>((set, get) => {
         say(text) {
             const trimmed = text.trim();
             if (trimmed) socket.send({ type: 'say', text: trimmed });
+        },
+
+        rollInitiative(initiativeId, characterId) {
+            socket.send({ type: 'roll_initiative', initiativeId, characterId });
         },
 
         abort() {

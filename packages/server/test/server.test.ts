@@ -441,6 +441,8 @@ describe('playing at the table', () => {
                 { text: 'Steel rings out.' },
             );
             bob.send({ type: 'say', text: 'I attack the goblin!' });
+            const ready = (await bob.waitFor('initiative', m => !!m.prompt, since)).prompt!;
+            bob.send({ type: 'roll_initiative', initiativeId: ready.id, characterId: bramId });
             const started = await bob.waitFor('tool_end', m => m.name === 'unit_action', since);
             expect(started.result).toContain("Aria's player isn't here, so Aria fights on autopilot.");
             const state = await bob.waitFor('game_state', m => !!m.state.combat?.active, since);

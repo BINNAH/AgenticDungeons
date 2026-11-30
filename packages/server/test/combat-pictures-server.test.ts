@@ -83,6 +83,8 @@ it('paints without holding the turn, broadcasts only to its table, and keeps the
 
     replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Goblin'] } }] });
     player.send({ type: 'say', text: 'We fight!' });
+    const ready = (await player.waitFor('initiative', m => !!m.prompt)).prompt!;
+    player.send({ type: 'roll_initiative', initiativeId: ready.id, characterId });
     const started = await player.waitFor('tool_end', m => m.name === 'start_combat');
     await player.waitFor('dm_done');
     await player.waitFor('busy', m => !m.busy);
@@ -132,6 +134,8 @@ it('keeps combat working with images disabled', async () => {
     const player = await joinTable(sessionId, characterId);
     replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Goblin'] } }] });
     player.send({ type: 'say', text: 'We fight!' });
+    const ready = (await player.waitFor('initiative', m => !!m.prompt)).prompt!;
+    player.send({ type: 'roll_initiative', initiativeId: ready.id, characterId });
     expect((await player.waitFor('tool_end')).events).toContainEqual({ type: 'combat_start', round: 1 });
     await player.waitFor('dm_done');
     expect(images.generate).not.toHaveBeenCalled();

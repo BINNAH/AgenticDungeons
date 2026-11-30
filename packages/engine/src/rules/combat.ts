@@ -11,7 +11,7 @@ import type {
     Ability, CampaignCharacter, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
-import { CombatEventCollector, type InitiativeEntry, type SubRoll } from '../events';
+import { CombatEventCollector, type CombatEvent, type InitiativeEntry, type InitiativeRequest, type SubRoll } from '../events';
 import {
     findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
     type SrdMonsterAction,
@@ -28,6 +28,7 @@ import { debug, findByName, findCharacter } from '../util';
 export interface CombatDeps {
     db: GameDB;
     npcBrain?: NpcBrain;
+    onInitiative?: (request: InitiativeRequest) => Promise<void>;
     onCharacterUpdated?: (characterId: string) => void;
     /** True when this player character's player isn't here. See autopilotIds. */
     playerAway?: (characterId: string) => boolean;
@@ -777,26 +778,28 @@ function initPartyHp(characters: CampaignCharacter[], deps: CombatDeps): void {
 }
 
 /** Roll initiative for the party and the given enemies, sorted highest first. */
-function rollInitiative(characters: CampaignCharacter[], enemies: Enemy[]): { order: CombatantEntry[]; entries: InitiativeEntry[] } {
-    const order: CombatantEntry[] = [];
-    const entries: InitiativeEntry[] = [];
-
-    for (const c of characters) {
-        const dexMod = getMod(c.stats, 'dex');
-        const initRoll = roll('1d20');
-        const total = initRoll.total + dexMod;
-        const type = c.auto_combat ? 'ally' as const : 'pc' as const;
-        order.push({ id: c.id, name: c.name, type, initiative: total });
-        entries.push({ name: c.name, characterType: type, roll: initRoll.total, modifier: dexMod, total });
-    }
-    for (const e of enemies) {
-        const initRoll = roll('1d20');
-        // Enemies have no DEX in the scene data; attack_bonus/2 is a rough proxy.
-        const dexProxy = Math.floor(e.attack_bonus / 2);
-        const total = initRoll.total + dexProxy;
-        order.push({ id: e.id, name: e.name, type: 'npc', initiative: total });
-        entries.push({ name: e.name, characterType: 'npc', roll: initRoll.total, modifier: dexProxy, total });
-    }
+async function rollInitiative(characters: CampaignCharacter[], enemies: Enemy[], deps: CombatDeps, opening: CombatEvent[]): Promise<{ order: CombatantEntry[]; entries: InitiativeEntry[] }> {
+    const participants: InitiativeRequest['participants'] = [
+        ...characters.map(c => ({ id: c.id, name: c.name, characterType: c.auto_combat ? 'ally' as const : 'pc' as const, modifier: getMod(c.stats, 'dex') })),
+        // Enemies have no DEX in scene data; attack_bonus/2 is the existing proxy.
+        ...enemies.map(e => ({ id: e.id, name: e.name, characterType: 'npc' as const, modifier: Math.floor(e.attack_bonus / 2) })),
+    ];
+    const rolls = new Map<string, InitiativeEntry>();
+    const rollOnce = (id: string): InitiativeEntry => {
+        const existing = rolls.get(id);
+        if (existing) return { ...existing };
+        const participant = participants.find(p => p.id === id);
+        if (!participant) throw new Error('That character is not rolling initiative.');
+        const { name, characterType, modifier } = participant;
+        const natural = roll('1d20').total;
+        const entry = { name, characterType, roll: natural, modifier, total: natural + modifier };
+        rolls.set(id, entry);
+        return { ...entry };
+    };
+    await deps.onInitiative?.({ participants: structuredClone(participants), opening: structuredClone(opening), roll: rollOnce });
+    // Ungated hosts (including MCP) roll everyone immediately.
+    const entries = participants.map(p => rollOnce(p.id));
+    const order: CombatantEntry[] = participants.map((p, i) => ({ id: p.id, name: p.name, type: p.characterType, initiative: entries[i].total }));
 
     // Highest first; ties go PCs > allies > enemies.
     const typePriority = { pc: 0, ally: 1, npc: 2 };
@@ -817,20 +820,22 @@ export async function beginCombat(
     const combatEnemies = enemies.map(e => ({ ...e }));
     initPartyHp(characters, deps);
 
-    const { order, entries } = rollInitiative(characters, combatEnemies);
+    const partyStatus: CombatEvent = {
+        type: 'party_status',
+        members: characters.map(c => ({ name: c.name, hp: getEffectiveHp(c), hp_max: getEffectiveHpMax(c), ac: c.ac ?? 10 })),
+    };
+    const enemyStatus: CombatEvent = {
+        type: 'enemy_status',
+        enemies: combatEnemies.map(e => ({ name: e.name, hp: e.hp, hp_max: e.hp_max, ac: e.ac })),
+    };
+    const { order, entries } = await rollInitiative(characters, combatEnemies, deps, [{ type: 'combat_start', round: 1 }, partyStatus, enemyStatus]);
     state.combat = { active: true, round: 1, initiative: order, currentTurn: 0, enemies: combatEnemies, log: [] };
 
     collector.add({ type: 'combat_start', round: 1 });
     collector.text('COMBAT BEGINS! Round 1.');
     collector.add({ type: 'initiative', entries });
-    collector.add({
-        type: 'party_status',
-        members: characters.map(c => ({ name: c.name, hp: getEffectiveHp(c), hp_max: getEffectiveHpMax(c), ac: c.ac ?? 10 })),
-    });
-    collector.add({
-        type: 'enemy_status',
-        enemies: combatEnemies.map(e => ({ name: e.name, hp: e.hp, hp_max: e.hp_max, ac: e.ac })),
-    });
+    collector.add(partyStatus);
+    collector.add(enemyStatus);
 
     // Stops at the first PC who can act. Enemies, allies, and dying or dead PCs
     // who win initiative resolve here (a dying PC first in line would otherwise

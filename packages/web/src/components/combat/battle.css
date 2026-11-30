@@ -29,6 +29,15 @@
 .battle-feedback.is-bad { color: #ff8d93; }
 .battle-feedback.is-good { color: #83eac0; }
 .battle-feedback.is-gold { color: #ffe09a; }
+.battle-roll-button { border: 1px solid #80c7f6; border-radius: 7px; background: #245271; color: #e1f3ff; padding: 5px 8px; font-size: 10px; font-weight: 600; line-height: 1.2; min-height: 32px; box-shadow: 0 0 16px #72baff22; }
+.battle-roll-button:hover { background: #326e94; }
+.battle-roll-button:focus-visible { outline: 2px solid #ffe09a; outline-offset: 3px; }
+.battle-roll-wait { font-size: 9px; color: #9eb1c9; text-align: center; }
+.battle-initiative-result { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.battle-roll-total { font: 9px var(--font-mono); color: #bce8cb; white-space: nowrap; }
+.battle-stage.is-initiative .battle-overhead { height: 48px; }
+.battle-stage.is-initiative .battle-status { color: #bde4ff; }
+.battle-panel:has(.is-initiative) { max-height: min(66dvh, calc(100% - 220px)); }
 .battle-number { font-size: 26px; line-height: 1; font-family: var(--font-mono); text-shadow: 0 2px 10px #000; }
 .battle-anchor { width: var(--unit-size); height: var(--unit-size); border-radius: 50%; background: #080e1744; box-shadow: 0 3px 0 #b8a37b18, inset 0 0 12px #0005; }
 .battle-piece { position: relative; transition: transform 650ms cubic-bezier(.2,.7,.3,1); }
@@ -102,6 +111,7 @@
 }
 @media (max-width: 640px) { .battle-panel { padding: 6px; max-height: min(66dvh, calc(100% - 250px)); } }
 @media (max-height: 740px) {
+    .battle-stage.is-initiative .battle-overhead { height: 34px; }
     .battle-field { --unit-size: 40px; gap: 14px; padding-block: 6px; }
     .battle-side-label { height: 10px; }
     .battle-unit { padding-bottom: 0; }

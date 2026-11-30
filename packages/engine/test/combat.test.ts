@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, giveItem, healPC, moveTo,
     resolveAttack, resolveCast, rest, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem,
-    tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type NpcBrain,
+    tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type InitiativeRequest, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
 
@@ -16,6 +16,33 @@ afterEach(() => {
 const types = (events: CombatEvent[] | undefined) => (events ?? []).map(e => e.type);
 
 describe('unit_action', () => {
+    it('lets the host wait for initiative clicks while the engine rolls each participant once, before any turn resolves', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        let draws = 0;
+        restore = setRandomSource(() => { draws++; return .999999; });
+        let request: InitiativeRequest | undefined;
+        let release!: () => void;
+        const pending = run(startCombat, { ...ctx, onInitiative: async r => {
+            request = r;
+            await new Promise<void>(resolve => { release = resolve; });
+        } }, { enemy_names: ['goblin'] });
+        await vi.waitFor(() => expect(request).toBeDefined());
+        expect(draws).toBe(0);
+        expect(db.loadGameState(campaignId).combat?.active).toBeFalsy();
+        const result = request!.roll(aria.id);
+        expect(result).toMatchObject({ roll: 20, modifier: 2, total: 22 });
+        result.total = 999; request!.participants[0].modifier = 999;
+        expect(request!.roll(aria.id).total).toBe(22);
+        expect(draws).toBe(1);
+        expect(() => request!.roll('somebody-else')).toThrow();
+        release();
+        const completed = await pending;
+        const initiative = completed.result.details.events!.find(e => e.type === 'initiative');
+        expect(initiative?.type === 'initiative' && initiative.entries.find(e => e.name === 'Aria')?.total).toBe(22);
+    });
+
     it('refuses when there is no campaign', async () => {
         const { db } = setup();
         const { text } = await run(unitAction, { db, campaignId: null }, { character_name: 'Aria', action_type: 'dodge' });

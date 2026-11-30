@@ -12,7 +12,8 @@ import { Transcript } from '../../src/play/ChatView';
 import { Composer } from '../../src/play/Composer';
 import { PhoneStrip, TablePanel } from '../../src/play/TablePanel';
 import { applyBattleEvents, battleFromTable } from '../../src/components/combat/battle';
-import type { CombatEvent, GameState, PartyMember } from '../../src/lib/types';
+import type { CombatEvent, GameState, InitiativePrompt, PartyMember } from '../../src/lib/types';
+import { socket } from '../../src/lib/socket';
 import type { Item } from '../../src/play/transcript';
 import { enqueueAnimation, resetAnimations, useAnimations } from '../../src/store/animation';
 import { usePlay } from '../../src/store/play';
@@ -29,7 +30,11 @@ useSettings.setState({ sfx: false, voice: false, dice: 'full' });
 let serial = 0;
 let started = 0;
 let settle: (() => void) | undefined;
+let readyTimer: ReturnType<typeof setTimeout> | undefined;
+const originalPlayerId = socket.playerId;
+socket.playerId = 'fixture-player';
 const revealHp = usePlay.getState().revealHp;
+const rollInitiative = usePlay.getState().rollInitiative;
 usePlay.setState({ revealHp(name, hp) {
     revealHp(name, hp);
     useDiagnostics.setState(s => ({ hpUpdates: s.hpUpdates + 1, lastImpact: `${name} → ${hp} at ${Math.round(performance.now() - started)}ms` }));
@@ -71,7 +76,7 @@ function tool(key: string, events: CombatEvent[]): Item {
     return { kind: 'tool', key, name: 'unit_action', args: {}, result: 'Combat resolved.', isError: false, live: true, timestamp: 0, events };
 }
 function run(name: string) {
-    settle = undefined; resetAnimations();
+    settle = undefined; clearTimeout(readyTimer); resetAnimations();
     const party = ['Aria', 'Seren', 'Bram', ...(name === 'Crowd' ? ['Elowen of the Silver Grove', 'Thorn', 'Mira'] : [])].map(member);
     if (name === 'Revive') party[0].hp_current = 0;
     const enemies = Array.from({ length: name === 'Crowd' ? 8 : 3 }, (_, i) => ({ id: `g${i}`, name: `Goblin ${i + 1}`, hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: .25 }));
@@ -83,16 +88,41 @@ function run(name: string) {
         { type: 'party_status', members: party.map(p => ({ name: p.name, hp: p.hp_current!, hp_max: p.hp_max!, ac: p.ac! })) },
         { type: 'enemy_status', enemies },
     ];
-    const events = name === 'Initiative' ? opening : scenarios[name] ?? scenarios.Melee;
+    const events = name === 'Initiative' || name === 'Ready up' ? opening : scenarios[name] ?? scenarios.Melee;
     const key = `fixture-${++serial}`;
     const final = applyBattleEvents(battleFromTable(game, party), events);
     const items: Item[] = [
         { kind: 'dm', key: `${key}-before`, text: 'The goblins bar the ruined gate. Aria raises her sword as Seren gathers a spark of light.', thinking: '', streaming: false, timestamp: 0 },
-        ...(name === 'Initiative' ? [] : [tool(`${key}-opening`, opening)]), tool(key, events),
+        ...(name === 'Initiative' || name === 'Ready up' ? [] : [tool(`${key}-opening`, opening)]), tool(key, events),
         { kind: 'dm', key: `${key}-after`, text: 'After the action: the dust settles across the battlefield. What do you do next?', thinking: '', streaming: false, timestamp: 0 },
     ];
-    usePlay.setState({ gameState: game, party, items, loading: false, busy: false });
+    usePlay.setState({ gameState: game, party, items, loading: false, busy: false, initiative: null, revealedInitiatives: [],
+        players: [{ id: 'fixture-player', name: 'Aria', characterIds: ['Aria'], online: true }, { id: 'fixture-seren', name: 'Seren', characterIds: ['Seren'], online: true }] });
     useDiagnostics.setState({ hpUpdates: 0, completions: 0, lastImpact: 'none' });
+    if (name === 'Ready up') {
+        const results = opening[1];
+        if (results.type !== 'initiative') return;
+        const prompt: InitiativePrompt = { id: `${key}-ready`, toolCallId: key, opening: opening.filter(e => e.type !== 'initiative'), entries: initiative.map((p, i) => ({
+            characterId: p.id, name: p.name, characterType: p.type, playerId: p.type === 'pc' ? p.name === 'Aria' ? 'fixture-player' : 'fixture-seren' : null,
+            ...(p.type === 'pc' ? {} : { result: results.entries[i] }),
+        })) };
+        // Simulate server broadcasts only in this UI lab. Socket tests cover real authority.
+        usePlay.setState({ gameState: { enemies, combat: null }, items: items.slice(0, 1), busy: true, initiative: prompt, revealedInitiatives: [key],
+            rollInitiative(id, characterId) {
+                const current = usePlay.getState().initiative;
+                if (!current || id !== current.id || current.entries.find(e => e.characterId === characterId)?.result) return;
+                const next = { ...current, entries: current.entries.map(e => e.characterId === characterId ? { ...e, result: results.entries.find(r => r.name === e.name) } : e) };
+                usePlay.setState({ initiative: next });
+                if (next.entries.every(e => e.result)) readyTimer = setTimeout(() => {
+                    settle = () => usePlay.setState({ gameState: game, busy: false });
+                    started = performance.now();
+                    enqueueAnimation(key);
+                    usePlay.setState({ initiative: null, items });
+                }, 1600);
+            },
+        });
+        return;
+    }
     settle = () => usePlay.setState({
         party: party.map(p => ({ ...p, hp_current: final.fighters.find(f => f.name === p.name)?.hp ?? p.hp_current })),
         gameState: { ...game, combat: { ...game.combat!, active: !final.outcome, enemies: enemies.map(e => ({ ...e, hp: final.fighters.find(f => f.name === e.name)?.hp ?? e.hp })) } },
@@ -102,11 +132,12 @@ function run(name: string) {
 function Fixture() {
     const diagnostics = useDiagnostics();
     const dice = useSettings(s => s.dice);
+    const ready = usePlay(s => s.initiative);
     return <div className="h-dvh flex flex-col overflow-hidden">
         <header className="shrink-0 h-12 px-3 flex items-center gap-2 border-b border-line">
             <span className="font-display text-sm">Battlefield lab</span>
             <select aria-label="Scenario" className="bg-surface text-xs" defaultValue="Melee" onChange={e => run(e.target.value)}>
-                {['Initiative', ...Object.keys(scenarios), 'Crowd'].map(name => <option key={name}>{name}</option>)}
+                {['Ready up', 'Initiative', ...Object.keys(scenarios), 'Crowd'].map(name => <option key={name}>{name}</option>)}
             </select>
             <select aria-label="Playback speed" className="bg-surface text-xs" value={dice} onChange={e => useSettings.setState({ dice: e.target.value as DiceMode })}>
                 <option value="full">Full</option><option value="quick">Quick</option><option value="off">Off</option>
@@ -116,6 +147,8 @@ function Fixture() {
                 reducedMedia.dispatchEvent(new MediaQueryListEvent('change', { matches: reduced, media: reducedMedia.media }));
             }} />Reduce</label>
         </header>
+        {ready && <div className="shrink-0 px-3 py-1 text-xs bg-surface2"><button type="button" disabled={!!ready.entries.find(e => e.name === 'Seren')?.result}
+            onClick={() => usePlay.getState().rollInitiative(ready.id, 'Seren')}>Simulate Seren’s roll on another device</button></div>}
         <div className="flex-1 flex min-h-0">
             <main className="flex-1 flex flex-col min-w-0">
                 <div className="lg:hidden"><PhoneStrip onOpen={() => {}} /></div>
@@ -134,10 +167,12 @@ if (import.meta.hot) {
     import.meta.hot.accept();
     import.meta.hot.dispose(() => {
         settle = undefined;
+        clearTimeout(readyTimer);
         unsubscribeAnimations();
         root.unmount();
         resetAnimations();
         window.matchMedia = nativeMatchMedia;
-        usePlay.setState({ revealHp });
+        socket.playerId = originalPlayerId;
+        usePlay.setState({ revealHp, rollInitiative });
     });
 }

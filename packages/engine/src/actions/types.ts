@@ -13,7 +13,7 @@
 import type { Static, TSchema } from '@sinclair/typebox';
 import type { GameDB } from '../db';
 import type { NpcBrain } from '../npc/brain';
-import type { CombatEvent } from '../events';
+import type { CombatEvent, InitiativeRequest } from '../events';
 import { CombatEventCollector } from '../events';
 
 /**
@@ -58,6 +58,8 @@ export interface ActionContext {
     turn?: PlayerTurn;
     /** Decides enemy and ally turns. Without one, NPCs use the built-in fallback attack. */
     npcBrain?: NpcBrain;
+    /** Optional multiplayer ready-up step, before any combat turns resolve. */
+    onInitiative?: (request: InitiativeRequest) => Promise<void>;
     /** Called whenever a character's sheet changes (HP, inventory, slots). */
     onCharacterUpdated?: (characterId: string) => void;
     /**

@@ -152,6 +152,10 @@ export class Hub {
             case 'abort':
                 this.seated(conn).abort();
                 return;
+            case 'roll_initiative':
+                if (typeof msg.initiativeId !== 'string' || typeof msg.characterId !== 'string') throw new Error('Use the Roll initiative button for your character.');
+                this.seated(conn).rollInitiative(playerId, msg.initiativeId, msg.characterId);
+                return;
             default:
                 throw new Error(`Unknown message type "${(msg as { type?: string }).type}".`);
         }
