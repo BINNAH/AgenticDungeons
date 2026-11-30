@@ -52,7 +52,7 @@ export const NPC_DECISION_TOOLS = [
         description: 'Choose a combat action for this turn.',
         parameters: Type.Object({
             action: Type.String({ description: 'Action: "attack", "cast", "dodge", "dash", or "disengage"' }),
-            target: Type.Optional(Type.String({ description: 'Name of the target (enemy or ally to heal)' })),
+            target: Type.Optional(Type.String({ description: 'Name of the target (enemy to attack/cast at, or ally to heal)' })),
             detail: Type.Optional(Type.String({ description: 'Weapon/action name (for attack) or spell name (for cast)' })),
         }),
     },
@@ -82,7 +82,7 @@ export const ALLY_SYSTEM_PROMPT = `You are a 5e combat AI controlling a party al
 
 Rules:
 - "attack": melee/ranged attack with equipped weapon
-- "cast": cast a spell (put the spell name in "detail"). Must have slots for leveled spells; cantrips are free
+- "cast": cast a spell (put the spell name in "detail", and the target name in "target" for single-target spells). Must have slots for leveled spells; cantrips are free
 - "dodge": only when badly wounded and no good offensive option
 - Prefer casting damage spells at groups or wounded enemies
 - Use cantrips to save spell slots when enemies are nearly dead

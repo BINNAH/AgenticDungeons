@@ -181,6 +181,7 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
         });
     }
 
+    let prevAction: CombatEvent | undefined;
     for (const e of actions) {
         switch (e.type) {
             case 'attack': {
@@ -205,22 +206,33 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
                 break;
             }
             case 'damage': {
+                const preceded = (prevAction?.type === 'attack' && prevAction.hit && prevAction.target === e.target)
+                    || (prevAction?.type === 'save' && prevAction.target === e.target);
                 steps.push({
-                    delay: 1000, roll: damageRoll(e, sideOf(e.attacker)), sound: e.killed ? 'slain' : undefined, hp: { name: e.target, hp: e.hp },
+                    delay: 1000, roll: damageRoll(e, sideOf(e.attacker)), sound: e.killed ? 'slain' : !preceded ? 'hit' : undefined, hp: { name: e.target, hp: e.hp },
                     render: animate => (
-                        <div className={cx('pl-4 py-0.5 rounded', animate && 'hit-flash')}>
-                            <Line>
-                                <span className="text-red-400 font-bold">−{e.amount}</span>
-                                <span className="text-dim">to</span>
-                                <Name name={e.target} cast={cast} />
-                                {e.subRolls && e.subRolls.length > 1 && (
-                                    <span className="text-[10px] text-dim font-mono">({e.subRolls.map(r => r.total).join(' + ')})</span>
-                                )}
-                                {e.killed && <Pill tone="bad">Slain</Pill>}
-                            </Line>
-                            <div className="flex items-center gap-2 mt-0.5">
-                                <HpBar hp={e.hp} max={e.hp_max} from={animate ? e.hp + e.amount : undefined} className="flex-1 max-w-56" />
-                                <span className="text-[10px] font-mono text-dim">{e.hp}/{e.hp_max}</span>
+                        <div className={cx(preceded ? 'pl-4 py-0.5 rounded' : 'py-0.5 rounded', animate && 'hit-flash')}>
+                            {!preceded && (
+                                <Line>
+                                    <Name name={e.attacker} cast={cast} />
+                                    <span className={e.spell ? 'text-violet-300' : 'text-dim'}>{e.spell ? `casts ${e.spell} at` : 'hits'}</span>
+                                    <Name name={e.target} cast={cast} />
+                                </Line>
+                            )}
+                            <div className={preceded ? undefined : 'pl-4'}>
+                                <Line>
+                                    <span className="text-red-400 font-bold">−{e.amount}</span>
+                                    <span className="text-dim">to</span>
+                                    <Name name={e.target} cast={cast} />
+                                    {e.subRolls && e.subRolls.length > 1 && (
+                                        <span className="text-[10px] text-dim font-mono">({e.subRolls.map(r => r.total).join(' + ')})</span>
+                                    )}
+                                    {e.killed && <Pill tone="bad">Slain</Pill>}
+                                </Line>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                    <HpBar hp={e.hp} max={e.hp_max} from={animate ? e.hp + e.amount : undefined} className="flex-1 max-w-56" />
+                                    <span className="text-[10px] font-mono text-dim">{e.hp}/{e.hp_max}</span>
+                                </div>
                             </div>
                         </div>
                     ),
@@ -327,6 +339,7 @@ function buildSteps(events: CombatEvent[], cast: CombatCast): Step[] {
                 });
                 break;
         }
+        if (e.type !== 'text') prevAction = e;
     }
     return steps;
 }

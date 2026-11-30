@@ -519,7 +519,10 @@ async function resolveAllyTurn(
 
     // A spell that can't go off (no slot, no such target) falls through to an attack.
     if (decision?.action === 'cast' && decision.spell) {
-        if (resolveCast(char, decision.spell, decision.target, state, characters, deps, collector)) return;
+        const spell = findSpellByName(decision.spell);
+        const spellTarget = decision.target?.trim()
+            || (spell?.damage && !spell.area_of_effect ? pickAllyTarget(livingEnemies).name : undefined);
+        if (resolveCast(char, decision.spell, spellTarget, state, characters, deps, collector)) return;
     }
     if (decision?.action === 'dodge') {
         markDodging(state, char.id);
@@ -1156,7 +1159,7 @@ export function resolveCast(
                     }
                 }
             }
-        } else if (spell.attack_type) {
+        } else if (spell.attack_type || spell.auto_hit || (spell.dc && !spell.area_of_effect)) {
             collector.text(`${caster.name} tries to cast ${spell.name}... at what target? Nothing happened; ${caster.name} can still act.`);
             return false;
         } else if (enemiesStanding(state).length === 0) {
@@ -1266,6 +1269,7 @@ export function resolveCast(
 
     // ── Auto-hit (Magic Missile) ──
     if (spell.auto_hit && spellDamage.dart_count) {
+        // The checks above guarantee a target here.
         const dartCount = spellDamage.dart_count;
         let totalDamage = 0;
         const subRolls: SubRoll[] = [];
@@ -1287,8 +1291,6 @@ export function resolveCast(
         } else if (targetChar) {
             collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts strike ${targetChar.name} for ${totalDamage} ${spellDamage.damage_type} damage.`);
             damagePC(targetChar, totalDamage, false, state, deps, collector);
-        } else {
-            collector.text(`${caster.name} casts ${spell.name}! ${dartCount} darts deal ${totalDamage} total ${spellDamage.damage_type} damage.`);
         }
         return true;
     }

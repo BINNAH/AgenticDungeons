@@ -293,6 +293,33 @@ describe('NPC brain', () => {
         const { result } = await goblinGoesFirst(brain);
         expect(result.details.events!.find(e => e.type === 'attack')).toMatchObject({ attacker: 'Goblin' });
     });
+
+    it('defaults a missing target when an AI ally casts a single-target spell like Magic Missile', async () => {
+        const { db, campaignId, ctx } = setup();
+        // Low-DEX Fighter PC goes after high-DEX AI Wizard ally so the ally acts immediately on startCombat.
+        addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 8 } });
+        const bram = addCharacter(db, campaignId, { ...WIZARD, stats: { ...WIZARD.stats!, dex: 20 } });
+        db.setAutoCombat(campaignId, bram.id, true);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        const brain: NpcBrain = {
+            decideEnemyAction: vi.fn(async () => null),
+            decideAllyAction: vi.fn(async () => ({ action: 'cast' as const, spell: 'Magic Missile' })),
+        };
+        restore = maxRolls(); // 3 darts x (4+1) = 15 force damage vs 7 HP goblin
+        const { result } = await run(startCombat, { ...ctx, npcBrain: brain }, { enemy_names: ['goblin'] });
+
+        expect(brain.decideAllyAction).toHaveBeenCalledOnce();
+        expect(result.details.events!.find(e => e.type === 'damage')).toMatchObject({
+            attacker: 'Bram',
+            target: 'Goblin',
+            spell: 'Magic Missile',
+            amount: 15,
+            hp: 0,
+            killed: true,
+        });
+        expect(result.details.events!.find(e => e.type === 'combat_end')).toMatchObject({ reason: 'victory' });
+    });
 });
 
 describe('damage, dying, and death', () => {
@@ -466,6 +493,34 @@ describe('spells', () => {
         expect(c.textLines[0]).toContain('(no damage on save)');
         expect(c.textLines[0]).not.toContain('(half on save)');
         expect(state.enemies[0].hp).toBe(7);
+    });
+
+    it('requires a target for single-target spells like Magic Missile and Sacred Flame without spending a slot', () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, WIZARD);
+        addCharacter(db, campaignId, { name: 'Cora', race: 'Human', class: 'cleric', level: 1, stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 } });
+        const [bram, cora] = db.getCampaignCharacters(campaignId);
+        const state = db.loadGameState(campaignId);
+        state.enemies = [GOBLIN()];
+
+        const c1 = new CombatEventCollector();
+        expect(resolveCast(bram, 'magic missile', undefined, state, [bram, cora], ctx, c1)).toBe(false);
+        expect(c1.textLines[0]).toMatch(/at what target\? Nothing happened; Bram can still act/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+        expect(state.enemies[0].hp).toBe(7);
+        expect(c1.events.filter(e => e.type !== 'text')).toEqual([]);
+
+        const c2 = new CombatEventCollector();
+        expect(resolveCast(cora, 'sacred flame', undefined, state, [bram, cora], ctx, c2)).toBe(false);
+        expect(c2.textLines[0]).toMatch(/at what target\? Nothing happened; Cora can still act/);
+        expect(state.enemies[0].hp).toBe(7);
+
+        // Area-of-effect spells still work without an explicit target
+        restore = minRolls();
+        const c3 = new CombatEventCollector();
+        expect(resolveCast(bram, 'burning hands', undefined, state, [bram, cora], ctx, c3)).toBe(true);
+        expect(state.enemies[0].hp).toBeLessThan(7);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
     });
 });
 
