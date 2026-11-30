@@ -8,6 +8,7 @@
  * rides along as a compact <game-state> block instead.
  */
 import { getCampaignTemplate } from './campaigns';
+import { canLevelUp } from './progression';
 import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
 import { npcsAtLocation } from './rules/npc';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
@@ -48,6 +49,8 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **use_consumable**: potions and other consumables. Never narrate healing from a potion without it.
 - **stabilize**: help a dying ally at 0 HP.
 - **rest**: short (one character spends hit dice) or long (whole party recovers). Not during combat.
+- **award_xp**: grant quest, milestone, or non-combat XP (combat victory already awards monster XP automatically).
+- **level_up**: advance a character who has enough XP to the next level (out of combat). Ask the player if they want average or rolled HP (and ability increases on ASI levels like 4, 8, 12, 16, 19).
 - **trade_with_npc**: browse, buy from, or sell items to a merchant NPC here.
 - **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
 
@@ -180,6 +183,7 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
             if (dying) flags.push(dying.stable ? 'unconscious, stable' : `dying, ${dying.failures}/3 failed saves`);
             if (state.raging?.includes(c.id)) flags.push('raging');
             if (state.combat?.active && state.combat.reckless?.includes(c.id)) flags.push('reckless');
+            if (canLevelUp(c.level || 1, c.xp ?? 0)) flags.push(`level ${(c.level || 1) + 1} ready`);
             const tag = flags.length ? ` (${flags.join('; ')})` : '';
             return `${c.name} ${getEffectiveHp(c)}/${getEffectiveHpMax(c)} HP${tag}`;
         });

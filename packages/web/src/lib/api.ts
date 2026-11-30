@@ -4,7 +4,7 @@
  */
 import type {
     CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture,
-    NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
+    LevelUpSummary, NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
 
@@ -124,6 +124,14 @@ export const api = {
     deleteCharacter: (id: string) => request<{ ok: true }>('DELETE', `/characters/${id}`),
     setVoice: (id: string, voice: string | null) =>
         request<{ character: CharacterView }>('PUT', `/characters/${id}/voice`, { voice }).then(r => r.character),
+    levelUp: (id: string, input: {
+        hp_method?: 'average' | 'roll';
+        ability_increases?: Partial<Record<keyof CharacterStats, number>>;
+        new_spells?: string[];
+        new_cantrips?: string[];
+        campaign_id?: string;
+    } = {}) =>
+        request<{ character: CharacterView; summary: LevelUpSummary; text: string }>('POST', `/characters/${id}/level-up`, input),
     generatePortraits: (id: string, mode: 'preview' | 'full') =>
         request<{ started: true }>('POST', `/characters/${id}/portraits`, { mode }),
 };

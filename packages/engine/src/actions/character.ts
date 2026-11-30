@@ -80,7 +80,8 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
     if (c.ac != null) combat.push(`AC: ${c.ac}`);
     if (c.xp > 0) {
         const next = xpForNextLevel(c.level || 1);
-        combat.push(next != null ? `XP: ${c.xp}/${next}` : `XP: ${c.xp}`);
+        const ready = next != null && c.xp >= next ? ` (ready for level ${(c.level || 1) + 1}!)` : '';
+        combat.push(next != null ? `XP: ${c.xp}/${next}${ready}` : `XP: ${c.xp}`);
     }
     if (combat.length) lines.push(combat.join(' | '));
 

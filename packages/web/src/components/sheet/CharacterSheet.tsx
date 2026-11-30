@@ -7,13 +7,15 @@ import {
     getClassFeatures, getFeatureMaxUses, rageDamageBonus, saveModifier, SKILLS, skillModifier, sneakAttackDice,
     type ClassFeatureDef,
 } from '@agentic-dungeons/engine/class-features';
+import { xpProgress } from '@agentic-dungeons/engine/progression';
 import { api } from '../../lib/api';
 import { ABILITIES, modifier, proficiency, signed } from '../../lib/rules';
 import type { CharacterView, DyingState, GameState, TtsVoice } from '../../lib/types';
 import { attempt, useApp } from '../../store/app';
 import { spellName, useSrd } from '../../store/srd';
 import { IconShield, IconSkull } from '../icons';
-import { Badge, cx, HpBar, inputClass, SectionTitle } from '../ui';
+import { Badge, Button, cx, HpBar, inputClass, SectionTitle } from '../ui';
+import { LevelUpModal } from './LevelUpModal';
 import { PortraitGallery, PortraitStudio, usePortraits } from './Portraits';
 import { armorTip, spellTip, weaponTip } from './srdTips';
 import { Tooltip } from './Tooltip';
@@ -27,10 +29,11 @@ const TABS: { id: SheetTab; label: string }[] = [
     { id: 'bio', label: 'Bio' },
 ];
 
-export function CharacterSheet({ character, dying, gameState, editable, tab: initialTab = 'stats', onChanged }: {
+export function CharacterSheet({ character, dying, gameState, campaignId, editable, tab: initialTab = 'stats', onChanged }: {
     character: CharacterView;
     dying?: DyingState;
     gameState?: GameState | null;
+    campaignId?: string | null;
     editable?: boolean;
     tab?: SheetTab;
     onChanged?: (c: CharacterView) => void;
@@ -48,7 +51,7 @@ export function CharacterSheet({ character, dying, gameState, editable, tab: ini
                 ))}
             </div>
             <div className="p-4">
-                {tab === 'stats' && <StatsTab c={character} dying={dying} gameState={gameState} />}
+                {tab === 'stats' && <StatsTab c={character} dying={dying} gameState={gameState} campaignId={campaignId} onChanged={onChanged} />}
                 {tab === 'gear' && <GearTab c={character} />}
                 {tab === 'spells' && <SpellsTab c={character} />}
                 {tab === 'bio' && <BioTab c={character} editable={editable} onChanged={onChanged} />}
@@ -87,12 +90,21 @@ function featureCostLabel(f: ClassFeatureDef): string {
     }
 }
 
-function StatsTab({ c, dying, gameState }: { c: CharacterView; dying?: DyingState; gameState?: GameState | null }) {
+function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
+    c: CharacterView;
+    dying?: DyingState;
+    gameState?: GameState | null;
+    campaignId?: string | null;
+    onChanged?: (c: CharacterView) => void;
+}) {
+    const [leveling, setLeveling] = useState(false);
     const hp = c.hp_current ?? c.hp_max ?? 0;
     const max = c.hp_max ?? 0;
     const dead = c.died_at != null;
     const raging = !!gameState?.raging?.includes(c.id);
+    const inCombat = !!gameState?.combat?.active;
     const level = c.level || 1;
+    const xp = xpProgress(level, c.xp ?? 0);
     const features = getClassFeatures(c.class, level);
     const usedMap = gameState?.featureUses?.[c.id] ?? {};
     const skills = c.stats ? SKILLS.map(sk => ({ sk, ...skillModifier(c.class, level, c.stats!, sk) })) : [];
@@ -111,6 +123,7 @@ function StatsTab({ c, dying, gameState }: { c: CharacterView; dying?: DyingStat
                         {dead && <Badge tone="red"><IconSkull size={10} /> Dead</Badge>}
                         {dying && !dead && <Badge tone="red">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}
                         {raging && !dead && <Badge tone="red">🔥 Raging</Badge>}
+                        {xp.canLevelUp && !dead && <Badge tone="amber">★ Level {level + 1} Ready</Badge>}
                     </div>
                 </div>
             </div>
@@ -126,6 +139,45 @@ function StatsTab({ c, dying, gameState }: { c: CharacterView; dying?: DyingStat
                 <Stat label="AC" value={<span className="inline-flex items-center gap-1"><IconShield size={14} className="text-dim" />{c.ac ?? '—'}</span>} />
                 <Stat label="Prof" value={signed(proficiency(c.level))} />
             </div>
+
+            <div className={cx(
+                'p-2.5 rounded-xl border',
+                xp.canLevelUp && !dead ? 'bg-amber-500/10 border-amber-400/40' : 'bg-surface2 border-line',
+            )}>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[9px] uppercase tracking-wider text-dim font-semibold">Experience</span>
+                    <span className="text-xs font-mono text-ink">
+                        {xp.nextThreshold != null
+                            ? <>{xp.current.toLocaleString()} <span className="text-dim">/ {xp.nextThreshold.toLocaleString()} XP</span></>
+                            : <>{xp.current.toLocaleString()} XP <span className="text-dim">· Max level</span></>}
+                    </span>
+                </div>
+                <div className="h-2 rounded-full bg-surface overflow-hidden">
+                    <div
+                        className={cx('h-full rounded-full transition-[width] duration-700', xp.canLevelUp && !dead ? 'bg-amber-400' : 'bg-violet-400/80')}
+                        style={{ width: `${xp.pct}%` }}
+                    />
+                </div>
+                {xp.canLevelUp && !dead && (
+                    <div className="flex items-center justify-between gap-2 mt-2">
+                        <span className="text-[11px] text-amber-200/90">
+                            {inCombat ? 'Finish combat to level up.' : `Ready to advance to Level ${level + 1}!`}
+                        </span>
+                        <Button tone="amber" size="sm" disabled={inCombat} onClick={() => setLeveling(true)}>
+                            Level up to Lv {level + 1}
+                        </Button>
+                    </div>
+                )}
+            </div>
+
+            {leveling && (
+                <LevelUpModal
+                    character={c}
+                    campaignId={campaignId}
+                    onClose={() => setLeveling(false)}
+                    onLeveledUp={onChanged}
+                />
+            )}
 
             {c.stats ? (
                 <>

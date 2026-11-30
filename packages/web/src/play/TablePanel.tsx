@@ -4,6 +4,7 @@
  * bottom sheet on phones, with a compact strip that's always visible.
  */
 import { useState, type ReactNode } from 'react';
+import { xpProgress } from '@agentic-dungeons/engine/progression';
 import { IconBot, IconChevronDown, IconDoor, IconMap, IconPin, IconShield, IconSkull, IconSword, IconUsers } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, Badge, cx, HpBar, SectionTitle } from '../components/ui';
@@ -258,6 +259,7 @@ function MemberCard({ c, holder, mine, dying, raging, onOpen }: {
 }) {
     const { hp, max } = hpOf(c);
     const dead = c.died_at != null;
+    const xp = xpProgress(c.level || 1, c.xp ?? 0);
     return (
         <div className={cx('group/member rounded-xl border px-2.5 py-2 transition-colors', mine ? 'bg-sky-500/[0.07] border-sky-400/30' : 'bg-surface2/60 border-line')}>
             <div className="flex items-center gap-2.5">
@@ -266,14 +268,20 @@ function MemberCard({ c, holder, mine, dying, raging, onOpen }: {
                     {holder && <span className={cx('absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-surface', holder.online ? 'bg-emerald-400' : 'bg-zinc-500')} />}
                 </button>
                 <button type="button" onClick={onOpen} className="flex-1 min-w-0 text-left">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[13px] font-semibold text-ink truncate">{c.name}</span>
                         {c.auto_combat && <Badge tone="amber"><IconBot size={10} /> AI</Badge>}
                         {raging && !dead && <Badge tone="red">🔥 Rage</Badge>}
+                        {xp.canLevelUp && !dead && <Badge tone="amber">★ Lv Up</Badge>}
                         {dead && <Badge tone="red">Dead</Badge>}
                     </div>
                     <div className="text-[11px] text-dim truncate">
-                        {[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')}
+                        {[
+                            c.race,
+                            c.class,
+                            `Lv ${c.level}`,
+                            !dead && xp.current > 0 && xp.nextThreshold != null ? `${xp.current}/${xp.nextThreshold} XP` : null,
+                        ].filter(Boolean).join(' · ')}
                     </div>
                 </button>
                 <VoiceSettingsButton speaker={c.name} subtle className="-mr-1 shrink-0" />

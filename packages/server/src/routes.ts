@@ -6,10 +6,10 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import {
-    CHARACTER_CREATION_NOTE, getCreationClass,
+    applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
     resolveCampaignAsset, startCampaignFromTemplate,
-    type Character, type CharacterStats, type GameDB,
+    type Ability, type Character, type CharacterStats, type GameDB,
 } from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
@@ -431,6 +431,63 @@ export function createRoutes(deps: RouteDeps): Router {
         characterOr404(req.params.id);
         db.setCharacterVoice(req.params.id, optionalText(req.body?.voice, 100) || null);
         res.json({ character: withUrls(db.getCharacter(req.params.id)!) });
+    });
+
+    router.post('/characters/:id/level-up', (req, res) => {
+        const existing = characterOr404(req.params.id);
+        const b = req.body ?? {};
+
+        const hpMethodRaw = b.hp_method;
+        if (hpMethodRaw !== undefined && hpMethodRaw !== 'average' && hpMethodRaw !== 'roll') {
+            throw new HttpError(400, 'hp_method must be "average" or "roll".');
+        }
+        const hpMethod: 'average' | 'roll' = hpMethodRaw ?? 'average';
+
+        let abilityIncreases: Partial<Record<Ability, number>> | undefined;
+        if (b.ability_increases !== undefined && b.ability_increases !== null) {
+            if (typeof b.ability_increases !== 'object' || Array.isArray(b.ability_increases)) {
+                throw new HttpError(400, 'ability_increases must be an object of ability keys to numbers.');
+            }
+            abilityIncreases = {};
+            for (const [k, v] of Object.entries(b.ability_increases as Record<string, unknown>)) {
+                if (typeof v !== 'number' || !Number.isFinite(v)) {
+                    throw new HttpError(400, `ability_increases.${k} must be a number.`);
+                }
+                abilityIncreases[k as Ability] = v;
+            }
+        }
+
+        const parseStringList = (val: unknown, field: string): string[] | undefined => {
+            if (val === undefined || val === null) return undefined;
+            if (!Array.isArray(val) || val.some(v => typeof v !== 'string')) {
+                throw new HttpError(400, `${field} must be an array of strings.`);
+            }
+            return val as string[];
+        };
+        const newSpells = parseStringList(b.new_spells, 'new_spells');
+        const newCantrips = parseStringList(b.new_cantrips, 'new_cantrips');
+
+        // Block leveling while the character is in an active combat.
+        const campaignId = optionalText(b.campaign_id, 100);
+        if (campaignId) {
+            const gs = db.getGameState(campaignId);
+            if (gs?.combat?.active) {
+                throw new HttpError(400, 'Can\'t level up during combat! Finish the fight first.');
+            }
+        } else {
+            for (const camp of db.listCampaignsWithCharacters()) {
+                if (!camp.characters.some(c => c.id === existing.id && c.is_active)) continue;
+                if (db.getGameState(camp.id)?.combat?.active) {
+                    throw new HttpError(400, `Can't level up while ${existing.name} is in active combat in "${camp.name}". Finish the fight first.`);
+                }
+            }
+        }
+
+        const outcome = applyLevelUp(db, existing.id, { hpMethod, abilityIncreases, newSpells, newCantrips });
+        if (!outcome.ok) throw new HttpError(400, outcome.error);
+
+        hub.broadcastAll({ type: 'character_updated', character: outcome.character });
+        res.json({ character: withUrls(outcome.character), summary: outcome.summary, text: outcome.text });
     });
 
     /** Start portrait generation: "preview" = main portrait only, "full" = main + expressions. Progress arrives over the WebSocket. */

@@ -206,7 +206,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                         <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
                     </div>
                     <div className="flex-1 overflow-y-auto">
-                        <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} />
+                        <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
                     </div>
                 </Drawer>
             )}

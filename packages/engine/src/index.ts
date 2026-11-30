@@ -8,12 +8,14 @@
 export * from './types';
 export * from './character-options';
 export * from './class-features';
-export { GameDB, type CreateCharacterInput, type UpdateCharacterInput } from './db';
+export * from './progression';
+export { GameDB, deriveAc, type CreateCharacterInput, type UpdateCharacterInput } from './db';
 export * from './dice';
 export * from './events';
 export * from './srd';
 export * from './campaigns';
 export * from './rules/character';
+export * from './rules/leveling';
 export {
     type CombatDeps,
     damagePC, healPC, rollPcSave, getAttackDetails,

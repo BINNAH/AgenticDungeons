@@ -691,3 +691,40 @@ describe('streaming TTS', () => {
         }
     });
 });
+
+describe('character level-up REST endpoint', () => {
+    it('levels up a character with enough XP, rejects invalid requests, and broadcasts character_updated', async () => {
+        const camp = (await api('POST', '/campaigns', { name: 'Level Up Test' })).body.campaign;
+        const hero = (await api('POST', '/characters', { name: 'Talia', class: 'fighter', level: 1 })).body.character;
+        await api('POST', `/campaigns/${camp.id}/characters`, { characterId: hero.id });
+        const sess = (await api('POST', `/campaigns/${camp.id}/sessions`)).body.session;
+
+        // Insufficient XP -> 400
+        const tooSoon = await api('POST', `/characters/${hero.id}/level-up`, { hp_method: 'average' });
+        expect(tooSoon.status).toBe(400);
+        expect(tooSoon.body.error).toContain("doesn't have enough XP");
+
+        // Grant XP and connect a WS client to observe the live character_updated broadcast
+        game.db.addXp(hero.id, 300);
+        const ws = await TestClient.connect(wsUrl);
+        try {
+            ws.send({ type: 'hello', clientId: 'talia-client-id' });
+            await ws.waitFor('welcome');
+            ws.send({ type: 'join', sessionId: sess.id, characterId: hero.id });
+            await ws.waitFor('table');
+
+            const since = ws.mark();
+            const res = await api('POST', `/characters/${hero.id}/level-up`, { hp_method: 'average', campaign_id: camp.id });
+            expect(res.status).toBe(200);
+            expect(res.body.character.level).toBe(2);
+            expect(res.body.character.hp_max).toBeGreaterThan(hero.hp_max);
+            expect(res.body.summary.toLevel).toBe(2);
+            expect(res.body.summary.newFeatures).toContain('Action Surge');
+
+            const updated = await ws.waitFor('character_updated', m => m.character.id === hero.id, since);
+            expect(updated.character.level).toBe(2);
+        } finally {
+            ws.close();
+        }
+    });
+});

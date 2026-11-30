@@ -6,6 +6,7 @@ import { loadEncounter, spawnEnemies } from './encounters';
 import { useFeature } from './features';
 import { sceneNote } from './notes';
 import { tradeWithNpc } from './npc';
+import { awardXp, levelUp } from './progression';
 import { rollDice } from './roll';
 
 export * from './types';
@@ -14,6 +15,7 @@ export {
     startCombat, unitAction, useFeature,
     moveTo, takeItem,
     readCharacter, skillCheck, equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
+    awardXp, levelUp,
     spawnEnemies, loadEncounter, sceneNote, rollDice, tradeWithNpc,
 };
 
@@ -40,6 +42,8 @@ export const dmActions: GameAction<any>[] = [
     rest,
     useConsumable,
     stabilize,
+    awardXp,
+    levelUp,
     tradeWithNpc,
     sceneNote,
 ];

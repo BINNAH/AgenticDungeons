@@ -1,7 +1,10 @@
 /**
  * Character creation rules: hit points, starting equipment, default spells.
  */
+import { hitDieSize, LEVEL_XP_THRESHOLDS, spellSlotsForLevel, xpForNextLevel } from '../progression';
 import type { Ability, CharacterInventory, CharacterStats, SpellSlotLevel, SpellSlotState } from '../types';
+
+export { hitDieSize, LEVEL_XP_THRESHOLDS, xpForNextLevel };
 
 /** Ability modifier for a score. */
 export function abilityModifier(score: number): number {
@@ -14,22 +17,12 @@ export function getMod(stats: CharacterStats | null | undefined, ability: keyof 
     return abilityModifier(stats[ability]);
 }
 
-/** Hit die size by class (d-N). Falls back to d8. */
-export function hitDieSize(charClass: string | null): number {
-    switch ((charClass || '').toLowerCase()) {
-        case 'barbarian': return 12;
-        case 'fighter': case 'paladin': case 'ranger': return 10;
-        case 'wizard': case 'sorcerer': return 6;
-        default: return 8;
-    }
-}
-
 /** Calculate default HP max from class, level, and CON modifier */
 export function calculateHpMax(charClass: string | null, level: number, stats: CharacterStats | null): number {
     const conMod = stats ? abilityModifier(stats.con) : 0;
     const hitDie = hitDieSize(charClass);
-    // Level 1: max hit die + CON mod. Higher levels: avg + CON mod per level.
-    return Math.max(1, hitDie + conMod + (level - 1) * (Math.floor(hitDie / 2) + 1 + conMod));
+    // Level 1: max hit die + CON mod. Higher levels: avg + CON mod per level (min 1/level).
+    return Math.max(1, hitDie + conMod + (level - 1) * Math.max(1, Math.floor(hitDie / 2) + 1 + conMod));
 }
 
 // ── Starting Equipment ──────────────────────────────────────────────
@@ -149,47 +142,34 @@ export function getStartingEquipment(charClass: string): CharacterInventory {
 
 // ── Default Spell State ─────────────────────────────────────────────
 
-/** Spell slot progression for levels 1-5 (full casters). */
-const FULL_CASTER_SLOTS: Record<number, Record<number, number>> = {
-    1: { 1: 2 },
-    2: { 1: 3 },
-    3: { 1: 4, 2: 2 },
-    4: { 1: 4, 2: 3 },
-    5: { 1: 4, 2: 3, 3: 2 },
-};
-
-/** Half-caster spell slot progression (Paladin, Ranger — start at level 2). */
-const HALF_CASTER_SLOTS: Record<number, Record<number, number>> = {
-    2: { 1: 2 },
-    3: { 1: 3 },
-    4: { 1: 3 },
-    5: { 1: 4, 2: 2 },
-};
-
 /** Get default spell state for a spellcasting class at a given level. */
 export function getDefaultSpellState(charClass: string, level: number): SpellSlotState | null {
-    let slotTable: Record<number, number> | undefined;
+    const slotTable = spellSlotsForLevel(charClass, level);
+    if (!slotTable) return null;
+
     let cantrips: string[] = [];
     let knownSpells: string[] = [];
 
     switch ((charClass || '').toLowerCase()) {
         case 'wizard':
-            slotTable = FULL_CASTER_SLOTS[Math.min(level, 5)];
             cantrips = ['fire-bolt', 'ray-of-frost', 'mage-hand'];
             knownSpells = ['magic-missile', 'burning-hands', 'shield', 'sleep', 'mage-armor'];
+            if (level >= 3) knownSpells.push('hold-person');
+            if (level >= 5) knownSpells.push('dispel-magic', 'bestow-curse');
             break;
         case 'sorcerer':
-            slotTable = FULL_CASTER_SLOTS[Math.min(level, 5)];
             cantrips = ['fire-bolt', 'ray-of-frost', 'light', 'prestidigitation'];
             knownSpells = ['magic-missile', 'burning-hands', 'shield'];
+            if (level >= 3) knownSpells.push('hold-person');
+            if (level >= 5) knownSpells.push('dispel-magic');
             break;
         case 'bard':
-            slotTable = FULL_CASTER_SLOTS[Math.min(level, 5)];
             cantrips = ['light', 'prestidigitation', 'mage-hand'];
-            knownSpells = ['sleep'];
+            knownSpells = ['sleep', 'healing-word', 'cure-wounds'];
+            if (level >= 3) knownSpells.push('hold-person', 'lesser-restoration');
+            if (level >= 5) knownSpells.push('dispel-magic');
             break;
         case 'cleric':
-            slotTable = FULL_CASTER_SLOTS[Math.min(level, 5)];
             cantrips = ['sacred-flame', 'guidance', 'light'];
             if (level >= 4) cantrips.push('spare-the-dying');
             // Clerics are prepared casters — WIS mod + level spells, but we pre-populate a good default set
@@ -198,30 +178,35 @@ export function getDefaultSpellState(charClass: string, level: number): SpellSlo
             if (level >= 5) knownSpells.push('spirit-guardians', 'revivify', 'mass-healing-word', 'dispel-magic');
             break;
         case 'druid':
-            slotTable = FULL_CASTER_SLOTS[Math.min(level, 5)];
+            cantrips = ['guidance', 'resistance', 'mending'];
+            knownSpells = ['cure-wounds', 'healing-word', 'detect-magic'];
+            if (level >= 3) knownSpells.push('hold-person', 'lesser-restoration');
+            if (level >= 5) knownSpells.push('dispel-magic');
             break;
         case 'warlock':
-            // Warlock is special (Pact Magic) but simplify for now
-            slotTable = { 1: Math.min(level, 2) };
             cantrips = ['fire-bolt', 'prestidigitation'];
-            knownSpells = ['burning-hands'];
+            knownSpells = ['burning-hands', 'protection-from-evil-and-good'];
+            if (level >= 3) knownSpells.push('hold-person');
+            if (level >= 5) knownSpells.push('dispel-magic');
             break;
-        case 'paladin': case 'ranger':
-            if (level < 2) return null; // half-casters get spells at level 2
-            slotTable = HALF_CASTER_SLOTS[Math.min(level, 5)];
+        case 'paladin':
+            knownSpells = ['bless', 'cure-wounds', 'shield-of-faith', 'command'];
+            if (level >= 5) knownSpells.push('aid', 'lesser-restoration');
+            break;
+        case 'ranger':
+            knownSpells = ['cure-wounds', 'detect-magic'];
+            if (level >= 5) knownSpells.push('lesser-restoration', 'silence');
             break;
         default:
-            return null; // not a spellcaster
+            return null;
     }
-
-    if (!slotTable) return null;
 
     const slots: Record<number, SpellSlotLevel> = {};
     for (const [lvl, max] of Object.entries(slotTable)) {
         slots[Number(lvl)] = { max, used: 0 };
     }
 
-    return { slots, knownSpells, preparedSpells: knownSpells, cantrips };
+    return { slots, knownSpells, preparedSpells: [...knownSpells], cantrips };
 }
 
 // ── Suggested ability scores ─────────────────────────────────────────
@@ -254,18 +239,6 @@ export function suggestStats(charClass: string | null | undefined, scores: numbe
     return stats;
 }
 
-// ── Skill Proficiencies & XP Progression ─────────────────────────────
+// ── Skill Proficiencies ──────────────────────────────────────────────
 
 export { CLASS_SKILL_PROFICIENCIES, isProficientInSkill } from '../class-features';
-
-/** 5e SRD cumulative XP required for levels 1–20 (index = level - 1). */
-export const LEVEL_XP_THRESHOLDS = [
-    0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
-    85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000,
-] as const;
-
-/** Cumulative XP required to reach `level + 1`, or null at max level (20). */
-export function xpForNextLevel(level: number): number | null {
-    const idx = Math.max(1, Math.floor(level));
-    return idx < LEVEL_XP_THRESHOLDS.length ? LEVEL_XP_THRESHOLDS[idx] : null;
-}

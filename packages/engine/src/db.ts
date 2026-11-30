@@ -10,6 +10,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
 import { unarmoredAc } from './class-features';
+import { xpForLevel } from './progression';
 import { getArmor, calculateArmorAC } from './srd';
 import {
     emptyGameState,
@@ -29,6 +30,7 @@ export interface CreateCharacterInput {
     hp_max?: number;
     ac?: number;
     inventory?: CharacterInventory;
+    xp?: number;
 }
 
 export interface UpdateCharacterInput {
@@ -43,13 +45,15 @@ export interface UpdateCharacterInput {
     portrait?: string;
     stats?: CharacterStats;
     hp_max?: number;
+    hp_current?: number;
     ac?: number;
     inventory?: CharacterInventory;
     spell_state?: SpellSlotState;
+    xp?: number;
 }
 
 /** AC from equipped armor and shield, or class unarmored defense / 10 + DEX when unarmored. */
-function deriveAc(
+export function deriveAc(
     stats: CharacterStats,
     inventory: CharacterInventory | null | undefined,
     charClass?: string | null,
@@ -281,10 +285,11 @@ export class GameDB {
         const spell_state = data.class ? getDefaultSpellState(data.class, level) : null;
 
         const gender = data.gender?.trim() || null;
+        const xp = Math.max(0, Math.floor(data.xp ?? xpForLevel(level)));
 
         this.db.prepare(`
-            INSERT INTO characters (id, name, gender, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO characters (id, name, gender, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, xp, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             id, data.name, gender, data.race || null, data.class || null, level,
             data.backstory || null, data.appearance || null, null,
@@ -292,6 +297,7 @@ export class GameDB {
             hp_max, hp_current, ac,
             inventory ? JSON.stringify(inventory) : null,
             spell_state ? JSON.stringify(spell_state) : null,
+            xp,
             now, now,
         );
 
@@ -301,7 +307,7 @@ export class GameDB {
             level, backstory: data.backstory || null,
             appearance: data.appearance || null, appearance_expanded: null, portrait: null,
             stats: data.stats || null, hp_max, hp_current, ac,
-            inventory, spell_state, voice_id: null, xp: 0, died_at: null,
+            inventory, spell_state, voice_id: null, xp, died_at: null,
             created_at: now, updated_at: now,
         };
     }
@@ -347,12 +353,21 @@ export class GameDB {
         const level = data.level ?? existing.level;
         const stats = data.stats !== undefined ? data.stats : existing.stats;
 
-        let hp_max = data.hp_max !== undefined ? data.hp_max : existing.hp_max;
-        if (hp_max == null && charClass) hp_max = calculateHpMax(charClass, level, stats);
+        const levelOrClassChanged = (data.level !== undefined && data.level !== existing.level)
+            || (data.class !== undefined && data.class !== existing.class);
 
-        // If hp_max changed (e.g. level up, class change), heal to full
+        let hp_max = data.hp_max !== undefined ? data.hp_max : existing.hp_max;
+        if (charClass && (hp_max == null || (data.hp_max === undefined && levelOrClassChanged))) {
+            hp_max = calculateHpMax(charClass, level, stats);
+        }
+
+        // Respect explicit hp_current when provided; otherwise heal to full when hp_max changes (e.g. manual edit).
         let hp_current = existing.hp_current;
-        if (hp_max != null && (existing.hp_max == null || hp_max !== existing.hp_max)) hp_current = hp_max;
+        if (data.hp_current !== undefined) {
+            hp_current = hp_max != null ? Math.max(0, Math.min(hp_max, data.hp_current)) : Math.max(0, data.hp_current);
+        } else if (hp_max != null && (existing.hp_max == null || hp_max !== existing.hp_max)) {
+            hp_current = hp_max;
+        }
 
         const inventory = data.inventory !== undefined ? data.inventory : existing.inventory;
 
@@ -365,6 +380,7 @@ export class GameDB {
         }
 
         const spell_state = data.spell_state !== undefined ? data.spell_state : existing.spell_state;
+        const xp = data.xp !== undefined ? Math.max(0, Math.floor(data.xp)) : (existing.xp ?? 0);
 
         const updated = {
             name: data.name ?? existing.name,
@@ -382,12 +398,13 @@ export class GameDB {
             ac,
             inventory,
             spell_state,
+            xp,
         };
 
         this.db.prepare(`
             UPDATE characters SET name = ?, gender = ?, race = ?, class = ?, level = ?, backstory = ?,
                 appearance = ?, appearance_expanded = ?, portrait = ?, stats = ?, hp_max = ?, hp_current = ?, ac = ?,
-                inventory = ?, spell_state = ?, updated_at = ?
+                inventory = ?, spell_state = ?, xp = ?, updated_at = ?
             WHERE id = ?
         `).run(
             updated.name, updated.gender, updated.race, updated.class, updated.level, updated.backstory,
@@ -396,13 +413,13 @@ export class GameDB {
             updated.hp_max, updated.hp_current, updated.ac,
             updated.inventory ? JSON.stringify(updated.inventory) : null,
             updated.spell_state ? JSON.stringify(updated.spell_state) : null,
+            updated.xp,
             now, id,
         );
 
         return {
             id, ...updated,
             voice_id: existing.voice_id ?? null,
-            xp: existing.xp ?? 0,
             died_at: existing.died_at ?? null,
             created_at: existing.created_at,
             updated_at: now,
