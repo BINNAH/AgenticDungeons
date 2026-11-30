@@ -11,6 +11,7 @@ import { Button, cx, Drawer, IconButton, Modal, Spinner, Toggle } from '../compo
 import { Composer, SeatBar } from '../play/Composer';
 import { PhoneStrip, TablePanel } from '../play/TablePanel';
 import { SessionIntro, Transcript } from '../play/ChatView';
+import { BattlePanel } from '../play/BattlePanel';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, usePlay } from '../store/play';
@@ -67,14 +68,13 @@ function TableSettings({ onClose }: { onClose: () => void }) {
             {row('DM voice', !status?.tts.enabled ? 'Voice is off on the server (TTS_PROVIDER).' : ttsEnabled ? 'Hear the narration here.' : 'Voice is off for this campaign (campaign settings).',
                 <Toggle label="DM voice" checked={s.voice} onChange={v => { s.set({ voice: v }); if (v) browserPlayer.unlock(); }} />)}
             {row('Sound effects', 'Dice, hits, and fanfares.', <Toggle label="Sound effects" checked={s.sfx} onChange={v => s.set({ sfx: v })} />)}
-            {row('Dice', 'How rolls are shown in combat.', (
+            {row('Battle animations', 'Rolls play over the characters. Initiative rolls together.', (
                 <select value={s.dice} onChange={e => s.set({ dice: e.target.value as DiceMode })} className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
-                    <option value="full">Big dice</option>
-                    <option value="quick">Inline</option>
+                    <option value="full">Cinematic</option>
+                    <option value="quick">Quick</option>
                     <option value="off">Instant</option>
                 </select>
             ))}
-            {row('Roll my own dice', 'Off: tap "Roll" for your character\'s rolls.', <Toggle label="Auto-roll" checked={s.autoRoll} onChange={v => s.set({ autoRoll: v })} />)}
             {campaignId && <div className="pt-3"><Link to={`/campaigns/${campaignId}`} className="text-xs text-accent hover:underline">Campaign settings (party, narrator voice) →</Link></div>}
         </Modal>
     );
@@ -181,6 +181,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
             <div className="flex-1 flex min-h-0">
                 <main className="flex-1 flex flex-col min-w-0">
                     <div className="lg:hidden"><PhoneStrip onOpen={() => setSheet(true)} /></div>
+                    {!loading && <BattlePanel />}
                     {loading ? (
                         <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
                     ) : items.length === 0 ? (

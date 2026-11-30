@@ -5,13 +5,13 @@
 import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CombatEvents, hasCombatEvents, type CombatCast } from '../components/combat/CombatEvents';
+import { CombatLog, hasCombatEvents } from '../components/combat/CombatEvents';
 import { InlineDie } from '../components/combat/DiceAnimation';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import type { StartLocation } from '../lib/types';
-import { finishAnimation, hasAnimated, useAnimations } from '../store/animation';
+import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
@@ -436,25 +436,16 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     );
 }
 
-export const ToolCard = memo(function ToolCard({ item, cast }: { item: Extract<Item, { kind: 'tool' }>; cast: CombatCast }) {
+export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     // The log is the outcome in words: keep it hidden until the dice have rolled.
     const animating = useAnimations(s => s.queue.includes(item.key));
-    const revealHp = usePlay(s => s.revealHp);
     if (item.result !== null && hasCombatEvents(item.events)) {
-        const animate = item.live && !hasAnimated(item.key);
-        const summary = readableResult(item.result);
         return (
-            <div className="rounded-2xl border border-red-500/15 bg-gradient-to-b from-red-500/[0.05] to-transparent px-3 py-3">
+            <div className="rounded-xl border border-line overflow-hidden">
                 <CombatArtwork toolCallId={item.key} animating={animating} opening />
-                <CombatEvents events={item.events} cast={cast} animate={animate} onFinished={() => finishAnimation(item.key)}
-                    onHp={animating ? revealHp : undefined} />
+                {animating ? <p className="px-3 py-2 text-xs text-dim">Playing on the battlefield…</p>
+                    : <CombatLog events={item.events} label={item.events.some(e => e.type === 'combat_start') ? 'Combat begins' : item.events.some(e => e.type === 'combat_end') ? 'Battle complete' : 'Combat resolved'} />}
                 <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
-                {summary && !animating && (
-                    <details className="mt-2 text-[11px] text-dim">
-                        <summary className="select-none hover:text-ink">Log</summary>
-                        <MarkdownText text={summary} className="mt-1.5 text-[12px]" />
-                    </details>
-                )}
             </div>
         );
     }

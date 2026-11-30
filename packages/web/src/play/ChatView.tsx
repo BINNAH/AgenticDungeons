@@ -3,7 +3,7 @@
  * output while you're at the bottom, and holds back everything after a
  * combat card until its dice have finished rolling.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { IconChevronDown, IconSword } from '../components/icons';
 import { Avatar, cx } from '../components/ui';
@@ -95,13 +95,6 @@ export function Transcript() {
     }, [party, players]);
     const portraitByName = useMemo(() => new Map(party.map(c => [c.name.toLowerCase(), c.portraitUrl])), [party]);
 
-    // A combat card starting to animate pulls the view to it.
-    useEffect(() => {
-        if (holdAt === -1) return;
-        restick();
-        toBottom('smooth');
-    }, [holdAt]);
-
     const last = visible.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
     const openingLocation: StartLocation | null = startLocation
@@ -122,7 +115,7 @@ export function Transcript() {
                 return <PlayerLine item={item} mine={mine} portraitUrl={portraitByName.get(first) ?? null} />;
             }
             case 'dm': return <DmMessage item={item} portrait={cast.portrait} />;
-            case 'tool': return <ToolCard item={item} cast={cast} />;
+            case 'tool': return <ToolCard item={item} />;
             case 'notice': return <Notice item={item} />;
         }
     };

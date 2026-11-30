@@ -1,6 +1,6 @@
 /**
- * Live combat cards animate one at a time, in order. While a card is
- * animating, everything after it in the transcript waits, so the DM's
+ * Combat event batches play one at a time on the persistent battlefield.
+ * While a batch is playing, everything after it in the transcript waits, so the DM's
  * narration ("the goblin falls!") doesn't spoil the dice.
  */
 import { create } from 'zustand';
@@ -26,10 +26,6 @@ export function finishAnimation(key: string): void {
     safety.delete(key);
     const { queue } = useAnimations.getState();
     if (queue.includes(key)) useAnimations.setState({ queue: queue.filter(k => k !== key) });
-}
-
-export function hasAnimated(key: string): boolean {
-    return finished.has(key);
 }
 
 /** Drop everything queued (the transcript was reloaded). */
