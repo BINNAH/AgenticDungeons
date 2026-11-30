@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CombatEvent } from '../src/lib/types';
 import type { Item } from '../src/play/transcript';
-import { applyBattleEvents, battleBeats, emptyBattle, eventText, prepareBattle, selectBattle, settleBattle } from '../src/components/combat/battle';
+import { applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, selectBattle, settleBattle } from '../src/components/combat/battle';
 
 const side = (name: string) => name.startsWith('Goblin') ? 'npc' as const : 'pc' as const;
 const opening: CombatEvent[] = [
@@ -21,6 +21,63 @@ const heal: CombatEvent = { type: 'heal', caster: 'Bram', target: 'Aria', amount
 const tool = (key: string, events: CombatEvent[]): Item => ({ kind: 'tool', key, name: 'unit_action', args: {}, result: 'resolved', isError: false, live: true, timestamp: 0, events });
 
 describe('battle presentation', () => {
+    it('lands a melee roll, damage, and unconsciousness together, without revealing later actions', () => {
+        const events: CombatEvent[] = [hit, damage, { type: 'dying_start', characterId: 'a', name: 'Aria' }, heal];
+        const [beat, next] = battleBeats(events);
+        expect(beat.motion).toEqual({ source: 'Goblin 1', target: 'Aria', kind: 'melee', hit: true });
+        expect(beat.events).toEqual(events.slice(0, 3));
+        expect(next.events).toEqual([heal]);
+        expect(revealedBattleEvents(events, beat, 'windup', true)).toEqual([]);
+        expect(revealedBattleEvents(events, beat, 'travel', true)).toEqual([]);
+        expect(revealedBattleEvents(events, beat, 'impact', true)).toEqual(events.slice(0, 3));
+        expect(revealedBattleEvents(events, beat, 'travel', false)).toEqual(events);
+        expect(battleTiming(beat, false)).toEqual({ windup: 1200, travel: 800, recovery: 2400 });
+        expect(battleTiming(beat, true)).toEqual({ windup: 360, travel: 400, recovery: 1200 });
+    });
+
+    it('distinguishes spells, ranged weapons, healing, and misses using structured results', () => {
+        expect(battleBeats([{ ...hit, ranged: true }, damage])[0].motion?.kind).toBe('projectile');
+        expect(battleBeats([{ ...damage, spell: 'Magic Missile' }])[0].motion?.kind).toBe('spell');
+        expect(battleBeats([heal])[0].motion).toMatchObject({ source: 'Bram', target: 'Aria', kind: 'heal' });
+        const miss: CombatEvent = { ...hit, hit: false };
+        const beats = battleBeats([miss, { type: 'miss', attacker: miss.attacker, target: miss.target }, hit, damage]);
+        expect(beats).toHaveLength(2);
+        expect(beats[0].motion?.hit).toBe(false);
+        expect(beats[0].events).toHaveLength(2);
+    });
+
+    it('plays each saving-throw target separately and hides spell preambles until impact', () => {
+        const save: CombatEvent = { type: 'save', target: 'Aria', ability: 'dex', dc: 12, roll: 8, modifier: 2, total: 10, saved: false };
+        const events: CombatEvent[] = [
+            { type: 'text', content: 'Goblin 1 casts Burning Hands! DC 12 DEX save. Damage: 4 fire.' },
+            save, { ...damage, spell: 'Burning Hands' },
+            { ...save, target: 'Bram' }, { ...damage, target: 'Bram', spell: 'Burning Hands' },
+        ];
+        const beats = battleBeats(events);
+        expect(beats).toHaveLength(2);
+        expect(beats[0].roll).toEqual(save);
+        expect(beats[0].motion).toMatchObject({ source: 'Goblin 1', target: 'Aria', kind: 'spell' });
+        expect(revealedBattleEvents(events, beats[0], 'windup', true)).toEqual([]);
+        expect(revealedBattleEvents(events, beats[0], 'impact', true)).toEqual(events.slice(0, 3));
+        expect(beats[1].motion?.target).toBe('Bram');
+    });
+
+    it('delays recovery until the healing impact and keeps turn boundaries intact', () => {
+        const recovered: CombatEvent = { type: 'dying_end', characterId: 'a', name: 'Aria', reason: 'healed' };
+        const [beat] = battleBeats([recovered, { type: 'text', content: 'Aria regains consciousness.' }, heal]);
+        expect(beat.event).toEqual(heal);
+        expect(beat.events).toHaveLength(3);
+        const turn: CombatEvent = { type: 'turn_prompt', name: 'Bram', characterType: 'ally' };
+        expect(battleBeats([hit, turn, damage])).toHaveLength(3);
+    });
+
+    it('does not seed post-impact roster HP into a previously unseen fighter', () => {
+        const events: CombatEvent[] = [hit, damage, { type: 'party_status', members: [{ name: 'Aria', hp: 8, hp_max: 12, ac: 14 }] }];
+        const prepared = prepareBattle(emptyBattle(), events, side);
+        expect(prepared.fighters.find(f => f.name === 'Aria')?.hp).toBe(12);
+        expect(applyBattleEvents(prepared, events).fighters.find(f => f.name === 'Aria')?.hp).toBe(8);
+    });
+
     it('places everyone before initiative and reveals all rolls in a single beat', () => {
         const prepared = prepareBattle(emptyBattle(), [...opening, hit, damage], side);
         expect(prepared.fighters.map(f => f.name)).toEqual(['Aria', 'Bram', 'Goblin 1', 'Goblin 2']);

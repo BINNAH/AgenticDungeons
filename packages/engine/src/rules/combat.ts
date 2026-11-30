@@ -298,6 +298,7 @@ export function getAttackDetails(char: CampaignCharacter): {
     ability: 'str' | 'dex';
     attackBonus: number;
     weaponName: string;
+    ranged: boolean;
 } {
     const weaponIndex = char.inventory?.equipped?.weapon;
     const prof = getProficiencyBonus(char.level || 1);
@@ -311,11 +312,12 @@ export function getAttackDetails(char: CampaignCharacter): {
                 ability,
                 attackBonus: getMod(char.stats, ability) + prof,
                 weaponName: weapon.name,
+                ranged: weapon.weapon_range === 'Ranged',
             };
         }
     }
 
-    return { damageDice: '1', ability: 'str', attackBonus: getMod(char.stats, 'str') + prof, weaponName: 'Unarmed Strike' };
+    return { damageDice: '1', ability: 'str', attackBonus: getMod(char.stats, 'str') + prof, weaponName: 'Unarmed Strike', ranged: false };
 }
 
 /** A basic NPC weapon attack (also the fallback when the brain has no decision). */
@@ -336,6 +338,7 @@ function resolveNpcAttack(
 
     collector.add({
         type: 'attack', attacker: enemy.name, target: target.name,
+        ranged: /^Ranged Weapon Attack/i.test(action?.desc ?? ''),
         roll: atkRoll.natural, modifier: atkBonus, total: atkTotal,
         ac: targetAC, hit, fumble: isFumble, crit: isCrit,
     });
@@ -556,6 +559,7 @@ async function resolveAllyTurn(
 
     collector.add({
         type: 'attack', attacker: char.name, target: target.name,
+        ranged: atk.ranged,
         roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
         ac: target.ac, hit, fumble: isMiss, crit: isCrit,
     });
@@ -1035,6 +1039,7 @@ export function resolveAttack(
 
     collector.add({
         type: 'attack', attacker: attacker.name, target: targetDisplayName,
+        ranged: atk.ranged,
         roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
         ac: targetAC, hit, crit: isCrit, fumble: isMiss,
     });

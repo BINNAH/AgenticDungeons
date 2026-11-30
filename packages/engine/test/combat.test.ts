@@ -35,7 +35,7 @@ describe('unit_action', () => {
         expect(types(result.details.events)).toEqual(expect.arrayContaining(['combat_start', 'initiative', 'attack', 'damage', 'combat_end']));
 
         const attack = result.details.events!.find(e => e.type === 'attack');
-        expect(attack).toMatchObject({ attacker: 'Aria', target: 'Goblin', crit: true, hit: true });
+        expect(attack).toMatchObject({ attacker: 'Aria', target: 'Goblin', crit: true, hit: true, ranged: false });
         const damage = result.details.events!.find(e => e.type === 'damage');
         expect(damage).toMatchObject({ amount: 19, killed: true }); // 1d8 max ×2 + STR 3
         expect(result.details.events!.find(e => e.type === 'combat_end')).toMatchObject({ reason: 'victory', xp_total: 50 });
@@ -46,6 +46,15 @@ describe('unit_action', () => {
         expect(after.enemies).toEqual([]);
         const again = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
         expect(again.text).not.toMatch(/COMBAT BEGINS/);
+    });
+
+    it('marks equipped ranged weapon attacks for projectile playback', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, inventory: { equipped: { weapon: 'shortbow' }, items: [], gold: 0 } });
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = maxRolls();
+        const { result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'goblin' });
+        expect(result.details.events!.find(e => e.type === 'attack')).toMatchObject({ attacker: 'Aria', ranged: true, hit: true });
     });
 
     it('lets the player re-decide when an enemy wins initiative, then allows one action next message', async () => {

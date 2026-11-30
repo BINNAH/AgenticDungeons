@@ -21,8 +21,8 @@ export function BattlePanel() {
     const ended = selected?.item.events.some(e => e.type === 'combat_end');
     if (!activeKey && !game?.combat?.active && (!ended || selected?.followedByPlayer)) return null;
     return (
-        <div className="shrink-0 max-h-[56dvh] overflow-y-auto border-b border-line bg-bg px-2 sm:px-4 py-2">
-            <div className="max-w-4xl mx-auto">
+        <div className="battle-panel">
+            <div className="battle-panel-inner">
                 <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}

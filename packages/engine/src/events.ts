@@ -11,7 +11,7 @@
 export type CombatEvent =
     | { type: 'combat_start'; round: number }
     | { type: 'initiative'; entries: InitiativeEntry[] }
-    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string }
+    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean }
     | { type: 'damage'; attacker: string; target: string; amount: number; formula: string; hp: number; hp_max: number; killed?: boolean; subRolls?: SubRoll[]; spell?: string }
     | { type: 'heal'; caster: string; target: string; amount: number; formula: string; hp: number; hp_max: number }
     | { type: 'miss'; attacker: string; target: string }

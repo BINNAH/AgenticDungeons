@@ -1,5 +1,6 @@
 import type { CombatEvent, GameState, PartyMember } from '../../lib/types';
 import type { Item } from '../../play/transcript';
+import { combatActionGroups, find } from './combat-actions';
 
 export type Side = 'pc' | 'ally' | 'npc';
 export interface Fighter {
@@ -92,12 +93,17 @@ export function prepareBattle(initial: BattleState, events: CombatEvent[], sideO
     for (const e of events) {
         if (e.type !== 'party_status' && e.type !== 'enemy_status') continue;
         for (const m of e.type === 'party_status' ? e.members : e.enemies) {
-            const f = add(m.name, e.type === 'enemy_status' ? 'npc' : sideOf(m.name));
-            if (f.hp === undefined) { f.hp = m.hp; f.max = m.hp_max; }
+            add(m.name, e.type === 'enemy_status' ? 'npc' : sideOf(m.name));
         }
     }
     for (const e of events) {
         switch (e.type) {
+            case 'party_status': case 'enemy_status':
+                for (const m of e.type === 'party_status' ? e.members : e.enemies) {
+                    const f = add(m.name);
+                    if (f.hp === undefined) { f.hp = m.hp; f.max = m.hp_max; }
+                }
+                break;
             case 'initiative': for (const entry of e.entries) add(entry.name, entry.characterType).side = entry.characterType; break;
             case 'attack': case 'miss': add(e.attacker); add(e.target); break;
             case 'damage': case 'heal': {
@@ -136,9 +142,47 @@ export function battleFromTable(game: GameState | null, party: PartyMember[]): B
     };
 }
 
-/** Keep one initiative event as one beat, regardless of party size. */
+export type BattlePhase = 'windup' | 'travel' | 'impact';
+export interface BattleMotion {
+    source: string;
+    target: string;
+    kind: 'melee' | 'projectile' | 'spell' | 'heal';
+    hit: boolean;
+}
+
+/** One action, including its consequences, lands together. Initiative stays simultaneous. */
 export function battleBeats(events: CombatEvent[]) {
-    return events.flatMap((event, index) => event.type === 'text' ? [] : [{ event, index }]);
+    return combatActionGroups(events).flatMap(group => {
+        const attack = find(group, 'attack');
+        const damage = find(group, 'damage');
+        const heal = find(group, 'heal');
+        const miss = find(group, 'miss');
+        const event = attack ?? heal ?? damage ?? group.events.find(e => e.type !== 'text');
+        if (!event) return [];
+        const roll = attack ?? find(group, 'save') ?? find(group, 'initiative') ?? find(group, 'death_save');
+        const source = attack ?? damage ?? miss;
+        const motion: BattleMotion | undefined = heal ? { source: heal.caster, target: heal.target, kind: 'heal', hit: true }
+            : source ? { source: source.attacker, target: source.target,
+                kind: ('spell' in source && source.spell) ? 'spell' : attack?.ranged ? 'projectile' : 'melee',
+                hit: attack ? attack.hit : !miss } : undefined;
+        return [{ event, roll, motion, events: group.events, index: group.key, end: group.end }];
+    });
+}
+export type BattleBeat = ReturnType<typeof battleBeats>[number];
+
+/** Slow playback: a weapon roll + hit still takes 4.4 seconds at normal speed. */
+export function battleTiming(beat: BattleBeat, quick: boolean) {
+    return {
+        windup: beat.roll ? quick ? 360 : 1200 : beat.motion ? quick ? 160 : 320 : 0,
+        travel: beat.motion ? quick ? 400 : 800 : 0,
+        recovery: beat.event.type === 'party_status' || beat.event.type === 'enemy_status' ? 0
+            : beat.event.type === 'attack' && beat.events.some(e => e.type === 'damage') ? quick ? 1200 : 2400 : quick ? 800 : 1600,
+    };
+}
+
+/** Read only the prefix whose impact has been shown; replay never writes to the engine. */
+export function revealedBattleEvents(events: CombatEvent[], beat: BattleBeat | undefined, phase: BattlePhase, playing: boolean) {
+    return events.slice(0, !playing || !beat ? events.length : phase === 'impact' ? beat.end : beat.index);
 }
 
 /** Select only the encounter up to the front of the animation queue, never future outcomes. */
