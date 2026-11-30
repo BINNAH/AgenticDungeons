@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, healPC, moveTo,
-    resolveAttack, resolveCast, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, giveItem, healPC, moveTo,
+    resolveAttack, resolveCast, rest, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem,
     tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type NpcBrain,
 } from '../src';
 import { addCharacter, FIGHTER, maxRolls, minRolls, run, setup, WIZARD } from './helpers';
@@ -319,6 +319,90 @@ describe('NPC brain', () => {
             killed: true,
         });
         expect(result.details.events!.find(e => e.type === 'combat_end')).toMatchObject({ reason: 'victory' });
+    });
+
+    it('lets any speaker direct an AI ally out of combat, while still gating human PCs', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, FIGHTER);
+        const cora = addCharacter(db, campaignId, {
+            name: 'Cora',
+            class: 'cleric',
+            race: 'human',
+            stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 10 },
+            inventory: { equipped: {}, items: [], gold: 10 },
+        });
+        db.setHpCurrent(cora.id, 4);
+        const bram = addCharacter(db, campaignId, WIZARD);
+        db.setAutoCombat(campaignId, cora.id, true);
+
+        const ariaTurn = { ...ctx, turn: createPlayerTurn('Aria', [aria.id]), playerAway: (id: string) => id === bram.id };
+        restore = maxRolls();
+
+        // Short rest for AI ally succeeds
+        const restRes = await run(rest, ariaTurn, { rest_type: 'short', character_name: 'Cora', hit_dice: 1 });
+        expect(restRes.text).toMatch(/Cora takes a short rest/);
+        expect(db.getCharacter(cora.id)?.hp_current).toBe(10);
+
+        // Out-of-combat spell cast by AI ally succeeds
+        db.setHpCurrent(aria.id, 5);
+        const healRes = await run(unitAction, ariaTurn, { character_name: 'Cora', action_type: 'cast', detail: 'Cure Wounds', target: 'Aria' });
+        expect(healRes.text).toMatch(/Cure Wounds/);
+        expect(db.getCharacter(aria.id)?.hp_current).toBe(12);
+
+        // Gear transfer from AI ally succeeds
+        const giveRes = await run(giveItem, ariaTurn, { from_character: 'Cora', to_character: 'Aria', item: 'gold', quantity: 5 });
+        expect(giveRes.text).toMatch(/Cora gives 5gp/);
+
+        // Away human PC is still gated out of combat
+        const blocked = await run(rest, ariaTurn, { rest_type: 'short', character_name: 'Bram', hit_dice: 1 });
+        expect(blocked.text).toMatch(/Can't act for Bram: this message is from Aria/);
+    });
+
+    it('still refuses manual combat actions for an AI ally during combat', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 16 } });
+        const cora = addCharacter(db, campaignId, {
+            ...FIGHTER,
+            name: 'Cora',
+            stats: { ...FIGHTER.stats!, dex: 8 },
+            inventory: { equipped: {}, items: [{ index: 'potion-of-healing', name: 'Potion of Healing', quantity: 1, type: 'item' }], gold: 0 },
+        });
+        db.setAutoCombat(campaignId, cora.id, true);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        restore = minRolls();
+        await run(startCombat, ctx, { enemy_names: [] });
+
+        const ariaTurn = { ...ctx, turn: createPlayerTurn('Aria', [aria.id]) };
+        expect((await run(unitAction, ariaTurn, { character_name: 'Cora', action_type: 'attack', target: 'goblin' })).text)
+            .toMatch(/Cora is an AI-controlled ally — their combat turns resolve automatically/);
+        expect((await run(useConsumable, ariaTurn, { character_name: 'Cora', item: 'potion' })).text)
+            .toMatch(/Cora is an AI-controlled ally — their combat turns resolve automatically/);
+        expect((await run(useFeature, ariaTurn, { character_name: 'Cora', feature: 'second_wind' })).text)
+            .toMatch(/Cora is an AI-controlled ally — their combat turns resolve automatically/);
+    });
+
+    it('does not let an AI ally act twice when starting combat and winning initiative', async () => {
+        const { db, campaignId, ctx } = setup();
+        const aria = addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 8 } });
+        const bram = addCharacter(db, campaignId, { ...WIZARD, stats: { ...WIZARD.stats!, dex: 20 } });
+        db.setAutoCombat(campaignId, bram.id, true);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        const brain: NpcBrain = {
+            decideEnemyAction: vi.fn(async () => null),
+            decideAllyAction: vi.fn(async () => ({ action: 'attack' as const, target: 'Goblin' })),
+        };
+        restore = minRolls(); // Bram wins initiative (1+5=6 > Goblin 1+2=3 > Aria 1-1=0)
+        const ariaTurn = { ...ctx, npcBrain: brain, turn: createPlayerTurn('Aria', [aria.id]) };
+        const { text, result } = await run(unitAction, ariaTurn, { character_name: 'Bram', action_type: 'attack', target: 'Goblin' });
+
+        expect(brain.decideAllyAction).toHaveBeenCalledOnce();
+        const bramAttacks = (result.details.events ?? []).filter(e => e.type === 'attack' && e.attacker === 'Bram');
+        expect(bramAttacks).toHaveLength(1);
+        expect(text).toMatch(/It's Aria's turn/);
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.initiative[combat.currentTurn].name).toBe('Aria');
     });
 });
 

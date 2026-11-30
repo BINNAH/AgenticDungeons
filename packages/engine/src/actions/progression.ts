@@ -133,10 +133,8 @@ export const levelUp = defineAction({
         if (!char) return textResult(`Character "${params.character_name}" not found in the active party.`);
 
         // Player characters choose their own level-up options; AI allies can be leveled up by the DM.
-        if (!char.auto_combat) {
-            const notTheirs = checkActor(ctx, char);
-            if (notTheirs) return notTheirs;
-        }
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
 
         const outcome = applyLevelUp(db, char.id, {
             hpMethod: params.hp_method ?? 'average',

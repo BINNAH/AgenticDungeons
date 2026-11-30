@@ -9,10 +9,10 @@ import { runAutopilotTurns } from '../rules/combat';
 import type { CampaignCharacter, GameState } from '../types';
 import { collectorResult, textResult, type ActionContext, type ActionResult } from './types';
 
-/** Refuse if the speaking player doesn't control this character. */
+/** Refuse if the speaking player doesn't control this character. AI allies have no player and may act when asked. */
 export function checkActor(ctx: ActionContext, char: CampaignCharacter): ActionResult | null {
     const turn = ctx.turn;
-    if (!turn || turn.characterIds.includes(char.id)) return null;
+    if (!turn || char.auto_combat || turn.characterIds.includes(char.id)) return null;
     return textResult(`Can't act for ${char.name}: this message is from ${turn.speaker}. A character only acts when their own player says so. Describe the moment, ask ${char.name}'s player what they do, and end your turn.`);
 }
 
@@ -36,6 +36,9 @@ export function checkCombatAction(ctx: ActionContext, state: GameState, char: Ca
     const combat = state.combat!;
     const current = combat.initiative[combat.currentTurn];
 
+    if (char.auto_combat) {
+        return textResult(`${char.name} is an AI-controlled ally — their combat turns resolve automatically.`);
+    }
     if (current.type === 'ally') {
         return textResult(`${current.name} is an AI-controlled ally — their turn resolves automatically.`);
     }

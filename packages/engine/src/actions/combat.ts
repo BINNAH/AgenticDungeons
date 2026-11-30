@@ -176,8 +176,9 @@ export const unitAction = defineAction({
 
             // The declared action happens only if this character won initiative.
             // If anyone went first, the player re-decides after seeing what happened.
+            // AI allies already resolved their initiative-0 turn inside autoStartCombat.
             const combat = state.combat!;
-            if (combat.initiative[0]?.id === char.id) {
+            if (!char.auto_combat && combat.initiative[0]?.id === char.id) {
                 await resolveUnitAction(ctx, char, params, state, characters, true, collector);
             } else if (combat.active) {
                 const current = combat.initiative[combat.currentTurn];

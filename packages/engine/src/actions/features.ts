@@ -121,6 +121,9 @@ export async function executeFeatureForCharacter(
 
     // ── End Rage ─────────────────────────────────────────────────────
     if (key === 'end_rage') {
+        if (inCombat && char.auto_combat) {
+            return textResult(`${char.name} is an AI-controlled ally — their combat turns resolve automatically.`);
+        }
         if (!state.raging?.includes(char.id)) {
             return textResult(`${char.name} isn't currently raging.`);
         }
