@@ -44,45 +44,80 @@ function EditCampaign({ detail, onClose, onSaved }: { detail: CampaignDetail; on
     );
 }
 
-function AddMember({ campaignId, party, onClose, onAdded }: { campaignId: string; party: PartyMember[]; onClose: () => void; onAdded: (p: PartyMember[]) => void }) {
+function AvailableCompanions({ campaignId, party, onAdded }: { campaignId: string; party: PartyMember[]; onAdded: (p: PartyMember[]) => void }) {
     const [library, setLibrary] = useState<CharacterView[] | null>(null);
     const [campaigns, setCampaigns] = useState<CampaignListItem[]>([]);
+    const [error, setError] = useState<string | null>(null);
+    const [retry, setRetry] = useState(0);
+    const [addingId, setAddingId] = useState<string | null>(null);
     useEffect(() => {
+        let cancelled = false;
         Promise.all([api.characters(), api.campaigns()]).then(([characters, saved]) => {
+            if (cancelled) return;
             setLibrary(characters);
             setCampaigns(saved);
-        }).catch(() => setLibrary([]));
-    }, []);
-    const assigned = new Map(campaigns.flatMap(c => c.characters.map(ch => [ch.id, c] as const)));
+            setError(null);
+        }).catch(err => { if (!cancelled) setError(err.message); });
+        return () => { cancelled = true; };
+    }, [party, retry]);
+    const elsewhere = new Map(campaigns.filter(c => c.id !== campaignId).flatMap(c => c.characters.map(ch => [ch.id, c] as const)));
     const inParty = new Set(party.map(c => c.id));
-    const available = library?.filter(c => !inParty.has(c.id) && c.died_at == null) ?? [];
+    const available = (library?.filter(c => !inParty.has(c.id) && c.died_at == null) ?? [])
+        .sort((a, b) => Number(elsewhere.has(a.id)) - Number(elsewhere.has(b.id)));
+    const add = async (characterId: string) => {
+        if (addingId) return;
+        setAddingId(characterId);
+        const members = await attempt(() => api.addToParty(campaignId, characterId));
+        if (members) onAdded(members);
+        else setRetry(r => r + 1);
+        setAddingId(null);
+    };
     return (
-        <Modal title="Add to the party" onClose={onClose}
-            footer={<Button tone="violet" onClick={() => navigate(`/characters/new?campaign=${campaignId}`)}><IconPlus size={14} /> Create a new character</Button>}>
-            <p className="text-xs text-dim mb-3">Characters added here start as <b>AI allies</b>, with the DM running their combat turns. Joining as a character switches them to player control. Each character belongs to one campaign at a time.</p>
-            {library === null ? <div className="py-6 flex justify-center"><Spinner /></div>
-                : available.length === 0 ? <p className="text-sm text-dim py-2">No other living characters in your library.</p>
+        <div className="mt-4 pt-3 border-t border-line/60">
+            <SectionTitle action={<Button size="sm" tone="ghost" onClick={() => navigate(`/characters/new?campaign=${campaignId}`)}><IconPlus size={14} /> Create character</Button>}>
+                Available companions
+            </SectionTitle>
+            <p className="text-[11px] text-dim mb-2">Click a character to add them as an AI ally. Joining as that character switches them to player control.</p>
+            {error ? (
+                <div role="alert" className="flex items-center gap-3 py-2 text-xs text-red-300">
+                    <span className="flex-1">Couldn't load companions. {error}</span>
+                    <Button size="sm" onClick={() => setRetry(r => r + 1)}>Retry</Button>
+                </div>
+            ) : library === null ? <div role="status" className="py-4 flex items-center justify-center gap-2 text-xs text-dim"><Spinner /> Loading companions…</div>
+                : available.length === 0 ? <p className="text-xs text-dim py-3">No other living characters in your library. Create a character to add a companion.</p>
                     : (
-                        <div className="space-y-1.5">
-                            {available.map(c => assigned.has(c.id) ? (
-                                <div key={c.id} className="px-3 py-2.5 rounded-xl border border-line text-xs text-dim">
-                                    {c.name} is in <Link className="text-sky-300 underline" to={`/campaigns/${assigned.get(c.id)!.id}`} onClick={onClose}>{assigned.get(c.id)!.name}</Link>. Remove them from that party to make them available here.
-                                </div>
-                            ) : (
-                                <button key={c.id} type="button"
-                                    onClick={async () => { const p = await attempt(() => api.addToParty(campaignId, c.id)); if (p) { onAdded(p); onClose(); } }}
-                                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface2 hover:bg-raised border border-line text-left transition-colors">
-                                    <Avatar name={c.name} url={c.portraitUrl} size="md" />
-                                    <div className="flex-1 min-w-0">
-                                        <div className="text-sm text-ink font-medium truncate">{c.name}</div>
-                                        <div className="text-[11px] text-dim">{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')}</div>
+                        <div role="region" aria-label="Available companions" tabIndex={0}
+                            className="flex gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity p-1 -mx-1 pb-3 rounded-xl">
+                            {available.map(c => {
+                                const otherCampaign = elsewhere.get(c.id);
+                                const cardClass = 'w-64 max-w-[85%] shrink-0 snap-start flex items-center gap-3 px-3 py-3 rounded-xl border border-dashed border-line bg-surface/40 text-left';
+                                return otherCampaign ? (
+                                    <div key={c.id} className={cardClass}>
+                                        <Avatar name={c.name} url={c.portraitUrl} size="lg" className="opacity-40" />
+                                        <div className="flex-1 min-w-0 text-[11px] text-dim">
+                                            <div className="text-sm font-medium truncate">{c.name}</div>
+                                            <div className="truncate">In <Link className="text-sky-300 underline" to={`/campaigns/${otherCampaign.id}`}>{otherCampaign.name}</Link></div>
+                                            <p className="mt-1">Remove them there to add here.</p>
+                                        </div>
                                     </div>
-                                    <IconPlus size={16} className="text-dim" />
-                                </button>
-                            ))}
+                                ) : (
+                                    <button key={c.id} type="button" disabled={addingId !== null} aria-busy={addingId === c.id}
+                                        aria-label={`Add ${c.name} to the party as an AI ally`} onClick={() => add(c.id)}
+                                        className={cx(cardClass, 'group hover:bg-violet-500/10 hover:border-violet-400/50 focus-visible:bg-violet-500/10 transition-colors disabled:opacity-50 disabled:pointer-events-none')}>
+                                        <Avatar name={c.name} url={c.portraitUrl} size="lg" className="opacity-60 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity" />
+                                        <div className="flex-1 min-w-0">
+                                            <div className="text-sm text-ink font-medium truncate">{c.name}</div>
+                                            <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')}</div>
+                                            <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-violet-300">
+                                                {addingId === c.id ? <><Spinner size={12} /> Adding…</> : <><IconPlus size={12} /> Add to party</>}
+                                            </span>
+                                        </div>
+                                    </button>
+                                );
+                            })}
                         </div>
                     )}
-        </Modal>
+        </div>
     );
 }
 
@@ -191,7 +226,6 @@ export function CampaignPage({ id }: { id: string }) {
     const [detail, setDetail] = useState<CampaignDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
-    const [adding, setAdding] = useState(false);
     const [creating, setCreating] = useState(false);
     const me = useApp(s => s.me);
 
@@ -255,12 +289,11 @@ export function CampaignPage({ id }: { id: string }) {
                 </section>
 
                 <section>
-                    <SectionTitle action={<Button size="sm" tone="violet" onClick={() => setAdding(true)}><IconPlus size={14} /> Add</Button>}>Party</SectionTitle>
+                    <SectionTitle>Party</SectionTitle>
                     {party.length === 0 ? (
-                        <button type="button" onClick={() => setAdding(true)}
-                            className="w-full px-4 py-5 rounded-2xl border-2 border-dashed border-line hover:border-violet-400/50 text-dim hover:text-violet-300 transition-all text-sm">
-                            Nobody yet. Players join when they sit down; add companions here.
-                        </button>
+                        <p className="px-4 py-5 rounded-2xl border border-dashed border-line text-dim text-sm">
+                            Nobody yet. Players join when they sit down; choose companions below.
+                        </p>
                     ) : (
                         <div className="space-y-2">
                             {party.map(c => (
@@ -274,6 +307,7 @@ export function CampaignPage({ id }: { id: string }) {
                             ))}
                         </div>
                     )}
+                    <AvailableCompanions key={campaign.id} campaignId={campaign.id} party={party} onAdded={setParty} />
                 </section>
 
                 {sessions.length > 0 && (
@@ -303,7 +337,6 @@ export function CampaignPage({ id }: { id: string }) {
                 </section>
             </main>
             {editing && <EditCampaign detail={detail} onClose={() => setEditing(false)} onSaved={load} />}
-            {adding && <AddMember campaignId={campaign.id} party={party} onClose={() => setAdding(false)} onAdded={setParty} />}
         </div>
     );
 }
