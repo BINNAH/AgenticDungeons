@@ -34,6 +34,7 @@ export interface RouteDeps {
     pictureDir: string;
     combatPictureDir: string;
     scenePictureDir: string;
+    arenaDir: string;
     /** A location's picture, when location pictures are on. */
     pictureUrl?: PictureUrl;
     /** A campaign-bundled image (NPC/monster portrait). */
@@ -372,6 +373,10 @@ export function createRoutes(deps: RouteDeps): Router {
             : null;
         res.json({ session: summary, transcript: toTranscript(messages, store.listPlayerSpeech(session.id)), busy: hub.activeTable(session.id)?.busy ?? false,
             startLocation,
+            arenaBackgrounds: store.listArenaBackgrounds(session.id).map(p => ({
+                toolCallId: p.toolCallId, location: p.location, status: p.status,
+                url: p.status === 'ready' ? `${req.baseUrl}/arena-backgrounds/${p.file}` : null,
+            })),
             combatPictures: store.listCombatPictures(session.id).map(p => ({
                 toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption, status: p.status,
                 url: p.status === 'ready' ? `${req.baseUrl}/combat-pictures/${p.file}` : null,
@@ -560,6 +565,14 @@ export function createRoutes(deps: RouteDeps): Router {
         const path = join(deps.pictureDir, file);
         if (!/^location-[0-9a-f]+\.png$/.test(file) || !existsSync(path)) throw new HttpError(404, 'Picture not found.');
         // The name is a hash of what was painted, so it never changes.
+        sendImmutableFile(res, next, path, 'png');
+    });
+
+    router.get('/arena-backgrounds/:file', (req, res, next) => {
+        const file = req.params.file;
+        if (!/^arena-[0-9a-f]{24}\.png$/.test(file)) throw new HttpError(404, 'Background not found.');
+        const path = join(deps.arenaDir, file);
+        if (!existsSync(path)) throw new HttpError(404, 'Background not found.');
         sendImmutableFile(res, next, path, 'png');
     });
 

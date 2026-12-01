@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setRandomSource } from '@agentic-dungeons/engine';
 import { createGameServer, type GameServer } from '../src/app';
 import type { ImageProvider } from '../src/images/comfyui';
-import type { CombatPicture } from '../src/protocol';
+import type { ArenaBackground, CombatPicture } from '../src/protocol';
 import type { TranscriptEntry } from '../src/prompt';
 import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
 
@@ -33,7 +33,9 @@ afterEach(async () => {
 });
 
 async function start(images: ImageProvider | null, combatPictures = true): Promise<void> {
-    const llm = scriptedLlm(() => replies.shift() ?? { text: 'Your move.' });
+    const llm = scriptedLlm(ctx => ctx.systemPrompt?.includes('empty environment')
+        ? { text: 'An empty forest trail with mossy roots and tall trees.' }
+        : replies.shift() ?? { text: 'Your move.' });
     game = createGameServer({ dataDir: dir, llm: llm.binding, npcBrain: null, images, combatPictures, locationPictures: false, mountPath: '/game-api' });
     const app = express();
     app.use('/game-api', game.router);
@@ -127,6 +129,62 @@ it('paints without holding the turn, broadcasts only to its table, and keeps the
     const restored = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as typeof history;
     expect(restored.combatPictures).toEqual(history.combatPictures);
     expect((await fetch(`${base}${highlight.picture.url}`)).status).toBe(200);
+});
+
+it('pins an empty arena to its opening, streams it after the turn, and restores it without generation', async () => {
+    let finish!: (png: Buffer) => void;
+    const images = { name: 'fake', generate: vi.fn(() => new Promise<Buffer>(resolve => { finish = resolve; })) };
+    await start(images, false);
+    const { campaignId, sessionId, characterId } = setup();
+    game.db.saveGameState(campaignId, { ...game.db.loadGameState(campaignId), templateId: 'goblin_cave', currentLocationId: 'forest_trail' });
+    const player = await joinTable(sessionId, characterId);
+    const observer = await joinTable(sessionId);
+    const elsewhere = await joinTable(game.store.createSession(campaignId, 'Elsewhere'));
+    replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Goblin'] } }] });
+    player.send({ type: 'say', text: 'We fight!' });
+    const ready = (await player.waitFor('initiative', m => !!m.prompt)).prompt!;
+    player.send({ type: 'roll_initiative', initiativeId: ready.id, characterId });
+    const started = await player.waitFor('tool_end', m => m.name === 'start_combat');
+    await player.waitFor('dm_done');
+    expect((await player.waitFor('arena_background')).background).toMatchObject({ toolCallId: started.id, status: 'pending' });
+    await vi.waitFor(() => expect(images.generate).toHaveBeenCalledOnce());
+    finish(TINY_PNG);
+    const painted = (await observer.waitFor('arena_background', m => m.background.status === 'ready')).background;
+    expect(painted.location).toBe('Forest Trail');
+    expect(elsewhere.all('arena_background')).toHaveLength(0);
+    const png = await fetch(`${base}${painted.url}`);
+    expect(png.headers.get('cache-control')).toContain('immutable');
+    expect(Buffer.from(await png.arrayBuffer())).toEqual(TINY_PNG);
+    expect((await fetch(`${base}/game-api/arena-backgrounds/..%2Fgame.db`)).status).toBe(404);
+    const reconnected = await joinTable(sessionId);
+    expect((await reconnected.waitFor('table')).arenaBackgrounds).toEqual([painted]);
+    await stop();
+    await start(null);
+    const restored = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { arenaBackgrounds: ArenaBackground[] };
+    expect(restored.arenaBackgrounds).toEqual([painted]);
+    expect((await fetch(`${base}${painted.url}`)).status).toBe(200);
+});
+
+it('adds a backdrop to an existing active encounter after enabling generation and reconnecting', async () => {
+    await start(null, false);
+    const { campaignId, sessionId, characterId } = setup();
+    game.db.saveGameState(campaignId, { ...game.db.loadGameState(campaignId), templateId: 'goblin_cave', currentLocationId: 'forest_trail' });
+    const player = await joinTable(sessionId, characterId);
+    replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Goblin'] } }] });
+    player.send({ type: 'say', text: 'We fight!' });
+    const ready = (await player.waitFor('initiative', m => !!m.prompt)).prompt!;
+    player.send({ type: 'roll_initiative', initiativeId: ready.id, characterId });
+    const started = await player.waitFor('tool_end', m => m.name === 'start_combat');
+    await player.waitFor('dm_done');
+    const state = game.db.loadGameState(campaignId);
+    await stop();
+    const images = { name: 'fake', generate: vi.fn(async () => TINY_PNG) };
+    await start(images, false);
+    const reconnected = await joinTable(sessionId, characterId);
+    expect((await reconnected.waitFor('arena_background', m => m.background.status === 'ready')).background)
+        .toMatchObject({ toolCallId: started.id, location: 'Forest Trail' });
+    expect(game.db.loadGameState(campaignId)).toEqual(state);
+    expect(images.generate).toHaveBeenCalledOnce();
 });
 
 it('keeps combat working with images disabled', async () => {

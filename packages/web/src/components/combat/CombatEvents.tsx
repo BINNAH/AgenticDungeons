@@ -9,6 +9,7 @@ import { InlineDie } from './DiceAnimation';
 import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
 import { InitiativeRoll, type InitiativeControls } from './InitiativeRoll';
+import { ArenaBackdrop } from './ArenaBackdrop';
 import './battle.css';
 
 export interface CombatCast {
@@ -154,10 +155,11 @@ function beatFeedback(beat: BattleBeat | undefined, name: string, phase: BattleP
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
+    backgroundUrl?: string | null;
 }) {
     const dice = useSettings(s => s.dice);
     const [reducedMotion, setReducedMotion] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -269,6 +271,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
             </div>
             <div className="battle-scroll" tabIndex={0} role="region" aria-label="Battle formation, scroll horizontally for larger groups">
             <div className="battle-field" ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
+                {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
                 {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
                     <div className="battle-side-label">{side === 'party' ? 'YOUR PARTY' : 'ENEMIES'}</div>
                     <div className="battle-formation">

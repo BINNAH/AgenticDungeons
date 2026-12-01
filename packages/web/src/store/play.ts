@@ -13,7 +13,8 @@ import { TurnNarration } from '../audio/turn-narration';
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import { withArenaBackgrounds } from '../play/arena-backgrounds';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
@@ -105,6 +106,7 @@ interface PlayState {
      */
     portraits: Record<string, string>;
     combatPictures: Record<string, CombatPicture>;
+    arenaBackgrounds: Record<string, ArenaBackground>;
     scenePictures: Record<string, ScenePicture>;
     party: PartyMember[];
     ttsEnabled: boolean;
@@ -136,6 +138,7 @@ const empty = {
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
     party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
     combatPictures: {} as Record<string, CombatPicture>,
+    arenaBackgrounds: {} as Record<string, ArenaBackground>,
     scenePictures: {} as Record<string, ScenePicture>,
 };
 
@@ -166,7 +169,7 @@ export function myCharacterIds(players: PlayerInfo[]): string[] {
 
 export const usePlay = create<PlayState>((set, get) => {
     async function load(sessionId: string): Promise<void> {
-        const { session, transcript, busy, startLocation, combatPictures, scenePictures } = await api.session(sessionId);
+        const { session, transcript, busy, startLocation, combatPictures, scenePictures, arenaBackgrounds } = await api.session(sessionId);
         const detail = session.campaign_id ? await api.campaign(session.campaign_id) : null;
         if (get().sessionId !== sessionId) return; // navigated away meanwhile
         set({
@@ -182,6 +185,7 @@ export const usePlay = create<PlayState>((set, get) => {
             pictures: withPictures(get().pictures, detail?.scene),
             portraits: withPortraits(get().portraits, detail?.scene),
             combatPictures: withCombatPictures(get().combatPictures, combatPictures ?? []),
+            arenaBackgrounds: withArenaBackgrounds(get().arenaBackgrounds, arenaBackgrounds ?? []),
             scenePictures: withScenePictures(get().scenePictures, scenePictures ?? []),
             ttsEnabled: detail?.tts.enabled ?? false,
         });
@@ -257,6 +261,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     portraits: withPortraits(state.portraits, msg.scene),
                     seated: true,
                     combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []),
+                    arenaBackgrounds: withArenaBackgrounds(state.arenaBackgrounds, msg.arenaBackgrounds ?? []),
                     scenePictures: withScenePictures(state.scenePictures, msg.scenePictures ?? []),
                 });
                 // A reconnect may have missed events; a running turn is only partly visible.
@@ -338,6 +343,9 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'combat_picture':
                 if (msg.sessionId === state.sessionId) set({ combatPictures: withCombatPictures(state.combatPictures, [msg.picture]) });
+                return;
+            case 'arena_background':
+                if (msg.sessionId === state.sessionId) set({ arenaBackgrounds: withArenaBackgrounds(state.arenaBackgrounds, [msg.background]) });
                 return;
             case 'scene_picture':
                 if (msg.sessionId === state.sessionId) set({ scenePictures: withScenePictures(state.scenePictures, [msg.picture]) });

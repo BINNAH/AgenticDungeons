@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
 import type { CombatPictures, CombatSnapshot } from './images/combat';
+import type { ArenaBackgrounds } from './images/arenas';
 import {
     GENERATE_IMAGE_DESCRIPTION, GENERATE_IMAGE_RULES, GENERATE_IMAGE_TOOL_NAME,
     generateImageParameters, type ScenePictures,
@@ -55,6 +56,7 @@ export interface TableDeps {
     campaignAssetUrl?: CampaignAssetUrl;
     combatPictures?: CombatPictures | null;
     scenePictures?: ScenePictures | null;
+    arenaBackgrounds?: ArenaBackgrounds | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
 }
@@ -141,10 +143,21 @@ export class Table {
             scene: this.scene(gameState),
             combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
             scenePictures: this.deps.scenePictures?.list(this.sessionId) ?? [],
+            arenaBackgrounds: this.deps.arenaBackgrounds?.list(this.sessionId) ?? [],
             initiative: this.initiative?.snapshot() ?? null,
             playerRoll: this.playerRoll?.snapshot() ?? null,
         });
         this.paintAhead(gameState);
+        // A fight already in progress when this feature was enabled can acquire its backdrop too.
+        if (gameState.combat?.active && this.deps.arenaBackgrounds) {
+            const messages = this.deps.store.getSession(this.sessionId)?.messages ?? [];
+            const opening = toTranscript(messages).reverse().find(entry => entry.kind === 'tool'
+                && (entry.details as { events?: CombatEvent[] } | undefined)?.events?.some(e => e.type === 'combat_start' || e.type === 'combat_end'));
+            if (opening?.kind === 'tool' && opening.toolCallId) {
+                const events = (opening.details as { events: CombatEvent[] }).events;
+                if (!events.some(e => e.type === 'combat_end')) this.deps.arenaBackgrounds.capture(this.sessionId, opening.toolCallId, gameState);
+            }
+        }
         this.broadcast({ type: 'players', players: this.players() });
         return error;
     }
@@ -302,6 +315,7 @@ export class Table {
      * Cheap when they're painted already, so it runs after every tool call.
      */
     private paintAhead(state: GameState): void {
+        this.deps.arenaBackgrounds?.prefetch(state);
         const pictures = this.deps.locationPictures;
         if (!pictures || !state.templateId || !state.currentLocationId) return;
         const here = getCampaignTemplate(state.templateId)?.locations.find(l => l.id === state.currentLocationId);
@@ -640,6 +654,10 @@ export class Table {
                     events: result?.details?.events,
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
+                if (!event.isError && result?.details?.events?.some(e => e.type === 'combat_start')) {
+                    try { this.deps.arenaBackgrounds?.capture(this.sessionId, event.toolCallId, state); }
+                    catch (err) { console.warn(`[images] couldn't queue arena background: ${(err as Error).message}`); }
+                }
                 if (!event.isError && this.pictureBefore && result?.details?.events) {
                     try {
                         this.deps.combatPictures?.capture(this.sessionId, event.toolCallId, result.details.events, this.pictureBefore, state);

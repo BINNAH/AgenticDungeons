@@ -334,9 +334,19 @@ their immediate dice, hit flashes, and sounds.
 
 This is enabled automatically with `COMFYUI_URL`. Set `COMBAT_PICTURES=false` to
 keep portraits and location art without generating combat illustrations. Embedded
-hosts can pass `combatPictures: false` to `createGameServer`. All three kinds of
+hosts can pass `combatPictures: false` to `createGameServer`. All kinds of
 art share a generation queue; image failures leave combat playable. Character
 likeness is guided by text descriptions, rather than reference images.
+
+Battle formations also get empty arena backgrounds based on the current
+location's public description, including its terrain, lighting and mood. These
+are separate from the populated story illustrations: prompts exclude people,
+creatures, text and grids and leave room for the combat pieces. A background is
+prepared on arrival, cached per location, and saved with each encounter so
+replays keep their setting. It fades in behind a dark overlay when ready;
+combat starts immediately and keeps its usual backdrop if generation fails or
+the campaign has no known template location. Set `ARENA_BACKGROUNDS=false` (or
+pass `arenaBackgrounds: false` to `createGameServer`) to disable this separately.
 
 ## Development
 

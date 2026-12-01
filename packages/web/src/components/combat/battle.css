@@ -15,6 +15,13 @@
 .battle-scroll:focus-visible { outline: 2px solid #a4d5ff; outline-offset: -3px; }
 .battle-field { --unit-size: 80px; --slot-width: 120px; position: relative; isolation: isolate; display: grid; grid-template-rows: 1fr 1fr; gap: 28px; min-height: 100%; min-width: calc(var(--rank-size) * var(--slot-width) + 32px); padding: 12px 16px; background: radial-gradient(ellipse at 50% 0%, #793d4940, transparent 65%), radial-gradient(ellipse at 50% 100%, #244b7050, transparent 65%), linear-gradient(100deg, #1c2029, #23272c 50%, #1c2029); }
 .battle-field::before { content: ''; position: absolute; inset: 9px; pointer-events: none; border: 1px solid #b8a37b18; border-radius: 45% / 20%; z-index: -1; }
+.battle-backdrop { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity 900ms ease; }
+.battle-backdrop.is-loaded { opacity: 1; }
+.battle-backdrop img { position: absolute; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.battle-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#10172270, #10172255 40%, #10172299), radial-gradient(ellipse, transparent 30%, #080d1799 100%); }
+.battle-field:has(.battle-backdrop.is-loaded) .battle-unit { background: radial-gradient(ellipse, #0b1220a6 20%, transparent 72%); }
+.battle-field:has(.battle-backdrop.is-loaded) :is(.battle-name, .battle-health, .battle-condition, .battle-side-label, .battle-feedback) { text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+@media (prefers-reduced-motion: reduce) { .battle-backdrop { transition: none; } }
 .battle-side { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .battle-side-label { color: #91afce; font-size: 8px; letter-spacing: .24em; text-align: center; height: 12px; }
 .battle-side[data-rank="enemies"] .battle-side-label { color: #c4949a; }

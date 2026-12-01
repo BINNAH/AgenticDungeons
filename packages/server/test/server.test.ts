@@ -61,7 +61,7 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
 beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-server-'));
     // Location, combat, and scene pictures have separate tests, so the portrait counts here stay exact.
-    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64, locationPictures: false, combatPictures: false, scenePictures: false });
+    game = createGameServer({ dataDir, llm: llm.binding, npcBrain: null, tts, images, imageHooks, portraitSize: 64, locationPictures: false, combatPictures: false, scenePictures: false, arenaBackgrounds: false });
     const app = express();
     app.use('/api', game.router);
     server = createServer(app);
@@ -547,7 +547,7 @@ describe('location pictures', () => {
                 ? { text: 'The trees close in around you.' }
                 : { toolCalls: [{ name: 'move_to', args: { location: 'Forest Trail' } }] };
         });
-        const pics = createGameServer({ dataDir: dir, llm: dm.binding, npcBrain: null, images: painter, locationPictureSize: { width: 96, height: 64 } });
+        const pics = createGameServer({ dataDir: dir, llm: dm.binding, npcBrain: null, images: painter, locationPictureSize: { width: 96, height: 64 }, arenaBackgrounds: false });
         const app = express();
         app.use('/api', pics.router);
         const s = createServer(app);

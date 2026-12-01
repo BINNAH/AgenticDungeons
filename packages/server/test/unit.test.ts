@@ -55,6 +55,8 @@ describe('loadSettings', () => {
         expect(loadSettings({ COMFYUI_URL: 'http://x', COMFYUI_FREE_AFTER: 'true' }).images).toMatchObject({ freeAfter: true });
         expect(s.port).toBe(4000);
         expect(s.combatPictures).toBe(true);
+        expect(s.arenaBackgrounds).toBe(true);
+        expect(loadSettings({ ARENA_BACKGROUNDS: 'false' }).arenaBackgrounds).toBe(false);
         expect(loadSettings({ COMBAT_PICTURES: 'false' }).combatPictures).toBe(false);
         expect(s.scenePictures).toBe(true);
         expect(loadSettings({ SCENE_PICTURES: 'false' }).scenePictures).toBe(false);

@@ -82,6 +82,7 @@ const game = createGameServer({
     tts,
     images,
     combatPictures: settings.combatPictures,
+    arenaBackgrounds: settings.arenaBackgrounds,
     scenePictures: settings.scenePictures,
     campaignDirs: settings.campaignDirs,
     describe: {

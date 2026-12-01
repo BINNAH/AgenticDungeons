@@ -85,9 +85,17 @@ export interface ScenePicture {
     error?: string;
 }
 
+/** An empty environment pinned to the tool call that opened an encounter. */
+export interface ArenaBackground {
+    toolCallId: string;
+    location: string;
+    status: 'pending' | 'ready' | 'failed';
+    url: string | null;
+}
+
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null }
     | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'player_roll'; prompt: PlayerRollPrompt | null }
     | { type: 'players'; players: PlayerInfo[] }
@@ -114,6 +122,7 @@ export type ServerMessage =
     /** A picture of a place the party has been finished painting (it joins `scene.pictures`). */
     | { type: 'location_picture'; location: string; url: string }
     | { type: 'combat_picture'; sessionId: string; picture: CombatPicture }
+    | { type: 'arena_background'; sessionId: string; background: ArenaBackground }
     | { type: 'scene_picture'; sessionId: string; picture: ScenePicture }
     | { type: 'character_updated'; character: Character }
     | ({

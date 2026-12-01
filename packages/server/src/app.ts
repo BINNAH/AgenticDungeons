@@ -18,6 +18,7 @@ import { addCampaignDir, GameDB, type NpcBrain } from '@agentic-dungeons/engine'
 import { Hub } from './hub';
 import type { ImageProvider } from './images/comfyui';
 import { LocationPictures } from './images/locations';
+import { ArenaBackgrounds } from './images/arenas';
 import { CombatPictures } from './images/combat';
 import { ScenePictures } from './images/scene';
 import { ImageQueue } from './images/queue';
@@ -47,6 +48,8 @@ export interface GameServerOptions {
     locationPictures?: boolean;
     /** Location picture size in pixels. Default 1344×768. */
     locationPictureSize?: { width: number; height: number };
+    /** Empty, location-aware battle backgrounds. Default true (needs `images`). */
+    arenaBackgrounds?: boolean;
     /** Illustrate encounter openings, critical hits, and finishing blows. Default true (needs `images`). */
     combatPictures?: boolean;
     /** Combat picture size in pixels. Default 1344×768. */
@@ -90,6 +93,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     const pictureDir = join(opts.dataDir, 'locations');
     const combatPictureDir = join(opts.dataDir, 'combat');
     const scenePictureDir = join(opts.dataDir, 'scenes');
+    const arenaDir = join(opts.dataDir, 'arenas');
     const imageQueue = opts.images ? new ImageQueue(opts.images, opts.imageHooks) : undefined;
     const audio = new AudioCache(join(opts.dataDir, 'tts'));
     const llm = opts.llm;
@@ -115,6 +119,13 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         })
         : null;
 
+    const arenaBackgrounds = imageQueue && opts.arenaBackgrounds !== false ? new ArenaBackgrounds({
+        store, queue: imageQueue, llm, dir: arenaDir,
+        width: opts.locationPictureSize?.width ?? 1344, height: opts.locationPictureSize?.height ?? 768,
+        urlFor: file => `${mountPath}/arena-backgrounds/${file}`,
+        onUpdate: (sessionId, background) => hub.activeTable(sessionId)?.broadcast({ type: 'arena_background', sessionId, background }),
+    }) : null;
+
     const combatPictures = imageQueue && opts.combatPictures !== false ? new CombatPictures({
         store, queue: imageQueue, llm, dir: combatPictureDir,
         width: opts.combatPictureSize?.width ?? 1344, height: opts.combatPictureSize?.height ?? 768,
@@ -129,7 +140,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'scene_picture', sessionId, picture }),
     }) : null;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures });
+    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures, arenaBackgrounds });
 
     const portraits = new PortraitService({
         db, store, llm,
@@ -141,7 +152,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     });
 
     const router = createRoutes({
-        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir,
+        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir, arenaDir,
         pictureUrl: locationPictures?.url,
         campaignAssetUrl,
         status: () => ({
@@ -165,6 +176,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
             });
         },
         close() {
+            arenaBackgrounds?.close();
             scenePictures?.close();
             combatPictures?.close();
             imageQueue?.close();

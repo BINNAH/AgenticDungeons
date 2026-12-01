@@ -7,7 +7,7 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import type { CombatPicture, ScenePicture } from './protocol';
+import type { ArenaBackground, CombatPicture, ScenePicture } from './protocol';
 import type { SavedPlayerSpeech } from './tts/player-speech';
 
 export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
@@ -18,6 +18,11 @@ export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
 }
 
 export interface SavedScenePicture extends Omit<ScenePicture, 'url'> {
+    sessionId: string;
+    file: string;
+}
+
+export interface SavedArenaBackground extends Omit<ArenaBackground, 'url'> {
     sessionId: string;
     file: string;
 }
@@ -115,6 +120,14 @@ export class SessionStore {
             const picture = JSON.parse(row.data) as SavedScenePicture;
             if (picture.status === 'pending') this.saveScenePicture({ ...picture, status: 'failed', error: 'Server restarted before this illustration finished.' });
         }
+        db.exec(`CREATE TABLE IF NOT EXISTS arena_backgrounds (
+            session_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY (session_id, tool_call_id)
+        )`);
+        for (const row of db.prepare('SELECT data FROM arena_backgrounds').all() as { data: string }[]) {
+            const background = JSON.parse(row.data) as SavedArenaBackground;
+            if (background.status === 'pending') this.saveArenaBackground({ ...background, status: 'failed' });
+        }
     }
 
     // ── Sessions ──────────────────────────────────────────────
@@ -153,6 +166,7 @@ export class SessionStore {
     }
 
     deleteSession(id: string): boolean {
+        this.db.prepare('DELETE FROM arena_backgrounds WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM player_speech WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM scene_pictures WHERE session_id = ?').run(id);
@@ -173,6 +187,17 @@ export class SessionStore {
     listPlayerSpeech(sessionId: string): SavedPlayerSpeech[] {
         return (this.db.prepare('SELECT data FROM player_speech WHERE session_id = ? ORDER BY message_index').all(sessionId) as { data: string }[])
             .map(row => JSON.parse(row.data) as SavedPlayerSpeech);
+    }
+
+    saveArenaBackground(background: SavedArenaBackground): void {
+        this.db.prepare(`INSERT INTO arena_backgrounds (session_id, tool_call_id, data)
+            VALUES (?, ?, ?) ON CONFLICT (session_id, tool_call_id) DO UPDATE SET data = excluded.data`)
+            .run(background.sessionId, background.toolCallId, JSON.stringify(background));
+    }
+
+    listArenaBackgrounds(sessionId: string): SavedArenaBackground[] {
+        return (this.db.prepare('SELECT data FROM arena_backgrounds WHERE session_id = ? ORDER BY rowid').all(sessionId) as { data: string }[])
+            .map(row => JSON.parse(row.data) as SavedArenaBackground);
     }
 
     saveCombatPicture(picture: SavedCombatPicture): void {
