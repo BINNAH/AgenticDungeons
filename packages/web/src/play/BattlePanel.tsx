@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { CombatEvents } from '../components/combat/CombatEvents';
 import { applyBattleEvents, battleFromTable, emptyBattle, initiativeBattle, prepareBattle, selectBattle } from '../components/combat/battle';
 import { socket } from '../lib/socket';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useCast } from './cast';
+import type { Encounter } from './encounters';
 
 /** Keep the live battlefield through the final animation, then return to chat. */
 export function useBattlePresentation() {
@@ -44,4 +45,14 @@ export function BattlePanel({ battle }: { battle: NonNullable<ReturnType<typeof 
             </div>
         </div>
     );
+}
+
+/** Replay is local: it never reveals live HP or completes the live animation queue. */
+export function BattleReplay({ encounter }: { encounter: Encounter }) {
+    const cast = useCast();
+    // Closing narration can keep streaming, but the recorded rolls are complete.
+    const [events] = useState(encounter.events);
+    return <div className="battle-panel"><div className="battle-panel-inner">
+        <CombatEvents events={events} cast={cast} animate />
+    </div></div>;
 }

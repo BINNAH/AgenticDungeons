@@ -13,7 +13,7 @@ import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
 import { EncounterCard } from './EncounterCard';
-import { groupEncounters } from './encounters';
+import { groupEncounters, type Encounter } from './encounters';
 import { DmMessage, MarkdownText, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
 import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
@@ -55,8 +55,11 @@ function Header({ context }: { context?: ListContext }) {
     return <div className="h-3" />;
 }
 
-export function Transcript({ compact = false }: { compact?: boolean }) {
-    const items = usePlay(s => s.items);
+export function Transcript({ compact = false, encounter, onOpenEncounter }: {
+    compact?: boolean; encounter?: Encounter; onOpenEncounter: (encounter: Encounter) => void;
+}) {
+    const liveItems = usePlay(s => s.items);
+    const items = encounter?.items ?? liveItems;
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
@@ -70,8 +73,6 @@ export function Transcript({ compact = false }: { compact?: boolean }) {
     // until the reader scrolls up; reaching the bottom again resumes following.
     const stick = useRef(true);
     const [following, setFollowing] = useState(true);
-    // Keep expanded cards open when virtualization temporarily unmounts them.
-    const [openEncounters, setOpenEncounters] = useState<Set<string>>(() => new Set());
     const unstick = () => {
         if (!stick.current) return;
         stick.current = false;
@@ -92,9 +93,9 @@ export function Transcript({ compact = false }: { compact?: boolean }) {
     }, []);
 
     // Everything after the first still-animating combat card waits for it.
-    const holdAt = holdIndex(items, queue);
+    const holdAt = encounter ? -1 : holdIndex(items, queue);
     const revealed = useMemo(() => holdAt === -1 ? items : items.slice(0, holdAt + 1), [items, holdAt]);
-    const grouped = useMemo(() => groupEncounters(revealed, queue), [revealed, queue]);
+    const grouped = useMemo(() => encounter ? revealed : groupEncounters(revealed, queue), [revealed, queue, encounter]);
     // Rolls remain in the battlefield's log; the inset is for the conversation.
     const visible = compact ? grouped.filter(item => item.kind !== 'tool' && (item.kind !== 'dm' || item.text.trim())) : grouped;
 
@@ -106,12 +107,12 @@ export function Transcript({ compact = false }: { compact?: boolean }) {
 
     const last = revealed.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
-    const openingLocation: StartLocation | null = startLocation
+    const openingLocation: StartLocation | null = encounter ? null : startLocation
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
     const context: ListContext = {
         compact,
-        thinking: busy && !streaming && holdAt === -1,
+        thinking: !encounter && busy && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
         startLocation: openingLocation,
         startPicture: openingPicture,
@@ -151,18 +152,12 @@ export function Transcript({ compact = false }: { compact?: boolean }) {
                 atBottomStateChange={bottom => { if (bottom) restick(); }}
                 atBottomThreshold={120}
                 increaseViewportBy={{ top: 800, bottom: 400 }}
-                itemContent={(index, item) => <div className="max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
-                    {item.kind === 'encounter' ? <EncounterCard encounter={item} cast={cast} open={openEncounters.has(item.key)}
-                        onToggle={() => {
+                itemContent={(_, item) => <div className="max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
+                    {item.kind === 'encounter' ? <EncounterCard encounter={item}
+                        onOpen={() => {
                             unstick();
-                            setOpenEncounters(previous => {
-                                const next = new Set(previous);
-                                if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
-                                return next;
-                            });
-                            // Keep the toggle in view as the virtual row changes height.
-                            requestAnimationFrame(() => list.current?.scrollToIndex({ index, align: 'start' }));
-                        }} renderItem={render} /> : render(item)}
+                            onOpenEncounter(item);
+                        }} /> : render(item)}
                 </div>}
                 components={{ Header, Footer }}
             />
