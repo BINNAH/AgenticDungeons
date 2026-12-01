@@ -105,6 +105,35 @@ describe('describeComfyError', () => {
         expect(describeComfyError(messages)).toBe('SamplerCustomAdvanced #55 raised OSError: [Errno 22] Invalid argument');
         expect(describeComfyError(undefined)).toBe('[]');
     });
+
+    const progressFailure = {
+        node_id: '55', node_type: 'SamplerCustomAdvanced', exception_type: 'OSError',
+        exception_message: '[Errno 22] Invalid argument\n',
+        traceback: [
+            '  File "C:\\ComfyUI\\python_embeded\\Lib\\site-packages\\tqdm\\std.py", line 452, in fp_write\n    fp.write(str(s))\n',
+            '  File "C:\\ComfyUI\\custom_nodes\\comfyui-manager\\prestartup_script.py", line 275, in wrapper_stderr\n    original_stderr.write(msg)\n',
+            '  File "C:\\ComfyUI\\app\\logger.py", line 70, in write\n    super().write(data)\n',
+        ],
+    };
+
+    it('explains how to recover from a console progress-write failure without exposing local paths', () => {
+        const message = describeComfyError([['execution_error', progressFailure]]);
+        expect(message).toContain('SamplerCustomAdvanced #55 raised OSError: [Errno 22] Invalid argument');
+        expect(message).toContain('Restart ComfyUI with stdout and stderr redirected to log files, then retry');
+        expect(message).not.toContain('C:\\ComfyUI');
+    });
+
+    it.each([
+        { traceback: ['  File "/ComfyUI/comfy/samplers.py", line 1005, in sample\n'] },
+        { traceback: [...progressFailure.traceback, '  File "/ComfyUI/custom_nodes/other.py", line 10, in sample\n'] },
+        { exception_message: '[Errno 28] No space left on device\n' },
+        { traceback: undefined },
+        { traceback: 'invalid traceback' },
+        { traceback: [null, 42] },
+    ])('does not suggest a console fix without a matching traceback and exception (%j)', change => {
+        expect(describeComfyError([['execution_error', { ...progressFailure, ...change }]]))
+            .not.toContain('Restart ComfyUI');
+    });
 });
 
 describe('SentenceChunker', () => {

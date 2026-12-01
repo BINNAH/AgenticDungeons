@@ -289,6 +289,14 @@ SDXL; for anything else, export your workflow in API format, put
 `COMFYUI_WORKFLOW`. A Z-Image Turbo example is in
 `packages/server/workflows/`.
 
+On Windows, an `OSError: [Errno 22] Invalid argument` with a traceback through
+`tqdm` ending in `app/logger.py` can mean ComfyUI lost its console output stream.
+Restart ComfyUI with both stdout and stderr redirected to log files, then retry
+the portrait. Keep the same workflow and model settings. If a launcher manages
+ComfyUI, configure output redirection there so it survives the launching terminal
+closing. Other tracebacks need their own diagnosis; Errno 22 alone does not
+identify a console problem.
+
 Combat also gets an opening illustration and up to two highlights for critical
 hits or finishing blows (at most one highlight per round). These use the actual
 combat results and the characters' saved appearances. Images arrive in the

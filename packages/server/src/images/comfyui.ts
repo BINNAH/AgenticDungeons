@@ -66,10 +66,20 @@ interface HistoryEntry {
 export function describeComfyError(messages: unknown[] | undefined): string {
     for (const m of messages ?? []) {
         if (!Array.isArray(m) || m[0] !== 'execution_error' || !m[1] || typeof m[1] !== 'object') continue;
-        const e = m[1] as { node_id?: string; node_type?: string; exception_type?: string; exception_message?: string };
+        const e = m[1] as { node_id?: string; node_type?: string; exception_type?: string; exception_message?: string; traceback?: unknown };
         const node = [e.node_type, e.node_id && `#${e.node_id}`].filter(Boolean).join(' ');
         const why = [e.exception_type, e.exception_message?.trim()].filter(Boolean).join(': ');
-        return `${node || 'a node'} raised ${why || 'an error'}`.slice(0, 500);
+        const summary = `${node || 'a node'} raised ${why || 'an error'}`.slice(0, 500);
+        const frames = Array.isArray(e.traceback) ? e.traceback.filter((f): f is string => typeof f === 'string') : [];
+        const lastFrame = frames.at(-1)?.replace(/\\/g, '/') ?? '';
+        // On Windows, a detached console can break tqdm's stderr writes before sampling starts.
+        // Errno 22 alone is ambiguous; only offer this fix when the traceback ends in console I/O.
+        if (e.exception_type === 'OSError' && e.exception_message?.includes('[Errno 22]')
+            && frames.some(f => /[\\/]tqdm[\\/]/.test(f))
+            && /\/app\/logger\.py/.test(lastFrame) && /in (?:write|flush)\b/.test(lastFrame)) {
+            return `${summary}. ComfyUI could not write its console progress output. Restart ComfyUI with stdout and stderr redirected to log files, then retry`;
+        }
+        return summary;
     }
     return JSON.stringify(messages ?? []).slice(-300);
 }
@@ -129,7 +139,7 @@ export function createComfyUi(opts: ComfyOptions): ImageProvider {
                 const entry = (await res.json() as Record<string, HistoryEntry>)[submitted.prompt_id];
                 if (!entry) continue;
                 if (entry.status?.status_str === 'error') {
-                    throw new Error(`ComfyUI failed while generating: ${describeComfyError(entry.status.messages)}. See the ComfyUI console for the full traceback.`);
+                    throw new Error(`ComfyUI failed while generating: ${describeComfyError(entry.status.messages)}. See the ComfyUI console or log for the full traceback.`);
                 }
                 const image = Object.values(entry.outputs ?? {}).flatMap(o => o.images ?? [])[0];
                 if (!image) {
