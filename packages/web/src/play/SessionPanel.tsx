@@ -7,7 +7,8 @@ export function SessionPanel({ id, title, onClose, actions, children }: {
     id: string; title: string; onClose: () => void; actions?: ReactNode; children: ReactNode;
 }) {
     const heading = useRef<HTMLHeadingElement>(null);
-    useEffect(() => { heading.current?.focus(); }, [title]);
+    // The heading starts outside the workspace while the panel opens.
+    useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [title]);
     useEffect(() => {
         const keydown = (event: KeyboardEvent) => {
             // Let sheets' own dialogs (portraits, level-up, etc.) handle Escape first.

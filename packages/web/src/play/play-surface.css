@@ -17,12 +17,14 @@
 .composer-panel-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: 8px; color: var(--color-dim); font-size: 11px; transition: background .15s, color .15s; }
 .composer-panel-button:hover { background: var(--color-surface2); color: var(--color-ink); }
 .composer-panel-button[aria-expanded="true"] { background: #263c51; color: #c4e6ff; }
-.session-panel { display: flex; flex-direction: column; flex: 0 0 clamp(360px, 36cqw, 440px); min-width: 0; min-height: 0; border-left: 1px solid var(--color-line); background: var(--color-bg); animation: slide-left .2s ease-out; }
+/* Grow the panel's layout space as it enters, keeping its contents at full width. */
+@keyframes session-panel-open { from { margin-right: calc(-1 * var(--session-panel-width)); } to { margin-right: 0; } }
+.session-panel { --session-panel-width: clamp(360px, 36cqw, 440px); display: flex; flex-direction: column; flex: 0 0 var(--session-panel-width); min-width: 0; min-height: 0; border-left: 1px solid var(--color-line); background: var(--color-bg); animation: session-panel-open .2s ease-out; }
 .session-panel-header { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 64px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-surface); }
 .session-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 @container play-surface (max-width: 880px) {
     .play-workspace.has-panel .play-stage { display: none; }
-    .session-panel { flex: 1; border-left: 0; }
+    .session-panel { flex: 1; border-left: 0; animation-name: slide-left; }
 }
 @media (pointer: coarse), (max-width: 640px) {
     .composer-panel-button { min-height: 44px; }
