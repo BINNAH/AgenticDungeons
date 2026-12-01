@@ -11,6 +11,7 @@ import {
     type FeatureId,
 } from '../class-features';
 import { roll } from '../dice';
+import { requestPlayerRoll } from '../player-roll';
 import { CombatEventCollector } from '../events';
 import { advancePlayerTurn, getEffectiveHp, getEffectiveHpMax, healPC } from '../rules/combat';
 import { getArmor } from '../srd';
@@ -199,6 +200,7 @@ export async function executeFeatureForCharacter(
             state.combat!.bonusActionUsed = true;
         }
 
+        await requestPlayerRoll(ctx, char, 'Second Wind healing', `1d10 +${level}`);
         const r = roll('1d10');
         const amount = r.total + level;
         const hpResult = healPC(char, amount, state, ctx, collector);

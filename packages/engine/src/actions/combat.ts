@@ -11,7 +11,7 @@ import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
     advancePlayerTurn, autoStartCombat, beginCombat, joinActiveCombat, markDodging, markHelped,
-    promoteNpcToEnemy, resolveAttack, resolveCast,
+    promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
 } from '../rules/combat';
 import { findNpcHere } from '../rules/npc';
 import { findSpellByName } from '../srd';
@@ -137,6 +137,15 @@ export const unitAction = defineAction({
 
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
+        // A canceled death-save prompt leaves initiative here. Let that player
+        // resume rolling even though unconscious characters cannot take actions.
+        if (state.combat?.active && state.combat.initiative[state.combat.currentTurn]?.id === char.id
+            && char.died_at == null && (char.hp_current ?? char.hp_max ?? 1) <= 0) {
+            const collector = new CombatEventCollector();
+            await runAutopilotTurns(state, characters, ctx, collector);
+            db.saveGameState(campaignId, state);
+            return collectorResult(collector);
+        }
         const cannot = checkCanAct(char);
         if (cannot) return cannot;
 
@@ -217,7 +226,7 @@ async function resolveUnitAction(
     let acted = true;
     switch (actionType) {
         case 'attack':
-            acted = resolveAttack(char, params.target, state, characters, ctx, collector);
+            acted = await resolveAttack(char, params.target, state, characters, ctx, collector);
             break;
         case 'cast':
             if (!params.detail) {
@@ -225,7 +234,7 @@ async function resolveUnitAction(
                 acted = false;
                 break;
             }
-            acted = resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
+            acted = await resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
             break;
         case 'dodge':
             markDodging(state, char.id);

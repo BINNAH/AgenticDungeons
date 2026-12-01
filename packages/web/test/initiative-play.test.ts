@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { CombatEvent, GameState, InitiativePrompt, ServerMessage } from '../src/lib/types';
+import type { CombatEvent, GameState, InitiativePrompt, PlayerRollPrompt, ServerMessage } from '../src/lib/types';
 
 const mocks = vi.hoisted(() => ({
     receive: (_message: ServerMessage) => {},
@@ -36,6 +36,34 @@ beforeEach(async () => {
     await usePlay.getState().open('session');
 });
 afterEach(() => { usePlay.getState().close(); vi.useRealTimers(); });
+
+const check: PlayerRollPrompt = { id: 'perception', toolCallId: 'check', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
+
+it('restores a requested character roll on reconnect and waits for a click with animations off', async () => {
+    useSettings.setState({ dice: 'off' });
+    mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true, gameState: game, scene: null, playerRoll: check });
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(usePlay.getState().playerRoll).toEqual(check);
+    expect(mocks.send).not.toHaveBeenCalled();
+    usePlay.getState().roll(check.id);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'roll', rollId: check.id });
+    expect(usePlay.getState().playerRoll).toEqual(check);
+    mocks.receive({ type: 'player_roll', prompt: null });
+    expect(usePlay.getState().playerRoll).toBeNull();
+});
+
+it('clears character roll requests on cancellation, errors, and leaving the session', () => {
+    mocks.receive({ type: 'player_roll', prompt: check });
+    mocks.receive({ type: 'player_roll', prompt: null });
+    expect(usePlay.getState().playerRoll).toBeNull();
+    mocks.receive({ type: 'player_roll', prompt: check });
+    mocks.receive({ type: 'dm_error', error: 'Stopped' });
+    expect(usePlay.getState().playerRoll).toBeNull();
+    mocks.receive({ type: 'player_roll', prompt: check });
+    usePlay.getState().close();
+    expect(usePlay.getState().playerRoll).toBeNull();
+    expect(mocks.send).not.toHaveBeenCalled();
+});
 
 it('waits for a click even with animations off, sends only intent, and never invents a roll', async () => {
     useSettings.setState({ dice: 'off' });

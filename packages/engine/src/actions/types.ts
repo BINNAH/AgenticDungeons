@@ -15,6 +15,7 @@ import type { GameDB } from '../db';
 import type { NpcBrain } from '../npc/brain';
 import type { CombatEvent, InitiativeRequest } from '../events';
 import { CombatEventCollector } from '../events';
+import type { PlayerRollHost } from '../player-roll';
 
 /**
  * The DM's allowance for responding to one player message.
@@ -50,7 +51,7 @@ export function createPlayerTurn(speaker: string, characterIds: string[]): Playe
     return { speaker, characterIds, actionUsed: false, moved: false };
 }
 
-export interface ActionContext {
+export interface ActionContext extends PlayerRollHost {
     db: GameDB;
     /** The campaign being played. Actions refuse to run without one. */
     campaignId: string | null;

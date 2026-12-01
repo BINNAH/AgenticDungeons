@@ -38,7 +38,7 @@ Each message ends with a <game-state> block: the current truth about location, c
 const DM_RULES = `## Tools
 You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healing, loot, and movement go through tools.
 - **read_character**: a character's full sheet (stats, gear, spells, backstory).
-- **skill_check**: when a character attempts something uncertain. You pick the skill and DC; the tool rolls.
+- **skill_check**: when a character attempts something uncertain. Pick the skill and DC and call the tool. Hosts with player dice controls pause the tool until that character's player clicks Roll; then the engine resolves it. Never ask players to type a result or narrate an outcome before the tool returns.
 - **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
 - **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy or NPC here outside combat starts combat.

@@ -7,12 +7,12 @@ import type {
     Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
     LevelUpSummary, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
-import type { ClientMessage, CombatPicture, InitiativePrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
+import type { ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
 
 export type {
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
-    GameState, InitiativePrompt, LevelUpSummary, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
+    GameState, InitiativePrompt, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
 };
 
 /** Characters as the REST API returns them: with a ready-to-use portrait URL. */

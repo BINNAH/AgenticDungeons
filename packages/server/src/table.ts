@@ -18,7 +18,7 @@ import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, PartyMembershipError, samePlayer,
-    type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn,
+    type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
@@ -37,6 +37,7 @@ import type { SessionStore } from './store';
 import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
+import { PlayerRollGate } from './player-roll';
 import { interpretPlayerSpeech, type PlayerSpeech } from './tts/player-speech';
 
 export interface TableDeps {
@@ -84,6 +85,7 @@ export class Table {
     private pictureBefore: CombatSnapshot | null = null;
     private illustratedThisTurn = false;
     private initiative: InitiativeGate | null = null;
+    private playerRoll: PlayerRollGate | null = null;
     private speechAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
 
@@ -126,6 +128,7 @@ export class Table {
             this.restoreClaims(seat, renamed);
         }
         this.initiative?.refresh();
+        this.playerRoll?.refresh();
         const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
@@ -139,6 +142,7 @@ export class Table {
             combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
             scenePictures: this.deps.scenePictures?.list(this.sessionId) ?? [],
             initiative: this.initiative?.snapshot() ?? null,
+            playerRoll: this.playerRoll?.snapshot() ?? null,
         });
         this.paintAhead(gameState);
         this.broadcast({ type: 'players', players: this.players() });
@@ -187,6 +191,7 @@ export class Table {
         this.seats.get(playerId)?.sockets.delete(ws);
         this.broadcast({ type: 'players', players: this.players() });
         this.initiative?.refresh();
+        this.playerRoll?.refresh();
     }
 
     /**
@@ -263,6 +268,7 @@ export class Table {
         if (name) this.deps.db.setCharacterPlayer(this.campaignId, characterId, name);
         this.broadcast({ type: 'players', players: this.players() });
         this.initiative?.refresh();
+        this.playerRoll?.refresh();
         return null;
     }
 
@@ -272,6 +278,7 @@ export class Table {
             this.deps.db.setCharacterPlayer(this.campaignId, characterId, null);
             this.broadcast({ type: 'players', players: this.players() });
             this.initiative?.refresh();
+            this.playerRoll?.refresh();
         }
     }
 
@@ -327,6 +334,7 @@ export class Table {
         this.speechAbort?.abort();
         this.agent?.abort();
         this.initiative?.cancel();
+        this.playerRoll?.cancel();
     }
 
     rollInitiative(playerId: string, initiativeId: string, characterId: string): void {
@@ -334,6 +342,29 @@ export class Table {
             throw new Error('That initiative roll has finished. Use the current Roll initiative button.');
         }
         this.initiative.roll(playerId, characterId);
+    }
+
+    roll(playerId: string, rollId: string): void {
+        if (!this.playerRoll || this.playerRoll.id !== rollId) {
+            throw new Error('That roll has finished. Use the current Roll dice button.');
+        }
+        this.playerRoll.roll(playerId);
+    }
+
+    private async waitForPlayerRoll(toolCallId: string, request: PlayerRollRequest): Promise<void> {
+        if (this.speechAbort?.signal.aborted) throw new Error('Turn stopped. Ask for the action again when you are ready.');
+        const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
+        if (!ownerOf(request.characterId)) return;
+        const gate = new PlayerRollGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'player_roll', prompt }));
+        this.playerRoll = gate;
+        this.broadcast({ type: 'player_roll', prompt: gate.snapshot() });
+        try { await gate.done; }
+        finally {
+            if (this.playerRoll === gate) {
+                this.playerRoll = null;
+                this.broadcast({ type: 'player_roll', prompt: null });
+            }
+        }
     }
 
     private async waitForInitiative(toolCallId: string, request: InitiativeRequest): Promise<void> {
@@ -386,6 +417,7 @@ export class Table {
             },
             playerAway: id => this.playerAway(id),
             onInitiative: request => this.waitForInitiative(toolCallId, request),
+            onPlayerRoll: request => this.waitForPlayerRoll(toolCallId, request),
         });
 
         const getApiKey = async (provider: string) => (await llm.getApiKey?.(provider)) ?? 'none';

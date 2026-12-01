@@ -6,6 +6,7 @@ import { useSettings } from '../store/settings';
 import { BattlePanel, BattleReplay, useBattlePresentation } from './BattlePanel';
 import { SessionIntro, Transcript } from './ChatView';
 import { Composer, SeatBar } from './Composer';
+import { PlayerRoll } from './PlayerRoll';
 import { groupEncounters, type Encounter } from './encounters';
 import { SessionSidebar, type SessionView } from './SessionSidebar';
 import './play-surface.css';
@@ -109,6 +110,7 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings }:
                     {!replay && panel}
                 </div>
                 {!replay && <>
+                    <PlayerRoll />
                     <SeatBar />
                     <Composer key={sessionId} sessionId={sessionId} panelControls={panelControls} />
                 </>}

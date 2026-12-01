@@ -483,8 +483,8 @@ describe('damage, dying, and death', () => {
     });
 });
 
-describe('spells', () => {
-    it('enemy saving throws use the SRD monster ability score', () => {
+describe('spells', async () => {
+    it('enemy saving throws use the SRD monster ability score', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, WIZARD);
         const [bram] = db.getCampaignCharacters(campaignId);
@@ -493,7 +493,7 @@ describe('spells', () => {
 
         restore = maxRolls();
         const c = new CombatEventCollector();
-        resolveCast(bram, 'burning hands', 'goblin', state, [bram], ctx, c);
+        await resolveCast(bram, 'burning hands', 'goblin', state, [bram], ctx, c);
 
         // DC 8 + INT 3 + prof 2 = 13; goblin DEX 14 → +2; d20 20 + 2 = 22 saves for half of 18
         expect(c.events.find(e => e.type === 'save')).toMatchObject({ dc: 13, modifier: 2, total: 22, saved: true });
@@ -501,7 +501,7 @@ describe('spells', () => {
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
     });
 
-    it('refuses leveled spells with no slots left', () => {
+    it('refuses leveled spells with no slots left', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, WIZARD);
         const [bram] = db.getCampaignCharacters(campaignId);
@@ -510,22 +510,22 @@ describe('spells', () => {
         const state = db.loadGameState(campaignId);
         state.enemies = [GOBLIN()];
         const c = new CombatEventCollector();
-        expect(resolveCast(bram, 'magic missile', 'goblin', state, [bram], ctx, c)).toBe(false);
+        expect(await resolveCast(bram, 'magic missile', 'goblin', state, [bram], ctx, c)).toBe(false);
         expect(c.textLines[0]).toMatch(/no level 1 spell slots remaining! Nothing happened; Bram can still act/);
         expect(state.enemies[0].hp).toBe(7);
     });
 
-    it('checks the target before rolling or spending a slot', () => {
+    it('checks the target before rolling or spending a slot', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, WIZARD);
         const [bram] = db.getCampaignCharacters(campaignId);
         const state = db.loadGameState(campaignId); // an empty room
 
         const c = new CombatEventCollector();
-        expect(resolveCast(bram, 'fire bolt', 'lookout', state, [bram], ctx, c)).toBe(false);
-        expect(resolveCast(bram, 'magic missile', 'lookout', state, [bram], ctx, c)).toBe(false);
-        expect(resolveCast(bram, 'burning hands', undefined, state, [bram], ctx, c)).toBe(false);
-        expect(resolveCast(bram, 'cure wounds', 'Zed', state, [bram], ctx, c)).toBe(false);
+        expect(await resolveCast(bram, 'fire bolt', 'lookout', state, [bram], ctx, c)).toBe(false);
+        expect(await resolveCast(bram, 'magic missile', 'lookout', state, [bram], ctx, c)).toBe(false);
+        expect(await resolveCast(bram, 'burning hands', undefined, state, [bram], ctx, c)).toBe(false);
+        expect(await resolveCast(bram, 'cure wounds', 'Zed', state, [bram], ctx, c)).toBe(false);
 
         expect(types(c.events).filter(t => t !== 'text')).toEqual([]); // no rolls, no damage
         expect(c.textLines[0]).toBe('No target "lookout". No enemies are standing here. Nothing happened; Bram can still act.');
@@ -534,7 +534,7 @@ describe('spells', () => {
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
     });
 
-    it('a slain enemy is not a target', () => {
+    it('a slain enemy is not a target', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, FIGHTER);
         const [aria] = db.getCampaignCharacters(campaignId);
@@ -542,16 +542,16 @@ describe('spells', () => {
         state.enemies = [{ ...GOBLIN(), hp: 0 }, { ...GOBLIN(), id: 'g2', name: 'Goblin Archer' }];
 
         const c = new CombatEventCollector();
-        expect(resolveAttack(aria, 'goblin', state, [aria], ctx, c)).toBe(true);
+        expect(await resolveAttack(aria, 'goblin', state, [aria], ctx, c)).toBe(true);
         expect(c.events.find(e => e.type === 'attack')).toMatchObject({ target: 'Goblin Archer' });
 
         state.enemies[1].hp = 0;
         const again = new CombatEventCollector();
-        expect(resolveAttack(aria, 'goblin', state, [aria], ctx, again)).toBe(false);
+        expect(await resolveAttack(aria, 'goblin', state, [aria], ctx, again)).toBe(false);
         expect(again.textLines[0]).toMatch(/No target "goblin". No enemies are standing here/);
     });
 
-    it('floors weapon damage at 1 so negative modifiers never heal targets', () => {
+    it('floors weapon damage at 1 so negative modifiers never heal targets', async () => {
         const { db, campaignId, ctx } = setup();
         // STR 6 (-2) unarmed strike (damage '1'): raw damage is -1, must floor to 1.
         addCharacter(db, campaignId, {
@@ -566,12 +566,12 @@ describe('spells', () => {
         // Roll 19 on d20 (hits AC 15 with +0, not a crit)
         restore = setRandomSource(() => 0.94);
         const c = new CombatEventCollector();
-        expect(resolveAttack(bram, 'goblin', state, [bram], ctx, c)).toBe(true);
+        expect(await resolveAttack(bram, 'goblin', state, [bram], ctx, c)).toBe(true);
         expect(state.enemies[0].hp).toBe(6);
         expect(c.events.find(e => e.type === 'damage')).toMatchObject({ amount: 1 });
     });
 
-    it('refuses spells the caster does not know and supports upcasting', () => {
+    it('refuses spells the caster does not know and supports upcasting', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, { ...WIZARD, level: 3 });
         addCharacter(db, campaignId, FIGHTER);
@@ -582,25 +582,25 @@ describe('spells', () => {
 
         // Wizard cannot cast Cleric's Cure Wounds on a valid party member
         const c1 = new CombatEventCollector();
-        expect(resolveCast(bram, 'cure wounds', 'Aria', state, chars, ctx, c1)).toBe(false);
+        expect(await resolveCast(bram, 'cure wounds', 'Aria', state, chars, ctx, c1)).toBe(false);
         expect(c1.textLines[0]).toMatch(/doesn't know or have Cure Wounds prepared/);
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
 
         // Non-caster Fighter cannot cast Fire Bolt
         const c2 = new CombatEventCollector();
-        expect(resolveCast(aria, 'fire bolt', 'goblin', state, chars, ctx, c2)).toBe(false);
+        expect(await resolveCast(aria, 'fire bolt', 'goblin', state, chars, ctx, c2)).toBe(false);
         expect(c2.textLines[0]).toMatch(/Aria cannot cast spells/);
 
         // Exhaust all level-1 slots on a level-3 Wizard; Magic Missile upcasts using a level-2 slot
         for (let i = 0; i < 4; i++) db.useSpellSlot(bram.id, 1);
         restore = minRolls();
         const c3 = new CombatEventCollector();
-        expect(resolveCast(bram, 'magic missile', 'goblin', state, chars, ctx, c3)).toBe(true);
+        expect(await resolveCast(bram, 'magic missile', 'goblin', state, chars, ctx, c3)).toBe(true);
         expect(c3.textLines[0]).toMatch(/level 2 spell slot \(upcasting Magic Missile\)/);
         expect(db.getSpellState(bram.id)?.slots[2].used).toBe(1);
     });
 
-    it('prints "no damage on save" for save-or-nothing spells like Sacred Flame', () => {
+    it('prints "no damage on save" for save-or-nothing spells like Sacred Flame', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, { name: 'Cora', race: 'Human', class: 'cleric', level: 1, stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 } });
         const [cora] = db.getCampaignCharacters(campaignId);
@@ -609,13 +609,13 @@ describe('spells', () => {
 
         restore = maxRolls(); // Goblin saves -> 0 damage
         const c = new CombatEventCollector();
-        expect(resolveCast(cora, 'sacred flame', 'goblin', state, [cora], ctx, c)).toBe(true);
+        expect(await resolveCast(cora, 'sacred flame', 'goblin', state, [cora], ctx, c)).toBe(true);
         expect(c.textLines[0]).toContain('(no damage on save)');
         expect(c.textLines[0]).not.toContain('(half on save)');
         expect(state.enemies[0].hp).toBe(7);
     });
 
-    it('requires a target for single-target spells like Magic Missile and Sacred Flame without spending a slot', () => {
+    it('requires a target for single-target spells like Magic Missile and Sacred Flame without spending a slot', async () => {
         const { db, campaignId, ctx } = setup();
         addCharacter(db, campaignId, WIZARD);
         addCharacter(db, campaignId, { name: 'Cora', race: 'Human', class: 'cleric', level: 1, stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 } });
@@ -624,21 +624,21 @@ describe('spells', () => {
         state.enemies = [GOBLIN()];
 
         const c1 = new CombatEventCollector();
-        expect(resolveCast(bram, 'magic missile', undefined, state, [bram, cora], ctx, c1)).toBe(false);
+        expect(await resolveCast(bram, 'magic missile', undefined, state, [bram, cora], ctx, c1)).toBe(false);
         expect(c1.textLines[0]).toMatch(/at what target\? Nothing happened; Bram can still act/);
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
         expect(state.enemies[0].hp).toBe(7);
         expect(c1.events.filter(e => e.type !== 'text')).toEqual([]);
 
         const c2 = new CombatEventCollector();
-        expect(resolveCast(cora, 'sacred flame', undefined, state, [bram, cora], ctx, c2)).toBe(false);
+        expect(await resolveCast(cora, 'sacred flame', undefined, state, [bram, cora], ctx, c2)).toBe(false);
         expect(c2.textLines[0]).toMatch(/at what target\? Nothing happened; Cora can still act/);
         expect(state.enemies[0].hp).toBe(7);
 
         // Area-of-effect spells still work without an explicit target
         restore = minRolls();
         const c3 = new CombatEventCollector();
-        expect(resolveCast(bram, 'burning hands', undefined, state, [bram, cora], ctx, c3)).toBe(true);
+        expect(await resolveCast(bram, 'burning hands', undefined, state, [bram, cora], ctx, c3)).toBe(true);
         expect(state.enemies[0].hp).toBeLessThan(7);
         expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
     });

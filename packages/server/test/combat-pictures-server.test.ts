@@ -104,6 +104,8 @@ it('paints without holding the turn, broadcasts only to its table, and keeps the
     const since = player.mark();
     replies.push({ toolCalls: [{ name: 'unit_action', args: { character_name: 'Aria', action_type: 'attack', target: 'Goblin' } }] });
     player.send({ type: 'say', text: 'I strike the goblin.' });
+    const roll = (await player.waitFor('player_roll', m => !!m.prompt, since)).prompt!;
+    player.send({ type: 'roll', rollId: roll.id });
     const hit = await player.waitFor('tool_end', m => m.name === 'unit_action', since);
     const highlight = await player.waitFor('combat_picture', m => m.picture.kind === 'finisher' && m.picture.status === 'ready', since);
     await player.waitFor('dm_done', () => true, since);

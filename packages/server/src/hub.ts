@@ -156,6 +156,10 @@ export class Hub {
                 if (typeof msg.initiativeId !== 'string' || typeof msg.characterId !== 'string') throw new Error('Use the Roll initiative button for your character.');
                 this.seated(conn).rollInitiative(playerId, msg.initiativeId, msg.characterId);
                 return;
+            case 'roll':
+                if (typeof msg.rollId !== 'string') throw new Error('Use the Roll dice button for your character.');
+                this.seated(conn).roll(playerId, msg.rollId);
+                return;
             default:
                 throw new Error(`Unknown message type "${(msg as { type?: string }).type}".`);
         }

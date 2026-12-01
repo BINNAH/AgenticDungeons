@@ -11,6 +11,7 @@ import type {
     Ability, CampaignCharacter, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
+import { requestPlayerRoll, type PlayerRollHost } from '../player-roll';
 import { CombatEventCollector, type CombatEvent, type InitiativeEntry, type InitiativeRequest, type SubRoll } from '../events';
 import {
     findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
@@ -25,8 +26,9 @@ import { ensureNpcState, findNpcHere, npcToEnemy, syncNpcFromEnemy } from './npc
 import { debug, findByName, findCharacter } from '../util';
 
 /** What the combat rules need from the host. `ActionContext` satisfies this. */
-export interface CombatDeps {
+export interface CombatDeps extends PlayerRollHost {
     db: GameDB;
+    campaignId?: string | null;
     npcBrain?: NpcBrain;
     onInitiative?: (request: InitiativeRequest) => Promise<void>;
     onCharacterUpdated?: (characterId: string) => void;
@@ -213,8 +215,8 @@ export function healPC(
     return result;
 }
 
-/** Auto-roll a death save at the start of a dying PC's turn. */
-function runDyingTurn(char: CampaignCharacter, state: GameState, deps: CombatDeps, collector: CombatEventCollector): void {
+/** Request a death save at the start of a dying PC's turn. */
+async function runDyingTurn(char: CampaignCharacter, state: GameState, deps: CombatDeps, collector: CombatEventCollector): Promise<void> {
     const { db, onCharacterUpdated } = deps;
     const dying = state.dyingPCs?.[char.id];
     if (!dying) return;
@@ -223,6 +225,13 @@ function runDyingTurn(char: CampaignCharacter, state: GameState, deps: CombatDep
         return;
     }
 
+    // Earlier combatants have already acted. Preserve those outcomes and the
+    // current initiative position even if this player stops at their death save.
+    if (deps.campaignId) deps.db.saveGameState(deps.campaignId, state);
+    try { await requestPlayerRoll(deps, char, 'Death saving throw', '1d20'); }
+    catch {
+        throw new Error(`Death save canceled. Resume with unit_action for ${char.name} when their player is ready; their death save is still pending.`);
+    }
     const d20 = roll('1d20').groups[0].rolls[0];
 
     if (d20 === 20) {
@@ -526,7 +535,7 @@ async function resolveAllyTurn(
         const spell = findSpellByName(decision.spell);
         const spellTarget = decision.target?.trim()
             || (spell?.damage && !spell.area_of_effect ? pickAllyTarget(livingEnemies).name : undefined);
-        if (resolveCast(char, decision.spell, spellTarget, state, characters, deps, collector)) return;
+        if (await resolveCast(char, decision.spell, spellTarget, state, characters, deps, collector)) return;
     }
     if (decision?.action === 'dodge') {
         markDodging(state, char.id);
@@ -715,7 +724,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
             if (isDead(pcChar)) {
                 collector.text(`${current.name} is dead. Skipping turn.`);
             } else if ((pcChar.hp_current ?? pcChar.hp_max ?? 1) <= 0) {
-                runDyingTurn(pcChar, state, deps, collector);
+                await runDyingTurn(pcChar, state, deps, collector);
                 if (isAlive(pcChar)) {
                     // A natural 20 wakes them at 1 HP, and they take this turn.
                     if (!autopilot.has(pcChar.id)) break;
@@ -742,7 +751,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
             } else if (allyChar && isDead(allyChar)) {
                 collector.text(`${current.name} is dead. Skipping turn.`);
             } else if (allyChar) {
-                runDyingTurn(allyChar, state, deps, collector); // AI allies roll death saves too
+                await runDyingTurn(allyChar, state, deps, collector); // AI allies roll death saves too
                 if (isAlive(allyChar)) await resolveAllyTurn(allyChar, state, characters, deps, collector);
             }
         }
@@ -900,9 +909,8 @@ export async function advancePlayerTurn(
 }
 
 /**
- * Combat is waiting on a character whose player isn't here (they left on
- * their own turn): play that turn now, and the automatic turns after it, up
- * to the next player who is here. Returns true if anything ran.
+ * Catch up an absent player's turn or resume a death save that was interrupted.
+ * Play the automatic turns after it up to the next active player.
  */
 export async function runAutopilotTurns(
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
@@ -910,7 +918,10 @@ export async function runAutopilotTurns(
     const combat = state.combat;
     if (!combat?.active) return false;
     const current = combat.initiative[combat.currentTurn];
-    if (!current || !autopilotIds(combat, characters, deps.playerAway).has(current.id)) return false;
+    if (!current) return false;
+    const character = characters.find(c => c.id === current.id);
+    const dyingTurn = character && !isDead(character) && !isAlive(character);
+    if (!dyingTurn && !autopilotIds(combat, characters, deps.playerAway).has(current.id)) return false;
     await runNpcTurns(state, characters, deps, collector);
     return true;
 }
@@ -1001,10 +1012,10 @@ export function promoteNpcToEnemy(
  * Resolve a weapon attack by a party member. Returns false when nothing happened
  * (no target, or no one by that name), so the caller doesn't spend the turn.
  */
-export function resolveAttack(
+export async function resolveAttack(
     attacker: CampaignCharacter, targetName: string | undefined,
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
-): boolean {
+): Promise<boolean> {
     if (!targetName) {
         collector.text(`${attacker.name} attacks... nothing? Specify a target.`);
         return false;
@@ -1033,6 +1044,7 @@ export function resolveAttack(
     }
 
     const atk = getAttackDetails(attacker);
+    await requestPlayerRoll(deps, attacker, `Attack ${targetEnemy?.name ?? targetChar?.name ?? targetName}`, `d20 attack + ${atk.damageDice} damage on a hit`);
     const meleeStr = isMeleeStrAttack(attacker, atk.ability);
     const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
     const atkRoll = rollD20(consumeAttackMode(state.combat, attacker.id, targetId, { recklessAttacker: meleeStr }));
@@ -1116,10 +1128,10 @@ export function resolveAttack(
  * The target is checked before a slot is spent. Returns false when nothing happened
  * (no slot, no such target, nothing to hit), so the caller doesn't spend the turn.
  */
-export function resolveCast(
+export async function resolveCast(
     caster: CampaignCharacter, spellName: string, targetName: string | undefined,
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
-): boolean {
+): Promise<boolean> {
     const { db, onCharacterUpdated } = deps;
     if (state.raging?.includes(caster.id)) {
         collector.text(`${caster.name} can't cast spells while raging. Nothing happened; ${caster.name} can still act.`);
@@ -1197,6 +1209,21 @@ export function resolveCast(
             collector.text(`${caster.name} doesn't know or have ${spell.name} prepared. Known spells: ${known}. Nothing happened; ${caster.name} can still act.`);
             return false;
         }
+        if (!Object.entries(spellState.slots).some(([level, slot]) => Number(level) >= spell.level && slot.used < slot.max)) {
+            collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining! Nothing happened; ${caster.name} can still act.`);
+            return false;
+        }
+    }
+
+    // Ask before spending slots or changing HP. An action's damage dice roll with its attack.
+    const dice = spell.damage ? `${spell.attack_type ? 'd20 attack + ' : ''}${spell.damage.dart_count ? `${spell.damage.dart_count} × ` : ''}${spell.damage.damage_dice} damage`
+        : spell.healing && spell.healing.set_hp == null && spell.healing.healing_dice !== '0' ? `${spell.healing.healing_dice} healing` : null;
+    if (dice) await requestPlayerRoll(deps, caster, spell.name, dice);
+    if (spell.damage && spell.dc && targetChar) {
+        await requestPlayerRoll(deps, targetChar, `${spell.dc.type.toUpperCase()} saving throw against ${spell.name}`, 'd20 saving throw');
+    }
+
+    if (spell.level > 0) {
         const spentLevel = db.useSpellSlotAtLeast(caster.id, spell.level);
         if (spentLevel == null) {
             collector.text(`${caster.name} tries to cast ${spell.name} but has no level ${spell.level} spell slots remaining! Nothing happened; ${caster.name} can still act.`);

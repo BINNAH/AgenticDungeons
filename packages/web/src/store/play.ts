@@ -13,7 +13,7 @@ import { TurnNarration } from '../audio/turn-narration';
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
@@ -70,6 +70,8 @@ const isBusy = (key: string) => key === runningTool || useAnimations.getState().
 let liveTurnId: string | null = null;
 
 interface PlayState {
+    playerRoll: PlayerRollPrompt | null;
+    roll(rollId: string): void;
     initiative: InitiativePrompt | null;
     /** Live rolls already shown on the ready-up board; playback starts after those rolls. */
     revealedInitiatives: string[];
@@ -126,6 +128,7 @@ interface PlayState {
 }
 
 const empty = {
+    playerRoll: null as PlayerRollPrompt | null,
     initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
@@ -244,7 +247,9 @@ export const usePlay = create<PlayState>((set, get) => {
                 liveNarration.reset();
                 liveTurnId = msg.turnId ?? null;
                 if (msg.initiative) runningTool = msg.initiative.toolCallId;
+                if (msg.playerRoll) runningTool = msg.playerRoll.toolCallId;
                 set({
+                    playerRoll: msg.playerRoll ?? null,
                     initiative: msg.initiative ?? null,
                     revealedInitiatives: msg.initiative ? [...new Set([...state.revealedInitiatives, msg.initiative.toolCallId])] : state.revealedInitiatives,
                     players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene,
@@ -260,6 +265,10 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             }
+            case 'player_roll':
+                if (msg.prompt) runningTool = msg.prompt.toolCallId;
+                set({ playerRoll: msg.prompt });
+                return;
             case 'initiative':
                 if (msg.prompt) runningTool = msg.prompt.toolCallId;
                 set({ initiative: msg.prompt,
@@ -299,7 +308,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 releaseHeld();
                 return;
             case 'dm_error':
-                set({ dmActive: false, initiative: null, items: applyLive(state.items, msg) });
+                set({ dmActive: false, initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
                 return;
@@ -396,6 +405,9 @@ export const usePlay = create<PlayState>((set, get) => {
 
         rollInitiative(initiativeId, characterId) {
             socket.send({ type: 'roll_initiative', initiativeId, characterId });
+        },
+        roll(rollId) {
+            socket.send({ type: 'roll', rollId });
         },
 
         abort() {

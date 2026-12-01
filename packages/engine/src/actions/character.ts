@@ -4,6 +4,7 @@
  */
 import { Type } from '@sinclair/typebox';
 import { roll } from '../dice';
+import { requestPlayerRoll } from '../player-roll';
 import { CombatEventCollector } from '../events';
 import {
     getClassFeatures, getFeatureDef, getFeatureMaxUses, hasSkillExpertise, SAVE_PROFICIENCIES,
@@ -216,6 +217,7 @@ export const skillCheck = defineAction({
 
         const state = db.loadGameState(campaignId);
         const rageAdvantage = ability === 'str' && (state.raging?.includes(char.id) ?? false);
+        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, `${rageAdvantage ? '2d20 (advantage)' : '1d20'} ${signed(mod)}`);
         const rolled = rageAdvantage ? roll('2d20kh1') : roll('1d20');
         const natural = rolled.total;
         const total = natural + mod;
@@ -638,6 +640,7 @@ export const rest = defineAction({
         const toSpend = Math.min(requested, available);
         const die = hitDieSize(char.class);
         const con = getMod(char.stats, 'con');
+        await requestPlayerRoll(ctx, char, 'Short rest healing', `${toSpend}d${die} ${signed(con * toSpend)}`);
         const r = roll(`${toSpend}d${die}${con >= 0 ? '+' : ''}${con * toSpend}`, `${char.name} short rest — ${toSpend}× d${die} hit die`);
 
         // Bad rolls with negative CON still heal at least 1 per die.
@@ -727,6 +730,7 @@ export const useConsumable = defineAction({
         let resultText: string;
 
         if (effect.kind === 'heal') {
+            await requestPlayerRoll(ctx, char, `${item.name} healing`, effect.formula);
             const r = roll(effect.formula);
             // Route through healPC so dying state clears
             const hpResult = healPC(char, r.total, state, ctx, collector);
@@ -809,6 +813,7 @@ export const stabilize = defineAction({
         } else {
             // Medicine check. Proficiency is assumed (simplification).
             const modifier = getMod(healer.stats, 'wis') + getProficiencyBonus(healer.level || 1);
+            await requestPlayerRoll(ctx, healer, `Medicine check to stabilize ${target.name}`, `1d20 ${signed(modifier)}`);
             const r = roll('1d20');
             const total = r.total + modifier;
             success = total >= 10;

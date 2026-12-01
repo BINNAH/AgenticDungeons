@@ -63,6 +63,7 @@ export function Transcript({ compact = false, encounter, onOpenEncounter }: {
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
+    const playerRoll = usePlay(s => s.playerRoll);
     const startLocation = usePlay(s => s.startLocation);
     const scene = usePlay(s => s.scene);
     const pictures = usePlay(s => s.pictures);
@@ -112,7 +113,7 @@ export function Transcript({ compact = false, encounter, onOpenEncounter }: {
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
     const context: ListContext = {
         compact,
-        thinking: !encounter && busy && !streaming && holdAt === -1,
+        thinking: !encounter && busy && !playerRoll && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
         startLocation: openingLocation,
         startPicture: openingPicture,

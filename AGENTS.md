@@ -56,6 +56,12 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - **The engine decides outcomes; the model decides intent.** Dice, HP, loot,
   movement, and NPC turns resolve inside engine actions. Never let model
   output set game state directly.
+- **Player dice.** `ActionContext.onPlayerRoll` pauses character rolls until
+  their owning player clicks Roll. It carries intent only: the engine draws
+  the dice after the callback resolves. An attack's damage rolls with its
+  attack; skill checks, saves, healing, and death saves also use this hook.
+  Hosts without the hook and absent/AI-controlled characters roll automatically.
+  Initiative uses its separate multiplayer `onInitiative` ready-up flow.
 - **One active campaign per character.** `GameDB.addCharacterToCampaign` enforces
   membership and recovers living first-time members while the campaign is in
   setup. `startCampaign` permanently closes setup at the first web DM turn or
