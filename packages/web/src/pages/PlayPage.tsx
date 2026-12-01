@@ -1,17 +1,13 @@
 /**
- * The table: chat on the left, the combat panel on the right (on phones, a
- * summary strip on top that opens the panel as a bottom sheet).
+ * The session fills the viewport. Party and scene details open on demand.
  */
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { IconBack, IconMusic, IconMute, IconSettings, IconVolume, IconX } from '../components/icons';
+import { IconBack, IconMusic, IconMute, IconSettings, IconUsers, IconVolume, IconX } from '../components/icons';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { RestartServerButton } from '../components/ServerControl';
-import { Button, cx, Drawer, IconButton, Modal, Spinner, Toggle } from '../components/ui';
-import { Composer, SeatBar } from '../play/Composer';
-import { PhoneStrip, TablePanel } from '../play/TablePanel';
-import { SessionIntro, Transcript } from '../play/ChatView';
-import { BattlePanel } from '../play/BattlePanel';
+import { Button, cx, Drawer, IconButton, Modal, Toggle } from '../components/ui';
+import { TablePanel } from '../play/TablePanel';
+import { PlaySurface } from '../play/PlaySurface';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, usePlay } from '../store/play';
@@ -80,36 +76,23 @@ function TableSettings({ onClose }: { onClose: () => void }) {
     );
 }
 
-/** The combat panel as a bottom sheet (phones). */
+/** Party and location details remain available at every screen size. */
 function PanelSheet({ onClose, onOpenCharacter }: { onClose: () => void; onOpenCharacter: (id: string) => void }) {
-    useEffect(() => {
-        const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', h);
-        return () => window.removeEventListener('keydown', h);
-    }, [onClose]);
-    return createPortal(
-        <div className="fixed inset-0 z-40 lg:hidden">
-            <div className="absolute inset-0 bg-black/50 anim-fade-in" onClick={onClose} />
-            <div className="absolute inset-x-0 bottom-0 max-h-[88dvh] flex flex-col rounded-t-2xl bg-bg border-t border-line shadow-2xl anim-sheet-up">
-                <div className="relative flex items-center justify-center py-2.5 shrink-0">
-                    <span className="w-10 h-1 rounded-full bg-raised" />
-                    <IconButton label="Close" onClick={onClose} className="absolute right-2 top-1"><IconX /></IconButton>
-                </div>
-                <div className="overflow-y-auto px-3 pb-4 safe-bottom">
-                    <TablePanel onOpenCharacter={onOpenCharacter} />
-                </div>
+    return (
+        <Drawer label="Table details" onClose={onClose}>
+            <div className="flex items-center gap-2 px-3 h-12 border-b border-line shrink-0">
+                <IconButton label="Close table details" onClick={onClose}><IconX /></IconButton>
+                <span className="font-display text-ink">Your table</span>
             </div>
-        </div>,
-        document.body,
+            <div className="flex-1 overflow-y-auto p-3 safe-bottom"><TablePanel onOpenCharacter={onOpenCharacter} /></div>
+        </Drawer>
     );
 }
 
 export function PlayPage({ sessionId }: { sessionId: string }) {
     const open = usePlay(s => s.open);
     const close = usePlay(s => s.close);
-    const loading = usePlay(s => s.loading);
     const loadError = usePlay(s => s.loadError);
-    const items = usePlay(s => s.items);
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
     const campaignId = usePlay(s => s.campaignId);
@@ -118,7 +101,6 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const dyingPCs = gameState?.dyingPCs;
     const notice = usePlay(s => s.notice);
     const dismissNotice = usePlay(s => s.dismissNotice);
-    const say = usePlay(s => s.say);
     const ttsEnabled = usePlay(s => s.ttsEnabled);
     const ttsServer = useApp(s => s.status?.tts.enabled);
     const voice = useSettings(s => s.voice);
@@ -162,6 +144,10 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                     {campaignName && title && <div className="text-[11px] text-dim truncate">{sessionLabel(title, campaignName)}</div>}
                 </div>
                 <ContextMeter />
+                <button type="button" onClick={() => setSheet(true)} aria-label="Open table details"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-dim hover:text-ink hover:bg-surface2">
+                    <IconUsers size={17} /><span className="hidden sm:inline">Table</span>
+                </button>
                 <ConnectionDot />
                 <RestartServerButton />
                 {ttsServer && ttsEnabled && (
@@ -178,24 +164,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                 <IconButton label="Settings on this device" onClick={() => setSettingsOpen(true)}><IconSettings size={17} /></IconButton>
             </header>
 
-            <div className="flex-1 flex min-h-0">
-                <main className="flex-1 flex flex-col min-w-0">
-                    <div className="lg:hidden"><PhoneStrip onOpen={() => setSheet(true)} /></div>
-                    {!loading && <BattlePanel />}
-                    {loading ? (
-                        <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
-                    ) : items.length === 0 ? (
-                        <SessionIntro onPick={say} />
-                    ) : (
-                        <Transcript />
-                    )}
-                    <SeatBar />
-                    <Composer key={sessionId} sessionId={sessionId} />
-                </main>
-                <aside className="hidden lg:block w-[360px] xl:w-[400px] shrink-0 border-l border-line overflow-y-auto p-3 bg-bg">
-                    <TablePanel onOpenCharacter={openCharacter} />
-                </aside>
-            </div>
+            <PlaySurface key={sessionId} sessionId={sessionId} />
 
             {sheet && <PanelSheet onClose={() => setSheet(false)} onOpenCharacter={openCharacter} />}
             {settings && <TableSettings onClose={() => setSettingsOpen(false)} />}

@@ -6,8 +6,8 @@ import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useCast } from './cast';
 
-/** Lives outside the virtualized transcript, so scrolling never interrupts a fight. */
-export function BattlePanel() {
+/** Shared visibility and presentation, including ready-up and the final outcome. */
+export function useBattlePresentation() {
     const items = usePlay(s => s.items);
     const game = usePlay(s => s.gameState);
     const party = usePlay(s => s.party);
@@ -26,6 +26,12 @@ export function BattlePanel() {
     const ready = initiative && !activeKey ? initiative : null;
     const readyState = useMemo(() => ready ? initiativeBattle(ready) : null, [ready]);
     if (!ready && !activeKey && !game?.combat?.active && (!ended || selected?.followedByPlayer)) return null;
+    return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp };
+}
+
+/** Stays mounted when Chat is selected so animations and held narration finish. */
+export function BattlePanel({ battle }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>> }) {
+    const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp } = battle;
     return (
         <div className="battle-panel">
             <div className="battle-panel-inner">

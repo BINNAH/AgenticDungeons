@@ -12,11 +12,12 @@ import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
-import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
+import { DmMessage, MarkdownText, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
 import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
 
 interface ListContext {
+    compact: boolean;
     thinking: boolean;
     holding: boolean;
     startLocation: StartLocation | null;
@@ -41,6 +42,7 @@ function Footer({ context }: { context?: ListContext }) {
 }
 
 function Header({ context }: { context?: ListContext }) {
+    if (context?.compact) return <div className="h-1" />;
     if (context?.startLocation && context.startPicture) {
         return (
             <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-1.5">
@@ -51,7 +53,7 @@ function Header({ context }: { context?: ListContext }) {
     return <div className="h-3" />;
 }
 
-export function Transcript() {
+export function Transcript({ compact = false }: { compact?: boolean }) {
     const items = usePlay(s => s.items);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
@@ -87,7 +89,9 @@ export function Transcript() {
 
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
-    const visible = holdAt === -1 ? items : items.slice(0, holdAt + 1);
+    const revealed = holdAt === -1 ? items : items.slice(0, holdAt + 1);
+    // Rolls remain in the battlefield's log; the inset is for the conversation.
+    const visible = compact ? revealed.filter(item => item.kind !== 'tool' && (item.kind !== 'dm' || item.text.trim())) : revealed;
 
     const myNames = useMemo(() => {
         const ids = new Set(myCharacterIds(players));
@@ -101,6 +105,7 @@ export function Transcript() {
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
     const context: ListContext = {
+        compact,
         thinking: busy && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
         startLocation: openingLocation,
@@ -108,6 +113,12 @@ export function Transcript() {
     };
 
     const render = (item: Item) => {
+        if (compact && (item.kind === 'dm' || item.kind === 'player')) return (
+            <div className={cx('compact-chat-message', item.kind === 'player' && 'is-player')}>
+                <div className="compact-chat-speaker">{item.kind === 'dm' ? 'Dungeon Master' : item.speaker}</div>
+                <MarkdownText text={item.text} className={item.kind === 'dm' && item.streaming ? 'stream-caret' : undefined} />
+            </div>
+        );
         switch (item.kind) {
             case 'player': {
                 const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');

@@ -7,10 +7,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { create } from 'zustand';
 import '../../src/index.css';
-import { BattlePanel } from '../../src/play/BattlePanel';
-import { Transcript } from '../../src/play/ChatView';
-import { Composer } from '../../src/play/Composer';
-import { PhoneStrip, TablePanel } from '../../src/play/TablePanel';
+import { PlaySurface } from '../../src/play/PlaySurface';
 import { applyBattleEvents, battleFromTable } from '../../src/components/combat/battle';
 import type { CombatEvent, GameState, InitiativePrompt, PartyMember } from '../../src/lib/types';
 import { socket } from '../../src/lib/socket';
@@ -149,13 +146,7 @@ function Fixture() {
         </header>
         {ready && <div className="shrink-0 px-3 py-1 text-xs bg-surface2"><button type="button" disabled={!!ready.entries.find(e => e.name === 'Seren')?.result}
             onClick={() => usePlay.getState().rollInitiative(ready.id, 'Seren')}>Simulate Seren’s roll on another device</button></div>}
-        <div className="flex-1 flex min-h-0">
-            <main className="flex-1 flex flex-col min-w-0">
-                <div className="lg:hidden"><PhoneStrip onOpen={() => {}} /></div>
-                <BattlePanel /><Transcript /><Composer sessionId="battlefield-fixture" />
-            </main>
-            <aside className="hidden lg:block w-[360px] shrink-0 border-l border-line overflow-y-auto p-3"><TablePanel onOpenCharacter={() => {}} /></aside>
-        </div>
+        <PlaySurface sessionId="battlefield-fixture" />
         <output className="shrink-0 text-[10px] text-dim px-2" aria-label="Playback diagnostics">HP updates: {diagnostics.hpUpdates} · Completed: {diagnostics.completions} · Impact: {diagnostics.lastImpact}</output>
     </div>;
 }

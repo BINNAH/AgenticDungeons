@@ -1,14 +1,10 @@
-/**
- * The combat panel: where you are, the fight (turn order, enemies), and the
- * party (HP, AC, dying, who plays whom). A sidebar on wide screens, a
- * bottom sheet on phones, with a compact strip that's always visible.
- */
+/** Party, location, and nearby hostiles in the on-demand table drawer. */
 import { useState, type ReactNode } from 'react';
 import { xpProgress } from '@agentic-dungeons/engine/progression';
-import { IconBot, IconChevronDown, IconDoor, IconMap, IconPin, IconShield, IconSkull, IconSword, IconUsers } from '../components/icons';
+import { IconBot, IconDoor, IconMap, IconShield, IconUsers } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, Badge, cx, HpBar, SectionTitle } from '../components/ui';
-import type { CombatantEntry, DyingState, Enemy, PartyMember, PlayerInfo, PortraitInfo } from '../lib/types';
+import type { DyingState, PartyMember, PlayerInfo, PortraitInfo } from '../lib/types';
 import { myCharacterIds, usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
@@ -92,103 +88,6 @@ function SceneCard() {
                     </div>
                 </div>
             )}
-            {lightbox && <Lightbox images={[lightbox]} start={0} onClose={() => setLightbox(null)} />}
-        </Card>
-    );
-}
-
-// ── Combat ───────────────────────────────────────────────────────────
-
-interface Row {
-    entry: CombatantEntry;
-    hp: number;
-    max: number;
-    ac: number | null;
-    portrait: string | null;
-    down: boolean;
-    member?: PartyMember;
-    enemy?: Enemy;
-}
-
-function useCombatRows(): { rows: Row[]; round: number; current: number } | null {
-    const combat = usePlay(s => s.gameState?.combat);
-    const party = usePlay(s => s.party);
-    const portraits = usePlay(s => s.portraits);
-    if (!combat?.active) return null;
-    const rows = combat.initiative.map((entry): Row => {
-        if (entry.type === 'npc') {
-            const enemy = combat.enemies.find(e => e.id === entry.id);
-            const portrait = findEntityPortrait(entry.name, portraits, enemy?.srd_index);
-            return { entry, hp: enemy?.hp ?? 0, max: enemy?.hp_max ?? 0, ac: enemy?.ac ?? null, portrait, down: (enemy?.hp ?? 0) <= 0, enemy };
-        }
-        const member = party.find(c => c.id === entry.id);
-        const { hp, max } = member ? hpOf(member) : { hp: 0, max: 0 };
-        return { entry, hp, max, ac: member?.ac ?? null, portrait: member?.portraitUrl ?? null, down: hp <= 0 || member?.died_at != null, member };
-    });
-    return { rows, round: combat.round, current: combat.currentTurn };
-}
-
-function CombatCard() {
-    const combat = useCombatRows();
-    const players = usePlay(s => s.players);
-    const raging = usePlay(s => s.gameState?.raging);
-    const [lightbox, setLightbox] = useState<PortraitInfo | null>(null);
-    if (!combat) return null;
-    const mine = new Set(myCharacterIds(players));
-    const ragingSet = new Set(raging ?? []);
-    const now = combat.rows[combat.current];
-    return (
-        <Card className="border-red-500/25 bg-gradient-to-b from-red-500/[0.06] to-surface">
-            <SectionTitle action={<Badge tone="red">Round {combat.round}</Badge>}>
-                <span className="inline-flex items-center gap-1.5 text-red-300"><IconSword size={13} /> Combat</span>
-            </SectionTitle>
-            {now && (
-                <div className={cx('mb-3 rounded-xl px-3 py-2 text-xs border',
-                    mine.has(now.entry.id) ? 'bg-sky-500/15 border-sky-400/40 text-sky-100 turn-glow' : 'bg-surface2 border-line text-dim')}>
-                    {mine.has(now.entry.id)
-                        ? <>Your turn: tell the DM what <b>{now.entry.name}</b> does.</>
-                        : now.entry.type === 'pc'
-                            ? <><b className="text-ink">{now.entry.name}</b>'s turn</>
-                            : <><b className="text-ink">{now.entry.name}</b> is acting…</>}
-                </div>
-            )}
-            <ol className="space-y-1">
-                {combat.rows.map((r, i) => {
-                    const active = i === combat.current;
-                    const enemy = r.entry.type === 'npc';
-                    return (
-                        <li key={r.entry.id} className={cx(
-                            'flex items-center gap-2.5 rounded-xl px-2 py-1.5 border transition-colors',
-                            active ? 'bg-sky-500/10 border-sky-400/40' : 'border-transparent',
-                            r.down && 'opacity-45',
-                        )}>
-                            <span className={cx('w-4 text-center text-[10px] font-mono', active ? 'text-sky-300' : 'text-dim')}>{active ? '▶' : r.entry.initiative}</span>
-                            {r.portrait ? (
-                                <button type="button" onClick={() => setLightbox({ key: r.entry.id, label: r.entry.name, url: r.portrait! })}
-                                    className="shrink-0 cursor-zoom-in" aria-label={`View ${r.entry.name}'s portrait`}>
-                                    <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={enemy ? 'npc' : 'pc'} dead={r.down} />
-                                </button>
-                            ) : (
-                                <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={enemy ? 'npc' : 'pc'} dead={r.down} />
-                            )}
-                            <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                    <span className={cx('text-[13px] font-medium truncate', enemy ? 'text-red-200' : 'text-ink', r.down && 'line-through')}>{r.entry.name}</span>
-                                    {mine.has(r.entry.id) && <Badge tone="blue">You</Badge>}
-                                    {r.entry.type === 'ally' && <Badge tone="amber">AI</Badge>}
-                                    {ragingSet.has(r.entry.id) && !r.down && <Badge tone="red">🔥 Rage</Badge>}
-                                    {r.down && <IconSkull size={12} className="text-dim" />}
-                                </div>
-                                <div className="flex items-center gap-1.5 mt-0.5">
-                                    <HpBar hp={r.hp} max={r.max} className="flex-1" />
-                                    <span className="text-[10px] font-mono text-dim w-12 text-right">{r.hp}/{r.max}</span>
-                                </div>
-                            </div>
-                            {r.ac != null && <span className="text-[10px] font-mono text-dim inline-flex items-center gap-0.5"><IconShield size={10} />{r.ac}</span>}
-                        </li>
-                    );
-                })}
-            </ol>
             {lightbox && <Lightbox images={[lightbox]} start={0} onClose={() => setLightbox(null)} />}
         </Card>
     );
@@ -328,68 +227,9 @@ function PartyCard({ onOpenCharacter }: { onOpenCharacter: (id: string) => void 
 export function TablePanel({ onOpenCharacter }: { onOpenCharacter: (id: string) => void }) {
     return (
         <div className="space-y-3">
-            <CombatCard />
             <SceneCard />
             <HostilesCard />
             <PartyCard onOpenCharacter={onOpenCharacter} />
         </div>
-    );
-}
-
-// ── Phone strip ──────────────────────────────────────────────────────
-
-/** Always-visible summary above the chat on phones; tap to open the full panel. */
-export function PhoneStrip({ onOpen }: { onOpen: () => void }) {
-    const combat = useCombatRows();
-    const party = usePlay(s => s.party);
-    const scene = usePlay(s => s.scene);
-    const dyingPCs = usePlay(s => s.gameState?.dyingPCs);
-    const players = usePlay(s => s.players);
-    const hostiles = usePlay(s => s.gameState?.enemies.filter(e => e.hp > 0).length ?? 0);
-    const mine = new Set(myCharacterIds(players));
-
-    return (
-        <button type="button" onClick={onOpen}
-            className={cx('w-full flex items-center gap-2 px-3 py-2 border-b text-left',
-                combat ? 'bg-red-500/[0.07] border-red-500/25' : 'bg-surface/70 border-line')}>
-            {combat ? (
-                <>
-                    <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-red-300 uppercase"><IconSword size={12} />R{combat.round}</span>
-                    <div className="flex-1 min-w-0 flex gap-1.5 overflow-x-auto no-scrollbar">
-                        {combat.rows.map((r, i) => (
-                            <span key={r.entry.id} className={cx(
-                                'shrink-0 flex flex-col items-center gap-0.5 px-1 py-0.5 rounded-lg border',
-                                i === combat.current ? 'border-sky-400/60 bg-sky-500/15' : 'border-transparent',
-                                r.down && 'opacity-40',
-                            )}>
-                                <Avatar name={r.entry.name} url={r.portrait} size="sm" tone={r.entry.type === 'npc' ? 'npc' : 'pc'} dead={r.down}
-                                    className={mine.has(r.entry.id) ? 'ring-2 ring-sky-400/60' : undefined} />
-                                <HpBar hp={r.hp} max={r.max} className="w-7" height="h-1" />
-                            </span>
-                        ))}
-                    </div>
-                </>
-            ) : (
-                <>
-                    <span className="shrink-0 inline-flex items-center gap-1 text-xs text-gold min-w-0 max-w-[45%]">
-                        <IconPin size={13} /><span className="truncate font-display">{scene?.location.name ?? 'Party'}</span>
-                    </span>
-                    {hostiles > 0 && <Badge tone="red" className="shrink-0">{hostiles} hostile{hostiles === 1 ? '' : 's'}</Badge>}
-                    <div className="flex-1 min-w-0 flex gap-2 justify-end overflow-hidden">
-                        {party.map(c => {
-                            const { hp, max } = hpOf(c);
-                            return (
-                                <span key={c.id} className="shrink-0 flex flex-col items-center gap-0.5">
-                                    <Avatar name={c.name} url={c.portraitUrl} size="sm" dead={c.died_at != null || !!dyingPCs?.[c.id]}
-                                        className={mine.has(c.id) ? 'ring-2 ring-sky-400/60' : undefined} />
-                                    <HpBar hp={hp} max={max} className="w-7" height="h-1" />
-                                </span>
-                            );
-                        })}
-                    </div>
-                </>
-            )}
-            <IconChevronDown size={16} className="text-dim shrink-0" />
-        </button>
     );
 }
