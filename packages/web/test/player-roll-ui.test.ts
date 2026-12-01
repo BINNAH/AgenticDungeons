@@ -1,15 +1,33 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { PlayerRollPrompt } from '../src/lib/types';
+import type { InitiativePrompt, PlayerRollPrompt } from '../src/lib/types';
 
-const state = vi.hoisted(() => ({ playerRoll: null as PlayerRollPrompt | null, roll: vi.fn() }));
+const state = vi.hoisted(() => ({ playerRoll: null as PlayerRollPrompt | null, roll: vi.fn(), initiative: null as InitiativePrompt | null, rollInitiative: vi.fn() }));
 vi.mock('../src/store/play', () => ({ usePlay: (selector: (value: typeof state) => unknown) => selector(state) }));
 vi.mock('../src/lib/socket', () => ({ socket: { playerId: 'alice' } }));
-import { PlayerRoll } from '../src/play/PlayerRoll';
+import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 
 beforeEach(() => {
     state.playerRoll = { id: 'check', toolCallId: 'tool', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
+    state.initiative = null;
+});
+
+it('offers initiative in the story only for the owning player and shows server results', () => {
+    state.initiative = { id: 'ready', toolCallId: 'start', opening: [], entries: [
+        { characterId: 'a', name: 'Aria', characterType: 'pc', playerId: 'alice' },
+        { characterId: 'b', name: 'Bram', characterType: 'pc', playerId: 'bob' },
+    ] };
+    const pending = renderToStaticMarkup(createElement(InitiativeReady));
+    expect(pending).toContain('aria-label="Roll initiative for Aria"');
+    expect(pending).not.toContain('aria-label="Roll initiative for Bram"');
+    expect(pending).toContain('Waiting to roll');
+    state.initiative.entries[0].result = { name: 'Aria', characterType: 'pc', roll: 14, modifier: 2, total: 16 };
+    const rolled = renderToStaticMarkup(createElement(InitiativeReady));
+    expect(rolled).toContain('Aria rolled 14, modifier 2, initiative 16');
+    expect(rolled).not.toContain('<button');
+    state.initiative = null;
+    expect(renderToStaticMarkup(createElement(InitiativeReady))).toBe('');
 });
 
 it('shows the requested check, dice, and an accessible roll button to its owner', () => {

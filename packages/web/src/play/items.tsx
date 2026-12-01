@@ -466,7 +466,7 @@ export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, {
             <div className="rounded-xl border border-line overflow-hidden">
                 <CombatArtwork toolCallId={item.key} animating={animating} opening />
                 {animating ? <p className="px-3 py-2 text-xs text-dim">Playing on the battlefield…</p>
-                    : <CombatLog events={item.events} label={item.events.some(e => e.type === 'combat_start') ? 'Combat begins' : item.events.some(e => e.type === 'combat_end') ? 'Battle complete' : 'Combat resolved'} />}
+                    : <CombatLog events={item.events} expanded label={item.events.some(e => e.type === 'combat_start') ? 'Combat begins' : item.events.some(e => e.type === 'combat_end') ? 'Battle complete' : 'Combat resolved'} />}
                 <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
             </div>
         );

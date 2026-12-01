@@ -1,19 +1,14 @@
-import { eventText } from '../components/combat/battle';
 import { IconChevronRight, IconSword } from '../components/icons';
 import type { Encounter } from './encounters';
 
-/** A completed encounter opens in the full battle view. */
+/** A small replay link; the encounter's text and artwork stay in the story. */
 export function EncounterCard({ encounter, onOpen }: {
     encounter: Encounter; onOpen: () => void;
 }) {
     return (
-        <section className="encounter-card" aria-label="Completed combat">
-            <button type="button" className="encounter-summary" onClick={onOpen}>
-                <IconSword size={20} />
-                <span className="encounter-heading"><strong>Battle complete</strong><span>{eventText(encounter.outcome)}</span></span>
-                <span className="encounter-hint">Open battle</span>
-                <IconChevronRight size={16} />
-            </button>
-        </section>
+        <button type="button" className="encounter-replay" onClick={onOpen}
+            aria-label={`Replay battle animation (${encounter.outcome.reason === 'victory' ? 'victory' : 'defeat'})`}>
+            <IconSword size={14} /> Replay battle animation <IconChevronRight size={14} />
+        </button>
     );
 }

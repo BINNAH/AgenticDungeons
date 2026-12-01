@@ -16,12 +16,11 @@ interface Settings {
     sfx: boolean;
     dice: DiceMode;
     sidebarCollapsed: boolean;
-    combatChat: boolean;
     set(patch: Partial<Omit<Settings, 'set'>>): void;
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, playerVoice: 'dialogue' as PlayerVoiceMode, hearSelf: true, sfx: true, dice: 'full' as DiceMode, sidebarCollapsed: false, combatChat: true };
+const defaults = { voice: true, playerVoice: 'dialogue' as PlayerVoiceMode, hearSelf: true, sfx: true, dice: 'full' as DiceMode, sidebarCollapsed: false };
 
 function load(): typeof defaults {
     try {
@@ -38,7 +37,7 @@ export const useSettings = create<Settings>((set, get) => ({
     ...load(),
     set(patch) {
         set(patch);
-        const { voice, playerVoice, hearSelf, sfx, dice, sidebarCollapsed, combatChat } = get();
-        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, sfx, dice, sidebarCollapsed, combatChat })); } catch { /* ignore */ }
+        const { voice, playerVoice, hearSelf, sfx, dice, sidebarCollapsed } = get();
+        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, sfx, dice, sidebarCollapsed })); } catch { /* ignore */ }
     },
 }));

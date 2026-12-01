@@ -12,12 +12,12 @@ export interface Encounter {
 export type ChatItem = Item | Encounter;
 
 /**
- * Fold completed encounters without changing the saved transcript or narration keys.
+ * Add replay links without removing any story messages or changing narration keys.
  * Setup before combat stays in chat; the closing DM narration belongs to the fight.
  * The next player message or tool starts ordinary chat again. A missing opening
  * (e.g. a session started mid-fight) still gets a replay from its recorded events.
  */
-export function groupEncounters(items: Item[], animating: readonly string[] = []): ChatItem[] {
+export function withEncounterLinks(items: Item[], animating: readonly string[] = []): ChatItem[] {
     const result: ChatItem[] = [];
     let emitted = 0;
     let start = -1;
@@ -33,9 +33,9 @@ export function groupEncounters(items: Item[], animating: readonly string[] = []
         let end = i + 1;
         while (end < items.length && items[end].kind === 'dm') end++;
         const entries = items.slice(start, end);
-        // The live battlefield still owns this encounter until every roll finishes.
+        // Don't offer a completed replay until every live roll finishes.
         if (!entries.some(entry => animating.includes(entry.key))) {
-            result.push(...items.slice(emitted, start), {
+            result.push(...items.slice(emitted, end), {
                 kind: 'encounter', key: `encounter-${items[start].key}`, items: entries,
                 events: entries.flatMap(entry => entry.kind === 'tool' ? entry.events : []), outcome,
             });

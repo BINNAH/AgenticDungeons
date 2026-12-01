@@ -1,13 +1,11 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { IconBack, IconChat, IconMusic, IconMute, IconSettings, IconSidebar, IconSword, IconVolume, IconX } from '../components/icons';
+import { IconBack, IconMusic, IconMute, IconSettings, IconSidebar, IconVolume, IconX } from '../components/icons';
 import { RestartServerButton } from '../components/ServerControl';
 import { cx } from '../components/ui';
 import { navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-
-export type SessionView = 'combat' | 'chat';
 
 function SidebarButton({ label, icon, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: ReactNode }) {
     return <button type="button" className="session-sidebar-button" title={label} aria-label={label} {...props}>
@@ -37,9 +35,8 @@ function SessionStatus() {
     </div>;
 }
 
-export function SessionSidebar({ view, battleAvailable, battleStatus, contentId, menuOpen, setMenuOpen, onView, onOpenSettings }: {
-    view: SessionView; battleAvailable: boolean; battleStatus?: string; contentId: string;
-    menuOpen: boolean; setMenuOpen: (open: boolean) => void; onView: (view: SessionView) => void;
+export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings }: {
+    menuOpen: boolean; setMenuOpen: (open: boolean) => void;
     onOpenSettings?: () => void;
 }) {
     const title = usePlay(s => s.sessionTitle);
@@ -47,13 +44,11 @@ export function SessionSidebar({ view, battleAvailable, battleStatus, contentId,
     const campaignId = usePlay(s => s.campaignId);
     const ttsEnabled = usePlay(s => s.ttsEnabled);
     const ttsServer = useApp(s => s.status?.tts.enabled);
-    const { voice, sfx, sidebarCollapsed, combatChat, set } = useSettings();
+    const { voice, sfx, sidebarCollapsed, set } = useSettings();
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLButtonElement>(null);
-    const tabs = useRef<Partial<Record<SessionView, HTMLButtonElement | null>>>({});
     const session = campaignName && title.startsWith(campaignName) ? title.slice(campaignName.length).replace(/^\s*[\u2014\u2013-]\s*/, '') : title;
-    const choose = (next: SessionView) => { onView(next); setMenuOpen(false); };
 
     // Close the phone menu at the desktop breakpoint; the rail is now visible.
     useEffect(() => {
@@ -100,30 +95,6 @@ export function SessionSidebar({ view, battleAvailable, battleStatus, contentId,
                 {campaignName && session && <span title={session}>{session}</span>}
             </div>
             <SidebarButton label="Back to the campaign" icon={<IconBack size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}` : '/campaigns')}>Back to campaign</SidebarButton>
-            <div className="session-sidebar-navigation">
-                <div role="tablist" aria-label="Session view" aria-orientation="vertical">
-                    {(['combat', 'chat'] as const).filter(tab => tab !== 'combat' || battleAvailable).map(tab =>
-                        <button key={tab} ref={node => { tabs.current[tab] = node; }} type="button" role="tab"
-                            className="session-sidebar-button" id={`${contentId}-${tab}-tab`} aria-selected={view === tab} aria-controls={contentId}
-                            aria-label={tab === 'combat' ? 'Combat' : 'Chat'} title={tab === 'combat' ? battleStatus ?? 'Combat' : 'Chat'}
-                            tabIndex={view === tab ? 0 : -1} onClick={() => choose(tab)} onKeyDown={event => {
-                                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-                                event.preventDefault();
-                                const next = !battleAvailable || event.key === 'End' ? 'chat' : event.key === 'Home' ? 'combat' : tab === 'combat' ? 'chat' : 'combat';
-                                onView(next); tabs.current[next]?.focus();
-                            }}>
-                            {tab === 'combat' ? <IconSword size={18} /> : <IconChat size={18} />}
-                            <span className="session-sidebar-label">{tab === 'combat' ? 'Combat' : 'Chat'}
-                                {tab === 'combat' && battleStatus && <small>{battleStatus}</small>}
-                            </span>
-                        </button>)}
-                </div>
-                {view === 'combat' && <SidebarButton label={combatChat ? 'Hide combat chat log' : 'Show combat chat log'} icon={<IconChat size={15} />}
-                    className="session-sidebar-button session-combat-chat-toggle"
-                    aria-expanded={combatChat} aria-controls={`${contentId}-chat`} onClick={() => set({ combatChat: !combatChat })}>
-                    {combatChat ? 'Hide chat log' : 'Show chat log'}
-                </SidebarButton>}
-            </div>
             <div className="session-sidebar-footer">
                 {ttsServer && ttsEnabled && <SidebarButton label={voice ? 'Mute the DM voice' : 'Hear the DM voice'}
                     icon={voice ? <IconVolume size={17} /> : <IconMute size={17} />} aria-pressed={voice}

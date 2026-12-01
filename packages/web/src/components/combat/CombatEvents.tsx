@@ -18,12 +18,12 @@ export interface CombatCast {
 }
 export const hasCombatEvents = (events: CombatEvent[]) => events.some(e => e.type !== 'text');
 
-export function CombatLog({ events, label = 'Combat log' }: { events: CombatEvent[]; label?: string }) {
+export function CombatLog({ events, label = 'Combat log', expanded = false }: { events: CombatEvent[]; label?: string; expanded?: boolean }) {
     const rows = useMemo(() => combatLogRows(events), [events]);
     return (
-        <details className="battle-log">
+        <details className="battle-log" open={expanded}>
             <summary>{label}<span className="battle-log-hint">Actions & outcomes</span></summary>
-            <ol className="max-h-56 overflow-y-auto">
+            <ol className={expanded ? undefined : 'max-h-56 overflow-y-auto'}>
                 {rows.map(row => <li key={row.key} className={row.kind === 'round' ? 'battle-log-round' : 'battle-log-row'}>
                     {row.kind === 'round' ? <span>{row.action}</span> : <details className="battle-log-action">
                         <summary>

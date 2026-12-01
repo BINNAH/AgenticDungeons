@@ -29,8 +29,8 @@ export function useBattlePresentation() {
     return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp };
 }
 
-/** Stays mounted when Chat is selected so animations and held narration finish. */
-export function BattlePanel({ battle }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>> }) {
+/** Stays mounted in Story to settle queued results without waiting on unseen animations. */
+export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean }) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp } = battle;
     return (
         <div className="battle-panel">
@@ -38,7 +38,7 @@ export function BattlePanel({ battle }: { battle: NonNullable<ReturnType<typeof 
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
-                    initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey}
+                    initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={watching && !!activeKey}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}
                     onHp={activeKey ? revealHp : undefined} />}

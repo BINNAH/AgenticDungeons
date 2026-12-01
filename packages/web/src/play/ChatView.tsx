@@ -13,13 +13,12 @@ import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
 import { EncounterCard } from './EncounterCard';
-import { groupEncounters, type Encounter } from './encounters';
-import { DmMessage, MarkdownText, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
+import { withEncounterLinks, type Encounter } from './encounters';
+import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
 import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
 
 interface ListContext {
-    compact: boolean;
     thinking: boolean;
     holding: boolean;
     startLocation: StartLocation | null;
@@ -44,7 +43,6 @@ function Footer({ context }: { context?: ListContext }) {
 }
 
 function Header({ context }: { context?: ListContext }) {
-    if (context?.compact) return <div className="h-1" />;
     if (context?.startLocation && context.startPicture) {
         return (
             <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-1.5">
@@ -55,11 +53,10 @@ function Header({ context }: { context?: ListContext }) {
     return <div className="h-3" />;
 }
 
-export function Transcript({ compact = false, encounter, onOpenEncounter }: {
-    compact?: boolean; encounter?: Encounter; onOpenEncounter: (encounter: Encounter) => void;
+export function Transcript({ onOpenEncounter }: {
+    onOpenEncounter: (encounter: Encounter) => void;
 }) {
-    const liveItems = usePlay(s => s.items);
-    const items = encounter?.items ?? liveItems;
+    const items = usePlay(s => s.items);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
@@ -94,11 +91,9 @@ export function Transcript({ compact = false, encounter, onOpenEncounter }: {
     }, []);
 
     // Everything after the first still-animating combat card waits for it.
-    const holdAt = encounter ? -1 : holdIndex(items, queue);
+    const holdAt = holdIndex(items, queue);
     const revealed = useMemo(() => holdAt === -1 ? items : items.slice(0, holdAt + 1), [items, holdAt]);
-    const grouped = useMemo(() => encounter ? revealed : groupEncounters(revealed, queue), [revealed, queue, encounter]);
-    // Rolls remain in the battlefield's log; the inset is for the conversation.
-    const visible = compact ? grouped.filter(item => item.kind !== 'tool' && (item.kind !== 'dm' || item.text.trim())) : grouped;
+    const visible = useMemo(() => withEncounterLinks(revealed, queue), [revealed, queue]);
 
     const myNames = useMemo(() => {
         const ids = new Set(myCharacterIds(players));
@@ -108,24 +103,17 @@ export function Transcript({ compact = false, encounter, onOpenEncounter }: {
 
     const last = revealed.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
-    const openingLocation: StartLocation | null = encounter ? null : startLocation
+    const openingLocation: StartLocation | null = startLocation
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
     const context: ListContext = {
-        compact,
-        thinking: !encounter && busy && !playerRoll && !streaming && holdAt === -1,
+        thinking: busy && !playerRoll && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
         startLocation: openingLocation,
         startPicture: openingPicture,
     };
 
     const render = (item: Item) => {
-        if (compact && (item.kind === 'dm' || item.kind === 'player')) return (
-            <div className={cx('compact-chat-message', item.kind === 'player' && 'is-player')}>
-                <div className="compact-chat-speaker">{item.kind === 'dm' ? 'Dungeon Master' : item.speaker}</div>
-                <MarkdownText text={item.text} className={item.kind === 'dm' && item.streaming ? 'stream-caret' : undefined} />
-            </div>
-        );
         switch (item.kind) {
             case 'player': {
                 const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');
