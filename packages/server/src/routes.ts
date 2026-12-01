@@ -183,7 +183,12 @@ export function createRoutes(deps: RouteDeps): Router {
     router.post('/campaigns/:id/characters', (req, res) => {
         const campaign = campaignOr404(req.params.id);
         const character = characterOr404(requireText(req.body?.characterId, 'characterId'));
-        db.addCharacterToCampaign(campaign.id, character.id);
+        db.connection.transaction(() => {
+            const alreadyMember = db.getCampaignCharacters(campaign.id).some(c => c.id === character.id);
+            db.addCharacterToCampaign(campaign.id, character.id);
+            // The party's Add flow adds companions. Repeated requests keep existing control settings.
+            if (!alreadyMember) db.setAutoCombat(campaign.id, character.id, true);
+        }).immediate();
         hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(character.id)! });
         res.json({ characters: db.getCampaignCharacters(campaign.id).map(withUrls) });
     });

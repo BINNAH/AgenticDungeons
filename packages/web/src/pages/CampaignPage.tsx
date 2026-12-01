@@ -59,7 +59,7 @@ function AddMember({ campaignId, party, onClose, onAdded }: { campaignId: string
     return (
         <Modal title="Add to the party" onClose={onClose}
             footer={<Button tone="violet" onClick={() => navigate(`/characters/new?campaign=${campaignId}`)}><IconPlus size={14} /> Create a new character</Button>}>
-            <p className="text-xs text-dim mb-3">Players join when they sit down as their character. Each character belongs to one campaign at a time. Add companions here, and switch on <b>AI ally</b> to let the DM run them.</p>
+            <p className="text-xs text-dim mb-3">Characters added here start as <b>AI allies</b>, with the DM running their combat turns. Joining as a character switches them to player control. Each character belongs to one campaign at a time.</p>
             {library === null ? <div className="py-6 flex justify-center"><Spinner /></div>
                 : available.length === 0 ? <p className="text-sm text-dim py-2">No other living characters in your library.</p>
                     : (

@@ -277,6 +277,7 @@ export class Table {
             return `${member.name} is already being played by ${this.seats.get(holder)?.name ?? 'someone else'}.`;
         }
         this.claims.set(characterId, playerId);
+        this.deps.db.setAutoCombat(this.campaignId, characterId, false);
         const name = this.seats.get(playerId)?.name;
         if (name) this.deps.db.setCharacterPlayer(this.campaignId, characterId, name);
         this.broadcast({ type: 'players', players: this.players() });

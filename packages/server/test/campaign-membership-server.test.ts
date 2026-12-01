@@ -81,15 +81,22 @@ it('reports REST conflicts, permits leaving, and never heals a repeated membersh
     const c = woundedWizard();
     const a = game.db.createCampaign({ name: 'Original campaign' });
     const b = game.db.createCampaign({ name: 'Next campaign' });
-    expect((await api('POST', `/campaigns/${a.id}/characters`, { characterId: c.id })).status).toBe(200);
+    const added = await api('POST', `/campaigns/${a.id}/characters`, { characterId: c.id });
+    expect(added.status).toBe(200);
+    expect(added.body.characters).toEqual([expect.objectContaining({ id: c.id, auto_combat: true, player: null })]);
     expect(game.db.getHpCurrent(c.id)).toBe(c.hp_max);
+    // A repeated Add must preserve a manually changed control setting.
+    await api('PUT', `/campaigns/${a.id}/characters/${c.id}/ally`, { enabled: false });
+    const repeated = await api('POST', `/campaigns/${a.id}/characters`, { characterId: c.id });
+    expect(repeated.body.characters[0].auto_combat).toBe(false);
     game.db.setHpCurrent(c.id, 1);
     const rejected = await api('POST', `/campaigns/${b.id}/characters`, { characterId: c.id });
     expect(rejected.status).toBe(409);
     expect(rejected.body.error).toContain('Original campaign');
     expect(game.db.getHpCurrent(c.id)).toBe(1);
     expect((await api('DELETE', `/campaigns/${a.id}/characters/${c.id}`)).body.characters).toEqual([]);
-    await api('POST', `/campaigns/${a.id}/characters`, { characterId: c.id });
+    const readded = await api('POST', `/campaigns/${a.id}/characters`, { characterId: c.id });
+    expect(readded.body.characters[0].auto_combat).toBe(true);
     expect(game.db.getHpCurrent(c.id)).toBe(1);
     await api('DELETE', `/campaigns/${a.id}`);
     expect((await api('POST', `/campaigns/${b.id}/characters`, { characterId: c.id })).status).toBe(200);

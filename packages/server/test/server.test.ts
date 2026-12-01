@@ -232,6 +232,7 @@ describe('playing at the table', () => {
         bob.send({ type: 'claim', characterId: bramId });
         await alice.waitFor('players', m => m.players.some(p => p.id === aliceId && p.characterIds.includes(ariaId)));
         await alice.waitFor('players', m => m.players.some(p => p.characterIds.includes(bramId)));
+        expect(game.db.getCampaignCharacters(campaignId).every(c => !c.auto_combat)).toBe(true);
     });
 
     it("won't let a second player take a character someone is playing", async () => {
@@ -496,8 +497,8 @@ describe('sitting down as a character', () => {
         const campaign = (await api('POST', '/campaigns', { name: 'Character First' })).body.campaign;
         const cora = (await api('POST', '/characters', { name: 'Cora', class: 'rogue' })).body.character;
         const dax = (await api('POST', '/characters', { name: 'Dax', class: 'cleric' })).body.character;
-        await api('POST', `/campaigns/${campaign.id}/characters`, { characterId: dax.id });
-        await api('PUT', `/campaigns/${campaign.id}/characters/${dax.id}/ally`, { enabled: true });
+        const added = await api('POST', `/campaigns/${campaign.id}/characters`, { characterId: dax.id });
+        expect(added.body.characters).toEqual([expect.objectContaining({ id: dax.id, auto_combat: true, player: null })]);
         const session = (await api('POST', `/campaigns/${campaign.id}/sessions`)).body.session;
         const party = async () => (await api('GET', `/campaigns/${campaign.id}`)).body.characters as { id: string; player: string | null; auto_combat: boolean }[];
 
@@ -509,7 +510,7 @@ describe('sitting down as a character', () => {
             phone.send({ type: 'join', sessionId: session.id, characterId: cora.id });
             const table = await phone.waitFor('table');
             expect(table.players.find(p => p.id === playerId)).toMatchObject({ name: 'Cora', characterIds: [cora.id] });
-            expect((await party()).find(c => c.id === cora.id)).toMatchObject({ player: 'Cora' });
+            expect((await party()).find(c => c.id === cora.id)).toMatchObject({ player: 'Cora', auto_combat: false });
 
             // Choosing another character lets go of the first; someone's playing Dax now, so Dax is no AI ally.
             let since = phone.mark();
@@ -519,6 +520,8 @@ describe('sitting down as a character', () => {
             const members = await party();
             expect(members.find(c => c.id === cora.id)).toMatchObject({ player: null });
             expect(members.find(c => c.id === dax.id)).toMatchObject({ player: 'Dax', auto_combat: false });
+            const repeated = await api('POST', `/campaigns/${campaign.id}/characters`, { characterId: dax.id });
+            expect(repeated.body.characters.find((c: { id: string }) => c.id === dax.id)).toMatchObject({ player: 'Dax', auto_combat: false });
 
             other.send({ type: 'hello', clientId: 'dax-laptop-client-id' });
             const otherId = (await other.waitFor('welcome')).playerId;
