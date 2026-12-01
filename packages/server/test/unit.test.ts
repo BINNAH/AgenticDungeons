@@ -10,7 +10,7 @@ import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
 import { expandAppearance, matchExpression } from '../src/images/portraits';
 import { PortraitService } from '../src/images/service';
-import { resolveModel } from '../src/llm';
+import { bindingFromSettings, completeWith, resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
 import { toTranscript } from '../src/prompt';
 import { loadSettings } from '../src/settings';
@@ -40,6 +40,28 @@ describe('resolveModel', () => {
     it('explains what to fix', () => {
         expect(() => resolveModel({ provider: 'openai-compatible', model: 'x' })).toThrow(/LLM_BASE_URL/);
         expect(() => resolveModel({ provider: 'nope', model: 'x' })).toThrow(/Unknown LLM_PROVIDER "nope"/);
+    });
+
+    it('sends configured OpenRouter exclusions in the actual provider request', async () => {
+        const settings = loadSettings({
+            LLM_PROVIDER: 'openrouter', LLM_MODEL: 'deepseek/deepseek-chat', LLM_API_KEY: 'test-only',
+            OPENROUTER_IGNORE_PROVIDERS: ' wafer, , example/test, wafer ',
+        }).llm!;
+        const binding = bindingFromSettings(settings);
+        let payload: unknown;
+        const response = await completeWith(binding, binding.getModel(), {
+            messages: [{ role: 'user', content: 'Hello', timestamp: 0 }],
+        }, {
+            onPayload: value => {
+                payload = value;
+                throw new Error('Stop before making a network request');
+            },
+        });
+        expect(response.stopReason).toBe('error');
+        expect(payload).toMatchObject({ provider: { ignore: ['wafer', 'example/test'] } });
+
+        const local = resolveModel({ provider: 'openai-compatible', model: 'local', baseUrl: 'http://localhost/v1', openRouterIgnoreProviders: ['wafer'] });
+        expect(local.compat).not.toHaveProperty('openRouterRouting');
     });
 });
 

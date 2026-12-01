@@ -26,19 +26,21 @@ function enemyLine(e: Enemy): string {
 }
 
 const monsterNames = listMonsters().map(m => m.name).join(', ');
+const spawnExample = '{"enemies":[{"name":"Guard","count":2,"display_name":"Millhaven Militia"}]}';
+const spawnRetry = `Keep name, count, and display_name as separate fields in each enemies object; name must contain only the SRD statblock name, with no XML markup. Example: ${spawnExample}. Correct the arguments and retry spawn_enemies before narrating anyone arriving.`;
 
 export const spawnEnemies = defineAction({
     name: 'spawn_enemies',
     label: 'Spawn Enemies',
-    description: `Place enemies (or improvised hostile NPCs) into the current scene. Only available outside combat. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, village guards, etc. Use optional display_name to name an improvised NPC (e.g. name: "Commoner", display_name: "Farmer Garrett"). Available monsters: ${monsterNames}`,
+    description: `Add enemies (or improvised hostile NPCs) to the current scene, keeping everyone already present. Only available outside combat. Call this when the story reaches a point where enemies appear — a room with goblins, wolves on the trail, village guards, etc. Use separate name, count, and optional display_name fields. Example: ${spawnExample}. Each successful call adds more enemies; do not repeat a successful call unless more should arrive. Available monsters: ${monsterNames}`,
     parameters: Type.Object({
         enemies: Type.Array(
             Type.Object({
-                name: Type.String({ description: 'SRD statblock name (e.g. "Goblin", "Wolf", "Commoner", "Guard", "Thug")' }),
+                name: Type.String({ minLength: 1, description: 'Only the SRD statblock name (e.g. "Goblin", "Wolf", "Commoner", "Guard", "Thug"); count and display_name are separate fields' }),
                 display_name: Type.Optional(Type.String({ description: 'Optional custom name for an improvised NPC (e.g. "Farmer Garrett", "Millhaven Militia")' })),
-                count: Type.Optional(Type.Number({ description: 'How many of this monster (default 1)' })),
+                count: Type.Optional(Type.Integer({ minimum: 1, description: 'How many of this monster to add (positive whole number, default 1)' })),
             }),
-            { description: 'List of enemies to place in the scene' },
+            { minItems: 1, description: 'List of enemies to add to those already present' },
         ),
     }),
     async execute(ctx, params) {
@@ -50,22 +52,36 @@ export const spawnEnemies = defineAction({
             return textResult("Can't spawn enemies while combat is active. Continue the current fight and wait until combat ends before spawning a new encounter.");
         }
 
-        const spawned: Enemy[] = [];
-        const notFound: string[] = [];
+        const entries = params.enemies.map(entry => ({
+            ...entry,
+            count: entry.count ?? 1,
+            monster: entry.name.trim() ? findMonsterByName(entry.name) : undefined,
+        }));
+        const notFound = entries.filter(entry => !entry.monster).map(entry => entry.name);
+        if (!entries.length || notFound.length || entries.some(entry => !Number.isInteger(entry.count) || entry.count < 1)) {
+            return textResult([
+                'No enemies added; everyone already present is unchanged.',
+                ...(notFound.length ? [`Unknown statblock names: ${notFound.map(name => JSON.stringify(name)).join(', ')}. Available: ${monsterNames}.`] : []),
+                'Provide at least one enemy with a positive whole-number count (default 1).',
+                spawnRetry,
+            ].join('\n'), { refused: true });
+        }
 
-        for (const entry of params.enemies) {
-            const count = entry.count ?? 1;
-            const monster = findMonsterByName(entry.name);
-            if (!monster) {
-                notFound.push(entry.name);
-                continue;
-            }
+        const spawned: Enemy[] = [];
+        const usedNames = new Set(state.enemies.map(enemy => enemy.name.toLowerCase()));
+        for (const entry of entries) {
+            const { count, monster } = entry;
+            if (!monster) continue; // Every entry was checked before adding any enemies.
             const baseName = entry.display_name?.trim() || monster.name;
             const primaryAction = monster.actions?.[0];
+            let number = count > 1 ? 1 : 2;
             for (let i = 0; i < count; i++) {
+                let name = count > 1 ? `${baseName} ${number++}` : baseName;
+                while (usedNames.has(name.toLowerCase())) name = `${baseName} ${number++}`;
+                usedNames.add(name.toLowerCase());
                 spawned.push({
                     id: newEnemyId(),
-                    name: count > 1 ? `${baseName} ${i + 1}` : baseName,
+                    name,
                     hp: monster.hit_points,
                     hp_max: monster.hit_points,
                     ac: monster.armor_class,
@@ -77,18 +93,13 @@ export const spawnEnemies = defineAction({
             }
         }
 
-        if (spawned.length === 0) {
-            return textResult(`No valid monsters found. ${notFound.length ? `Unknown: ${notFound.join(', ')}.` : ''} Available: ${monsterNames}`);
-        }
-
-        state.enemies = spawned;
+        state.enemies.push(...spawned);
         db.saveGameState(campaignId, state);
 
         const lines = [
-            `**${spawned.length} enem${spawned.length === 1 ? 'y' : 'ies'} in the scene:**`,
-            ...spawned.map(enemyLine),
+            `**Added ${spawned.length} enem${spawned.length === 1 ? 'y' : 'ies'}. ${state.enemies.length} enem${state.enemies.length === 1 ? 'y' : 'ies'} now in the scene:**`,
+            ...state.enemies.map(enemyLine),
         ];
-        if (notFound.length) lines.push(`\n*Unknown monsters (skipped): ${notFound.join(', ')}*`);
 
         return textResult(lines.join('\n'));
     },

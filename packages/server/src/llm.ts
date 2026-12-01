@@ -8,7 +8,7 @@
  */
 import {
     completeSimple, getEnvApiKey, getModels, getProviders,
-    type Api, type AssistantMessage, type Context, type KnownProvider, type Model, type SimpleStreamOptions,
+    type Api, type AssistantMessage, type Context, type KnownProvider, type Model, type OpenAICompletionsCompat, type SimpleStreamOptions,
 } from '@mariozechner/pi-ai';
 import type { StreamFn } from '@mariozechner/pi-agent-core';
 import type { LlmSettings } from './settings';
@@ -71,13 +71,24 @@ export function resolveModel(s: LlmSettings): Model<Api> {
     // settings from a catalog entry and swap in the requested id.
     const known = catalog.find(m => m.id === s.model);
     const base = known ?? { ...catalog[0], id: s.model, name: s.model };
-    return {
+    const resolved: Model<Api> = {
         ...base,
         ...(s.baseUrl ? { baseUrl: s.baseUrl } : {}),
         ...(s.contextWindow ? { contextWindow: s.contextWindow } : {}),
         ...(s.maxTokens ? { maxTokens: s.maxTokens } : {}),
         ...(s.reasoning !== undefined ? { reasoning: s.reasoning && base.reasoning } : {}),
     };
+    if (s.provider === 'openrouter' && base.api === 'openai-completions' && s.openRouterIgnoreProviders?.length) {
+        const compat = base.compat as OpenAICompletionsCompat | undefined;
+        resolved.compat = {
+            ...compat,
+            openRouterRouting: {
+                ...compat?.openRouterRouting,
+                ignore: [...new Set([...(compat?.openRouterRouting?.ignore ?? []), ...s.openRouterIgnoreProviders])],
+            },
+        };
+    }
+    return resolved;
 }
 
 /** The API key for these settings: explicit, then the provider's env var. */

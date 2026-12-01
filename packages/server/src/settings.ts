@@ -23,6 +23,8 @@ export interface LlmSettings {
     reasoning?: boolean;
     /** openai-compatible only: how the server takes thinking on/off ("qwen" for Qwen chat templates). */
     thinkingFormat?: 'openai' | 'openrouter' | 'deepseek' | 'zai' | 'qwen' | 'qwen-chat-template';
+    /** OpenRouter upstream provider slugs to skip (for example, after malformed tool responses). */
+    openRouterIgnoreProviders?: string[];
 }
 
 export type TtsSettings =
@@ -118,6 +120,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
             maxTokens: num(env.LLM_MAX_TOKENS),
             reasoning: bool(env.LLM_REASONING),
             thinkingFormat: (env.LLM_THINKING_FORMAT?.trim() || undefined) as LlmSettings['thinkingFormat'],
+            openRouterIgnoreProviders: env.OPENROUTER_IGNORE_PROVIDERS?.split(',').map(p => p.trim()).filter(Boolean),
         }
         : null;
 

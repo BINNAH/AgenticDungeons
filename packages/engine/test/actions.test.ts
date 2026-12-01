@@ -528,7 +528,7 @@ describe('encounters', () => {
             state.combat.active = false;
             db.saveGameState(campaignId, state);
             await run(action, ctx, params);
-            expect(db.loadGameState(campaignId).enemies[0].name).toBe(enemy);
+            expect(db.loadGameState(campaignId).enemies.some(e => e.name === enemy)).toBe(true);
         } finally {
             db.close();
         }
@@ -559,6 +559,87 @@ describe('encounters', () => {
             ['Millhaven Watchman 2', 'guard', 11, 16],
         ]);
     });
+
+    it('adds successive spawns without replacing existing enemies or reusing their names', async () => {
+        const { db, campaignId, ctx } = setup();
+        try {
+            await run(spawnEnemies, ctx, { enemies: [{ name: 'Guard' }] });
+            const state = db.loadGameState(campaignId);
+            state.enemies[0].hp = 3;
+            db.saveGameState(campaignId, state);
+            const original = state.enemies[0];
+
+            const { text } = await run(spawnEnemies, ctx, { enemies: [{ name: 'Guard' }] });
+            const enemies = db.loadGameState(campaignId).enemies;
+            expect(enemies[0]).toEqual(original);
+            expect(enemies[1]).toMatchObject({ name: 'Guard 2', hp: 11, srd_index: 'guard' });
+            expect(enemies[1].id).not.toBe(original.id);
+            expect(text).toContain('Added 1 enemy. 2 enemies now in the scene');
+            expect(text).toContain('Guard: HP 3');
+            expect(text).toContain('Guard 2: HP 11');
+        } finally {
+            db.close();
+        }
+    });
+
+    it('keeps custom names unique across groups and repeated calls', async () => {
+        const { db, campaignId, ctx } = setup();
+        try {
+            const params = { enemies: [{ name: 'Guard', count: 2, display_name: 'Millhaven Militia' }] };
+            await run(spawnEnemies, ctx, params);
+            const { text } = await run(spawnEnemies, ctx, params);
+            expect(db.loadGameState(campaignId).enemies.map(e => e.name)).toEqual([
+                'Millhaven Militia 1', 'Millhaven Militia 2', 'Millhaven Militia 3', 'Millhaven Militia 4',
+            ]);
+            expect(text).toContain('Added 2 enemies. 4 enemies now in the scene');
+        } finally {
+            db.close();
+        }
+    });
+
+    it('rejects malformed names without partially spawning a batch and gives a usable retry example', async () => {
+        const { db, campaignId, ctx } = setup();
+        try {
+            await run(spawnEnemies, ctx, { enemies: [{ name: 'Wolf' }] });
+            const before = db.loadGameState(campaignId);
+            const { text, result } = await run(spawnEnemies, ctx, {
+                enemies: [{ name: 'Guard' }, { name: 'Guard, count: 2, display_name: "Millhaven Militia"}]</parameter' }],
+            });
+            expect(result.details.refused).toBe(true);
+            expect(text).toContain('No enemies added');
+            expect(text).toContain('separate fields');
+            expect(text).toContain('no XML markup');
+            expect(db.loadGameState(campaignId)).toEqual(before);
+
+            const example = JSON.parse(text.match(/Example: (\{.*\})\./)![1]);
+            await run(spawnEnemies, ctx, example);
+            expect(db.loadGameState(campaignId).enemies.map(e => e.name)).toEqual([
+                'Wolf', 'Millhaven Militia 1', 'Millhaven Militia 2',
+            ]);
+        } finally {
+            db.close();
+        }
+    });
+
+    it.each([
+        { enemies: [] },
+        { enemies: [{ name: ' ' }] },
+        { enemies: [{ name: 'Guard', count: 0 }] },
+        { enemies: [{ name: 'Guard', count: -1 }] },
+        { enemies: [{ name: 'Guard', count: 1.5 }] },
+    ])(
+        'refuses empty spawns and invalid counts without changing the scene ($enemies)', async ({ enemies }) => {
+            const { db, campaignId, ctx } = setup();
+            try {
+                const before = db.loadGameState(campaignId);
+                const { result } = await run(spawnEnemies, ctx, { enemies });
+                expect(result.details.refused).toBe(true);
+                expect(db.loadGameState(campaignId)).toEqual(before);
+            } finally {
+                db.close();
+            }
+        },
+    );
 });
 
 describe('campaign templates', () => {
