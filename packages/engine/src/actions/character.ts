@@ -184,7 +184,7 @@ const SKILL_TO_ABILITY: Record<string, Ability> = {
 export const skillCheck = defineAction({
     name: 'skill_check',
     label: 'Skill Check',
-    description: 'Make a skill or ability check for a character. Rolls d20 + ability modifier vs DC. Use for: athletics, acrobatics, stealth, perception, persuasion, investigation, etc. Also accepts raw ability names (strength, dexterity, etc.).',
+    description: 'Request and resolve a skill or ability check for a character. Call immediately when their attempted action needs a check; do not just ask for a roll in chat. Hosts with player dice controls show the dice and wait for the player to click Roll before resolving. Rolls d20 + ability modifier and proficiency vs DC. Use for: athletics, acrobatics, stealth, perception, persuasion, investigation, etc. Also accepts raw ability names (strength, dexterity, etc.).',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character making the check' }),
         skill: Type.String({ description: 'Skill or ability name (e.g. "perception", "stealth", "strength", "athletics")' }),
