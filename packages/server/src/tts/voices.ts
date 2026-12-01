@@ -169,7 +169,7 @@ export interface VoiceCaster {
     /** Resolve a speaker name (or null for the DM narrator) to a TTS voice id. */
     voiceFor(speaker: string | null): Promise<string>;
     /** Resolve voice id, speed, baseline style, and combined delivery instructions for a speaker + optional cue. */
-    resolve(speaker: string | null, direction?: string): Promise<ResolvedVoice>;
+    resolve(speaker: string | null, direction?: string, characterId?: string): Promise<ResolvedVoice>;
     /** Update shared DM settings or a campaign speaker's tuning, returning the resolved settings. */
     update(speaker: string | null, patch: VoiceSettingsUpdate): Promise<ResolvedVoice>;
 }
@@ -184,7 +184,7 @@ function effectiveStyle(profile: VoiceProfile | undefined, defaultStyle: string)
  * Safe to call while a DM turn runs: new NPC casts are persisted atomically via `db.setNpcVoice`.
  */
 export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvider): VoiceCaster {
-    async function resolve(speaker: string | null, direction?: string): Promise<ResolvedVoice> {
+    async function resolve(speaker: string | null, direction?: string, characterId?: string): Promise<ResolvedVoice> {
         const dmSettings = db.getDmVoiceSettings();
         const dmVoice = dmSettings.voice ?? tts.defaultVoice;
         const trimmed = speaker?.trim() || '';
@@ -214,7 +214,7 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
         // 1. Party character.
         const q = trimmed.toLowerCase();
         const party = db.getCampaignCharacters(campaignId);
-        const pc = party.find(c => c.name.toLowerCase() === q);
+        const pc = characterId ? db.getCharacter(characterId) : party.find(c => c.name.toLowerCase() === q);
 
         // 2. Template NPC or improvised NPC.
         const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;

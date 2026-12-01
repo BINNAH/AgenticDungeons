@@ -1,5 +1,5 @@
 /**
- * Plays the DM's narration clips in order: a live DM turn (`tts` messages),
+ * Plays player and DM narration clips in order: a live turn,
  * or a replay of one message (the play button).
  *
  * Each run of clips starts with `start()`, which stops whatever was playing
@@ -51,7 +51,7 @@ export interface StartOptions {
 }
 
 interface Clip {
-    url: string;
+    url: string | null;
     key: string | null;
     speed?: number;
 }
@@ -70,6 +70,7 @@ export class Narration {
     private gapTimer: unknown = null;
     private last: NarrationState = { key: null, playing: false };
     private suppressed = false;
+    private playbackId = 0;
 
     constructor(private readonly opts: NarrationOptions) {}
 
@@ -119,6 +120,29 @@ export class Narration {
         this.pump();
     }
 
+    /** Advance past a deliberately muted clip without waiting for a missing-index timeout. */
+    skip(ticket: number, index: number): void {
+        if (ticket !== this.ticket || index < this.expected) return;
+        this.waiting.set(index, { url: null, key: null });
+        this.pump();
+    }
+
+    /** Mute one category while preserving the other clips in this run. */
+    discard(matches: (key: string | null) => boolean): void {
+        if (this.replay && matches(this.key)) { this.stop(); return; }
+        for (const [index, clip] of this.waiting) {
+            if (matches(clip.key)) this.waiting.set(index, { url: null, key: null });
+        }
+        if (matches(this.key)) {
+            this.playbackId++;
+            if (this.playing) this.opts.player.stop();
+            this.playing = false;
+            this.key = null;
+            this.replay = false;
+        }
+        this.pump();
+    }
+
     /** No more clips are coming for this ticket. */
     end(ticket: number): void {
         if (ticket !== this.ticket) return;
@@ -133,6 +157,7 @@ export class Narration {
     }
 
     private drop(): void {
+        this.playbackId++;
         this.clearGap();
         this.waiting.clear();
         if (this.playing) this.opts.player.stop();
@@ -153,19 +178,21 @@ export class Narration {
             return;
         }
         this.clearGap();
-        if (this.opts.held?.(clip.key)) {
+        if (clip.url !== null && this.opts.held?.(clip.key)) {
             if (!this.replay) this.key = null;
             this.notify();
             return;
         }
         this.waiting.delete(this.expected);
         this.expected++;
+        if (clip.url === null) { this.pump(); return; }
         this.playing = true;
         this.key = clip.key;
         this.notify();
         const ticket = this.ticket;
+        const playbackId = ++this.playbackId;
         this.opts.player.play(clip.url, () => {
-            if (ticket !== this.ticket) return; // finished after a stop or a restart
+            if (ticket !== this.ticket || playbackId !== this.playbackId) return;
             this.playing = false;
             this.pump();
         }, clip.speed);

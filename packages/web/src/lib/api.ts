@@ -41,7 +41,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 /** Voice a DM message again. The server streams one JSON line per clip as each is ready. */
 async function narrate(campaignId: string, text: string, onClip: (clip: NarrationClip) => void, signal?: AbortSignal): Promise<void> {
-    const res = await send('POST', `/campaigns/${campaignId}/narration`, { text }, signal);
+    return readNarration(campaignId, { text }, onClip, signal);
+}
+
+async function readNarration(campaignId: string, body: unknown, onClip: (clip: NarrationClip) => void, signal?: AbortSignal): Promise<void> {
+    const res = await send('POST', `/campaigns/${campaignId}/narration`, body, signal);
     if (!res.body) return;
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
@@ -107,6 +111,8 @@ export const api = {
         input: { voice: string; style?: string; speed?: number; text?: string },
     ) => request<{ url: string; speed: number }>('POST', `/campaigns/${campaignId}/voice-preview`, input),
     narrate,
+    narratePlayer: (campaignId: string, playerSpeechId: string, mode: 'dialogue' | 'whole', onClip: (clip: NarrationClip) => void, signal?: AbortSignal) =>
+        readNarration(campaignId, { playerSpeechId, mode }, onClip, signal),
 
     createSession: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),

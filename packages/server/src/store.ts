@@ -8,6 +8,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import type { CombatPicture, ScenePicture } from './protocol';
+import type { SavedPlayerSpeech } from './tts/player-speech';
 
 export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
     sessionId: string;
@@ -71,6 +72,10 @@ export class SessionStore {
         add('campaign_id', 'TEXT');
         add('start_location', 'TEXT');
         db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_campaign ON conversations(campaign_id, updated_at DESC)');
+        db.exec(`CREATE TABLE IF NOT EXISTS player_speech (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_index INTEGER NOT NULL, data TEXT NOT NULL,
+            UNIQUE(session_id, message_index)
+        )`);
 
         db.exec(`
             CREATE TABLE IF NOT EXISTS character_portraits (
@@ -148,9 +153,26 @@ export class SessionStore {
     }
 
     deleteSession(id: string): boolean {
+        this.db.prepare('DELETE FROM player_speech WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM scene_pictures WHERE session_id = ?').run(id);
         return this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
+    }
+
+    savePlayerSpeech(speech: SavedPlayerSpeech): void {
+        this.db.prepare(`INSERT INTO player_speech (id, session_id, message_index, data) VALUES (?, ?, ?, ?)
+            ON CONFLICT(session_id, message_index) DO UPDATE SET id = excluded.id, data = excluded.data`)
+            .run(speech.id, speech.sessionId, speech.messageIndex, JSON.stringify(speech));
+    }
+
+    getPlayerSpeech(id: string): SavedPlayerSpeech | null {
+        const row = this.db.prepare('SELECT data FROM player_speech WHERE id = ?').get(id) as { data: string } | undefined;
+        return row ? JSON.parse(row.data) as SavedPlayerSpeech : null;
+    }
+
+    listPlayerSpeech(sessionId: string): SavedPlayerSpeech[] {
+        return (this.db.prepare('SELECT data FROM player_speech WHERE session_id = ? ORDER BY message_index').all(sessionId) as { data: string }[])
+            .map(row => JSON.parse(row.data) as SavedPlayerSpeech);
     }
 
     saveCombatPicture(picture: SavedCombatPicture): void {

@@ -448,7 +448,7 @@ export function VoicePicker({ c, onChanged }: { c: CharacterView; onChanged?: (c
                 <option value="">Default</option>
                 {voices.map(v => <option key={v.id} value={v.id}>{v.name}{v.accent ? ` (${v.accent})` : ''}</option>)}
             </select>
-            <span className="block text-[11px] text-dim mt-1">Saved for when characters' own lines are voiced (the narrator voice is set per campaign).</span>
+            <span className="block text-[11px] text-dim mt-1">Used for this character’s spoken dialogue. Choose dialogue-only or whole-message playback in the session’s device settings.</span>
         </label>
     );
 }

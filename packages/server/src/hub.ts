@@ -143,8 +143,11 @@ export class Hub {
                 const text = typeof msg.text === 'string' ? msg.text.trim() : '';
                 if (!text) throw new Error('Nothing to say.');
                 if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Messages are limited to ${MAX_MESSAGE_CHARS} characters.`);
+                if (msg.inputMode !== undefined && !['auto', 'speech', 'ooc'].includes(msg.inputMode)) {
+                    throw new Error('Choose Action / dialogue, Say, or Out of character in the message box.');
+                }
                 const table = this.seated(conn);
-                table.say(playerId, text)
+                table.say(playerId, text, msg.inputMode)
                     .catch(err => table.broadcast({ type: 'dm_error', error: (err as Error).message }))
                     .finally(() => this.scheduleIdle(table));
                 return;

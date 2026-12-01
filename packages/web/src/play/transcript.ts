@@ -8,10 +8,10 @@
  *
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
-import type { CombatEvent, ServerMessage, TranscriptEntry } from '../lib/types';
+import type { CombatEvent, PlayerSpeech, ServerMessage, TranscriptEntry } from '../lib/types';
 
 export type Item =
-    | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number }
+    | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech }
     | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number }
     | {
         kind: 'tool';
@@ -42,7 +42,7 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
         const key = `h${i}`;
         switch (e.kind) {
             case 'player':
-                return { kind: 'player', key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp };
+                return { kind: 'player', key: e.speech?.id ?? key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp, ...(e.speech ? { speech: e.speech } : {}) };
             case 'dm':
                 return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
             case 'tool':
@@ -80,9 +80,11 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
     switch (msg.type) {
         case 'player_message':
             return [...closeSegments(items), {
-                kind: 'player', key: nextKey('p'), speaker: msg.speaker, text: msg.text,
+                kind: 'player', key: msg.messageId ?? nextKey('p'), speaker: msg.speaker, text: msg.text,
                 portraitUrl: msg.portraitUrl, playerId: msg.playerId, timestamp: msg.timestamp,
             }];
+        case 'player_speech':
+            return items.map(item => item.kind === 'player' && item.key === msg.speech.id ? { ...item, speech: msg.speech } : item);
         case 'text_delta':
             return appendToSegment(items, 'text', msg.delta);
         case 'thinking_delta':

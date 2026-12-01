@@ -17,7 +17,7 @@ import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
-import { buildWavHeader, parseWavPcm, voicedChunks, type AudioCache, type TtsProvider } from './tts';
+import { buildWavHeader, parseWavPcm, SentenceChunker, voicedChunks, type AudioCache, type TtsProvider, type VoicedChunk } from './tts';
 import { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster } from './tts/voices';
 
 export interface RouteDeps {
@@ -263,8 +263,8 @@ export function createRoutes(deps: RouteDeps): Router {
     });
 
     /**
-     * Voice a DM message again (the play button on a message), in the
-     * campaign's narrator voice. Answers with one JSON line per clip
+     * Voice DM text or a saved player message (in its seated character's
+     * voice). Answers with one JSON line per clip
      * (`NarrationClip`) as soon as each is ready, so playback can start before
      * the whole message is done. Clips the live narration already made come
      * from the cache. Stops synthesizing if the client hangs up.
@@ -272,7 +272,26 @@ export function createRoutes(deps: RouteDeps): Router {
     router.post('/campaigns/:id/narration', async (req, res) => {
         const campaign = campaignOr404(req.params.id);
         if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
-        const chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
+        let characterId: string | undefined;
+        let chunks: VoicedChunk[];
+        if (req.body?.playerSpeechId !== undefined) {
+            const saved = store.getPlayerSpeech(requireText(req.body.playerSpeechId, 'playerSpeechId', 100));
+            if (!saved || store.getSession(saved.sessionId)?.campaign_id !== campaign.id) throw new HttpError(404, 'That player message is no longer available. Reopen the session.');
+            if (!db.isTtsEnabled(campaign.id)) throw new HttpError(400, 'Enable voice in campaign settings to hear player messages.');
+            const character = characterOr404(saved.characterId);
+            characterId = character.id;
+            if (!['dialogue', 'whole'].includes(req.body.mode)) throw new HttpError(400, 'Choose dialogue or whole-message playback.');
+            const lines = saved.inputMode === 'ooc' ? [] : req.body.mode === 'whole' ? [{ text: saved.text }] : saved.dialogue;
+            chunks = [];
+            for (const line of lines) {
+                // Player text is never interpreted as DM speaker markup.
+                const chunker = new SentenceChunker(text => chunks.push({ text, speaker: character.name, direction: line.direction }));
+                chunker.push(line.text);
+                chunker.flush();
+            }
+        } else {
+            chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
+        }
         const caster = createVoiceCaster(db, campaign.id, tts);
 
         let gone = false;
@@ -282,7 +301,7 @@ export function createRoutes(deps: RouteDeps): Router {
         for (const { text, speaker, direction } of chunks) {
             if (gone) return;
             try {
-                const resolved = await caster.resolve(speaker, direction);
+                const resolved = await caster.resolve(speaker, direction, characterId);
                 const narrated = await audio.narrateStream(
                     tts,
                     text,
@@ -334,7 +353,7 @@ export function createRoutes(deps: RouteDeps): Router {
         const startLocation = session.campaign_id
             ? describeStartLocation(db.loadGameState(session.campaign_id), session.start_location)
             : null;
-        res.json({ session: summary, transcript: toTranscript(messages), busy: hub.activeTable(session.id)?.busy ?? false,
+        res.json({ session: summary, transcript: toTranscript(messages, store.listPlayerSpeech(session.id)), busy: hub.activeTable(session.id)?.busy ?? false,
             startLocation,
             combatPictures: store.listCombatPictures(session.id).map(p => ({
                 toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption, status: p.status,

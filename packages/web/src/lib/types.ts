@@ -8,6 +8,7 @@ import type {
     LevelUpSummary, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
 import type { ClientMessage, CombatPicture, InitiativePrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
+export type { PlayerInputMode, PlayerSpeech } from '@agentic-dungeons/server';
 
 export type {
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,

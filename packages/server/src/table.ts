@@ -21,6 +21,7 @@ import {
     type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
+import { randomUUID } from 'node:crypto';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
 import type { CombatPictures, CombatSnapshot } from './images/combat';
@@ -36,6 +37,7 @@ import type { SessionStore } from './store';
 import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
+import { extractPlayerDialogue, type PlayerInputMode, type PlayerSpeech } from './tts/player-speech';
 
 export interface TableDeps {
     db: GameDB;
@@ -82,6 +84,8 @@ export class Table {
     private pictureBefore: CombatSnapshot | null = null;
     private illustratedThisTurn = false;
     private initiative: InitiativeGate | null = null;
+    private speechAbort: AbortController | null = null;
+    private narrationTurnId: string | null = null;
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -129,6 +133,7 @@ export class Table {
             campaignId: this.campaignId,
             players: this.players(),
             busy: this.busy,
+            turnId: this.narrationTurnId,
             gameState,
             scene: this.scene(gameState),
             combatPictures: this.deps.combatPictures?.list(this.sessionId) ?? [],
@@ -300,6 +305,7 @@ export class Table {
     }
 
     abort(): void {
+        this.speechAbort?.abort();
         this.agent?.abort();
         this.initiative?.cancel();
     }
@@ -329,10 +335,10 @@ export class Table {
     }
 
     /** Queue a player's message as a DM turn. Resolves when that turn is finished. */
-    say(playerId: string, text: string): Promise<void> {
+    say(playerId: string, text: string, inputMode: PlayerInputMode = 'auto'): Promise<void> {
         this.pending++;
         if (this.pending === 1) this.broadcast({ type: 'busy', busy: true });
-        const run = this.queue.then(() => this.runTurn(playerId, text));
+        const run = this.queue.then(() => this.runTurn(playerId, text, inputMode));
         this.queue = run.catch(() => {}).finally(() => {
             this.pending--;
             if (this.pending === 0) this.broadcast({ type: 'busy', busy: false });
@@ -462,12 +468,15 @@ export class Table {
         return character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
     }
 
-    private async runTurn(playerId: string, text: string): Promise<void> {
+    private async runTurn(playerId: string, text: string, inputMode: PlayerInputMode): Promise<void> {
         const { db, store, llm } = this.deps;
         const { speaker, characterIds } = this.speakerFor(playerId);
+        const messageId = randomUUID();
+        this.narrationTurnId = messageId;
 
         this.broadcast({
             type: 'player_message',
+            messageId,
             playerId,
             speaker,
             text,
@@ -489,19 +498,42 @@ export class Table {
             return;
         }
 
-        const narration = this.startNarration();
+        const speechAbort = new AbortController();
+        this.speechAbort = speechAbort;
+        // Multi-character seats must be explicit about who speaks; never guess an identity from model output.
+        const speech: PlayerSpeech | null = characterIds.length === 1 ? {
+            id: messageId, characterId: characterIds[0], inputMode,
+            dialogue: await extractPlayerDialogue(text, inputMode,
+                this.deps.tts && db.isTtsEnabled(this.campaignId) ? llm : null, speechAbort.signal),
+        } : null;
+        if (speechAbort.signal.aborted) {
+            this.speechAbort = null;
+            this.broadcast({ type: 'dm_error', error: 'Turn stopped before the DM responded.' });
+            return;
+        }
+        if (speech) {
+            store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
+            this.broadcast({ type: 'player_speech', speech });
+        }
+        const narration = this.startNarration(messageId);
         this.turn = createPlayerTurn(speaker, characterIds);
         this.illustratedThisTurn = false;
-        this.broadcast({ type: 'dm_start' });
+        this.broadcast({ type: 'dm_start', turnId: messageId });
 
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
-            await agent.prompt(playerMessageForModel(speaker, text, buildStateNote(db, this.campaignId, id => this.playerAway(id))));
+            let stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
+            const note = inputMode === 'ooc' ? 'This player message is out of character; do not treat it as spoken dialogue or an action.'
+                : inputMode === 'speech' ? 'This player message is direct in-character speech. Respond without repeating their line.'
+                    : speech?.dialogue.length ? 'The player dialogue in this message is voiced separately. Respond without repeating it or inventing extra lines for their character.' : '';
+            if (note) stateNote = stateNote.replace('</game-state>', `${note}\n</game-state>`);
+            await agent.prompt(playerMessageForModel(speaker, text, stateNote));
         } catch (err) {
             this.broadcast({ type: 'dm_error', error: (err as Error).message });
         } finally {
             unsubscribe();
             this.turn = undefined;
+            this.speechAbort = null;
             this.illustratedThisTurn = false;
             narration?.flush();
             store.saveMessages(this.sessionId, agent.state.messages);
@@ -574,7 +606,7 @@ export class Table {
     }
 
     /** Speaker-aware TTS of the DM's narration and NPC dialogue, delivered in order. Null when voice is off. */
-    private startNarration(): TurnNarration | null {
+    private startNarration(turnId: string): TurnNarration | null {
         const { tts, audio, db } = this.deps;
         if (!tts || !db.isTtsEnabled(this.campaignId)) return null;
 
@@ -597,6 +629,7 @@ export class Table {
                     : this.deps.audioUrl(`live/${narrated.hash}`);
                 this.broadcast({
                     type: 'tts',
+                    turnId,
                     ...clip,
                     text,
                     url,

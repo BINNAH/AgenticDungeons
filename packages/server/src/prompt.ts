@@ -7,6 +7,7 @@
 import type { Message } from '@mariozechner/pi-ai';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { assistantText, assistantThinking } from './llm';
+import type { PlayerSpeech, SavedPlayerSpeech } from './tts/player-speech';
 
 export { DM_SYSTEM_PROMPT, buildStateNote, buildSystemPrompt } from '@agentic-dungeons/engine';
 
@@ -18,23 +19,28 @@ export function playerMessageForModel(speaker: string, text: string, stateNote: 
 // ── Transcript for clients ───────────────────────────────────────────
 
 export type TranscriptEntry =
-    | { kind: 'player'; speaker: string; text: string; timestamp: number }
+    | { kind: 'player'; speaker: string; text: string; timestamp: number; speech?: PlayerSpeech }
     | { kind: 'dm'; text: string; thinking?: string; timestamp: number }
     | { kind: 'tool'; toolCallId?: string; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
 
 const PLAYER_LINE = /^\[([^\]]+)\]: ([\s\S]*)$/;
 
 /** Turn stored agent messages into what players see: no state blocks, tool calls paired with results. */
-export function toTranscript(messages: AgentMessage[]): TranscriptEntry[] {
+export function toTranscript(messages: AgentMessage[], speech: SavedPlayerSpeech[] = []): TranscriptEntry[] {
     const out: TranscriptEntry[] = [];
     const pendingCalls = new Map<string, { name: string; args: unknown }>();
 
-    for (const m of messages as Message[]) {
+    const speechByIndex = new Map(speech.map(s => [s.messageIndex, s]));
+    for (const [messageIndex, m] of (messages as Message[]).entries()) {
         if (m.role === 'user') {
             const raw = typeof m.content === 'string' ? m.content : m.content.map(c => (c.type === 'text' ? c.text : '')).join('');
             const body = raw.replace(/\n*<game-state>[\s\S]*?<\/game-state>\s*$/, '');
             const match = body.match(PLAYER_LINE);
-            out.push({ kind: 'player', speaker: match?.[1] ?? 'Player', text: match?.[2] ?? body, timestamp: m.timestamp });
+            const saved = speechByIndex.get(messageIndex);
+            const metadata = saved && saved.text === (match?.[2] ?? body)
+                ? { id: saved.id, characterId: saved.characterId, inputMode: saved.inputMode, dialogue: saved.dialogue } : undefined;
+            out.push({ kind: 'player', speaker: match?.[1] ?? 'Player', text: match?.[2] ?? body, timestamp: m.timestamp,
+                ...(metadata ? { speech: metadata } : {}) });
         } else if (m.role === 'assistant') {
             const text = assistantText(m.content);
             const thinking = assistantThinking(m.content);

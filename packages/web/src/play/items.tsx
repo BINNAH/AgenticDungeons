@@ -14,6 +14,7 @@ import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
+import { useSettings } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks } from './dialogue';
 import { LocationPicture } from './LocationPicture';
@@ -52,7 +53,11 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
                     </button>
                 ) : avatar}
                 <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0', mine && 'items-end flex flex-col')}>
-                    <div className={cx('text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>{item.speaker}</div>
+                    <div className={cx('flex items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
+                        {item.speaker}{item.speech?.inputMode === 'ooc' && <span className="text-dim font-normal"> · Out of character</span>}
+                        <PlayerVoiceButton item={item} />
+                        <VoiceSettingsButton speaker={item.speaker} />
+                    </div>
                     <div className={cx(
                         'px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
                         mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
@@ -65,6 +70,23 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
         </>
     );
 });
+
+function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }) {
+    const serverVoice = useApp(s => !!s.status?.tts.enabled);
+    const campaignVoice = usePlay(s => s.ttsEnabled);
+    const read = usePlay(s => s.narratePlayer);
+    const stop = usePlay(s => s.stopNarration);
+    const active = useNarration(s => s.key === item.key);
+    const setting = useSettings(s => s.playerVoice);
+    const mode = setting === 'whole' ? 'whole' : 'dialogue';
+    const speech = item.speech;
+    if (!serverVoice || !campaignVoice || !speech || speech.inputMode === 'ooc' || (mode === 'dialogue' && !speech.dialogue.length)) return null;
+    const label = active ? 'Stop reading' : `Read ${item.speaker}’s ${mode === 'whole' ? 'message' : 'dialogue'} aloud`;
+    return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech, mode)}
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-dim hover:text-ink hover:bg-surface2">
+        {active ? <IconStop size={13} /> : <IconPlay size={13} />}
+    </button>;
+}
 
 // ── DM ───────────────────────────────────────────────────────────────
 

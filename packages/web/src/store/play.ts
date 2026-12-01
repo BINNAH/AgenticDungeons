@@ -9,10 +9,11 @@
  */
 import { create } from 'zustand';
 import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
+import { TurnNarration } from '../audio/turn-narration';
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, PlayerInputMode, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
@@ -30,6 +31,7 @@ const narration = new Narration({
     // The DM's lines after a combat card wait, like its text, until the dice have rolled.
     held: key => isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key),
 });
+const liveNarration = new TurnNarration(narration);
 
 /** Dictation never changes the saved voice preference. */
 export function setDictationActive(active: boolean): void {
@@ -37,7 +39,17 @@ export function setDictationActive(active: boolean): void {
 }
 
 useSettings.subscribe((s, prev) => {
-    if (prev.voice && !s.voice) narration.stop();
+    const isPlayer = (key: string | null) => usePlay.getState().items.some(item => item.kind === 'player' && item.key === key);
+    if (prev.voice && !s.voice) {
+        liveNarration.muteDm();
+        narration.discard(key => !isPlayer(key));
+    }
+    const latestPlayer = [...usePlay.getState().items].reverse().find(item => item.kind === 'player');
+    const ownTurn = latestPlayer?.kind === 'player' && latestPlayer.playerId === socket.playerId;
+    if (s.playerVoice !== prev.playerVoice || (prev.hearSelf && !s.hearSelf && ownTurn)) {
+        liveNarration.cancelPlayer();
+        narration.discard(isPlayer);
+    }
 });
 
 /**
@@ -52,10 +64,10 @@ const busyNow = () => [...useAnimations.getState().queue, ...(runningTool ? [run
 const isBusy = (key: string) => key === runningTool || useAnimations.getState().queue.includes(key);
 
 /**
- * The live DM turn's narration run. Null means none yet: clips of a turn
- * already under way when we joined (or turned voice on) start it then.
+ * The live turn's identity. Late audio from older turns must never play
+ * over the current player or DM. Null allows joining a turn partway through.
  */
-let liveTicket: number | null = null;
+let liveTurnId: string | null = null;
 
 interface PlayState {
     initiative: InitiativePrompt | null;
@@ -100,10 +112,11 @@ interface PlayState {
 
     open(sessionId: string): Promise<void>;
     close(): void;
-    say(text: string): void;
+    say(text: string, inputMode?: PlayerInputMode): void;
     abort(): void;
     /** Read a DM message aloud (again), stopping whatever was playing. */
     narrate(key: string, text: string): void;
+    narratePlayer(key: string, speech: PlayerSpeech, mode: 'dialogue' | 'whole'): void;
     /** Stop reading aloud. */
     stopNarration(): void;
     /** A rolling combat card just showed `name` at `hp`: show it in the panel too, ahead of the held-back state. */
@@ -227,6 +240,9 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
                 tablesSeen++;
+                if (tablesSeen > 1) narration.stop();
+                liveNarration.reset();
+                liveTurnId = msg.turnId ?? null;
                 if (msg.initiative) runningTool = msg.initiative.toolCallId;
                 set({
                     initiative: msg.initiative ?? null,
@@ -260,8 +276,21 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (!msg.busy && resyncAfterTurn && !useAnimations.getState().queue.length) void resync();
                 return;
             case 'dm_start':
-                // A new turn takes over from whatever was playing (unless voice is off here: then a replay keeps going).
-                liveTicket = useSettings.getState().voice ? narration.start() : null;
+                liveTurnId = msg.turnId ?? 'legacy';
+                {
+                    const settings = useSettings.getState();
+                    const player = [...state.items].reverse().find(item => item.kind === 'player');
+                    const speech = player?.kind === 'player' ? player.speech : undefined;
+                    const mode = settings.playerVoice;
+                    const mine = player?.kind === 'player' && player.playerId === socket.playerId;
+                    const shouldSpeak = state.ttsEnabled && speech && speech.id === liveTurnId && speech.inputMode !== 'ooc'
+                        && mode !== 'off' && (settings.hearSelf || !mine) && (mode === 'whole' || speech.dialogue.length > 0);
+                    const campaignId = state.campaignId;
+                    liveNarration.start(liveTurnId, shouldSpeak && campaignId ? {
+                        key: speech.id,
+                        read: (onClip, signal) => api.narratePlayer(campaignId, speech.id, mode, onClip, signal),
+                    } : undefined);
+                }
                 set({ dmActive: true });
                 return;
             case 'dm_done':
@@ -286,6 +315,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 releaseHeld();
                 return;
             case 'player_message':
+            case 'player_speech':
             case 'text_delta':
             case 'thinking_delta':
                 set({ items: applyLive(state.items, msg) });
@@ -307,9 +337,15 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (state.party.some(c => c.id === msg.characterId)) void get().refreshParty();
                 return;
             case 'tts':
-                if (!useSettings.getState().voice) return;
-                if (liveTicket === null && narration.idle) liveTicket = narration.start({ from: msg.index });
-                if (liveTicket !== null) narration.push(liveTicket, msg.index, msg.url, segmentKey(state.items, msg.segment), msg.speed);
+                if (msg.turnId && liveTurnId && msg.turnId !== liveTurnId) return;
+                if (liveTurnId === null) liveTurnId = msg.turnId ?? 'legacy';
+                if (liveNarration.turnId !== liveTurnId) {
+                    liveNarration.start(liveTurnId, undefined, msg.index);
+                }
+                liveNarration.accept(liveTurnId, {
+                    index: msg.index, url: useSettings.getState().voice ? msg.url : null,
+                    key: segmentKey(state.items, msg.segment), speed: msg.speed,
+                });
                 return;
             case 'error':
                 set({ notice: msg.error });
@@ -326,7 +362,8 @@ export const usePlay = create<PlayState>((set, get) => {
             if (get().sessionId === sessionId) return;
             resyncAfterTurn = false;
             narration.stop();
-            liveTicket = null;
+            liveTurnId = null;
+            liveNarration.reset();
             dropHeld();
             resetAnimations();
             tablesSeen = 0;
@@ -345,15 +382,16 @@ export const usePlay = create<PlayState>((set, get) => {
             resyncAfterTurn = false;
             socket.leave();
             narration.stop();
-            liveTicket = null;
+            liveTurnId = null;
+            liveNarration.reset();
             dropHeld();
             resetAnimations();
             set({ ...empty });
         },
 
-        say(text) {
+        say(text, inputMode = 'auto') {
             const trimmed = text.trim();
-            if (trimmed) socket.send({ type: 'say', text: trimmed });
+            if (trimmed) { browserPlayer.unlock(); socket.send({ type: 'say', text: trimmed, inputMode }); }
         },
 
         rollInitiative(initiativeId, characterId) {
@@ -371,6 +409,17 @@ export const usePlay = create<PlayState>((set, get) => {
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
             api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed), request.signal)
+                .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
+                .finally(() => narration.end(ticket));
+        },
+
+        narratePlayer(key, speech, mode) {
+            const campaignId = get().campaignId;
+            if (!campaignId) return;
+            browserPlayer.unlock();
+            const request = new AbortController();
+            const ticket = narration.start({ key, onCancel: () => request.abort() });
+            api.narratePlayer(campaignId, speech.id, mode, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed), request.signal)
                 .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
                 .finally(() => narration.end(ticket));
         },

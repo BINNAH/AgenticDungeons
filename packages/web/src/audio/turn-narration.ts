@@ -1,0 +1,81 @@
+import type { NarrationClip } from '../lib/types';
+import { Narration } from './narration';
+
+interface DmClip { index: number; url: string | null; key: string | null; speed?: number }
+interface Run {
+    id: string;
+    ticket: number;
+    request: AbortController;
+    pending: boolean;
+    offset: number;
+    dm: DmClip[];
+    finishPrefix: () => void;
+}
+export interface PlayerPreface {
+    key: string;
+    read(onClip: (clip: NarrationClip) => void, signal: AbortSignal): Promise<void>;
+}
+
+/** One playback queue: synthesize player audio on demand while the DM thinks.
+ * DM clips wait until the prefix has finished arriving, so the ordinary missing
+ * clip timeout cannot skip a slow player's voice. Turn IDs reject stale audio.
+ */
+export class TurnNarration {
+    private run: Run | null = null;
+    constructor(private readonly narration: Narration) {}
+
+    get turnId(): string | null { return this.run?.id ?? null; }
+
+    start(id: string, prefix?: PlayerPreface, from = 0): void {
+        const request = new AbortController();
+        const ticket = this.narration.start({ from, onCancel: () => request.abort() });
+        const run: Run = { id, ticket, request, pending: !!prefix, offset: 0, dm: [], finishPrefix: () => {} };
+        this.run = run;
+        if (!prefix) return;
+        let timer: ReturnType<typeof setTimeout>;
+        const finish = () => {
+            clearTimeout(timer);
+            if (!run.pending) return;
+            run.pending = false;
+            if (!request.signal.aborted) for (const clip of run.dm) this.push(run, clip);
+            run.dm = [];
+        };
+        run.finishPrefix = finish;
+        const timeout = () => { finish(); request.abort(); };
+        timer = setTimeout(timeout, 20_000);
+        void Promise.resolve().then(() => prefix.read(clip => {
+            if (!run.pending || request.signal.aborted || this.run !== run) return;
+            clearTimeout(timer);
+            timer = setTimeout(timeout, 20_000);
+            // The response arrives in order. Compact successful clips, including after a provider failure.
+            this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed);
+        }, request.signal)).catch(() => {}).finally(finish);
+        request.signal.addEventListener('abort', finish, { once: true });
+    }
+
+    accept(id: string, clip: DmClip): void {
+        const run = this.run;
+        if (!run || run.id !== id) return;
+        if (run.pending) run.dm.push(clip);
+        else this.push(run, clip);
+    }
+
+    cancelPlayer(): void {
+        this.run?.finishPrefix();
+        this.run?.request.abort();
+    }
+
+    muteDm(): void {
+        if (this.run) this.run.dm = this.run.dm.map(clip => ({ ...clip, url: null }));
+    }
+
+    reset(): void {
+        this.run?.request.abort();
+        this.run = null;
+    }
+
+    private push(run: Run, clip: DmClip): void {
+        if (clip.url === null) this.narration.skip(run.ticket, run.offset + clip.index);
+        else this.narration.push(run.ticket, run.offset + clip.index, clip.url, clip.key, clip.speed);
+    }
+}

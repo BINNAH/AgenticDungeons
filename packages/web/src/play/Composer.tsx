@@ -10,6 +10,7 @@ import { Avatar, Button, cx } from '../components/ui';
 import { useApp } from '../store/app';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useDictation } from './useDictation';
+import type { PlayerInputMode } from '../lib/types';
 
 /** Shown when you're at the table but not as your character. */
 export function SeatBar() {
@@ -45,6 +46,7 @@ export function Composer({ sessionId, panelControls }: { sessionId: string; pane
     });
     const dictation = useDictation(setText);
     const [voiceHelp, setVoiceHelp] = useState(false);
+    const [inputMode, setInputMode] = useState<PlayerInputMode>('auto');
     const box = useRef<HTMLTextAreaElement>(null);
 
     const myIds = myCharacterIds(players);
@@ -72,14 +74,16 @@ export function Composer({ sessionId, panelControls }: { sessionId: string; pane
 
     const send = () => {
         if (!text.trim() || dictation.isActive()) return;
-        say(text);
+        say(text, inputMode);
         setText('');
         dictation.clearNotice();
         setVoiceHelp(false);
         if (!voiceHelp) box.current?.focus();
     };
 
-    const placeholder = myTurn ? `Your turn! What does ${current!.name} do?`
+    const placeholder = inputMode === 'speech' ? 'Your character’s exact spoken words…'
+        : inputMode === 'ooc' ? 'Ask the DM or talk to the table out of character…'
+        : myTurn ? `Your turn! What does ${current!.name} do?`
         : me.length ? `What does ${me.map(c => c.name).join(' & ')} do?` : 'Say something to the table…';
     const micLabel = dictation.phase === 'starting' ? 'Cancel microphone access'
         : dictation.phase === 'stopping' ? 'Finishing dictation'
@@ -109,6 +113,12 @@ export function Composer({ sessionId, panelControls }: { sessionId: string; pane
                         )}
                     </span>
                     <span className="flex-1" />
+                    <select aria-label="Message type" value={inputMode} disabled={dictation.active}
+                        title="Say speaks your exact words. Out of character stays silent."
+                        onChange={e => setInputMode(e.target.value as PlayerInputMode)}
+                        className="bg-surface border border-line rounded-lg px-2 py-1 text-[11px] text-ink max-w-40">
+                        <option value="auto">Action / dialogue</option><option value="speech">Say</option><option value="ooc">Out of character</option>
+                    </select>
                     {waitingOn && <span className="truncate text-right">Waiting for <span className="text-sky-300">{waitingOn.name}</span></span>}
                 </div>
                 <div className={cx(

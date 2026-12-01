@@ -63,6 +63,21 @@ installations carry over the saved DM configuration from the most recently
 updated campaign that has one. NPC voice tuning and the narration on/off
 switch remain per campaign; each player can also mute their own device.
 
+Player messages use the character's selected voice. In the session's device
+settings, **Player voices** defaults to **Dialogue only**; choose **Whole
+message** to hear declarations of actions too, or **Off**. **Hear my character**
+controls your own playback independently of other players and the DM/NPC voices.
+Player audio plays before the DM's reply, and messages have replay controls.
+
+Use **Action / dialogue** for mixed messages such as `I walk over and say Hello!`.
+Clear quotations are detected directly; other dialogue uses a short call through
+your configured model, accepting only verbatim words from your message. If that
+call fails, times out, or is uncertain, the game continues without player speech.
+**Say** treats the entire message as your character's exact spoken words, while
+**Out of character** stays silent in both playback modes. The full original text
+still reaches the DM; speech never resolves actions or invents dialogue. Saved
+speech is tied to the server's seated character and survives session reloads.
+
 ### Voice input
 
 Tap the mic beside the message box to dictate your turn, then tap it again to

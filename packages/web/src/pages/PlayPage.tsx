@@ -11,7 +11,7 @@ import { PlaySurface } from '../play/PlaySurface';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
-import { useSettings, type DiceMode } from '../store/settings';
+import { useSettings, type DiceMode, type PlayerVoiceMode } from '../store/settings';
 
 function TableSettings({ onClose }: { onClose: () => void }) {
     const s = useSettings();
@@ -29,8 +29,16 @@ function TableSettings({ onClose }: { onClose: () => void }) {
     );
     return (
         <Modal title="On this device" onClose={onClose}>
-            {row('DM voice', !status?.tts.enabled ? 'Voice is off on the server (TTS_PROVIDER).' : ttsEnabled ? 'Hear the narration here.' : 'Voice is off for this campaign (campaign settings).',
+            {row('DM and NPC voices', !status?.tts.enabled ? 'Voice is off on the server (TTS_PROVIDER).' : ttsEnabled ? 'Hear narration and NPC dialogue here.' : 'Voice is off for this campaign (campaign settings).',
                 <Toggle label="DM voice" checked={s.voice} onChange={v => { s.set({ voice: v }); if (v) browserPlayer.unlock(); }} />)}
+            {row('Player voices', 'Hear each player in their character’s selected voice. Out-of-character messages stay silent.', (
+                <select aria-label="Player voices" value={s.playerVoice} onChange={e => { s.set({ playerVoice: e.target.value as PlayerVoiceMode }); browserPlayer.unlock(); }}
+                    className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
+                    <option value="dialogue">Dialogue only</option><option value="whole">Whole message</option><option value="off">Off</option>
+                </select>
+            ))}
+            {row('Hear my character', 'Play your own submitted dialogue on this device too.',
+                <Toggle label="Hear my character" checked={s.hearSelf} onChange={v => s.set({ hearSelf: v })} />)}
             {row('Sound effects', 'Dice, hits, and fanfares.', <Toggle label="Sound effects" checked={s.sfx} onChange={v => s.set({ sfx: v })} />)}
             {row('Battle animations', 'Rolls play over the characters. Initiative rolls together.', (
                 <select value={s.dice} onChange={e => s.set({ dice: e.target.value as DiceMode })} className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">

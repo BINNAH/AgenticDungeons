@@ -8,6 +8,7 @@
  */
 import type { Character, CombatEvent, GameState, InitiativeEntry } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
+import type { PlayerInputMode, PlayerSpeech } from './tts/player-speech';
 
 export type ClientMessage =
     /** `name` only shows for a seat without a character: a player goes by their character's name. */
@@ -22,7 +23,7 @@ export type ClientMessage =
     /** Take or let go of more characters (one person running several). The web app sits as one character instead. */
     | { type: 'claim'; characterId: string }
     | { type: 'release'; characterId: string }
-    | { type: 'say'; text: string }
+    | { type: 'say'; text: string; inputMode?: PlayerInputMode }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'abort' };
 
@@ -47,12 +48,12 @@ export interface InitiativePrompt {
     }[];
 }
 
-/** One voiced piece of DM narration, in playing order (`index`). */
+/** One voiced piece of narration or player speech, in playing order (`index`). */
 export interface NarrationClip {
     index: number;
     text: string;
     url: string;
-    /** NPC speaking this clip, when not the DM narrator. */
+    /** Character speaking this clip, when not the DM narrator. */
     speaker?: string;
     /** Playback speed multiplier for this clip (omitted when 1.0). */
     speed?: number;
@@ -79,12 +80,13 @@ export interface ScenePicture {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; initiative?: InitiativePrompt | null }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; initiative?: InitiativePrompt | null; turnId?: string | null }
     | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {
         type: 'player_message';
+        messageId?: string;
         playerId: string;
         speaker: string;
         text: string;
@@ -92,7 +94,8 @@ export type ServerMessage =
         portraitUrl: string | null;
         timestamp: number;
     }
-    | { type: 'dm_start' }
+    | { type: 'player_speech'; speech: PlayerSpeech }
+    | { type: 'dm_start'; turnId?: string }
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown }
@@ -107,6 +110,7 @@ export type ServerMessage =
     | { type: 'character_updated'; character: Character }
     | ({
         type: 'tts';
+        turnId?: string;
         /**
          * Which text segment of the DM's turn the clip voices: how many tool
          * calls came before it (each tool call ends a segment).
