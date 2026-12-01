@@ -81,14 +81,15 @@ message** to hear declarations of actions too, or **Off**. **Hear my character**
 controls your own playback independently of other players and the DM/NPC voices.
 Player audio plays before the DM's reply, and messages have replay controls.
 
-Use **Action / dialogue** for mixed messages such as `I walk over and say Hello!`.
-Clear quotations are detected directly; other dialogue uses a short call through
-your configured model, accepting only verbatim words from your message. If that
-call fails, times out, or is uncertain, the game continues without player speech.
-**Say** treats the entire message as your character's exact spoken words, while
-**Out of character** stays silent in both playback modes. The full original text
-still reaches the DM; speech never resolves actions or invents dialogue. Saved
-speech is tied to the server's seated character and survives session reloads.
+Type naturally in the message box: no message mode or quotation marks are
+required. Your configured DM model interprets speech, actions, and out-of-character
+discussion using the recent conversation. For `I walk over and say Hello!`, only
+`Hello!` is dialogue. Rules questions and other out-of-character discussion stay
+silent in both playback modes; an optional `OOC:` prefix makes that intent explicit.
+Only verbatim words from your message can be spoken. If interpretation fails,
+times out, or is uncertain, the game continues without player dialogue audio.
+The full original text still reaches the DM; speech never resolves actions or
+invents dialogue. Saved speech stays tied to the seated character and survives reloads.
 
 ### Voice input
 

@@ -30,14 +30,14 @@ import {
     generateImageParameters, type ScenePictures,
 } from './images/scene';
 import type { LlmBinding } from './llm';
-import { buildStateNote, buildSystemPrompt, playerMessageForModel } from './prompt';
+import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { PlayerInfo, ServerMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
 import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
-import { extractPlayerDialogue, type PlayerInputMode, type PlayerSpeech } from './tts/player-speech';
+import { interpretPlayerSpeech, type PlayerSpeech } from './tts/player-speech';
 
 export interface TableDeps {
     db: GameDB;
@@ -354,10 +354,10 @@ export class Table {
     }
 
     /** Queue a player's message as a DM turn. Resolves when that turn is finished. */
-    say(playerId: string, text: string, inputMode: PlayerInputMode = 'auto'): Promise<void> {
+    say(playerId: string, text: string): Promise<void> {
         this.pending++;
         if (this.pending === 1) this.broadcast({ type: 'busy', busy: true });
-        const run = this.queue.then(() => this.runTurn(playerId, text, inputMode));
+        const run = this.queue.then(() => this.runTurn(playerId, text));
         this.queue = run.catch(() => {}).finally(() => {
             this.pending--;
             if (this.pending === 0) this.broadcast({ type: 'busy', busy: false });
@@ -487,7 +487,7 @@ export class Table {
         return character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
     }
 
-    private async runTurn(playerId: string, text: string, inputMode: PlayerInputMode): Promise<void> {
+    private async runTurn(playerId: string, text: string): Promise<void> {
         const { db, store, llm } = this.deps;
         const { speaker, characterIds } = this.speakerFor(playerId);
         const messageId = randomUUID();
@@ -520,11 +520,14 @@ export class Table {
         const speechAbort = new AbortController();
         db.startCampaign(this.campaignId);
         this.speechAbort = speechAbort;
+        const recentConversation = toTranscript(agent.state.messages.slice(-12))
+            .filter(entry => entry.kind === 'player' || entry.kind === 'dm').slice(-6)
+            .map(entry => ({ speaker: entry.kind === 'player' ? entry.speaker : 'Dungeon Master', text: entry.text.slice(-1500) }));
         // Multi-character seats must be explicit about who speaks; never guess an identity from model output.
         const speech: PlayerSpeech | null = characterIds.length === 1 ? {
-            id: messageId, characterId: characterIds[0], inputMode,
-            dialogue: await extractPlayerDialogue(text, inputMode,
-                this.deps.tts && db.isTtsEnabled(this.campaignId) ? llm : null, speechAbort.signal),
+            id: messageId, characterId: characterIds[0],
+            ...await interpretPlayerSpeech(text,
+                this.deps.tts && db.isTtsEnabled(this.campaignId) ? llm : null, speechAbort.signal, recentConversation),
         } : null;
         if (speechAbort.signal.aborted) {
             this.speechAbort = null;
@@ -543,9 +546,8 @@ export class Table {
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
             let stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
-            const note = inputMode === 'ooc' ? 'This player message is out of character; do not treat it as spoken dialogue or an action.'
-                : inputMode === 'speech' ? 'This player message is direct in-character speech. Respond without repeating their line.'
-                    : speech?.dialogue.length ? 'The player dialogue in this message is voiced separately. Respond without repeating it or inventing extra lines for their character.' : '';
+            const note = speech?.inputMode === 'ooc' ? 'This player message is out of character; do not treat it as spoken dialogue or an action.'
+                : speech?.dialogue.length ? 'The player dialogue in this message is voiced separately. Respond without repeating it or inventing extra lines for their character.' : '';
             if (note) stateNote = stateNote.replace('</game-state>', `${note}\n</game-state>`);
             await agent.prompt(playerMessageForModel(speaker, text, stateNote));
         } catch (err) {

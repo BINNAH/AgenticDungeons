@@ -8,7 +8,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGameServer, type GameServer } from '../src/app';
 import type { NarrationClip } from '../src/protocol';
 import type { TranscriptEntry } from '../src/prompt';
-import type { PlayerInputMode } from '../src/tts/player-speech';
 import { scriptedLlm, TestClient } from './helpers';
 
 let dir: string, base: string, sessionId: string, campaignId: string, characterId: string;
@@ -17,8 +16,13 @@ let llm: ReturnType<typeof scriptedLlm>;
 const synthesize = vi.fn(async (text: string, _voice: string, _options?: unknown) => ({ data: Buffer.from(text), extension: 'wav' as const }));
 
 async function start() {
-    llm = scriptedLlm(ctx => ({ text: ctx.systemPrompt?.startsWith("You extract a player's")
-        ? '{"dialogue":[{"text":"Hello!"}]}' : 'The guard nods.' }));
+    llm = scriptedLlm(ctx => {
+        if (!ctx.systemPrompt?.startsWith("You interpret a player's")) return { text: 'The guard nods.' };
+        const { message } = JSON.parse(ctx.messages[0].content as string) as { message: string };
+        if (message === 'What is my armor class?') return { text: '{"outOfCharacter":true,"dialogue":[]}' };
+        const text = message.includes('whisper') ? 'Keep your voice down.' : message.includes('Hello!') ? 'Hello!' : message;
+        return { text: JSON.stringify({ outOfCharacter: false, dialogue: [{ text }] }) };
+    });
     game = createGameServer({ dataDir: dir, llm: llm.binding, npcBrain: null, locationPictures: false, combatPictures: false, scenePictures: false,
         tts: { name: 'player-test', defaultVoice: 'dm', supportsInstructions: true, synthesize,
             listVoices: async () => [{ id: 'dm', name: 'DM' }, { id: 'hero', name: 'Hero' }] } });
@@ -50,9 +54,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { await stop(); rmSync(dir, { recursive: true, force: true }); });
 
-async function turn(text: string, inputMode?: PlayerInputMode) {
+async function turn(text: string) {
     const since = listener.mark();
-    player.send({ type: 'say', text, inputMode, characterId: 'forged-character', speaker: 'Forged NPC' });
+    player.send({ type: 'say', text, characterId: 'forged-character', speaker: 'Forged NPC' });
     const { speech } = await listener.waitFor('player_speech', () => true, since);
     await listener.waitFor('busy', m => !m.busy, since);
     return speech;
@@ -74,7 +78,7 @@ it('uses the seated character, preserves the original input, and speaks only the
     const events = listener.received;
     expect(events.findIndex(e => e.type === 'player_speech')).toBeLessThan(events.findIndex(e => e.type === 'dm_start'));
     expect(events.find(e => e.type === 'dm_start')).toMatchObject({ turnId: speech.id });
-    const dmCall = llm.calls.find(c => !c.systemPrompt?.startsWith("You extract a player's"));
+    const dmCall = llm.calls.find(c => !c.systemPrompt?.startsWith("You interpret a player's"));
     expect(JSON.stringify(dmCall?.messages)).toContain(`[Aria]: ${text}`);
     expect(JSON.stringify(dmCall?.messages)).toContain('voiced separately');
     const spoken = await replay(speech.id);
@@ -103,13 +107,18 @@ it('persists dialogue for replay after restart and follows character identity th
     ]);
 });
 
-it('supports explicit Say, keeps OOC silent even in whole-message mode, and rejects cross-campaign replay', async () => {
-    const said = await turn('Welcome, traveler.', 'speech');
+it('interprets plain speech and OOC automatically, keeps OOC silent in whole-message mode, and scopes replay to its campaign', async () => {
+    const said = await turn('Welcome, traveler.');
     expect(said.dialogue).toEqual([{ text: 'Welcome, traveler.' }]);
-    const ooc = await turn('What is my armor class?', 'ooc');
+    const ooc = await turn('What is my armor class?');
+    expect(ooc.inputMode).toBe('ooc');
     expect(ooc.dialogue).toEqual([]);
     expect((await replay(ooc.id, 'whole')).clips).toEqual([]);
     expect(JSON.stringify(llm.calls.at(-1)?.messages)).toContain('out of character');
+    const interpretation = llm.calls.filter(c => c.systemPrompt?.startsWith("You interpret a player's")).at(-1)!;
+    expect(JSON.parse(interpretation.messages[0].content as string).recentConversation).toEqual([
+        { speaker: 'Aria', text: 'Welcome, traveler.' }, { speaker: 'Dungeon Master', text: 'The guard nods.' },
+    ]);
     const other = game.db.createCampaign({ name: 'Other table' });
     expect((await replay(said.id, 'dialogue', other.id)).status).toBe(404);
     expect((await replay(said.id, 'invalid')).status).toBe(400);
@@ -119,7 +128,7 @@ it('supports explicit Say, keeps OOC silent even in whole-message mode, and reje
 
 it('does not assign an unseated spectator a character voice', async () => {
     const since = listener.mark();
-    listener.send({ type: 'say', text: 'Hello!', inputMode: 'speech', characterId });
+    listener.send({ type: 'say', text: 'Hello!', characterId });
     await listener.waitFor('busy', m => !m.busy, since);
     expect(listener.received.slice(since).some(e => e.type === 'player_speech')).toBe(false);
 });

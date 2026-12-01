@@ -86,9 +86,9 @@ it('rejects old-turn clips, honors stop and dictation, and resumes only with a f
     expect(mocks.played).toEqual(['dm', 'dm']);
 });
 
-it('sends explicit message intent without changing the player text', () => {
-    usePlay.getState().say('Hello!', 'speech');
-    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'say', text: 'Hello!', inputMode: 'speech' });
+it('sends plain player text without requiring or claiming a message mode', () => {
+    usePlay.getState().say('Hello!');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'say', text: 'Hello!' });
 });
 
 it('rejoins the current audio turn without accepting delayed clips from a missed turn', () => {

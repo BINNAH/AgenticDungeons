@@ -17,6 +17,7 @@ import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
 
 const dmScript: Reply[] = [];
 const llm = scriptedLlm((ctx: Context) => {
+    if (ctx.systemPrompt?.startsWith("You interpret a player's")) return { text: '{"outOfCharacter":false,"dialogue":[]}' };
     if (ctx.systemPrompt?.includes('appearance designer')) return { text: 'Tall, freckled, copper hair in a braid, green eyes.' };
     return dmScript.shift() ?? { text: '(the DM script ran out)' };
 });
@@ -261,7 +262,7 @@ describe('playing at the table', () => {
         expect(bob.all('text_delta', since).map(m => m.delta).join('')).toBe('Trees close in. Something watches.');
 
         // What the model saw: speaker-tagged message + live state, the DM tools, a fixed system prompt.
-        const firstCall = llm.calls[callsBefore];
+        const firstCall = llm.calls.slice(callsBefore).find(call => call.tools?.length)!;
         const userMsg = firstCall.messages.at(-1)!;
         const userText = typeof userMsg.content === 'string'
             ? userMsg.content

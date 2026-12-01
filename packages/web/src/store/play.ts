@@ -13,7 +13,7 @@ import { TurnNarration } from '../audio/turn-narration';
 import { playSfx } from '../audio/sfx';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, PlayerInputMode, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { CombatPicture, Enemy, GameState, InitiativePrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
 import { HeldUpdates } from '../play/held';
@@ -112,7 +112,7 @@ interface PlayState {
 
     open(sessionId: string): Promise<void>;
     close(): void;
-    say(text: string, inputMode?: PlayerInputMode): void;
+    say(text: string): void;
     abort(): void;
     /** Read a DM message aloud (again), stopping whatever was playing. */
     narrate(key: string, text: string): void;
@@ -389,9 +389,9 @@ export const usePlay = create<PlayState>((set, get) => {
             set({ ...empty });
         },
 
-        say(text, inputMode = 'auto') {
+        say(text) {
             const trimmed = text.trim();
-            if (trimmed) { browserPlayer.unlock(); socket.send({ type: 'say', text: trimmed, inputMode }); }
+            if (trimmed) { browserPlayer.unlock(); socket.send({ type: 'say', text: trimmed }); }
         },
 
         rollInitiative(initiativeId, characterId) {

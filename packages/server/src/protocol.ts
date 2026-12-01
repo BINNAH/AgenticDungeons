@@ -8,7 +8,7 @@
  */
 import type { Character, CombatEvent, GameState, InitiativeEntry } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
-import type { PlayerInputMode, PlayerSpeech } from './tts/player-speech';
+import type { PlayerSpeech } from './tts/player-speech';
 
 export type ClientMessage =
     /** `name` only shows for a seat without a character: a player goes by their character's name. */
@@ -23,7 +23,7 @@ export type ClientMessage =
     /** Take or let go of more characters (one person running several). The web app sits as one character instead. */
     | { type: 'claim'; characterId: string }
     | { type: 'release'; characterId: string }
-    | { type: 'say'; text: string; inputMode?: PlayerInputMode }
+    | { type: 'say'; text: string }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'abort' };
 
