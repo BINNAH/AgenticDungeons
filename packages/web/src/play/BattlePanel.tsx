@@ -6,7 +6,7 @@ import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useCast } from './cast';
 
-/** Shared visibility and presentation, including ready-up and the final outcome. */
+/** Keep the live battlefield through the final animation, then return to chat. */
 export function useBattlePresentation() {
     const items = usePlay(s => s.items);
     const game = usePlay(s => s.gameState);
@@ -22,10 +22,9 @@ export function useBattlePresentation() {
     const initial = useMemo(() => selected?.hasOpening
         ? applyBattleEvents(prepareBattle(emptyBattle(), selected.before, cast.side), selected.before)
         : table, [selected, cast, table]);
-    const ended = selected?.item.events.some(e => e.type === 'combat_end');
     const ready = initiative && !activeKey ? initiative : null;
     const readyState = useMemo(() => ready ? initiativeBattle(ready) : null, [ready]);
-    if (!ready && !activeKey && !game?.combat?.active && (!ended || selected?.followedByPlayer)) return null;
+    if (!ready && !activeKey && !game?.combat?.active) return null;
     return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp };
 }
 
