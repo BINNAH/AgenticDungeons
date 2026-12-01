@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { IconChat, IconX } from '../components/icons';
+import { IconChat, IconSword, IconX } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
@@ -24,6 +24,7 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings }:
     const setSettings = useSettings(s => s.set);
     const id = useId();
     const content = useRef<HTMLDivElement>(null);
+    const mobileTabs = useRef<Partial<Record<SessionView, HTMLButtonElement | null>>>({});
 
     // A new encounter opens in combat mode; individual actions never steal the tab.
     useEffect(() => { if (available) setView('combat'); }, [available]);
@@ -38,8 +39,22 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings }:
                 menuOpen={menuOpen} setMenuOpen={setMenuOpen} onView={setView} onOpenSettings={onOpenSettings} />
             <main className="play-surface" inert={menuOpen}>
                 <div className={cx('play-workspace', !!panel && 'has-panel')}>
-                    <div className="play-stage">
-                        <div ref={content} id={id} role="tabpanel" tabIndex={0} aria-labelledby={`${id}-${currentView}-tab`}
+                    <div className={cx('play-stage', available && 'has-mobile-views')}>
+                        {available && <div className="play-mobile-views" role="tablist" aria-label="Session view">
+                            {(['combat', 'chat'] as const).map(tab => <button key={tab} type="button" role="tab"
+                                ref={node => { mobileTabs.current[tab] = node; }}
+                                aria-selected={currentView === tab} aria-controls={id} tabIndex={currentView === tab ? 0 : -1}
+                                onClick={() => setView(tab)} onKeyDown={event => {
+                                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                                    event.preventDefault();
+                                    const next = event.key === 'Home' ? 'combat' : event.key === 'End' ? 'chat' : tab === 'combat' ? 'chat' : 'combat';
+                                    setView(next); mobileTabs.current[next]?.focus();
+                                }}>
+                                {tab === 'combat' ? <IconSword size={16} /> : <IconChat size={16} />}
+                                {tab === 'combat' ? 'Combat' : 'Chat'}
+                            </button>)}
+                        </div>}
+                        <div ref={content} id={id} role="tabpanel" tabIndex={0} aria-label={combatView ? 'Combat' : 'Chat'}
                             className={cx('play-content', combatView && 'is-combat', combatView && !showChat && 'is-chat-hidden')}>
                             <div className="play-battle" hidden={!combatView}>
                                 {available && <BattlePanel battle={battle} />}

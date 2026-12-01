@@ -2,6 +2,12 @@
 
 Guidance for coding agents and humans working in this repo.
 
+## Prohibited skills
+
+- Never use the `computer-use` skill (`computer-use:computer-use`) in this
+  repository, including for browser previews, UI verification, or troubleshooting.
+  This project does not use that skill.
+
 ## What this is
 
 AgenticDungeons: an AI Dungeon Master for 5e-compatible tabletop campaigns.

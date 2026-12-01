@@ -119,6 +119,7 @@ export function SessionSidebar({ view, battleAvailable, battleStatus, contentId,
                         </button>)}
                 </div>
                 {view === 'combat' && <SidebarButton label={combatChat ? 'Hide combat chat log' : 'Show combat chat log'} icon={<IconChat size={15} />}
+                    className="session-sidebar-button session-combat-chat-toggle"
                     aria-expanded={combatChat} aria-controls={`${contentId}-chat`} onClick={() => set({ combatChat: !combatChat })}>
                     {combatChat ? 'Hide chat log' : 'Show chat log'}
                 </SidebarButton>}
