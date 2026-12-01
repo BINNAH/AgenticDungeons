@@ -1,15 +1,16 @@
 /**
  * The session fills the viewport. Party and scene details open on demand.
  */
-import { useEffect, useState } from 'react';
-import { IconX } from '../components/icons';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { IconBack, IconUser, IconUsers } from '../components/icons';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
-import { Button, Drawer, IconButton, Modal, Toggle } from '../components/ui';
+import { Button, IconButton, Modal, Toggle } from '../components/ui';
+import { SessionPanel } from '../play/SessionPanel';
 import { TablePanel } from '../play/TablePanel';
 import { PlaySurface } from '../play/PlaySurface';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
-import { browserPlayer, usePlay } from '../store/play';
+import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type DiceMode } from '../store/settings';
 
 function TableSettings({ onClose }: { onClose: () => void }) {
@@ -43,18 +44,7 @@ function TableSettings({ onClose }: { onClose: () => void }) {
     );
 }
 
-/** Party and location details remain available at every screen size. */
-function PanelSheet({ onClose, onOpenCharacter }: { onClose: () => void; onOpenCharacter: (id: string) => void }) {
-    return (
-        <Drawer side="left" label="Table details" onClose={onClose}>
-            <div className="flex items-center gap-2 px-3 h-12 border-b border-line shrink-0">
-                <IconButton label="Close table details" onClick={onClose}><IconX /></IconButton>
-                <span className="font-display text-ink">Your table</span>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 safe-bottom"><TablePanel onOpenCharacter={onOpenCharacter} /></div>
-        </Drawer>
-    );
-}
+type Panel = { kind: 'table' } | { kind: 'character'; characterId: string };
 
 export function PlayPage({ sessionId }: { sessionId: string }) {
     const open = usePlay(s => s.open);
@@ -62,15 +52,21 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const loadError = usePlay(s => s.loadError);
     const campaignId = usePlay(s => s.campaignId);
     const party = usePlay(s => s.party);
+    const players = usePlay(s => s.players);
     const gameState = usePlay(s => s.gameState);
     const dyingPCs = gameState?.dyingPCs;
     const notice = usePlay(s => s.notice);
     const dismissNotice = usePlay(s => s.dismissNotice);
     const toast = useApp(s => s.toast);
 
-    const [sheet, setSheet] = useState(false);
+    const [panel, setPanel] = useState<Panel | null>(null);
     const [settings, setSettingsOpen] = useState(false);
-    const [characterId, setCharacterId] = useState<string | null>(null);
+    const panelId = useId();
+    const launcher = useRef<HTMLButtonElement | null>(null);
+    const closePanel = useCallback(() => {
+        setPanel(null);
+        launcher.current?.focus();
+    }, []);
 
     useEffect(() => {
         void open(sessionId);
@@ -83,8 +79,25 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
         dismissNotice();
     }, [notice, toast, dismissNotice]);
 
-    const character = party.find(c => c.id === characterId);
-    const openCharacter = (id: string) => { setSheet(false); setCharacterId(id); };
+    const character = panel?.kind === 'character' ? party.find(c => c.id === panel.characterId) : undefined;
+    const myIds = myCharacterIds(players);
+    const mine = party.find(c => myIds.includes(c.id));
+    const openCharacter = (id: string) => setPanel({ kind: 'character', characterId: id });
+    const showingTable = !!panel && !character;
+    const panelControls = <>
+        <button type="button" className="composer-panel-button" aria-controls={panel ? panelId : undefined}
+            aria-expanded={showingTable} aria-label={showingTable ? 'Close table details' : 'Open table details'}
+            onClick={event => {
+                launcher.current = event.currentTarget;
+                if (showingTable) closePanel(); else setPanel({ kind: 'table' });
+            }}><IconUsers size={15} /> Table</button>
+        {(mine || character) && <button type="button" className="composer-panel-button" aria-controls={panel ? panelId : undefined}
+            aria-expanded={!!character} aria-label={character ? 'Close character sheet' : 'Open your character sheet'}
+            onClick={event => {
+                launcher.current = event.currentTarget;
+                if (character) closePanel(); else if (mine) openCharacter(mine.id);
+            }}><IconUser size={15} /> Character</button>}
+    </>;
 
     if (loadError) {
         return (
@@ -97,22 +110,16 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
-            <PlaySurface key={sessionId} sessionId={sessionId} onOpenTable={() => setSheet(true)} onOpenSettings={() => setSettingsOpen(true)} />
-
-            {sheet && <PanelSheet onClose={() => setSheet(false)} onOpenCharacter={openCharacter} />}
-            {settings && <TableSettings onClose={() => setSettingsOpen(false)} />}
-            {character && (
-                <Drawer side="left" label={`${character.name}'s character sheet`} onClose={() => setCharacterId(null)}>
-                    <div className="flex items-center gap-2 px-3 h-12 border-b border-line shrink-0">
-                        <IconButton label="Close" onClick={() => setCharacterId(null)}><IconX /></IconButton>
-                        <span className="flex-1 font-display text-ink truncate">{character.name}</span>
+            <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => setSettingsOpen(true)} panelControls={panelControls}
+                panel={panel && <SessionPanel id={panelId} title={character?.name ?? 'Your table'} onClose={closePanel}
+                    actions={character && <>
+                        <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>
                         <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
-                    </div>
-                    <div className="flex-1 overflow-y-auto">
-                        <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
-                    </div>
-                </Drawer>
-            )}
+                    </>}>
+                    {character ? <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
+                        : <div className="p-3"><TablePanel onOpenCharacter={openCharacter} /></div>}
+                </SessionPanel>} />
+            {settings && <TableSettings onClose={() => setSettingsOpen(false)} />}
         </div>
     );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { IconBack, IconChat, IconMusic, IconMute, IconSettings, IconSidebar, IconSword, IconUsers, IconVolume, IconX } from '../components/icons';
+import { IconBack, IconChat, IconMusic, IconMute, IconSettings, IconSidebar, IconSword, IconVolume, IconX } from '../components/icons';
 import { RestartServerButton } from '../components/ServerControl';
 import { cx } from '../components/ui';
 import { navigate } from '../router';
@@ -37,10 +37,10 @@ function SessionStatus() {
     </div>;
 }
 
-export function SessionSidebar({ view, battleAvailable, battleStatus, contentId, menuOpen, setMenuOpen, onView, onOpenTable, onOpenSettings }: {
+export function SessionSidebar({ view, battleAvailable, battleStatus, contentId, menuOpen, setMenuOpen, onView, onOpenSettings }: {
     view: SessionView; battleAvailable: boolean; battleStatus?: string; contentId: string;
     menuOpen: boolean; setMenuOpen: (open: boolean) => void; onView: (view: SessionView) => void;
-    onOpenTable?: () => void; onOpenSettings?: () => void;
+    onOpenSettings?: () => void;
 }) {
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
@@ -118,8 +118,6 @@ export function SessionSidebar({ view, battleAvailable, battleStatus, contentId,
                             </span>
                         </button>)}
                 </div>
-                <SidebarButton label="Open table details" icon={<IconUsers size={18} />} disabled={!onOpenTable}
-                    onClick={() => { setMenuOpen(false); onOpenTable?.(); }}>Table</SidebarButton>
                 {view === 'combat' && <SidebarButton label={combatChat ? 'Hide combat chat log' : 'Show combat chat log'} icon={<IconChat size={15} />}
                     aria-expanded={combatChat} aria-controls={`${contentId}-chat`} onClick={() => set({ combatChat: !combatChat })}>
                     {combatChat ? 'Hide chat log' : 'Show chat log'}

@@ -1,4 +1,4 @@
-/** Party, location, and nearby hostiles in the on-demand table drawer. */
+/** Party, location, and nearby hostiles in the session's right panel. */
 import { useState, type ReactNode } from 'react';
 import { xpProgress } from '@agentic-dungeons/engine/progression';
 import { IconBot, IconDoor, IconMap, IconShield, IconUsers } from '../components/icons';

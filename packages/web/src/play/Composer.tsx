@@ -4,7 +4,7 @@
  * played on another device, or they've died), you watch until you choose
  * another.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { IconMic, IconStop, IconSend } from '../components/icons';
 import { Avatar, Button, cx } from '../components/ui';
 import { useApp } from '../store/app';
@@ -32,7 +32,7 @@ export function SeatBar() {
     );
 }
 
-export function Composer({ sessionId }: { sessionId: string }) {
+export function Composer({ sessionId, panelControls }: { sessionId: string; panelControls?: ReactNode }) {
     const say = usePlay(s => s.say);
     const abort = usePlay(s => s.abort);
     const busy = usePlay(s => s.busy);
@@ -112,50 +112,53 @@ export function Composer({ sessionId }: { sessionId: string }) {
                     {waitingOn && <span className="truncate text-right">Waiting for <span className="text-sky-300">{waitingOn.name}</span></span>}
                 </div>
                 <div className={cx(
-                    'flex items-end gap-2 rounded-2xl border bg-surface px-2 py-1.5 transition-colors',
+                    'rounded-2xl border bg-surface px-2 py-1.5 transition-colors',
                     myTurn ? 'border-sky-400/60 turn-glow' : 'border-line focus-within:border-sky-400/40',
                 )}>
-                    <textarea
-                        ref={box}
-                        value={text}
-                        readOnly={dictation.active}
-                        onChange={e => { setText(e.target.value); setVoiceHelp(false); dictation.clearNotice(); }}
-                        onKeyDown={e => {
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                e.preventDefault();
-                                send();
-                            }
-                        }}
-                        rows={1}
-                        enterKeyHint="send"
-                        placeholder={placeholder}
-                        aria-label="Message"
-                        className="flex-1 min-w-0 resize-none bg-transparent px-2 py-2 text-base text-ink placeholder:text-dim/70 focus:outline-none focus-visible:outline-none max-h-40"
-                    />
-                    <button type="button" aria-label={micLabel} title={micLabel} aria-pressed={dictation.active}
-                        disabled={dictation.phase === 'stopping'}
-                        onClick={() => {
-                            setVoiceHelp(true);
-                            if (!dictation.available) return;
-                            if (dictation.phase === 'starting') dictation.cancel();
-                            else if (dictation.active) dictation.stop();
-                            else { box.current?.blur(); dictation.start(text); }
-                        }}
-                        className={cx('relative w-11 h-11 shrink-0 rounded-xl flex items-center justify-center touch-manipulation transition-colors disabled:opacity-50',
-                            dictation.active ? 'bg-red-500/20 text-red-200 ring-1 ring-red-400/50' : 'text-dim hover:text-ink hover:bg-surface2')}>
-                        <IconMic size={20} />
-                        {dictation.active && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-red-300 motion-safe:animate-pulse" />}
-                    </button>
-                    {busy && (
-                        <button type="button" onClick={abort} aria-label="Stop the DM" title="Stop the DM"
-                            className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
-                            <IconStop size={15} />
+                    <div className="flex items-end gap-2">
+                        <textarea
+                            ref={box}
+                            value={text}
+                            readOnly={dictation.active}
+                            onChange={e => { setText(e.target.value); setVoiceHelp(false); dictation.clearNotice(); }}
+                            onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    send();
+                                }
+                            }}
+                            rows={1}
+                            enterKeyHint="send"
+                            placeholder={placeholder}
+                            aria-label="Message"
+                            className="flex-1 min-w-0 resize-none bg-transparent px-2 py-2 text-base text-ink placeholder:text-dim/70 focus:outline-none focus-visible:outline-none max-h-40"
+                        />
+                        <button type="button" aria-label={micLabel} title={micLabel} aria-pressed={dictation.active}
+                            disabled={dictation.phase === 'stopping'}
+                            onClick={() => {
+                                setVoiceHelp(true);
+                                if (!dictation.available) return;
+                                if (dictation.phase === 'starting') dictation.cancel();
+                                else if (dictation.active) dictation.stop();
+                                else { box.current?.blur(); dictation.start(text); }
+                            }}
+                            className={cx('relative w-11 h-11 shrink-0 rounded-xl flex items-center justify-center touch-manipulation transition-colors disabled:opacity-50',
+                                dictation.active ? 'bg-red-500/20 text-red-200 ring-1 ring-red-400/50' : 'text-dim hover:text-ink hover:bg-surface2')}>
+                            <IconMic size={20} />
+                            {dictation.active && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-red-300 motion-safe:animate-pulse" />}
                         </button>
-                    )}
-                    <button type="button" onClick={send} disabled={!text.trim() || dictation.active} aria-label="Send" title={busy ? 'Send (queued after the current reply)' : 'Send'}
-                        className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 disabled:opacity-30 transition-colors">
-                        <IconSend size={16} />
-                    </button>
+                        {busy && (
+                            <button type="button" onClick={abort} aria-label="Stop the DM" title="Stop the DM"
+                                className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
+                                <IconStop size={15} />
+                            </button>
+                        )}
+                        <button type="button" onClick={send} disabled={!text.trim() || dictation.active} aria-label="Send" title={busy ? 'Send (queued after the current reply)' : 'Send'}
+                            className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 disabled:opacity-30 transition-colors">
+                            <IconSend size={16} />
+                        </button>
+                    </div>
+                    {panelControls && <div className="composer-panel-controls" role="group" aria-label="Session panels">{panelControls}</div>}
                 </div>
                 {(voiceHelp || voiceStatus) && (
                     <div className="px-2 pt-1.5 text-xs text-dim">
