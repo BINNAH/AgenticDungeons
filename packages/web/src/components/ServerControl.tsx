@@ -12,13 +12,15 @@ const useServerControl = create<{
     error: string | null;
 }>(() => ({ info: null, open: false, restarting: false, error: null }));
 
-export function RestartServerButton() {
+export function RestartServerButton({ className, labelClassName = 'hidden sm:inline', onOpen }: {
+    className?: string; labelClassName?: string; onOpen?: () => void;
+}) {
     const info = useServerControl(s => s.info);
     if (!info) return null;
     return (
-        <Button size="sm" tone="ghost" title="Restart server" aria-label="Restart server"
-            onClick={() => useServerControl.setState({ open: true, error: null })}>
-            <IconRefresh size={16} /><span className="hidden sm:inline">Restart server</span>
+        <Button size="sm" tone="ghost" title="Restart server" aria-label="Restart server" className={className}
+            onClick={() => { onOpen?.(); useServerControl.setState({ open: true, error: null }); }}>
+            <IconRefresh size={16} /><span className={labelClassName}>Restart server</span>
         </Button>
     );
 }

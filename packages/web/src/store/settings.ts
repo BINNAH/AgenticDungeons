@@ -12,11 +12,13 @@ interface Settings {
     /** Synthesized sound effects (dice, hits, victory). */
     sfx: boolean;
     dice: DiceMode;
+    sidebarCollapsed: boolean;
+    combatChat: boolean;
     set(patch: Partial<Omit<Settings, 'set'>>): void;
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, sfx: true, dice: 'full' as DiceMode };
+const defaults = { voice: true, sfx: true, dice: 'full' as DiceMode, sidebarCollapsed: false, combatChat: true };
 
 function load(): typeof defaults {
     try {
@@ -30,7 +32,7 @@ export const useSettings = create<Settings>((set, get) => ({
     ...load(),
     set(patch) {
         set(patch);
-        const { voice, sfx, dice } = get();
-        try { localStorage.setItem(KEY, JSON.stringify({ voice, sfx, dice })); } catch { /* ignore */ }
+        const { voice, sfx, dice, sidebarCollapsed, combatChat } = get();
+        try { localStorage.setItem(KEY, JSON.stringify({ voice, sfx, dice, sidebarCollapsed, combatChat })); } catch { /* ignore */ }
     },
 }));

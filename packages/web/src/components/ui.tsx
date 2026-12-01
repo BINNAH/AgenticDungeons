@@ -169,13 +169,13 @@ export function Modal({ title, onClose, children, footer, wide }:
     );
 }
 
-/** A panel that slides in from the right (full screen on phones). */
-export function Drawer({ onClose, children, label }: { onClose: () => void; children: ReactNode; label: string }) {
+/** A side panel, full screen on phones. */
+export function Drawer({ onClose, children, label, side = 'right' }: { onClose: () => void; children: ReactNode; label: string; side?: 'left' | 'right' }) {
     useEscape(onClose);
     return createPortal(
-        <div className="fixed inset-0 z-40 flex justify-end">
+        <div className={cx('fixed inset-0 z-40 flex', side === 'left' ? 'justify-start' : 'justify-end')}>
             <div className="absolute inset-0 bg-black/50 anim-fade-in" onClick={onClose} />
-            <aside aria-label={label} className="relative w-full sm:w-[440px] h-full bg-bg border-l border-line shadow-2xl flex flex-col anim-slide-left">
+            <aside aria-label={label} className={cx('relative w-full sm:w-[440px] h-full bg-bg border-line shadow-2xl flex flex-col', side === 'left' ? 'border-r anim-slide-right' : 'border-l anim-slide-left')}>
                 {children}
             </aside>
         </div>,

@@ -17,6 +17,7 @@ function make(paths: React.ReactNode) {
 }
 
 export const IconBack = make(<polyline points="15 18 9 12 15 6" />);
+export const IconSidebar = make(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18" /></>);
 export const IconChevronDown = make(<polyline points="6 9 12 15 18 9" />);
 export const IconChevronRight = make(<polyline points="9 18 15 12 9 6" />);
 export const IconPlus = make(<><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>);
