@@ -32,20 +32,19 @@ describe('GameDB characters', () => {
         expect(member).not.toHaveProperty('deleted_at');
     });
 
-    it('records who plays each party member, per campaign', () => {
+    it('clears the former player when a character moves to another campaign', () => {
         const { db, campaignId } = setup();
         const c = addCharacter(db, campaignId, FIGHTER);
         const other = db.createCampaign({ name: 'Other' }).id;
-        db.addCharacterToCampaign(other, c.id);
-
         db.setCharacterPlayer(campaignId, c.id, 'Sam');
         expect(db.getCampaignCharacters(campaignId)[0].player).toBe('Sam');
-        expect(db.getCampaignCharacters(other)[0].player).toBeNull();
         expect(db.listCampaignsWithCharacters().find(x => x.id === campaignId)?.characters[0].player).toBe('Sam');
         expect(db.getCharacter(c.id)).not.toHaveProperty('player');
 
-        db.setCharacterPlayer(campaignId, c.id, null);
-        expect(db.getCampaignCharacters(campaignId)[0].player).toBeNull();
+        db.removeCharacterFromCampaign(campaignId, c.id);
+        db.addCharacterToCampaign(other, c.id);
+        expect(db.getCampaignCharacters(other)[0].player).toBeNull();
+        expect(db.getCampaignCharacters(campaignId)).toEqual([]);
     });
 
     it('preserves player and auto_combat flags when re-adding an existing party member', () => {

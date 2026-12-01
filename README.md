@@ -19,6 +19,18 @@ Character creation currently offers **Fighter, Rogue, Wizard, and Cleric** as
 we focus on the first mini campaign. Other classes are shown as unavailable;
 existing characters can keep their class.
 
+Each character belongs to **one campaign at a time**. Remove them from its
+party before joining another campaign; finish combat and any active DM turn
+first. Deleting a campaign also frees its characters.
+
+Living characters added during a new campaign's setup recover full HP, spell
+slots, hit dice, and class feature uses once. Level, XP, gear, gold, and
+consumables carry forward. Setup ends at the first DM turn or gameplay action;
+reconnecting, starting another session, and leaving/rejoining never repeat
+recovery. Existing saves keep their resources. On upgrade, characters in
+multiple campaigns keep their most recently joined campaign active; older
+membership records are retained as inactive history.
+
 ## Quick start
 
 Requires Node 22+.

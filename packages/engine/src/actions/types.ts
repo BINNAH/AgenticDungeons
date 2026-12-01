@@ -89,7 +89,15 @@ export interface GameAction<P extends TSchema = TSchema> {
 
 /** Define an action with its parameter types inferred from the schema. */
 export function defineAction<P extends TSchema>(action: GameAction<P>): GameAction<P> {
-    return action;
+    return {
+        ...action,
+        execute(ctx, params) {
+            if (ctx.campaignId && action.name !== 'read_character' && action.name !== 'roll_dice') {
+                ctx.db.startCampaign(ctx.campaignId);
+            }
+            return action.execute(ctx, params);
+        },
+    };
 }
 
 /** A plain text result. */

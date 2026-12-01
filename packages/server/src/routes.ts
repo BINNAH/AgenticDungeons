@@ -8,7 +8,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import {
     applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
-    resolveCampaignAsset, startCampaignFromTemplate,
+    PartyMembershipError, resolveCampaignAsset, startCampaignFromTemplate,
     type Ability, type Character, type CharacterStats, type GameDB,
 } from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
@@ -118,18 +118,30 @@ export function createRoutes(deps: RouteDeps): Router {
     });
 
     router.post('/campaigns', (req, res) => {
-        const campaign = db.createCampaign({
-            name: requireText(req.body?.name, 'name'),
-            setting: optionalText(req.body?.setting),
-            dm_notes: optionalText(req.body?.dm_notes),
-        });
+        const characterId = req.body?.characterId === undefined ? undefined : requireText(req.body.characterId, 'characterId');
+        const campaign = db.connection.transaction(() => {
+            const created = db.createCampaign({
+                name: requireText(req.body?.name, 'name'),
+                setting: optionalText(req.body?.setting),
+                dm_notes: optionalText(req.body?.dm_notes),
+            });
+            if (characterId) db.addCharacterToCampaign(created.id, characterId);
+            return created;
+        }).immediate();
+        if (characterId) hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
         res.status(201).json({ campaign });
     });
 
     router.post('/campaigns/from-template', (req, res) => {
         const templateId = requireText(req.body?.templateId, 'templateId');
-        const campaign = startCampaignFromTemplate(db, templateId);
-        if (!campaign) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
+        const characterId = req.body?.characterId === undefined ? undefined : requireText(req.body.characterId, 'characterId');
+        const campaign = db.connection.transaction(() => {
+            const created = startCampaignFromTemplate(db, templateId);
+            if (!created) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
+            if (characterId) db.addCharacterToCampaign(created.id, characterId);
+            return created;
+        }).immediate();
+        if (characterId) hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
         res.status(201).json({ campaign });
     });
 
@@ -171,10 +183,15 @@ export function createRoutes(deps: RouteDeps): Router {
         const campaign = campaignOr404(req.params.id);
         const character = characterOr404(requireText(req.body?.characterId, 'characterId'));
         db.addCharacterToCampaign(campaign.id, character.id);
+        hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(character.id)! });
         res.json({ characters: db.getCampaignCharacters(campaign.id).map(withUrls) });
     });
 
     router.delete('/campaigns/:id/characters/:characterId', (req, res) => {
+        campaignOr404(req.params.id);
+        if (store.listSessions(req.params.id).some(s => hub.activeTable(s.id)?.busy)) {
+            throw new HttpError(409, 'Wait for the DM to finish or stop the current turn before removing a party member.');
+        }
         db.removeCharacterFromCampaign(req.params.id, req.params.characterId);
         res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
     });
@@ -632,7 +649,7 @@ export function createRoutes(deps: RouteDeps): Router {
     });
 
     router.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-        const status = err instanceof HttpError ? err.status : 500;
+        const status = err instanceof HttpError ? err.status : err instanceof PartyMembershipError ? 409 : 500;
         if (status === 500) console.error('[api]', err);
         res.status(status).json({ error: err.message });
     });

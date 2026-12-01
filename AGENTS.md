@@ -56,6 +56,12 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
 - **The engine decides outcomes; the model decides intent.** Dice, HP, loot,
   movement, and NPC turns resolve inside engine actions. Never let model
   output set game state directly.
+- **One active campaign per character.** `GameDB.addCharacterToCampaign` enforces
+  membership and recovers living first-time members while the campaign is in
+  setup. `startCampaign` permanently closes setup at the first web DM turn or
+  engine gameplay action. Removing a member retains an inactive membership
+  row, so rejoining never repeats recovery. Party queries return active members.
+  Hosts must surface `PartyMembershipError`; never silently transfer characters.
 - **PlayerTurn.** For every player message the host builds
   `createPlayerTurn(speaker, characterIds)` from the real sender (the server-side
   WebSocket identity, never from client claims or model output) and passes it

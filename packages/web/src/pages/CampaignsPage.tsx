@@ -8,7 +8,7 @@ import { IconChevronRight, IconPlus, IconTrash } from '../components/icons';
 import { AppHeader, StatusBanner } from '../components/shell';
 import { Avatar, Badge, Button, confirmDialog, Field, formatDate, IconButton, inputClass, Modal, SectionTitle, Spinner, cx } from '../components/ui';
 import { api } from '../lib/api';
-import type { Campaign, CampaignListItem, CampaignTemplate } from '../lib/types';
+import type { CampaignListItem, CampaignTemplate } from '../lib/types';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 
@@ -19,27 +19,21 @@ const IDEAS = [
     { name: 'Political Intrigue', setting: 'A city of noble houses, secret alliances, and deadly ambition.' },
 ];
 
-/** A new campaign starts with your character in its party. */
-async function joinAndOpen(campaign: Campaign): Promise<void> {
-    const me = useApp.getState().me;
-    if (me) await attempt(() => api.addToParty(campaign.id, me.id));
-    navigate(`/campaigns/${campaign.id}`);
-}
-
 function NewCampaignDialog({ onClose }: { onClose: () => void }) {
     const [name, setName] = useState('');
     const [setting, setSetting] = useState('');
     const [busy, setBusy] = useState(false);
     const create = async () => {
         setBusy(true);
-        const campaign = await attempt(() => api.createCampaign({ name: name.trim(), setting: setting.trim() || undefined }));
-        if (campaign) await joinAndOpen(campaign);
+        const campaign = await attempt(() => api.createCampaign({ name: name.trim(), setting: setting.trim() || undefined, characterId: useApp.getState().me?.id }));
+        if (campaign) navigate(`/campaigns/${campaign.id}`);
         setBusy(false);
     };
     return (
         <Modal title="New campaign" onClose={onClose}
             footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button><Button tone="red" disabled={!name.trim()} busy={busy} onClick={create}>Create</Button></>}>
             <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (name.trim()) void create(); }}>
+                <p className="text-xs text-dim">Your starting party recovers fully. Each character can belong to one campaign at a time.</p>
                 <Field label="Name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} placeholder="The Sunken Crown" autoFocus /></Field>
                 <Field label="Setting" hint="The world and tone. The DM builds the story from this.">
                     <textarea className={cx(inputClass, 'resize-none')} rows={3} value={setting} onChange={e => setSetting(e.target.value)} placeholder="A dark fantasy world where magic is rare and dangerous…" />
@@ -108,8 +102,8 @@ export function CampaignsPage() {
 
     const startTemplate = async (t: CampaignTemplate) => {
         setStarting(t.id);
-        const campaign = await attempt(() => api.createFromTemplate(t.id));
-        if (campaign) await joinAndOpen(campaign);
+        const campaign = await attempt(() => api.createFromTemplate(t.id, me?.id));
+        if (campaign) navigate(`/campaigns/${campaign.id}`);
         setStarting(null);
     };
 
@@ -117,12 +111,16 @@ export function CampaignsPage() {
         if (!await confirmDialog(<>Delete <b>{c.name}</b> and all its sessions? Characters stay in your library.</>, { confirmLabel: 'Delete', danger: true })) return;
         if (await attempt(() => api.deleteCampaign(c.id))) load();
     };
+    const currentCampaign = campaigns?.find(c => c.characters.some(ch => ch.id === me?.id));
 
     return (
         <div className="flex-1">
             <AppHeader title="Campaigns" />
             <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
                 <StatusBanner />
+                {currentCampaign && (
+                    <p className="text-xs text-dim">{me?.name} is adventuring in <Link className="text-sky-300 underline" to={`/campaigns/${currentCampaign.id}`}>{currentCampaign.name}</Link>. Leave that party before starting or joining another campaign.</p>
+                )}
                 <section>
                     <SectionTitle action={<Button size="sm" tone="red" onClick={() => setNewCampaign(true)}><IconPlus size={14} /> New</Button>}>
                         {me ? `Where will ${me.name} adventure?` : 'Campaigns'}

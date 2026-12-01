@@ -83,10 +83,10 @@ export const api = {
 
     campaigns: () => request<{ campaigns: CampaignListItem[] }>('GET', '/campaigns').then(r => r.campaigns),
     campaign: (id: string) => request<CampaignDetail>('GET', `/campaigns/${id}`),
-    createCampaign: (input: { name: string; setting?: string }) =>
+    createCampaign: (input: { name: string; setting?: string; characterId?: string }) =>
         request<{ campaign: Campaign }>('POST', '/campaigns', input).then(r => r.campaign),
-    createFromTemplate: (templateId: string) =>
-        request<{ campaign: Campaign }>('POST', '/campaigns/from-template', { templateId }).then(r => r.campaign),
+    createFromTemplate: (templateId: string, characterId?: string) =>
+        request<{ campaign: Campaign }>('POST', '/campaigns/from-template', { templateId, characterId }).then(r => r.campaign),
     updateCampaign: (id: string, input: { name?: string; setting?: string; dm_notes?: string }) =>
         request<{ campaign: Campaign }>('PUT', `/campaigns/${id}`, input).then(r => r.campaign),
     deleteCampaign: (id: string) => request<{ ok: true }>('DELETE', `/campaigns/${id}`),

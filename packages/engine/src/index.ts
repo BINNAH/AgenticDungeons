@@ -9,7 +9,7 @@ export * from './types';
 export * from './character-options';
 export * from './class-features';
 export * from './progression';
-export { GameDB, deriveAc, type CreateCharacterInput, type UpdateCharacterInput } from './db';
+export { GameDB, PartyMembershipError, deriveAc, type CreateCharacterInput, type UpdateCharacterInput } from './db';
 export * from './dice';
 export * from './events';
 export * from './srd';

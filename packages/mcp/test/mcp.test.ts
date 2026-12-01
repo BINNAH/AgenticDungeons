@@ -295,6 +295,40 @@ describe('MCP server', () => {
         expect(r.text).toContain('Several campaigns match');
     });
 
+    it('enforces one campaign and setup recovery through MCP party tools', async () => {
+        const { call, db } = await goblinCave();
+        const original = db.listCampaigns()[0];
+        const bram = db.getCampaignCharacters(original.id).find(c => c.name === 'Bram')!;
+        db.setHpCurrent(bram.id, 1);
+        db.useSpellSlot(bram.id, 1);
+        await call('new_campaign', { name: 'Next adventure' });
+        const next = db.listCampaigns().find(c => c.id !== original.id)!;
+        const refused = await call('add_to_party', { character: 'Bram', ai_ally: true });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toMatch(/already in "The Goblin Cave".*Leave/);
+        expect(db.getCampaignCharacters(next.id)).toEqual([]);
+        expect(db.getHpCurrent(bram.id)).toBe(1);
+
+        await call('open_campaign', { campaign: original.id });
+        expect((await call('remove_from_party', { character: 'Bram' })).isError).toBe(false);
+        await call('open_campaign', { campaign: next.id });
+        expect((await call('add_to_party', { character: 'Bram' })).isError).toBe(false);
+        expect(db.getHpCurrent(bram.id)).toBe(bram.hp_max);
+        expect(db.getSpellState(bram.id)!.slots[1].used).toBe(0);
+        db.setHpCurrent(bram.id, 1);
+        await call('remove_from_party', { character: 'Bram' });
+        await call('add_to_party', { character: 'Bram' });
+        expect(db.getHpCurrent(bram.id)).toBe(1);
+
+        await call('unit_action', { character_name: 'Bram', action_type: 'dodge' });
+        const late = db.createCharacter({ name: 'Late wizard', class: 'Wizard' });
+        db.setHpCurrent(late.id, 1);
+        db.useSpellSlot(late.id, 1);
+        expect((await call('add_to_party', { character: late.id })).isError).toBe(false);
+        expect(db.getHpCurrent(late.id)).toBe(1);
+        expect(db.getSpellState(late.id)!.slots[1].used).toBe(1);
+    });
+
     it('notices when the open campaign was deleted elsewhere', async () => {
         const { call, db } = await goblinCave();
         db.deleteCampaign(db.listCampaigns()[0].id);

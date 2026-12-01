@@ -9,7 +9,7 @@ import {
     Avatar, Badge, Button, confirmDialog, cx, Field, formatDate, HpBar, IconButton, inputClass, Modal, SectionTitle, Spinner, Toggle,
 } from '../components/ui';
 import { api } from '../lib/api';
-import type { CampaignDetail, CharacterView, PartyMember, SessionSummary, TtsVoice } from '../lib/types';
+import type { CampaignDetail, CampaignListItem, CharacterView, PartyMember, SessionSummary, TtsVoice } from '../lib/types';
 import { VoiceEditorModal } from '../play/VoiceEditor';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
@@ -46,18 +46,29 @@ function EditCampaign({ detail, onClose, onSaved }: { detail: CampaignDetail; on
 
 function AddMember({ campaignId, party, onClose, onAdded }: { campaignId: string; party: PartyMember[]; onClose: () => void; onAdded: (p: PartyMember[]) => void }) {
     const [library, setLibrary] = useState<CharacterView[] | null>(null);
-    useEffect(() => { api.characters().then(setLibrary).catch(() => setLibrary([])); }, []);
+    const [campaigns, setCampaigns] = useState<CampaignListItem[]>([]);
+    useEffect(() => {
+        Promise.all([api.characters(), api.campaigns()]).then(([characters, saved]) => {
+            setLibrary(characters);
+            setCampaigns(saved);
+        }).catch(() => setLibrary([]));
+    }, []);
+    const assigned = new Map(campaigns.flatMap(c => c.characters.map(ch => [ch.id, c] as const)));
     const inParty = new Set(party.map(c => c.id));
     const available = library?.filter(c => !inParty.has(c.id) && c.died_at == null) ?? [];
     return (
         <Modal title="Add to the party" onClose={onClose}
             footer={<Button tone="violet" onClick={() => navigate(`/characters/new?campaign=${campaignId}`)}><IconPlus size={14} /> Create a new character</Button>}>
-            <p className="text-xs text-dim mb-3">Players don't need adding: they join the party when they sit down as their character. Add companions here, and switch on <b>AI ally</b> to let the DM run them.</p>
+            <p className="text-xs text-dim mb-3">Players join when they sit down as their character. Each character belongs to one campaign at a time. Add companions here, and switch on <b>AI ally</b> to let the DM run them.</p>
             {library === null ? <div className="py-6 flex justify-center"><Spinner /></div>
-                : available.length === 0 ? <p className="text-sm text-dim py-2">Everyone in your library is already in this party.</p>
+                : available.length === 0 ? <p className="text-sm text-dim py-2">No other living characters in your library.</p>
                     : (
                         <div className="space-y-1.5">
-                            {available.map(c => (
+                            {available.map(c => assigned.has(c.id) ? (
+                                <div key={c.id} className="px-3 py-2.5 rounded-xl border border-line text-xs text-dim">
+                                    {c.name} is in <Link className="text-sky-300 underline" to={`/campaigns/${assigned.get(c.id)!.id}`} onClick={onClose}>{assigned.get(c.id)!.name}</Link>. Remove them from that party to make them available here.
+                                </div>
+                            ) : (
                                 <button key={c.id} type="button"
                                     onClick={async () => { const p = await attempt(() => api.addToParty(campaignId, c.id)); if (p) { onAdded(p); onClose(); } }}
                                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface2 hover:bg-raised border border-line text-left transition-colors">

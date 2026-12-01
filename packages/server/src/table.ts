@@ -17,7 +17,7 @@
 import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, samePlayer,
+    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, PartyMembershipError, samePlayer,
     type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
@@ -153,21 +153,29 @@ export class Table {
      */
     private playAs(seat: Seat, characterId: string): string | null {
         const { db } = this.deps;
-        for (const id of this.characterIdsOf(seat.id)) {
-            if (id === characterId) continue;
-            this.claims.delete(id);
-            db.setCharacterPlayer(this.campaignId, id, null);
-        }
         const character = db.getCharacter(characterId);
         if (!character) return 'That character no longer exists. Choose another character.';
         if (character.died_at != null) return `${character.name} has died. Choose another character (or make a new one).`;
+        this.pruneClaims();
         const holder = this.claims.get(characterId);
         if (holder && holder !== seat.id && this.isOnline(holder)) {
             return `${character.name} is already being played at this table, on another device. Choose another character.`;
         }
         const member = db.getCampaignCharacters(this.campaignId).find(c => c.id === characterId);
-        if (!member?.is_active) db.addCharacterToCampaign(this.campaignId, characterId);
-        else if (member.auto_combat) db.setAutoCombat(this.campaignId, characterId, false);
+        if (!member) {
+            try { db.addCharacterToCampaign(this.campaignId, characterId); }
+            catch (error) {
+                if (error instanceof PartyMembershipError) return error.message;
+                throw error;
+            }
+            this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
+        }
+        db.setAutoCombat(this.campaignId, characterId, false);
+        for (const id of this.characterIdsOf(seat.id)) {
+            if (id === characterId) continue;
+            this.claims.delete(id);
+            db.setCharacterPlayer(this.campaignId, id, null);
+        }
         seat.name = character.name;
         this.claims.set(characterId, seat.id);
         db.setCharacterPlayer(this.campaignId, characterId, character.name);
@@ -204,7 +212,18 @@ export class Table {
     }
 
     private characterIdsOf(playerId: string): string[] {
+        this.pruneClaims();
         return [...this.claims].filter(([, pid]) => pid === playerId).map(([cid]) => cid);
+    }
+
+    /** Party changes may arrive through REST or MCP while a table stays open. */
+    private pruneClaims(): void {
+        const members = new Map(this.party().map(c => [c.id, c]));
+        for (const [characterId, playerId] of this.claims) {
+            const member = members.get(characterId);
+            const name = this.seats.get(playerId)?.name;
+            if (!member?.player || !name || !samePlayer(member.player, name)) this.claims.delete(characterId);
+        }
     }
 
     private party() {
@@ -499,6 +518,7 @@ export class Table {
         }
 
         const speechAbort = new AbortController();
+        db.startCampaign(this.campaignId);
         this.speechAbort = speechAbort;
         // Multi-character seats must be explicit about who speaks; never guess an identity from model output.
         const speech: PlayerSpeech | null = characterIds.length === 1 ? {

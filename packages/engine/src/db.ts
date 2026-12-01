@@ -52,6 +52,9 @@ export interface UpdateCharacterInput {
     xp?: number;
 }
 
+/** A party change the player needs to resolve before trying again. */
+export class PartyMembershipError extends Error {}
+
 /** AC from equipped armor and shield, or class unarmored defense / 10 + DEX when unarmored. */
 export function deriveAc(
     stats: CharacterStats,
@@ -150,6 +153,13 @@ export class GameDB {
         addColumn('campaigns', campCols, 'dm_voice_id', 'TEXT');
         // TTS defaults to on so speech works out of the box.
         addColumn('campaigns', campCols, 'tts_enabled', 'INTEGER NOT NULL DEFAULT 1');
+        if (!campCols.has('started_at')) {
+            // Existing adventures must never receive a retroactive setup recovery.
+            this.db.transaction(() => {
+                addColumn('campaigns', campCols, 'started_at', 'INTEGER');
+                this.db.exec('UPDATE campaigns SET started_at = created_at');
+            })();
+        }
 
         // One-time upgrade from the original schema, which shipped tts_enabled
         // DEFAULT 0. Gated on user_version so a later toggle-off is respected.
@@ -182,6 +192,28 @@ export class GameDB {
         const ccCols = columnNames('campaign_characters');
         addColumn('campaign_characters', ccCols, 'auto_combat', 'INTEGER NOT NULL DEFAULT 0');
         addColumn('campaign_characters', ccCols, 'player', 'TEXT');
+
+        if (userVersion < 3) {
+            this.db.transaction(() => {
+                // Keep membership history, but only the most recently joined live
+                // campaign remains active when upgrading a multi-campaign character.
+                this.db.exec(`
+                    UPDATE campaign_characters SET is_active = 0
+                    WHERE campaign_id NOT IN (SELECT id FROM campaigns WHERE deleted_at IS NULL);
+                    UPDATE campaign_characters SET is_active = 0
+                    WHERE rowid IN (
+                        SELECT membership_id FROM (
+                            SELECT rowid AS membership_id,
+                                ROW_NUMBER() OVER (PARTITION BY character_id ORDER BY joined_at DESC, rowid DESC) AS position
+                            FROM campaign_characters WHERE is_active = 1
+                        ) WHERE position > 1
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_character_active_campaign
+                    ON campaign_characters(character_id) WHERE is_active = 1;
+                `);
+                this.db.pragma('user_version = 3');
+            })();
+        }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS dm_voice_settings (
@@ -250,7 +282,7 @@ export class GameDB {
             SELECT c.*, cc.campaign_id, cc.is_active, cc.joined_at, cc.auto_combat, cc.player
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
-            WHERE cc.campaign_id IN (${placeholders}) AND c.deleted_at IS NULL
+            WHERE cc.campaign_id IN (${placeholders}) AND cc.is_active = 1 AND c.deleted_at IS NULL
             ORDER BY cc.joined_at ASC, cc.rowid ASC
         `).all(...ids) as any[];
 
@@ -282,10 +314,19 @@ export class GameDB {
 
     /** Soft delete. */
     deleteCampaign(id: string): boolean {
-        const result = this.db.prepare(
-            'UPDATE campaigns SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'
-        ).run(Date.now(), id);
-        return result.changes > 0;
+        return this.db.transaction(() => {
+            const result = this.db.prepare(
+                'UPDATE campaigns SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'
+            ).run(Date.now(), id);
+            if (result.changes) this.db.prepare('UPDATE campaign_characters SET is_active = 0 WHERE campaign_id = ?').run(id);
+            return result.changes > 0;
+        })();
+    }
+
+    /** Close setup when play begins; sessions and reconnects never reopen it. */
+    startCampaign(campaignId: string): void {
+        this.db.prepare('UPDATE campaigns SET started_at = ? WHERE id = ? AND started_at IS NULL AND deleted_at IS NULL')
+            .run(Date.now(), campaignId);
     }
 
     // ── Character CRUD ───────────────────────────────────────────
@@ -460,26 +501,64 @@ export class GameDB {
 
     // ── Campaign-Character membership ────────────────────────────
 
+    getCharacterCampaign(characterId: string): Campaign | null {
+        const row = this.db.prepare(`
+            SELECT cc.campaign_id FROM campaign_characters cc
+            JOIN campaigns c ON c.id = cc.campaign_id
+            WHERE cc.character_id = ? AND cc.is_active = 1 AND c.deleted_at IS NULL
+        `).get(characterId) as { campaign_id: string } | undefined;
+        return row ? this.getCampaign(row.campaign_id) : null;
+    }
+
     addCharacterToCampaign(campaignId: string, characterId: string): boolean {
-        try {
+        return this.db.transaction(() => {
+            const campaign = this.getCampaign(campaignId);
+            const character = this.getCharacter(characterId);
+            if (!campaign) throw new PartyMembershipError('That campaign no longer exists. Choose another campaign.');
+            if (!character) throw new PartyMembershipError('That character no longer exists. Choose another character.');
+            const current = this.getCharacterCampaign(characterId);
+            if (current && current.id !== campaignId) {
+                throw new PartyMembershipError(`${character.name} is already in "${current.name}". Leave that campaign's party before joining another, or choose a different character.`);
+            }
+            const member = this.db.prepare('SELECT is_active FROM campaign_characters WHERE campaign_id = ? AND character_id = ?')
+                .get(campaignId, characterId) as { is_active: number } | undefined;
+            if (member?.is_active) return true;
+            if (character.died_at != null) throw new PartyMembershipError(`${character.name} has died. Choose another character (or make a new one).`);
+
             const now = Date.now();
             this.db.prepare(`
                 INSERT INTO campaign_characters (campaign_id, character_id, is_active, joined_at)
                 VALUES (?, ?, 1, ?)
                 ON CONFLICT(campaign_id, character_id) DO UPDATE SET is_active = 1
             `).run(campaignId, characterId, now);
+            const { started_at } = this.db.prepare('SELECT started_at FROM campaigns WHERE id = ?').get(campaignId) as { started_at: number | null };
+            if (!member && started_at == null) {
+                if (character.hp_max != null) this.setHpCurrent(characterId, character.hp_max);
+                this.restoreSpellSlots(characterId);
+                const state = this.loadGameState(campaignId);
+                delete state.hitDiceUsed?.[characterId];
+                delete state.featureUses?.[characterId];
+                delete state.dyingPCs?.[characterId];
+                if (state.raging) state.raging = state.raging.filter(id => id !== characterId);
+                this.saveGameState(campaignId, state);
+            }
             this.db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(now, campaignId);
             return true;
-        } catch {
-            return false;
-        }
+        }).immediate();
     }
 
     removeCharacterFromCampaign(campaignId: string, characterId: string): boolean {
-        const result = this.db.prepare(
-            'DELETE FROM campaign_characters WHERE campaign_id = ? AND character_id = ?'
-        ).run(campaignId, characterId);
-        return result.changes > 0;
+        return this.db.transaction(() => {
+            if (this.loadGameState(campaignId).combat?.active) {
+                throw new PartyMembershipError('Cannot leave a party during combat. Finish the encounter before moving to another campaign.');
+            }
+            // Retain the row so leaving and rejoining cannot repeat setup recovery.
+            const result = this.db.prepare(`
+                UPDATE campaign_characters SET is_active = 0, player = NULL, auto_combat = 0
+                WHERE campaign_id = ? AND character_id = ? AND is_active = 1
+            `).run(campaignId, characterId);
+            return result.changes > 0;
+        }).immediate();
     }
 
     /** Mark a party member as AI-controlled (an "ally") in combat. */
@@ -501,7 +580,7 @@ export class GameDB {
             SELECT c.*, cc.is_active, cc.joined_at, cc.auto_combat, cc.player
             FROM characters c
             JOIN campaign_characters cc ON c.id = cc.character_id
-            WHERE cc.campaign_id = ? AND c.deleted_at IS NULL
+            WHERE cc.campaign_id = ? AND cc.is_active = 1 AND c.deleted_at IS NULL
             ORDER BY cc.joined_at ASC, cc.rowid ASC
         `).all(campaignId);
         return rows.map(row => this.parseCampaignCharacterRow(row));
