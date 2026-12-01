@@ -10,7 +10,9 @@
 import { create } from 'zustand';
 import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
 import { TurnNarration } from '../audio/turn-narration';
-import { playSfx } from '../audio/sfx';
+import { playSfx, unlockSfx } from '../audio/sfx';
+import { reducedDiceMotion, resetDice } from '../dice/presentation';
+import { skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
@@ -323,7 +325,8 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'tool_end':
                 // Combat cards animate one at a time; later chat (and the panel) waits for them.
-                if (msg.events?.some(e => e.type !== 'text') && useSettings.getState().dice !== 'off') enqueueAnimation(msg.id);
+                if (!msg.isError && (msg.events?.some(e => e.type !== 'text') || (msg.name === 'skill_check' && skillRoll(msg.result)))
+                    && useSettings.getState().dice !== 'off' && !reducedDiceMotion()) enqueueAnimation(msg.id);
                 runningTool = null;
                 set({ items: applyLive(get().items, msg), initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative });
                 releaseHeld();
@@ -408,19 +411,22 @@ export const usePlay = create<PlayState>((set, get) => {
 
         say(text) {
             const trimmed = text.trim();
-            if (trimmed) { browserPlayer.unlock(); socket.send({ type: 'say', text: trimmed }); }
+            if (trimmed) { browserPlayer.unlock(); unlockSfx(); socket.send({ type: 'say', text: trimmed }); }
         },
 
         rollInitiative(initiativeId, characterId) {
+            unlockSfx();
             socket.send({ type: 'roll_initiative', initiativeId, characterId });
         },
         roll(rollId) {
+            unlockSfx();
             socket.send({ type: 'roll', rollId });
         },
 
         abort() {
             socket.send({ type: 'abort' });
             narration.stop();
+            resetDice();
         },
 
         narrate(key, text) {

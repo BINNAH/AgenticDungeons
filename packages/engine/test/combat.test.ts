@@ -659,7 +659,7 @@ describe('dodge, help, and XP persistence', () => {
         await run(startCombat, ctx, { enemy_names: [] });
         const { result } = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dodge' });
         const goblinAtk = result.details.events!.find(e => e.type === 'attack');
-        expect(goblinAtk).toMatchObject({ attacker: 'Goblin', target: 'Aria', roll: 2, hit: false });
+        expect(goblinAtk).toMatchObject({ attacker: 'Goblin', target: 'Aria', roll: 2, hit: false, rolls: [19, 2], rollMode: 'disadvantage' });
         expect(result.content[0].text).toContain('disadvantage: [19, 2] → 2');
 
         // Start of Aria's Round 2 turn: Dodge has expired
@@ -684,7 +684,7 @@ describe('dodge, help, and XP persistence', () => {
 
         const { result } = await run(unitAction, ctx, { character_name: 'Bram', action_type: 'cast', target: 'goblin', detail: 'Fire Bolt' });
         const bramAtk = result.details.events!.find(e => e.type === 'attack' && e.attacker === 'Bram');
-        expect(bramAtk).toMatchObject({ attacker: 'Bram', roll: 18, hit: true });
+        expect(bramAtk).toMatchObject({ attacker: 'Bram', roll: 18, hit: true, rolls: [2, 18], rollMode: 'advantage' });
         expect(result.content[0].text).toContain('advantage: [2, 18] → 18');
         expect(db.loadGameState(campaignId).combat?.helped).toEqual([]);
     });
@@ -918,6 +918,7 @@ describe('class features in combat', () => {
         const save = rollPcSave(char, 'dex', 15, db.loadGameState(campaignId));
         expect(save.roll).toBe(17);
         expect(save.saved).toBe(true);
+        expect(save).toMatchObject({ rolls: [2, 17], rollMode: 'advantage' });
     });
 
     it('Fighter Second Wind heals as a bonus action and Action Surge grants a second Action on the same turn', async () => {

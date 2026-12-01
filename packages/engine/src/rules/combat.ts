@@ -77,7 +77,7 @@ export function isDead(char: CampaignCharacter): boolean {
 /** Roll a saving throw for a PC, adding proficiency and advantage (Rage STR / Danger Sense DEX). */
 export function rollPcSave(
     char: CampaignCharacter, ability: Ability, dc: number, state?: GameState,
-): { roll: number; modifier: number; total: number; saved: boolean } {
+): { roll: number; modifier: number; total: number; saved: boolean; rolls?: number[]; rollMode?: RollMode } {
     const abilityMod = getMod(char.stats, ability);
     const profBonus = isProficientInSave(char.class, ability) ? getProficiencyBonus(char.level || 1) : 0;
     const modifier = abilityMod + profBonus;
@@ -85,7 +85,7 @@ export function rollPcSave(
     const dangerSenseAdv = ability === 'dex' && (char.class ?? '').toLowerCase() === 'barbarian' && (char.level || 1) >= 2;
     const r = rollD20(rageAdv || dangerSenseAdv ? 'advantage' : 'normal');
     const total = r.natural + modifier;
-    return { roll: r.natural, modifier, total, saved: total >= dc };
+    return { roll: r.natural, modifier, total, saved: total >= dc, ...rolledFaces(r) };
 }
 
 // ── Death Saves ──────────────────────────────────────────────────────
@@ -385,6 +385,7 @@ function resolveNpcAttack(
         type: 'attack', attacker: enemy.name, target: target.name,
         ranged: /^Ranged Weapon Attack/i.test(action?.desc ?? ''),
         roll: atkRoll.natural, modifier: atkBonus, total: atkTotal,
+        ...rolledFaces(atkRoll),
         ac: targetAC, hit, fumble: isFumble, crit: isCrit,
     });
 
@@ -419,6 +420,11 @@ interface D20Roll {
     natural: number;
     mode: RollMode;
     rolls?: number[];
+}
+
+/** Preserve the actual pair for hosts that animate advantage/disadvantage. */
+function rolledFaces(roll: D20Roll): { rolls?: number[]; rollMode?: RollMode } {
+    return roll.rolls ? { rolls: roll.rolls, rollMode: roll.mode } : {};
 }
 
 function rollD20(mode: RollMode = 'normal'): D20Roll {
@@ -606,6 +612,7 @@ async function resolveAllyTurn(
         type: 'attack', attacker: char.name, target: target.name,
         ranged: atk.ranged,
         roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
+        ...rolledFaces(atkRoll),
         ac: target.ac, hit, fumble: isMiss, crit: isCrit,
     });
 
@@ -1093,6 +1100,7 @@ export async function resolveAttack(
         type: 'attack', attacker: attacker.name, target: targetDisplayName,
         ranged: atk.ranged,
         roll: atkRoll.natural, modifier: atk.attackBonus, total: atkTotal,
+        ...rolledFaces(atkRoll),
         ac: targetAC, hit, crit: isCrit, fumble: isMiss,
     });
 
@@ -1388,6 +1396,7 @@ export async function resolveCast(
         collector.add({
             type: 'attack', attacker: caster.name, target: targetDisplayName,
             roll: atkRoll.natural, modifier: spellAttackBonus, total: atkTotal,
+            ...rolledFaces(atkRoll),
             ac: targetAC, hit, crit: isCrit, fumble: isMiss, spell: spell.name,
         });
 
@@ -1452,7 +1461,7 @@ export async function resolveCast(
             const rawDamage = damageAfterSave(save.saved);
             const rageResisted = rawDamage > 0 && (state.raging?.includes(targetPc.id) ?? false) && isPhysicalDamage(spellDamage.damage_type);
             const finalDamage = rageResisted ? Math.floor(rawDamage / 2) : rawDamage;
-            collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, roll: save.roll, modifier: save.modifier, total: save.total, saved: save.saved });
+            collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, ...save });
             collector.add({
                 type: 'damage', attacker: caster.name, target: targetPc.name, spell: spell.name,
                 amount: finalDamage, formula: spellDamage.damage_dice,

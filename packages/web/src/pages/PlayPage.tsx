@@ -12,6 +12,7 @@ import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type DiceMode, type PlayerVoiceMode } from '../store/settings';
+import { diceThemes, type DiceTheme } from '../dice/themes';
 
 function TableSettings({ onClose }: { onClose: () => void }) {
     const s = useSettings();
@@ -40,11 +41,17 @@ function TableSettings({ onClose }: { onClose: () => void }) {
             {row('Hear my character', 'Play your own submitted dialogue on this device too.',
                 <Toggle label="Hear my character" checked={s.hearSelf} onChange={v => s.set({ hearSelf: v })} />)}
             {row('Sound effects', 'Dice, hits, and fanfares.', <Toggle label="Sound effects" checked={s.sfx} onChange={v => s.set({ sfx: v })} />)}
-            {row('Battle animations', 'Rolls play over the characters. Initiative rolls together.', (
-                <select value={s.dice} onChange={e => s.set({ dice: e.target.value as DiceMode })} className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
+            {row('Dice & battle animations', '3D dice, then the result. Quick speeds up rolls; Instant skips animation.', (
+                <select aria-label="Dice animations" value={s.dice} onChange={e => s.set({ dice: e.target.value as DiceMode })} className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
                     <option value="full">Cinematic</option>
                     <option value="quick">Quick</option>
                     <option value="off">Instant</option>
+                </select>
+            ))}
+            {row('Your dice', 'Choose a finish for the dice on this device.', (
+                <select aria-label="Dice finish" value={s.diceTheme} onChange={e => s.set({ diceTheme: e.target.value as DiceTheme })}
+                    className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
+                    {Object.entries(diceThemes).map(([key, theme]) => <option key={key} value={key}>{theme.name}</option>)}
                 </select>
             ))}
             {campaignId && <div className="pt-3"><Link to={`/campaigns/${campaignId}`} className="text-xs text-accent hover:underline">Campaign settings (party, narrator voice) →</Link></div>}

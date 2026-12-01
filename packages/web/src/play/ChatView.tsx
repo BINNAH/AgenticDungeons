@@ -29,7 +29,7 @@ function Footer({ context }: { context?: ListContext }) {
     return (
         <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
             {context?.holding ? (
-                <div className="flex items-center gap-2 text-xs text-dim py-2 animate-pulse"><IconSword size={13} /> Resolving combat…</div>
+                <div className="flex items-center gap-2 text-xs text-dim py-2 animate-pulse"><IconSword size={13} /> Waiting for the dice…</div>
             ) : context?.thinking ? (
                 <div className="flex items-center gap-2.5 text-xs text-dim py-2">
                     <span className="inline-flex gap-1">

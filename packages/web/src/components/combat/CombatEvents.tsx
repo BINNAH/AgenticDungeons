@@ -1,6 +1,8 @@
 /** A fixed battle formation. The event cursor moves; the combatants do not. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { playSfx, type SoundName } from '../../audio/sfx';
+import { presentDice } from '../../dice/presentation';
+import { eventRoll } from '../../dice/rolls';
 import type { CombatEvent } from '../../lib/types';
 import { useSettings } from '../../store/settings';
 import { IconPlay, IconSword } from '../icons';
@@ -101,8 +103,8 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
     }
 }
 
-function Combatant({ fighter: f, cast, active, effect, rolling, rollMs, beat, acting, lunging, target, impact, anchor, initiative }: {
-    fighter: Fighter; cast: CombatCast; active: boolean; effect?: Feedback; rolling: boolean; rollMs: number; beat: string;
+function Combatant({ fighter: f, cast, active, effect, rolling, beat, acting, lunging, target, impact, anchor, initiative }: {
+    fighter: Fighter; cast: CombatCast; active: boolean; effect?: Feedback; rolling: boolean; beat: string;
     acting: boolean; lunging: boolean; target: boolean; impact: boolean; anchor: (node: HTMLDivElement | null) => void;
     initiative?: ReactNode;
 }) {
@@ -113,7 +115,7 @@ function Combatant({ fighter: f, cast, active, effect, rolling, rollMs, beat, ac
                 {initiative ?? (effect && <div key={beat} className={cx('battle-feedback', effect.tone && `is-${effect.tone}`)}>
                     <span className="battle-effect-label">{effect.label}</span>
                     {effect.die !== undefined && <span className="inline-flex items-center gap-1">
-                        <InlineDie value={effect.die} delay={rolling ? rollMs : 0} />
+                        {rolling ? <span className="text-xs text-dim">Rolling…</span> : <InlineDie value={effect.die} />}
                         {!rolling && effect.total !== undefined && <span className="text-[10px]">= {effect.total}</span>}
                     </span>}
                     {effect.value && <strong className="battle-number">{effect.value}</strong>}
@@ -155,13 +157,15 @@ function beatFeedback(beat: BattleBeat | undefined, name: string, phase: BattleP
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
     backgroundUrl?: string | null;
+    diceOnly?: boolean;
 }) {
     const dice = useSettings(s => s.dice);
+    const diceEnabled = dice !== 'off';
     const [reducedMotion, setReducedMotion] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
     const [playing, setPlaying] = useState(animate && dice !== 'off' && !reducedMotion);
     const [cursor, setCursor] = useState(() => initiativeRevealed ? afterInitiative(battleBeats(events)) : 0);
@@ -174,7 +178,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const current = beat?.event;
     const landed = phase === 'impact';
     const motion = beat?.motion;
-    const timing = beat ? battleTiming(beat, dice === 'quick') : { windup: 0, travel: 0, recovery: 0 };
+    const timing = beat && !diceOnly ? battleTiming(beat, dice === 'quick') : { windup: 0, travel: 0, recovery: 0 };
     const completed = useRef(false);
     const impacted = useRef('');
     const callbacks = useRef({ onFinished, onHp, cast });
@@ -219,9 +223,21 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         media.addEventListener('change', update);
         return () => media.removeEventListener('change', update);
     }, []);
+    // The toss survives switching between Story and Battle. Only the action's
+    // identity and animation preference can start/stop this presentation.
+    useEffect(() => {
+        if (!playing || !diceEnabled || reducedMotion || (completed.current === false && !animate) || phase !== 'windup') return;
+        const roll = eventRoll(beat?.roll);
+        if (!roll) return;
+        let active = true;
+        const presentation = presentDice(roll);
+        void presentation.done.then(() => { if (active) setPhase(motion ? 'travel' : 'impact'); });
+        return () => { active = false; presentation.cancel(); };
+    }, [playing, phase, beat, motion, diceEnabled, reducedMotion, animate]);
     useEffect(() => {
         if (!playing || dice === 'off' || reducedMotion || (completed.current === false && !animate)) { finish(); return; }
         if (!beat) { finish(); return; }
+        if (phase === 'windup' && eventRoll(beat.roll)) return;
         if (phase !== 'impact') {
             const t = setTimeout(() => setPhase(phase === 'windup' && motion ? 'travel' : 'impact'), phase === 'windup' ? timing.windup : timing.travel);
             return () => clearTimeout(t);
@@ -277,7 +293,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     <div className="battle-formation">
                         {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
                             <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
-                                effect={beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} rollMs={rollMs} beat={`${run}-${cursor}-${phase}`}
+                                effect={beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} beat={`${run}-${cursor}-${phase}`}
                                 acting={motion?.source === f.name} lunging={motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
                                 target={motion?.target === f.name} impact={playing && landed}
                                 initiative={initiative && (() => {

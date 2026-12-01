@@ -1,0 +1,88 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { Quaternion } from 'three';
+import { faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
+import { finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
+import { eventRoll, skillRoll } from '../src/dice/rolls';
+
+afterEach(() => { resetDice(); vi.useRealTimers(); });
+const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+it('lands all twenty authoritative results on the upper face without changing the die hull or numbering', () => {
+    expect(new Set(numbers).size).toBe(20);
+    expect(vertices).toHaveLength(12);
+    expect(faces).toHaveLength(20);
+    for (let value = 1; value <= 20; value++) {
+        const recording = simulateThrow([value], 12, random(value));
+        const last = recording.frames.at(-1)!;
+        const rotation = last.rotations[0].clone().multiply(recording.orientations[0]);
+        expect(normals[numbers.indexOf(value)].clone().applyQuaternion(rotation).y).toBeGreaterThan(.98);
+        for (const vertex of vertices) {
+            const oriented = vertex.clone().applyQuaternion(recording.orientations[0]);
+            expect(Math.min(...vertices.map(v => v.distanceTo(oriented)))).toBeLessThan(.00001);
+        }
+        expect(last.positions[0].y).toBeGreaterThan(.5);
+        expect(last.positions[0].y).toBeLessThan(.9);
+        expect(recording.frames.some(f => f.impact > 1)).toBe(true);
+    }
+});
+
+it('keeps both advantage dice correct across repeated throws in a narrow tray', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+        const recording = simulateThrow([4, 18], 6, random(seed));
+        const last = recording.frames.at(-1)!;
+        [4, 18].forEach((value, i) => {
+            const rotation = last.rotations[i].clone().multiply(recording.orientations[i]);
+            expect(normals[numbers.indexOf(value)].clone().applyQuaternion(rotation).y).toBeGreaterThan(.98);
+            expect(Math.abs(last.positions[i].x)).toBeLessThan(3);
+            expect(Math.abs(last.positions[i].z)).toBeLessThan(2.6);
+        });
+    }
+});
+
+it('keeps opposite faces adding to 21 and maps any settled face to any requested result', () => {
+    normals.forEach((normal, i) => {
+        const opposite = normals.findIndex(n => n.dot(normal) < -.999);
+        expect(numbers[i] + numbers[opposite]).toBe(21);
+        const landed = new Quaternion().setFromUnitVectors(normal, normal.clone().set(0, 1, 0));
+        for (const value of numbers) {
+            const rotation = landed.clone().multiply(orientResult(landed, value));
+            expect(normals[numbers.indexOf(value)].clone().applyQuaternion(rotation).y).toBeCloseTo(1, 6);
+        }
+    });
+});
+
+it('reads the real advantage dice and preserves engine success independently of natural twenties', () => {
+    const result = skillRoll('**Aria** — athletics check (DC 25)\nd20 advantage (Rage): [4, 20] → 20 +2 = **22** vs DC 25\n**FAIL**');
+    expect(result).toMatchObject({ values: [4, 20], kept: 1, modifier: 2, total: 22, success: false, advantage: 'Rage' });
+    expect(skillRoll('**Aria** — perception check (DC 13)\nd20: 18 +1 = **19** vs DC 13\n**PASS**')).toMatchObject({ values: [18], total: 19, success: true });
+    expect(skillRoll('Canceled')).toBeNull();
+    expect(skillRoll('**Aria** — perception check (DC 13)\nd20: 99 +1 = **100** vs DC 13\n**PASS**')).toBeNull();
+});
+
+it('uses engine attack/save results and never manufactures a missing death save or damage die', () => {
+    expect(eventRoll({ type: 'attack', attacker: 'Aria', target: 'Goblin', roll: 19, modifier: 2, total: 21, ac: 12, hit: true }))
+        .toMatchObject({ values: [19], total: 21, outcome: 'Hit' });
+    expect(eventRoll({ type: 'save', target: 'Aria', ability: 'dex', roll: 6, modifier: 2, total: 8, dc: 13, saved: false }))
+        .toMatchObject({ values: [6], outcome: 'Failed save' });
+    expect(eventRoll({ type: 'attack', attacker: 'Aria', target: 'Goblin', roll: 2, modifier: 3, total: 5, ac: 12, hit: false, rolls: [19, 2], rollMode: 'disadvantage' }))
+        .toMatchObject({ values: [19, 2], kept: 1, rollMode: 'disadvantage' });
+    expect(eventRoll({ type: 'death_save', characterId: 'a', name: 'Aria', result: 'fail' })).toBeNull();
+    expect(eventRoll({ type: 'damage', attacker: 'Aria', target: 'Goblin', amount: 9, formula: '2d6', hp: 1, hp_max: 10 })).toBeNull();
+});
+
+it('releases each presentation exactly once on skip, cancellation, reset, or timeout', async () => {
+    vi.useFakeTimers();
+    const roll = { who: 'Aria', label: 'Perception', values: [18], kept: 0 };
+    const first = presentDice(roll), second = presentDice(roll);
+    const done = vi.fn(); void first.done.then(done);
+    const id = useDiceTray.getState().queue[0].id;
+    finishDice(id); first.cancel();
+    await first.done;
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(useDiceTray.getState().queue).toHaveLength(1);
+    resetDice(); await second.done;
+    const third = presentDice(roll);
+    await vi.advanceTimersByTimeAsync(15_000); await third.done;
+    expect(useDiceTray.getState().queue).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+});

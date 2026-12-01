@@ -11,6 +11,33 @@ function audio(): AudioContext {
     return ctx;
 }
 
+/** Call from the player's gesture so a later server result can make sound. */
+export function unlockSfx(): void {
+    if (!useSettings.getState().sfx) return;
+    try { audio(); } catch { /* audio is optional */ }
+}
+
+/** A short filtered clack, scaled by the recorded collision's speed. */
+export function playDiceImpact(strength: number): void {
+    if (!useSettings.getState().sfx) return;
+    try {
+        const c = audio(), start = c.currentTime;
+        const duration = .035 + Math.min(strength, 12) * .002;
+        const buffer = c.createBuffer(1, Math.ceil(c.sampleRate * duration), c.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        const source = c.createBufferSource(); source.buffer = buffer;
+        const filter = c.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 1100 + Math.random() * 1100; filter.Q.value = .9;
+        const gain = c.createGain();
+        gain.gain.setValueAtTime(Math.min(.25, .025 + strength * .018), start);
+        gain.gain.exponentialRampToValueAtTime(.001, start + duration);
+        source.connect(filter).connect(gain).connect(c.destination);
+        source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+        source.start();
+        tone(180 + Math.random() * 140, .045, 'triangle', Math.min(.07, strength * .006));
+    } catch { /* no audio available */ }
+}
+
 function tone(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.15, at = 0) {
     const c = audio();
     const start = c.currentTime + at;
@@ -55,6 +82,10 @@ function sweep(from: number, to: number, duration: number, volume: number) {
 }
 
 const sounds = {
+    diceTwenty() {
+        [523.25, 783.99, 1046.5].forEach((frequency, i) => tone(frequency, .55, 'sine', .045, i * .07));
+    },
+    diceOne() { tone(146.83, .4, 'sine', .06); tone(110, .5, 'sine', .045, .12); },
     diceRoll() {
         noise(0.8, 0.12);
         for (let i = 0; i < 6; i++) tone(800 + Math.random() * 1200, 0.03, 'square', 0.05, (i * 80 + Math.random() * 40) / 1000);

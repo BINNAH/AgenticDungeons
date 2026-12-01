@@ -11,7 +11,7 @@
 export type CombatEvent =
     | { type: 'combat_start'; round: number }
     | { type: 'initiative'; entries: InitiativeEntry[] }
-    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean }
+    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean; rolls?: number[]; rollMode?: 'normal' | 'advantage' | 'disadvantage' }
     | { type: 'damage'; attacker: string; target: string; amount: number; formula: string; hp: number; hp_max: number; killed?: boolean; subRolls?: SubRoll[]; spell?: string }
     | { type: 'heal'; caster: string; target: string; amount: number; formula: string; hp: number; hp_max: number }
     | { type: 'miss'; attacker: string; target: string }
@@ -20,7 +20,7 @@ export type CombatEvent =
     | { type: 'combat_end'; reason: 'victory' | 'tpk'; xp_total?: number; xp_each?: number; survivors?: number }
     | { type: 'party_status'; members: { name: string; hp: number; hp_max: number; ac: number }[] }
     | { type: 'enemy_status'; enemies: { name: string; hp: number; hp_max: number; ac: number }[] }
-    | { type: 'save'; target: string; ability: string; dc: number; roll: number; modifier: number; total: number; saved: boolean }
+    | { type: 'save'; target: string; ability: string; dc: number; roll: number; modifier: number; total: number; saved: boolean; rolls?: number[]; rollMode?: 'normal' | 'advantage' | 'disadvantage' }
     | { type: 'death_save'; characterId: string; name: string; roll?: number; result: 'success' | 'fail' | 'nat_1_fail' | 'nat_20_revive'; successes?: number; failures?: number }
     | { type: 'dying_start'; characterId: string; name: string }
     | { type: 'dying_end'; characterId: string; name: string; reason: 'healed' | 'nat_20' }

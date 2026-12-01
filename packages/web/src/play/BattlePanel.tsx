@@ -18,21 +18,25 @@ export function useBattlePresentation() {
     const initiative = usePlay(s => s.initiative);
     const revealedInitiatives = usePlay(s => s.revealedInitiatives);
     const rollInitiative = usePlay(s => s.rollInitiative);
-    const activeKey = useAnimations(s => s.queue[0]);
+    const frontKey = useAnimations(s => s.queue[0]);
     const cast = useCast();
-    const selected = useMemo(() => selectBattle(items, activeKey), [items, activeKey]);
+    const selected = useMemo(() => {
+        const selection = selectBattle(items, frontKey);
+        return selection?.item.events.some(e => e.type !== 'text') ? selection : null;
+    }, [items, frontKey]);
+    const activeKey = selected ? frontKey : undefined;
     const table = useMemo(() => battleFromTable(game, party), [game, party]);
     const initial = useMemo(() => selected?.hasOpening
         ? applyBattleEvents(prepareBattle(emptyBattle(), selected.before, cast.side), selected.before)
         : table, [selected, cast, table]);
-    const ready = initiative && !activeKey ? initiative : null;
+    const ready = initiative && !frontKey ? initiative : null;
     const readyState = useMemo(() => ready ? initiativeBattle(ready) : null, [ready]);
     if (!ready && !activeKey && !game?.combat?.active) return null;
     const backgroundUrl = ready ? null : encounterBackground(items, backgrounds, selected?.item.key);
     return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl };
 }
 
-/** Stays mounted in Story to settle queued results without waiting on unseen animations. */
+/** Story plays the shared dice tray; watching battle adds movement and impact effects. */
 export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean }) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
     return (
@@ -42,7 +46,7 @@ export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnTy
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
                     backgroundUrl={backgroundUrl}
-                    initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={watching && !!activeKey}
+                    initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}
                     onHp={activeKey ? revealHp : undefined} />}

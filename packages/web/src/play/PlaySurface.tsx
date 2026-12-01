@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconBack, IconSword } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
+import { DiceTray } from '../dice/DiceTray';
 import { usePlay } from '../store/play';
 import { BattlePanel, BattleReplay, useBattlePresentation } from './BattlePanel';
 import { SessionIntro, Transcript } from './ChatView';
@@ -83,6 +84,7 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings }:
                     </div>
                     {!battleView && panel}
                 </div>
+                <DiceTray />
                 {!replay && <>
                     {!battleView && <InitiativeReady />}
                     <PlayerRoll />

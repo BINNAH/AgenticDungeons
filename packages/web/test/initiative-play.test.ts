@@ -114,3 +114,27 @@ it('clears readiness on cancellation and navigation without sending any roll', (
     expect(usePlay.getState().revealedInitiatives).toEqual([]);
     expect(mocks.send).not.toHaveBeenCalled();
 });
+
+const checkResult = '**Aria** — perception check (DC 13)\nd20: 18 +2 = **20** vs DC 13\n**PASS**';
+
+it('holds skill-check narration until the tray finishes and never rolls again on completion', () => {
+    mocks.receive({ type: 'tool_start', id: 'perception', name: 'skill_check', args: { character_name: 'Aria', skill: 'perception' } });
+    mocks.receive({ type: 'tool_end', id: 'perception', name: 'skill_check', result: checkResult, isError: false });
+    mocks.receive({ type: 'text_delta', delta: 'You spot the wolves.' });
+    expect(useAnimations.getState().queue).toEqual(['perception']);
+    const items = usePlay.getState().items;
+    expect(isHeldBack(items, useAnimations.getState().queue, items.at(-1)!.key)).toBe(true);
+    finishAnimation('perception');
+    expect(isHeldBack(items, useAnimations.getState().queue, items.at(-1)!.key)).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it('shows checks immediately in Instant mode and does not animate failed or unrecognized tools', () => {
+    useSettings.setState({ dice: 'off' });
+    mocks.receive({ type: 'tool_end', id: 'instant', name: 'skill_check', result: checkResult, isError: false });
+    expect(useAnimations.getState().queue).toEqual([]);
+    useSettings.setState({ dice: 'full' });
+    mocks.receive({ type: 'tool_end', id: 'error', name: 'skill_check', result: checkResult, isError: true });
+    mocks.receive({ type: 'tool_end', id: 'canceled', name: 'skill_check', result: 'Canceled', isError: false });
+    expect(useAnimations.getState().queue).toEqual([]);
+});

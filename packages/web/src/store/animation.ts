@@ -4,6 +4,7 @@
  * narration ("the goblin falls!") doesn't spoil the dice.
  */
 import { create } from 'zustand';
+import { resetDice } from '../dice/presentation';
 
 const finished = new Set<string>();
 const safety = new Map<string, ReturnType<typeof setTimeout>>();
@@ -30,5 +31,6 @@ export function finishAnimation(key: string): void {
 
 /** Drop everything queued (the transcript was reloaded). */
 export function resetAnimations(): void {
+    resetDice();
     for (const key of useAnimations.getState().queue) finishAnimation(key);
 }

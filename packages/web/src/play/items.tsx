@@ -7,6 +7,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CombatLog, hasCombatEvents } from '../components/combat/CombatEvents';
 import { InlineDie } from '../components/combat/DiceAnimation';
+import { skillRoll } from '../dice/rolls';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
@@ -349,25 +350,24 @@ function ToolShell({ icon, title, tone = 'neutral', children, details }: {
     );
 }
 
-const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: advantage \(([^)]+)\): \[[^\]]+\] →|:) (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
-
 function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
-    const m = item.result ? CHECK.exec(item.result) : null;
-    if (!m) return <GenericTool item={item} />;
-    const [, who, skill, dc, advSource, natural, mod, total, outcome] = m;
-    const pass = outcome === 'PASS';
+    const holding = useAnimations(s => s.queue.includes(item.key));
+    const roll = skillRoll(item.result);
+    if (!roll) return <GenericTool item={item} />;
+    const { who, label, modifier, total, target, advantage, success } = roll;
+    const natural = roll.values[roll.kept];
     return (
-        <ToolShell icon="🎲" title={<span><span className="text-ink font-medium">{who}</span> · <span className="capitalize">{skill}</span> check</span>}>
-            <div className="flex items-center gap-2 flex-wrap">
-                <InlineDie value={Number(natural)} delay={item.live ? 900 : 0} />
-                <span className="font-mono text-xs text-dim">{mod} = <span className="text-ink font-bold">{total}</span> vs DC {dc}</span>
-                {advSource && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300">Adv · {advSource}</span>}
-                <span className={cx('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', pass ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
-                    {pass ? 'Success' : 'Fail'}
+        <ToolShell icon="🎲" title={<span><span className="text-ink font-medium">{who}</span> · <span className="capitalize">{label}</span></span>}>
+            {holding ? <p className="text-xs text-dim">Rolling in the dice tray…</p> : <div className="flex items-center gap-2 flex-wrap">
+                <InlineDie value={natural} />
+                <span className="font-mono text-xs text-dim">{modifier! >= 0 ? '+' : ''}{modifier} = <span className="text-ink font-bold">{total}</span> vs {target}</span>
+                {advantage && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300">Adv · {advantage}</span>}
+                <span className={cx('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', success ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
+                    {success ? 'Success' : 'Fail'}
                 </span>
-                {natural === '20' && <span className="text-[11px] font-bold text-yellow-300">Natural 20!</span>}
-                {natural === '1' && <span className="text-[11px] font-bold text-red-400">Natural 1</span>}
-            </div>
+                {natural === 20 && <span className="text-[11px] font-bold text-yellow-300">Natural 20!</span>}
+                {natural === 1 && <span className="text-[11px] font-bold text-red-400">Natural 1</span>}
+            </div>}
         </ToolShell>
     );
 }
