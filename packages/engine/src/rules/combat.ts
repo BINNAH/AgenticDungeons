@@ -4,11 +4,12 @@
  * consumes a combat turn (potions, stabilizing).
  *
  * These functions mutate the passed-in GameState and characters. Callers are
- * responsible for saving the state afterwards.
+ * responsible for saving the state afterwards. Death also saves immediately
+ * when a campaign is supplied, atomically moving possessions onto the scene.
  */
-import type { GameDB } from '../db';
+import { deriveAc, type GameDB } from '../db';
 import type {
-    Ability, CampaignCharacter, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
+    Ability, CampaignCharacter, CharacterInventory, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
 import { requestPlayerRoll, type PlayerRollHost } from '../player-roll';
@@ -23,6 +24,7 @@ import {
 } from '../class-features';
 import { abilityModifier, calculateHpMax, getMod, xpForNextLevel } from './character';
 import { ensureNpcState, findNpcHere, npcToEnemy, syncNpcFromEnemy } from './npc';
+import { addGroundItem, sceneKey } from './scene';
 import { debug, findByName, findCharacter } from '../util';
 
 /** What the combat rules need from the host. `ActionContext` satisfies this. */
@@ -132,6 +134,51 @@ function isSneakAttackWeapon(char: CampaignCharacter): boolean {
     return weapon.weapon_range === 'Ranged' || weapon.properties.includes('finesse');
 }
 
+/** Death leaves possessions at this scene, just like a slain campaign NPC. */
+function killPC(
+    char: CampaignCharacter, state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+    reason?: 'massive_damage',
+): void {
+    // Stage the scene separately so a failed save cannot leave loot in memory
+    // while the database still has the same possessions on the character.
+    const nextState = { ...state, dyingPCs: { ...state.dyingPCs } };
+    clearDying(nextState, char.id);
+    clearRage(nextState, char.id);
+    const key = sceneKey(state);
+    const where = `on ${char.name}`;
+    const dropped: string[] = [];
+    if (char.inventory && char.inventory.gold > 0) {
+        addGroundItem(nextState, key, { index: 'gold', name: 'Gold', type: 'gold', quantity: char.inventory.gold, where });
+        dropped.push(`${char.inventory.gold}gp`);
+    }
+    for (const item of char.inventory?.items ?? []) {
+        if (item.quantity <= 0) continue;
+        addGroundItem(nextState, key, { ...item, where });
+        dropped.push(item.quantity > 1 ? `${item.quantity}× ${item.name}` : item.name);
+    }
+
+    const inventory: CharacterInventory = { equipped: {}, items: [], gold: 0 };
+    const ac = char.stats ? deriveAc(char.stats, inventory, char.class) : 10;
+    deps.db.transaction(() => {
+        deps.db.markCharacterDead(char.id);
+        deps.db.updateCharacter(char.id, { inventory, ac });
+        if (deps.campaignId) deps.db.saveGameState(deps.campaignId, nextState);
+    });
+    state.groundItems = nextState.groundItems;
+    state.dyingPCs = nextState.dyingPCs;
+    if (nextState.raging) state.raging = nextState.raging;
+    else delete state.raging;
+    char.died_at = Date.now();
+    char.inventory = inventory;
+    char.ac = ac;
+    collector.add({ type: 'character_died', characterId: char.id, name: char.name, ...(reason ? { reason } : {}) });
+    collector.text(reason === 'massive_damage' ? `${char.name} takes massive damage and dies instantly!` : `${char.name} has died.`);
+    if (dropped.length) {
+        collector.text(`Loot on ${char.name}: ${dropped.join(', ')}. Use take_item as the living character taking it.`);
+    }
+    deps.onCharacterUpdated?.(char.id);
+}
+
 /**
  * Apply damage to a PC with death-save rules:
  * - HP drops to 0: enters dying state.
@@ -157,12 +204,7 @@ export function damagePC(
         collector.text(`${char.name} takes ${damage} damage while dying (+${addFailures} death save failure${addFailures > 1 ? 's' : ''}: ${dying.failures}/3).`);
         collector.add({ type: 'death_save', characterId: char.id, name: char.name, result: 'fail', failures: dying.failures, successes: dying.successes });
         if (dying.failures >= 3) {
-            db.markCharacterDead(char.id);
-            char.died_at = Date.now();
-            clearDying(state, char.id);
-            collector.add({ type: 'character_died', characterId: char.id, name: char.name });
-            collector.text(`${char.name} has died.`);
-            onCharacterUpdated?.(char.id);
+            killPC(char, state, deps, collector);
             return { hp: 0, died: true };
         }
         return { hp: 0, died: false };
@@ -178,10 +220,8 @@ export function damagePC(
         // Massive damage rule: overkill >= hp_max → instant death
         const overkill = damage - currentHp;
         if (overkill >= (char.hp_max ?? Infinity)) {
-            db.markCharacterDead(char.id);
-            char.died_at = Date.now();
-            collector.add({ type: 'character_died', characterId: char.id, name: char.name, reason: 'massive_damage' });
-            collector.text(`${char.name} takes massive damage and dies instantly!${rageEnded ? ` ${char.name}'s Rage ends.` : ''}`);
+            killPC(char, state, deps, collector, 'massive_damage');
+            if (rageEnded) collector.text(`${char.name}'s Rage ends.`);
             return { hp: 0, died: true };
         }
         getOrInitDying(state, char.id);
@@ -258,12 +298,7 @@ async function runDyingTurn(char: CampaignCharacter, state: GameState, deps: Com
     }
 
     if (dying.failures >= 3) {
-        db.markCharacterDead(char.id);
-        char.died_at = Date.now();
-        clearDying(state, char.id);
-        onCharacterUpdated?.(char.id);
-        collector.add({ type: 'character_died', characterId: char.id, name: char.name });
-        collector.text(`${char.name} has died.`);
+        killPC(char, state, deps, collector);
     } else if (dying.successes >= 3) {
         dying.stable = true;
         dying.successes = 0;

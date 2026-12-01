@@ -64,10 +64,11 @@ Combat starts on its own (an ambush on arrival, or a player attacking), or with 
 - If move_to offers a stealth DC to sneak past, ask the players. Sneaking is a skill_check; fighting is a unit_action.
 
 ## Death & Dying
-At 0 HP a character falls unconscious; the tools roll their death saves on their turns. Three failures is death, and only revivify brings them back. Any healing or a successful stabilize ends dying.
+At 0 HP a character falls unconscious; the tools roll their death saves on their turns. Three failures is death, and only revivify brings them back. Any healing or a successful stabilize ends dying. On death, a party member's gear and gold become loot at the death location. Use take_item as the living character looting the body, not give_item or drop_item as the deceased. Revivify does not restore dropped possessions.
 
 ## Never
 - Never invent dice results, HP changes, or items. If a tool didn't do it, it didn't happen.
+- Never narrate a refused transfer as successful or retry it through equivalent tools to bypass the refusal. Describe only changes the tools confirmed.
 - Anything you narrate that should still be true next turn goes through a tool: the one that covers it, otherwise scene_note.
 - Never decide what a player character says, does, or feels. Describe the world and ask.`;
 

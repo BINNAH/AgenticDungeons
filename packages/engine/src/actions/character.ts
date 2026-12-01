@@ -329,7 +329,7 @@ export const equipItem = defineAction({
 export const giveItem = defineAction({
     name: 'give_item',
     label: 'Give Item',
-    description: 'Transfer an item or gold between party members or between a party member and a living NPC at the current location (either way — e.g. handing a gift or bribe to an NPC, or an NPC paying a quest reward from their gold). Use "gold" as the item name to transfer coins. If the giver has the item equipped and gives away the last of them, it is automatically unequipped.',
+    description: 'Transfer an item or gold between living party members or between a living party member and a living NPC at the current location (either way — e.g. handing a gift or bribe to an NPC, or an NPC paying a quest reward from their gold). Use "gold" as the item name to transfer coins. If the giver has the item equipped and gives away the last of them, it is automatically unequipped. To loot a corpse, use take_item as the living character taking the loot.',
     parameters: Type.Object({
         from_character: Type.String({ description: 'Party member or living NPC here giving the item' }),
         to_character: Type.String({ description: 'Party member or living NPC here receiving the item' }),
@@ -355,6 +355,14 @@ export const giveItem = defineAction({
 
         const itemQ = (params.item || '').toLowerCase().trim();
         const isGold = itemQ === 'gold' || itemQ === 'gp' || itemQ === 'coins';
+
+        if (giverPc?.died_at != null) {
+            return textResult(`${giverPc.name} is dead and can't give items. Nothing transferred. Use take_item as the living character to pick up loot at the death location.`);
+        }
+        if (receiverPc?.died_at != null) {
+            const next = isGold ? 'Give gold to a living character instead.' : 'Use drop_item to leave an item by their body.';
+            return textResult(`${receiverPc.name} is dead — you can't hand items to them. Nothing transferred. ${next}`);
+        }
 
         // ── PC → NPC ──
         if (giverPc && receiverNpc) {
@@ -415,10 +423,6 @@ export const giveItem = defineAction({
             if (state.combat?.active && state.combat.enemies.some(e => e.npcId === giverNpc.npc.id && e.hp > 0)) {
                 return textResult(`${giverNpc.npc.name} is in combat right now.`);
             }
-            if (receiverPc.died_at != null) {
-                return textResult(`${receiverPc.name} is dead.`);
-            }
-
             const npcState = ensureNpcState(state, giverNpc.npc);
             const receiverInv = cloneInv(receiverPc.inventory);
 
@@ -517,7 +521,7 @@ export const giveItem = defineAction({
 export const dropItem = defineAction({
     name: 'drop_item',
     label: 'Drop Item',
-    description: 'A character drops, throws, or leaves an item at the current location. It leaves their inventory (unequipped if they were using it) and stays here as loot until someone picks it up with take_item. Call it whenever the story parts a character from an item: tossed aside, thrown, left behind, hidden, knocked away. Not for attacking with a thrown weapon (unit_action), handing gear to a party member (give_item), or gold.',
+    description: 'A character drops, throws, or leaves an item at the current location. It leaves their inventory (unequipped if they were using it) and stays here as loot until someone picks it up with take_item. Call it whenever the story parts a character from an item: tossed aside, thrown, left behind, hidden, knocked away. Not for attacking with a thrown weapon (unit_action), handing gear to a party member (give_item), or gold. Dead characters already leave their possessions at the death location; use take_item as the living looter.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character parting with the item' }),
         item: Type.String({ description: 'Item name from their inventory' }),
@@ -530,6 +534,9 @@ export const dropItem = defineAction({
 
         const char = findCharacter(db.getCampaignCharacters(campaignId), params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
+        if (char.died_at != null) {
+            return textResult(`${char.name} is dead and can't drop items. Nothing dropped. Use take_item as the living character to pick up loot at the death location.`);
+        }
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
 

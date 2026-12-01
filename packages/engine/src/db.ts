@@ -72,6 +72,11 @@ export class GameDB {
     private db: Database.Database;
     private readonly ownsConnection: boolean;
 
+    /** Commit related synchronous rules changes together, or roll them all back. */
+    transaction<T>(change: () => T): T {
+        return this.db.transaction(change)();
+    }
+
     /** Open a database file, or wrap an existing better-sqlite3 connection. */
     constructor(pathOrDb: string | Database.Database) {
         if (typeof pathOrDb === 'string') {
