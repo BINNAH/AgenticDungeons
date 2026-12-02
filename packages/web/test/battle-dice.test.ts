@@ -5,20 +5,22 @@ import { BattleDieBadge, battleDiceTiming, computeDockFlight, requiredRollFor } 
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 
 describe('battle dice presentation', () => {
-    it('gives player rolls a slightly longer hero reveal while keeping flow deliberate and readable', () => {
+    it('holds the final outcome for ~2 seconds in normal mode and stays synchronized with the countdown bar', () => {
         const mineNormal = battleDiceTiming(true, false);
         const otherNormal = battleDiceTiming(false, false);
         expect(mineNormal.throwMs).toBeGreaterThan(otherNormal.throwMs);
-        expect(mineNormal.dockDelayMs).toBeGreaterThan(otherNormal.dockDelayMs);
-        expect(otherNormal.dockDelayMs).toBeGreaterThanOrEqual(1000);
-        expect(otherNormal.dockMs).toBeGreaterThanOrEqual(500);
-        expect(mineNormal.dockDelayMs).toBeLessThan(2000);
+        expect(mineNormal.holdMs).toBeGreaterThanOrEqual(2000);
+        expect(otherNormal.holdMs).toBeGreaterThanOrEqual(1900);
+        expect(mineNormal.dockDelayMs).toBe(mineNormal.outcomeDelayMs + mineNormal.holdMs);
+        expect(otherNormal.dockDelayMs).toBe(otherNormal.outcomeDelayMs + otherNormal.holdMs);
 
         const mineQuick = battleDiceTiming(true, true);
         const otherQuick = battleDiceTiming(false, true);
         expect(mineQuick.throwMs).toBeLessThan(mineNormal.throwMs);
         expect(otherQuick.throwMs).toBeLessThan(otherNormal.throwMs);
-        expect(otherQuick.dockMs).toBeLessThan(otherNormal.dockMs);
+        expect(otherQuick.holdMs).toBeLessThan(otherNormal.holdMs);
+        expect(mineQuick.dockDelayMs).toBe(mineQuick.outcomeDelayMs + mineQuick.holdMs);
+        expect(otherQuick.dockDelayMs).toBe(otherQuick.outcomeDelayMs + otherQuick.holdMs);
     });
 
     it('computes 5e-accurate required rolls for attacks, saving throws, and death saves', () => {

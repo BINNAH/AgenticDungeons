@@ -106,17 +106,17 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
     }
 }
 
-function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, inBattleRoll, beat, dockKey, acting, lunging, target, impact, anchor, overhead, initiative }: {
+function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, inBattleRoll, beat, dockKey, acting, lunging, target, impact, anchor, initiative }: {
     fighter: Fighter; cast: CombatCast; active: boolean; effect?: Feedback; rolling: boolean; inBattleRoll: boolean; beat: string; dockKey: string;
     turnLabel?: string;
-    acting: boolean; lunging: boolean; target: boolean; impact: boolean; anchor: (node: HTMLDivElement | null) => void; overhead: (node: HTMLDivElement | null) => void;
+    acting: boolean; lunging: boolean; target: boolean; impact: boolean; anchor: (node: HTMLDivElement | null) => void;
     initiative?: ReactNode;
 }) {
     const down = f.hp === 0 || !!f.condition;
     const dockedDie = effect?.die !== undefined && !rolling;
     return (
         <div className={cx('battle-unit', active && 'is-active', down && 'is-down', acting && 'is-acting', lunging && 'is-lunging', target && 'is-target')} data-side={f.side} data-fighter={f.name}>
-            <div className="battle-overhead" ref={overhead} aria-hidden={initiative ? undefined : true}>
+            <div className="battle-overhead" aria-hidden={initiative ? undefined : true}>
                 {initiative ?? (effect && <div key={dockedDie ? dockKey : beat} className={cx('battle-feedback', dockedDie && 'is-docked-roll', effect.tone && `is-${effect.tone}`)}>
                     <span className="battle-effect-label">{effect.label}</span>
                     {effect.die !== undefined && (rolling
@@ -243,7 +243,6 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const orderStrip = useRef<HTMLOListElement>(null);
     const viewId = useId();
     const anchors = useRef(new Map<string, HTMLDivElement>());
-    const overheads = useRef(new Map<string, HTMLDivElement>());
     const [trajectory, setTrajectory] = useState<CSSProperties>({});
     // Measure stationary slots, never the portrait that is currently lunging.
     // Both ranks share one scroll surface, so effects remain aligned on phones.
@@ -283,7 +282,9 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         return () => media.removeEventListener('change', update);
     }, []);
     const canAnimate = playing && diceEnabled && !reducedMotion && (completed.current || animate);
-    const inBattleRoll = canAnimate && !diceOnly && phase === 'windup' && !!activeRoll;
+    const showBattleDice = canAnimate && !diceOnly && !!activeRoll;
+    const inBattleRoll = showBattleDice && phase === 'windup';
+    const diceReceded = showBattleDice && phase !== 'windup';
     const finishRoll = useCallback(() => {
         setPhase(motion ? 'travel' : 'impact');
     }, [motion]);
@@ -292,7 +293,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         if (diceOnly) return;
         const { queue, last } = useDiceTray.getState();
         if (!queue.length && last) dismissDice(last.id);
-    }, [diceOnly, inBattleRoll]);
+    }, [diceOnly, showBattleDice]);
     // Story view (diceOnly) plays combat rolls on the shared dice tray; watching
     // the battlefield plays them inline in BattleDiceOverlay and docks them overhead.
     useEffect(() => {
@@ -342,7 +343,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         ? 'Roll initiative when you’re ready. Everyone can roll together.'
         : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
     const showLog = logOpen && !initiative;
-    const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast) : null;
+    const rollMatchup = showBattleDice ? buildRollMatchup(beat, state.fighters, cast) : null;
     // Keep the current turn visible without scrolling the battlefield or the page.
     useEffect(() => {
         const strip = orderStrip.current;
@@ -390,8 +391,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                                         mine={!!entry.playerId && entry.playerId === initiative.playerId} roll={() => initiative.roll(entry.characterId)}
                                         instant={dice === 'off' || reducedMotion} rollMs={rollMs} />;
                                 })()}
-                                anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }}
-                                overhead={node => { if (node) overheads.current.set(f.name, node); else overheads.current.delete(f.name); }} />)}
+                                anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
                     </div>
                 </div>)}
                 <div className="battle-center">
@@ -399,21 +399,21 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         {initiative ? readyStatus : status ?? turnText}
                     </div>
                 </div>
+                {showBattleDice && activeRoll && rollMatchup && (
+                    <BattleDiceOverlay
+                        key={`${run}-${cursor}`}
+                        roll={activeRoll}
+                        matchup={rollMatchup}
+                        mine={cast.isMine(activeRoll.who)}
+                        quick={dice === 'quick'}
+                        receded={diceReceded}
+                        hidden={showLog}
+                        onDone={finishRoll}
+                    />
+                )}
                 {motion && phase === 'travel' && motion.kind !== 'melee' && <span key={`${run}-${cursor}`} className={`battle-projectile is-${motion.kind}`} aria-hidden="true" />}
                 {motion && landed && <span key={`${run}-${cursor}`} className={cx('battle-burst', `is-${motion.kind}`, !motion.hit && 'is-miss')} aria-hidden="true" />}
             </div></div>
-            {inBattleRoll && activeRoll && rollMatchup && (
-                <BattleDiceOverlay
-                    key={`${run}-${cursor}`}
-                    roll={activeRoll}
-                    matchup={rollMatchup}
-                    mine={cast.isMine(activeRoll.who)}
-                    quick={dice === 'quick'}
-                    hidden={showLog}
-                    getTargetElement={() => overheads.current.get(activeRoll.who) ?? null}
-                    onDone={finishRoll}
-                />
-            )}
             <div id={viewId} className="battle-log-view" hidden={!showLog} role="region" aria-label="Combat log" tabIndex={0}>
                 {showLog && <CombatLog events={[...previous, ...revealed]} />}
             </div>
