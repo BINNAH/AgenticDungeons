@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { IconChevronDown, IconSword } from '../components/icons';
-import { Avatar, cx } from '../components/ui';
+import { Avatar } from '../components/ui';
 import { socket } from '../lib/socket';
 import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
@@ -14,8 +14,8 @@ import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
 import { activeCombatToolKey, completedEncounters, type Encounter } from './encounters';
 import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard, type CombatBattleAction } from './items';
-import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
+import './session-intro.css';
 
 interface ListContext {
     thinking: boolean;
@@ -184,6 +184,7 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
     const pictures = usePlay(s => s.pictures);
     const locName = startLocation?.name ?? scene?.location.name ?? null;
     const picture = locName ? pictures[locName] : undefined;
+    const subtitle = [scene?.adventure !== campaignName ? scene?.adventure : null, locName].filter(Boolean).join(' · ');
     const openers = [
         "Let's begin our adventure!",
         'I look around and take in my surroundings.',
@@ -191,36 +192,36 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
         'Is there anyone nearby I can talk to?',
     ];
     return (
-        <div className="flex-1 overflow-y-auto">
-            <div className={cx('mx-auto px-4 py-8 flex flex-col items-center gap-6 text-center', picture ? 'max-w-xl' : 'max-w-md py-10')}>
-                {picture && locName ? (
-                    <LocationPicture name={locName} url={picture} className="w-full anim-fade-in shadow-lg" />
-                ) : (
-                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-red-500/20 to-violet-500/20 flex items-center justify-center text-3xl">🐉</div>
-                )}
-                <div>
-                    <h2 className="font-display text-2xl text-ink">{campaignName || 'A new session'}</h2>
-                    <p className="text-sm text-dim mt-1">{scene ? `${scene.adventure} · ${scene.location.name}` : 'Your AI Dungeon Master awaits.'}</p>
+        <div className="session-intro">
+            {picture && <img className="session-intro-backdrop" src={picture} alt="" draggable={false} />}
+            <div className="session-intro-shade" />
+            <div className="session-intro-scroll">
+                <div className="session-intro-content">
+                    <header className="session-intro-heading">
+                        <h2>{campaignName || 'A new session'}</h2>
+                        <p>{subtitle || 'Your AI Dungeon Master awaits.'}</p>
+                    </header>
+                    {party.length > 0 && (
+                        <div className="session-intro-party" role="group" aria-label="Your party">
+                            {party.map(c => (
+                                <figure key={c.id} className="session-intro-character">
+                                    <figcaption>
+                                        <span>{c.name}</span>
+                                        {c.class && <small>{c.class}</small>}
+                                    </figcaption>
+                                    <Avatar name={c.name} url={c.portraitUrl} size="xl" className="session-intro-portrait" />
+                                </figure>
+                            ))}
+                        </div>
+                    )}
                 </div>
-                {party.length > 0 && (
-                    <div className="flex flex-wrap justify-center gap-2">
-                        {party.map(c => (
-                            <span key={c.id} className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-surface border border-line text-xs">
-                                <Avatar name={c.name} url={c.portraitUrl} size="sm" />
-                                <span className="text-ink">{c.name}</span>
-                                <span className="text-dim">{c.class ?? ''}</span>
-                            </span>
-                        ))}
-                    </div>
-                )}
-                <div className="w-full max-w-md flex flex-col gap-2">
-                    {openers.map(text => (
-                        <button key={text} type="button" onClick={() => onPick(text)}
-                            className="text-left px-4 py-3 rounded-xl bg-surface hover:bg-surface2 border border-line text-sm text-dim hover:text-ink transition-colors">
-                            {text}
-                        </button>
-                    ))}
-                </div>
+            </div>
+            <div className="session-intro-actions" role="group" aria-label="Start your adventure">
+                {openers.map(text => (
+                    <button key={text} type="button" onClick={() => onPick(text)}>
+                        {text}
+                    </button>
+                ))}
             </div>
         </div>
     );

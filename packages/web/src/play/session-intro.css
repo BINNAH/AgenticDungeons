@@ -1,0 +1,45 @@
+/* The artwork fills the available story area; the composer keeps its own space. */
+.session-intro { position: relative; isolation: isolate; container: session-intro / size; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 30%, #384044, #131720 80%); }
+.session-intro-backdrop, .session-intro-shade { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.session-intro-backdrop { object-fit: cover; object-position: center; }
+.session-intro-shade { background: linear-gradient(180deg, #080b1066, #080b1014 35%, #080b1066 65%, #0f0f11ed); }
+.session-intro-scroll { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.session-intro-content { display: flex; flex-direction: column; align-items: center; gap: clamp(16px, 3cqh, 32px); min-height: 100%; max-width: 1200px; margin-inline: auto; padding: clamp(20px, 4cqh, 44px) 24px 20px; text-align: center; }
+.session-intro-heading { flex-shrink: 0; max-width: 100%; padding: 12px 28px; border: 1px solid #ffffff26; border-radius: 16px; background: #101218bd; box-shadow: 0 8px 32px #0003; backdrop-filter: blur(12px); overflow-wrap: anywhere; }
+.session-intro-heading h2 { font-family: var(--font-display); font-size: clamp(28px, 4cqw, 48px); line-height: 1.15; color: var(--color-ink); text-wrap: balance; }
+.session-intro-heading p { margin-top: 6px; font-size: 14px; color: #d8d4ce; }
+.session-intro-party { display: flex; flex-wrap: wrap; flex-shrink: 0; justify-content: center; gap: clamp(10px, 1.5cqw, 20px); width: 100%; margin-block: auto; padding-block: 8px; }
+.session-intro-character { display: flex; flex-direction: column; width: clamp(144px, 18cqw, 224px); height: clamp(180px, 40cqh, 320px); min-width: 0; overflow: hidden; border: 1px solid #e1c49a66; border-radius: 14px; background: #151a22; box-shadow: 0 12px 32px #0008; }
+.session-intro-character figcaption { flex-shrink: 0; padding: 10px 8px; background: #13161cf2; line-height: 1.25; overflow-wrap: anywhere; }
+.session-intro-character figcaption span { display: block; font-size: 15px; font-weight: 600; color: var(--color-ink); }
+.session-intro-character figcaption small { display: block; margin-top: 3px; font-size: 11px; color: var(--color-gold); }
+.session-intro-character .session-intro-portrait { flex: 1; min-height: 0; width: 100%; height: 0; border: 0; border-radius: 0; object-fit: cover; object-position: center 25%; font-family: var(--font-display); font-size: 48px; }
+/* Keep every opener above the composer even when a large party needs to scroll. */
+.session-intro-actions { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-shrink: 0; gap: 8px; width: calc(100% - 48px); max-width: 768px; margin: 0 auto 20px; }
+.session-intro-actions button { min-height: 48px; padding: 12px 16px; border: 1px solid #ffffff30; border-radius: 12px; background: #15181ee8; color: #e2dfd9; text-align: left; font-size: 14px; line-height: 1.4; text-wrap: pretty; backdrop-filter: blur(12px); transition: background .15s, border-color .15s; }
+.session-intro-actions button:first-child { border-color: #d9ad7c80; background: #473625eb; color: #ffe3bf; }
+.session-intro-actions button:hover { border-color: var(--color-gold); background: #342e28; }
+.session-intro-actions button:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+@container session-intro (max-width: 560px) {
+    .session-intro-content { gap: 14px; padding: 16px 12px 12px; }
+    .session-intro-heading { padding: 10px 16px; }
+    .session-intro-heading h2 { font-size: 28px; }
+    .session-intro-heading p { font-size: 12px; }
+    .session-intro-party { gap: 10px; padding-block: 0; }
+    .session-intro-character { width: min(160px, calc((100cqw - 36px) / 2)); height: clamp(112px, 24cqh, 184px); border-radius: 10px; }
+    .session-intro-character figcaption { padding: 7px 6px; }
+    .session-intro-character figcaption span { font-size: 13px; }
+    .session-intro-character figcaption small { margin-top: 2px; font-size: 10px; }
+    .session-intro-actions { width: calc(100% - 24px); margin-bottom: 12px; }
+    .session-intro-actions button { padding: 10px; font-size: 12px; }
+}
+@media (max-width: 640px) {
+    /* Leave room for the session menu in the upper left. */
+    .session-intro-heading { max-width: calc(100% - 80px); }
+}
+@media (max-height: 500px) and (min-width: 641px) {
+    .session-intro-content { padding-block: 12px; gap: 12px; }
+    .session-intro-heading { padding: 8px 20px; }
+    .session-intro-heading h2 { font-size: 26px; }
+    .session-intro-character { width: 124px; height: 150px; }
+}
