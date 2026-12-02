@@ -5,11 +5,11 @@
  */
 import { useEffect, useState } from 'react';
 import { IconChevronRight, IconPlus, IconTrash } from '../components/icons';
-import { AppHeader, StatusBanner } from '../components/shell';
+import { PageHeader, StatusBanner } from '../components/shell';
 import { Avatar, Badge, Button, confirmDialog, Field, formatDate, IconButton, inputClass, Modal, SectionTitle, Spinner, cx } from '../components/ui';
 import { api } from '../lib/api';
 import type { CampaignListItem, CampaignTemplate } from '../lib/types';
-import { Link, navigate } from '../router';
+import { Link, navigate, useLocation } from '../router';
 import { attempt, useApp } from '../store/app';
 
 const IDEAS = [
@@ -26,7 +26,10 @@ function NewCampaignDialog({ onClose }: { onClose: () => void }) {
     const create = async () => {
         setBusy(true);
         const campaign = await attempt(() => api.createCampaign({ name: name.trim(), setting: setting.trim() || undefined, characterId: useApp.getState().me?.id }));
-        if (campaign) navigate(`/campaigns/${campaign.id}`);
+        if (campaign) {
+            void useApp.getState().loadCampaigns();
+            navigate(`/campaigns/${campaign.id}`);
+        }
         setBusy(false);
     };
     return (
@@ -84,84 +87,104 @@ function CampaignCard({ c, meId, onDelete }: { c: CampaignListItem; meId?: strin
 }
 
 export function CampaignsPage() {
-    const [campaigns, setCampaigns] = useState<CampaignListItem[] | null>(null);
+    const campaigns = useApp(s => s.campaigns);
+    const campaignsError = useApp(s => s.campaignsError);
+    const loadCampaigns = useApp(s => s.loadCampaigns);
     const [templates, setTemplates] = useState<CampaignTemplate[]>([]);
     const [newCampaign, setNewCampaign] = useState(false);
     const [starting, setStarting] = useState<string | null>(null);
-    const toast = useApp(s => s.toast);
     const me = useApp(s => s.me);
+    const { query } = useLocation();
 
-    const load = () => {
-        api.campaigns().then(setCampaigns).catch(err => { setCampaigns([]); toast(err.message, 'error'); });
-    };
     useEffect(() => {
-        load();
+        void loadCampaigns();
         api.templates().then(setTemplates).catch(() => {});
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [loadCampaigns]);
+
+    useEffect(() => {
+        if (query.get('new') !== '1') return;
+        setNewCampaign(true);
+        navigate('/campaigns', { replace: true });
+    }, [query]);
 
     const startTemplate = async (t: CampaignTemplate) => {
         setStarting(t.id);
         const campaign = await attempt(() => api.createFromTemplate(t.id, me?.id));
-        if (campaign) navigate(`/campaigns/${campaign.id}`);
+        if (campaign) {
+            void loadCampaigns();
+            navigate(`/campaigns/${campaign.id}`);
+        }
         setStarting(null);
     };
 
     const deleteCampaign = async (c: CampaignListItem) => {
         if (!await confirmDialog(<>Delete <b>{c.name}</b> and all its sessions? Characters stay in your library.</>, { confirmLabel: 'Delete', danger: true })) return;
-        if (await attempt(() => api.deleteCampaign(c.id))) load();
+        if (await attempt(() => api.deleteCampaign(c.id))) void loadCampaigns();
     };
     const currentCampaign = campaigns?.find(c => c.characters.some(ch => ch.id === me?.id));
 
     return (
-        <div className="flex-1">
-            <AppHeader title="Campaigns" />
-            <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-                <StatusBanner />
-                {currentCampaign && (
-                    <p className="text-xs text-dim">{me?.name} is adventuring in <Link className="text-sky-300 underline" to={`/campaigns/${currentCampaign.id}`}>{currentCampaign.name}</Link>. Leave that party before starting or joining another campaign.</p>
-                )}
-                <section>
-                    <SectionTitle action={<Button size="sm" tone="red" onClick={() => setNewCampaign(true)}><IconPlus size={14} /> New</Button>}>
-                        {me ? `Where will ${me.name} adventure?` : 'Campaigns'}
-                    </SectionTitle>
-                    {campaigns === null ? <div className="py-8 flex justify-center text-dim"><Spinner /></div>
-                        : campaigns.length === 0 ? (
-                            <button type="button" onClick={() => setNewCampaign(true)}
-                                className="w-full px-4 py-6 rounded-2xl border-2 border-dashed border-line hover:border-red-400/50 hover:bg-red-400/5 text-dim hover:text-red-300 transition-all text-sm">
-                                Start your first campaign, or pick an adventure below.
-                            </button>
-                        ) : (
-                            <div className="space-y-2">{campaigns.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}</div>
-                        )}
-                </section>
+        <main className="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-7">
+            <PageHeader
+                title="Campaigns"
+                subtitle={me ? `Where will ${me.name} adventure?` : 'Your worlds and ongoing adventures.'}
+                actions={
+                    <Button tone="red" onClick={() => setNewCampaign(true)}>
+                        <IconPlus size={15} /> New campaign
+                    </Button>
+                }
+            />
 
-                {templates.length > 0 && (
-                    <section>
-                        <SectionTitle>Ready-made adventures</SectionTitle>
-                        <div className="space-y-2">
-                            {templates.map(t => (
-                                <button key={t.id} type="button" onClick={() => startTemplate(t)} disabled={!!starting}
-                                    className="group w-full text-left px-4 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-transparent border border-emerald-500/20 hover:border-emerald-400/40 transition-colors disabled:opacity-60">
-                                    <div className="flex items-start gap-3">
-                                        <span className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-lg shrink-0">⚔️</span>
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <span className="font-display text-base text-emerald-200">{t.name}</span>
-                                                <Badge tone="green">Lv {t.level_range[0]}–{t.level_range[1]}</Badge>
-                                                {t.recommended_players && <Badge>{t.recommended_players} players</Badge>}
-                                            </div>
-                                            <p className="text-xs text-dim mt-1 leading-relaxed">{t.description}</p>
+            <StatusBanner />
+
+            {campaignsError && (
+                <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{campaignsError}</p>
+            )}
+
+            {currentCampaign && (
+                <div className="rounded-xl border border-sky-400/20 bg-sky-500/[0.06] px-4 py-2.5 text-xs text-dim">
+                    {me?.name} is adventuring in <Link className="text-sky-300 underline" to={`/campaigns/${currentCampaign.id}`}>{currentCampaign.name}</Link>. Leave that party before starting or joining another campaign.
+                </div>
+            )}
+
+            <section>
+                <SectionTitle>Your campaigns</SectionTitle>
+                {campaigns === null ? <div className="py-10 flex justify-center text-dim"><Spinner /></div>
+                    : campaigns.length === 0 ? (
+                        <button type="button" onClick={() => setNewCampaign(true)}
+                            className="w-full px-4 py-8 rounded-2xl border-2 border-dashed border-line hover:border-red-400/50 hover:bg-red-400/5 text-dim hover:text-red-300 transition-all text-sm">
+                            Start your first campaign, or pick an adventure below.
+                        </button>
+                    ) : (
+                        <div className="space-y-2.5">{campaigns.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}</div>
+                    )}
+            </section>
+
+            {templates.length > 0 && (
+                <section>
+                    <SectionTitle>Ready-made adventures</SectionTitle>
+                    <div className="space-y-2.5">
+                        {templates.map(t => (
+                            <button key={t.id} type="button" onClick={() => startTemplate(t)} disabled={!!starting}
+                                className="group w-full text-left px-4 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-transparent border border-emerald-500/20 hover:border-emerald-400/40 transition-colors disabled:opacity-60">
+                                <div className="flex items-start gap-3">
+                                    <span className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-lg shrink-0">⚔️</span>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="font-display text-base text-emerald-200">{t.name}</span>
+                                            <Badge tone="green">Lv {t.level_range[0]}–{t.level_range[1]}</Badge>
+                                            {t.recommended_players && <Badge>{t.recommended_players} players</Badge>}
                                         </div>
-                                        {starting === t.id ? <Spinner className="text-emerald-300 mt-1" /> : <IconChevronRight className="text-emerald-400/50 group-hover:text-emerald-300 mt-1 shrink-0" />}
+                                        <p className="text-xs text-dim mt-1 leading-relaxed">{t.description}</p>
                                     </div>
-                                </button>
-                            ))}
-                        </div>
-                    </section>
-                )}
-            </main>
+                                    {starting === t.id ? <Spinner className="text-emerald-300 mt-1" /> : <IconChevronRight className="text-emerald-400/50 group-hover:text-emerald-300 mt-1 shrink-0" />}
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </section>
+            )}
             {newCampaign && <NewCampaignDialog onClose={() => setNewCampaign(false)} />}
-        </div>
+        </main>
     );
 }

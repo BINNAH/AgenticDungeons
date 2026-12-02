@@ -4,15 +4,14 @@
  */
 import { useEffect, useState } from 'react';
 import { CHARACTER_CREATION_NOTE, getCreationClass } from '@agentic-dungeons/engine/character-options';
-import { IconEdit, IconTrash } from '../components/icons';
+import { IconBack, IconEdit, IconTrash } from '../components/icons';
 import { AbilityEditor } from '../components/sheet/Abilities';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
-import { AppHeader } from '../components/shell';
-import { Button, confirmDialog, cx, Field, IconButton, inputClass, Modal, Spinner } from '../components/ui';
+import { Button, confirmDialog, cx, Field, inputClass, Modal, Spinner } from '../components/ui';
 import { api, type CharacterInput } from '../lib/api';
 import { CLASSES, GENDERS, RACES } from '../lib/rules';
 import type { CharacterView } from '../lib/types';
-import { navigate } from '../router';
+import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 
 function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () => void; onSaved: (c: CharacterView) => void }) {
@@ -100,38 +99,67 @@ export function CharacterPage({ id }: { id: string }) {
     const [c, setC] = useState<CharacterView | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
+    const me = useApp(s => s.me);
+    const chooseCharacter = useApp(s => s.chooseCharacter);
+    const loadCampaigns = useApp(s => s.loadCampaigns);
+    const toast = useApp(s => s.toast);
     const version = useApp(s => s.characterVersion[id] ?? 0);
 
     useEffect(() => {
         api.character(id).then(r => setC(r.character)).catch(err => setError(err.message));
     }, [id, version]);
 
-    const back = history.length > 1 ? () => history.back() : () => navigate('/');
+    if (error) {
+        return (
+            <main className="max-w-3xl mx-auto px-4 sm:px-8 py-12 text-center space-y-4">
+                <p className="text-sm text-red-300">{error}</p>
+                <Button onClick={() => navigate('/')}>Back to characters</Button>
+            </main>
+        );
+    }
+    if (!c) return <div className="py-20 flex justify-center text-dim"><Spinner size={22} /></div>;
 
-    if (error) return <div className="flex-1"><AppHeader back="/" /><p className="text-center text-sm text-red-300 p-8">{error}</p></div>;
-    if (!c) return <div className="flex-1"><AppHeader back="/" /><div className="py-16 flex justify-center text-dim"><Spinner size={22} /></div></div>;
+    const handleUpdated = (updated: CharacterView) => {
+        setC(updated);
+        if (updated.id === me?.id) chooseCharacter(updated);
+    };
+
+    const isMe = c.id === me?.id;
+    const dead = c.died_at != null;
 
     return (
-        <div className="flex-1">
-            <AppHeader title={c.name} back="/"
-                actions={<IconButton label="Edit details" onClick={() => setEditing(true)}><IconEdit size={16} /></IconButton>} />
-            <main className="max-w-2xl mx-auto px-0 sm:px-4 py-0 sm:py-6">
-                <div className="sm:rounded-2xl sm:border border-line bg-surface/40 overflow-hidden">
-                    <CharacterSheet character={c} editable onChanged={setC} />
+        <main className="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+                <Link to="/" className="inline-flex items-center gap-1 text-xs text-dim hover:text-ink transition-colors -ml-1 px-1 py-0.5 rounded-lg">
+                    <IconBack size={14} /><span>Characters</span>
+                </Link>
+                <div className="flex items-center gap-2">
+                    {!isMe && !dead && (
+                        <Button tone="blue" size="sm" onClick={() => { chooseCharacter(c); toast(`Now playing as ${c.name}`, 'success'); }}>
+                            Play as {c.name}
+                        </Button>
+                    )}
+                    <Button tone="violet" size="sm" onClick={() => setEditing(true)}>
+                        <IconEdit size={13} /> Edit details
+                    </Button>
                 </div>
-                <div className="flex items-center gap-2 px-4 sm:px-0 py-6">
-                    <Button tone="neutral" size="sm" onClick={back}>Back</Button>
-                    <Button tone="violet" size="sm" onClick={() => setEditing(true)}><IconEdit size={13} /> Edit details</Button>
-                    <span className="flex-1" />
-                    <Button tone="danger" size="sm" onClick={async () => {
-                        if (!await confirmDialog(<>Delete <b>{c.name}</b>? They'll leave every party they're in.</>, { confirmLabel: 'Delete', danger: true })) return;
-                        if (!await attempt(() => api.deleteCharacter(c.id))) return;
-                        if (c.id === useApp.getState().me?.id) useApp.getState().forgetCharacter();
-                        navigate('/');
-                    }}><IconTrash size={13} /> Delete</Button>
-                </div>
-            </main>
-            {editing && <EditCharacter c={c} onClose={() => setEditing(false)} onSaved={setC} />}
-        </div>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-surface/40 overflow-hidden">
+                <CharacterSheet character={c} editable onChanged={handleUpdated} />
+            </div>
+
+            <div className="flex items-center justify-end pt-2">
+                <Button tone="danger" size="sm" onClick={async () => {
+                    if (!await confirmDialog(<>Delete <b>{c.name}</b>? They'll leave every party they're in.</>, { confirmLabel: 'Delete', danger: true })) return;
+                    if (!await attempt(() => api.deleteCharacter(c.id))) return;
+                    if (c.id === useApp.getState().me?.id) useApp.getState().forgetCharacter();
+                    void loadCampaigns();
+                    navigate('/');
+                }}><IconTrash size={13} /> Delete character</Button>
+            </div>
+
+            {editing && <EditCharacter c={c} onClose={() => setEditing(false)} onSaved={handleUpdated} />}
+        </main>
     );
 }

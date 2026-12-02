@@ -11,7 +11,7 @@ import { IconAlert, IconBack, IconChevronRight, IconDice, IconSparkle } from '..
 import { AbilityPicker, type Method } from '../components/sheet/Abilities';
 import { CharacterSheet, VoicePicker } from '../components/sheet/CharacterSheet';
 import { PortraitGallery, PortraitStudio, usePortraits } from '../components/sheet/Portraits';
-import { AppHeader } from '../components/shell';
+import { PageHeader } from '../components/shell';
 import { Button, cx, Field, inputClass, Spinner } from '../components/ui';
 import { api } from '../lib/api';
 import { suggestAppearance } from '../lib/appearance';
@@ -65,20 +65,17 @@ function PortraitStep({ character, campaignId, back, onChanged }: {
     const info = classInfo(character.class);
 
     return (
-        <div className="flex-1 flex flex-col">
-            <AppHeader title={character.name} back={back} />
-            <main className="flex-1 max-w-xl w-full mx-auto px-4 py-6 space-y-6">
-                <Steps steps={PORTRAIT_STEPS} at={4} />
-
-                <div className="text-center">
-                    <h1 className="font-display text-2xl text-ink">
-                        {hasPortrait
-                            ? `${character.name} is ready`
-                            : running
-                                ? `Painting ${character.name}'s portrait`
-                                : `Paint ${character.name}'s portrait`}
-                    </h1>
-                    <p className="text-sm text-dim mt-1">
+        <main className="max-w-2xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6">
+            <PageHeader
+                back={back}
+                backLabel={campaignId ? 'Back to campaign' : 'Characters'}
+                title={hasPortrait
+                    ? `${character.name} is ready`
+                    : running
+                        ? `Painting ${character.name}'s portrait`
+                        : `Paint ${character.name}'s portrait`}
+                subtitle={
+                    <>
                         {campaignId ? 'They joined the party. ' : ''}
                         {hasPortrait
                             ? (hasExpressions
@@ -87,74 +84,75 @@ function PortraitStep({ character, campaignId, back, onChanged }: {
                             : running
                                 ? "Painting your first portrait now. Once it appears, you can jump in, tweak the look and repaint, or generate a full expression set."
                                 : 'Create a portrait before stepping into the adventure. Edit the description or shuffle for another look.'}
+                    </>
+                }
+            />
+            <Steps steps={PORTRAIT_STEPS} at={4} />
+
+            <div className="rounded-2xl bg-surface border border-line p-5 space-y-5">
+                {hasPortrait ? (
+                    <PortraitGallery character={character} portraits={portraits} />
+                ) : (
+                    <div className="w-44 h-44 sm:w-52 sm:h-52 mx-auto rounded-2xl border-2 border-dashed border-line bg-surface2/60 flex flex-col items-center justify-center gap-2 text-center px-4">
+                        {running ? (
+                            <>
+                                <Spinner size={28} className="text-violet-400" />
+                                <span className="text-xs font-medium text-ink">Painting portrait…</span>
+                                <span className="text-[11px] text-dim">This takes a few seconds</span>
+                            </>
+                        ) : (
+                            <>
+                                <span className="text-4xl">{info?.icon ?? '🧙'}</span>
+                                <span className="text-xs font-medium text-ink">No portrait yet</span>
+                                <span className="text-[11px] text-dim">Click Portrait or Full set below</span>
+                            </>
+                        )}
+                    </div>
+                )}
+
+                <PortraitStudio character={character} onSaved={onChanged} />
+
+                {hasPortrait && !hasExpressions && !running && (
+                    <p className="text-[11px] text-dim">
+                        Tip: <span className="text-ink/80">Full set</span> adds happy, fierce, afraid, and wounded expressions — it keeps painting in the background even if you start playing.
                     </p>
-                </div>
+                )}
 
-                <div className="rounded-2xl bg-surface border border-line p-5 space-y-5">
-                    {hasPortrait ? (
-                        <PortraitGallery character={character} portraits={portraits} />
-                    ) : (
-                        <div className="w-44 h-44 sm:w-52 sm:h-52 mx-auto rounded-2xl border-2 border-dashed border-line bg-surface2/60 flex flex-col items-center justify-center gap-2 text-center px-4">
-                            {running ? (
-                                <>
-                                    <Spinner size={28} className="text-violet-400" />
-                                    <span className="text-xs font-medium text-ink">Painting portrait…</span>
-                                    <span className="text-[11px] text-dim">This takes a few seconds</span>
-                                </>
-                            ) : (
-                                <>
-                                    <span className="text-4xl">{info?.icon ?? '🧙'}</span>
-                                    <span className="text-xs font-medium text-ink">No portrait yet</span>
-                                    <span className="text-[11px] text-dim">Click Portrait or Full set below</span>
-                                </>
-                            )}
+                {portraitError && !hasPortrait && (
+                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div className="flex items-start gap-2 min-w-0">
+                            <IconAlert size={15} className="text-red-300 shrink-0 mt-0.5" />
+                            <p className="text-xs text-red-200 leading-snug">
+                                Portrait generation failed: {portraitError}
+                            </p>
                         </div>
-                    )}
-
-                    <PortraitStudio character={character} onSaved={onChanged} />
-
-                    {hasPortrait && !hasExpressions && !running && (
-                        <p className="text-[11px] text-dim">
-                            Tip: <span className="text-ink/80">Full set</span> adds happy, fierce, afraid, and wounded expressions — it keeps painting in the background even if you start playing.
-                        </p>
-                    )}
-
-                    {portraitError && !hasPortrait && (
-                        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
-                            <div className="flex items-start gap-2 min-w-0">
-                                <IconAlert size={15} className="text-red-300 shrink-0 mt-0.5" />
-                                <p className="text-xs text-red-200 leading-snug">
-                                    Portrait generation failed: {portraitError}
-                                </p>
-                            </div>
-                            <Button size="sm" tone="ghost" className="shrink-0 text-red-200 hover:text-white" onClick={() => setSkipped(true)}>
-                                Skip for now
-                            </Button>
-                        </div>
-                    )}
-
-                    <div className="pt-4 border-t border-line empty:hidden">
-                        <VoicePicker c={character} onChanged={onChanged} />
+                        <Button size="sm" tone="ghost" className="shrink-0 text-red-200 hover:text-white" onClick={() => setSkipped(true)}>
+                            Skip for now
+                        </Button>
                     </div>
-                </div>
+                )}
 
-                <div className="space-y-2">
-                    {needsPortrait && (
-                        <p className="text-center text-xs text-dim">
-                            {running
-                                ? "You'll be ready to continue as soon as the main portrait finishes."
-                                : `Generate a portrait above to finish creating ${character.name}.`}
-                        </p>
-                    )}
-                    <div className="flex gap-2">
-                        <Button className="flex-1" disabled={needsPortrait} onClick={() => navigate(`/characters/${character.id}`)}>Open sheet</Button>
-                        {campaignId
-                            ? <Button tone="violet" className="flex-1" disabled={needsPortrait} onClick={() => navigate(back)}>Done</Button>
-                            : <Button tone="violet" className="flex-1" disabled={needsPortrait} onClick={() => { chooseCharacter(character); navigate('/campaigns'); }}>Play as {character.name}</Button>}
-                    </div>
+                <div className="pt-4 border-t border-line empty:hidden">
+                    <VoicePicker c={character} onChanged={onChanged} />
                 </div>
-            </main>
-        </div>
+            </div>
+
+            <div className="space-y-2">
+                {needsPortrait && (
+                    <p className="text-center text-xs text-dim">
+                        {running
+                            ? "You'll be ready to continue as soon as the main portrait finishes."
+                            : `Generate a portrait above to finish creating ${character.name}.`}
+                    </p>
+                )}
+                <div className="flex gap-2">
+                    <Button className="flex-1" disabled={needsPortrait} onClick={() => navigate(`/characters/${character.id}`)}>Open sheet</Button>
+                    {campaignId
+                        ? <Button tone="violet" className="flex-1" disabled={needsPortrait} onClick={() => navigate(back)}>Done</Button>
+                        : <Button tone="violet" className="flex-1" disabled={needsPortrait} onClick={() => { chooseCharacter(character); navigate('/campaigns'); }}>Play as {character.name}</Button>}
+                </div>
+            </div>
+        </main>
     );
 }
 
@@ -225,7 +223,10 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
             setBusy(false);
             return;
         }
-        if (campaignId) await attempt(() => api.addToParty(campaignId, character.id));
+        if (campaignId) {
+            await attempt(() => api.addToParty(campaignId, character.id));
+            void useApp.getState().loadCampaigns();
+        }
         let next = character;
         if (portraitsOn) {
             clearPortraitError(character.id);
@@ -247,37 +248,37 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
             return <PortraitStep character={created} campaignId={campaignId} back={back} onChanged={setCreated} />;
         }
         return (
-            <div className="flex-1">
-                <AppHeader title={created.name} back={back} />
-                <main className="max-w-xl mx-auto px-4 py-6 space-y-6">
-                    <div className="text-center">
-                        <div className="text-4xl mb-2">🎉</div>
-                        <h1 className="font-display text-2xl text-ink">{created.name} is ready</h1>
-                        <p className="text-sm text-dim mt-1">
-                            {campaignId ? 'They joined the party. ' : ''}Here is their sheet.
-                        </p>
-                    </div>
-                    <div className="rounded-2xl bg-surface border border-line overflow-hidden">
-                        <CharacterSheet character={created} editable tab="bio" onChanged={setCreated} />
-                    </div>
-                    <div className="flex gap-2">
-                        <Button className="flex-1" onClick={() => navigate(`/characters/${created.id}`)}>Open sheet</Button>
-                        {campaignId
-                            ? <Button tone="violet" className="flex-1" onClick={() => navigate(back)}>Done</Button>
-                            : <Button tone="violet" className="flex-1" onClick={() => { chooseCharacter(created); navigate('/campaigns'); }}>Play as {created.name}</Button>}
-                    </div>
-                </main>
-            </div>
+            <main className="max-w-2xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6">
+                <PageHeader
+                    back={back}
+                    backLabel={campaignId ? 'Back to campaign' : 'Characters'}
+                    title={`${created.name} is ready`}
+                    subtitle={`${campaignId ? 'They joined the party. ' : ''}Here is their sheet.`}
+                />
+                <div className="rounded-2xl bg-surface border border-line overflow-hidden">
+                    <CharacterSheet character={created} editable tab="bio" onChanged={setCreated} />
+                </div>
+                <div className="flex gap-2">
+                    <Button className="flex-1" onClick={() => navigate(`/characters/${created.id}`)}>Open sheet</Button>
+                    {campaignId
+                        ? <Button tone="violet" className="flex-1" onClick={() => navigate(back)}>Done</Button>
+                        : <Button tone="violet" className="flex-1" onClick={() => { chooseCharacter(created); navigate('/campaigns'); }}>Play as {created.name}</Button>}
+                </div>
+            </main>
         );
     }
 
     const info = classInfo(cls);
     const reviewStep = BASE_STEPS.length - 1;
     return (
-        <div className="flex-1 flex flex-col">
-            <AppHeader title="New character" back={back} />
-            <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-6">
-                <Steps steps={steps} at={step} />
+        <main className="max-w-2xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6">
+            <PageHeader
+                back={back}
+                backLabel={campaignId ? 'Back to campaign' : 'Characters'}
+                title="Create a character"
+                subtitle={campaignId ? 'Build a new companion to join the party.' : 'Build your hero step by step.'}
+            />
+            <Steps steps={steps} at={step} />
 
                 {step === 0 && (
                     <div className="space-y-6">
@@ -422,7 +423,6 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                         ? <Button tone="violet" disabled={!canNext} onClick={() => setStep(step + 1)}>Next <IconChevronRight size={14} /></Button>
                         : <Button tone="violet" size="lg" busy={busy} onClick={create}><IconSparkle size={14} /> {portraitsOn ? 'Create & paint portrait' : `Create ${name.trim() || 'character'}`}</Button>}
                 </div>
-            </main>
-        </div>
+        </main>
     );
 }

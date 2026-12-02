@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { IconBack, IconUser, IconUsers } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
+import { AppShell } from '../components/shell';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { Button, IconButton } from '../components/ui';
 import { SessionPanel } from '../play/SessionPanel';
@@ -82,10 +83,12 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
     if (loadError) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
-                <p className="text-sm text-red-300">{loadError}</p>
-                <Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>
-            </div>
+            <AppShell>
+                <main className="max-w-3xl mx-auto px-4 sm:px-8 py-16 flex flex-col items-center justify-center gap-4 text-center">
+                    <p className="text-sm text-red-300">{loadError}</p>
+                    <Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>
+                </main>
+            </AppShell>
         );
     }
 

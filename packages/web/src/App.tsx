@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Toasts } from './components/shell';
+import { AppShell, Toasts } from './components/shell';
 import { ServerControlHost } from './components/ServerControl';
 import { SettingsHost } from './components/SettingsModal';
 import { ConfirmHost, Spinner } from './components/ui';
@@ -18,7 +18,7 @@ const PlayPage = lazy(() => import('./pages/PlayPage').then(m => ({ default: m.P
 const DiceRollPage = lazy(() => import('./pages/DiceRollPage').then(m => ({ default: m.DiceRollPage })));
 
 function Loading() {
-    return <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>;
+    return <div className="h-full min-h-48 flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>;
 }
 
 function Routes() {
@@ -27,15 +27,20 @@ function Routes() {
     const meLoading = useApp(s => s.meLoading);
     let m: Record<string, string> | null;
     if (match('/diceroll', path)) return <Suspense fallback={<Loading />}><DiceRollPage /></Suspense>;
-    if (match('/characters/new', path)) return <NewCharacterPage campaignId={query.get('campaign')} />;
-    if ((m = match('/characters/:id', path))) return <CharacterPage key={m.id} id={m.id} />;
+    // Live play uses its own PlaySurface + SessionSidebar filling the full viewport.
+    if (me && (m = match('/play/:id', path))) {
+        return <Suspense fallback={<AppShell><Loading /></AppShell>}><PlayPage key={`${m.id}:${me.id}`} sessionId={m.id} /></Suspense>;
+    }
+    let screen: React.ReactNode;
+    if (match('/characters/new', path)) screen = <NewCharacterPage campaignId={query.get('campaign')} />;
+    else if ((m = match('/characters/:id', path))) screen = <CharacterPage key={m.id} id={m.id} />;
     // Everything past the first screen is played as someone: choose first, then carry on.
-    if (path === '/' || (!me && !meLoading)) return <ChooseCharacterPage />;
-    if (!me) return <Loading />;
-    if ((m = match('/play/:id', path))) return <Suspense fallback={<Loading />}><PlayPage key={`${m.id}:${me.id}`} sessionId={m.id} /></Suspense>;
-    if ((m = match('/campaigns/:id', path))) return <CampaignPage key={m.id} id={m.id} />;
-    if (match('/campaigns', path)) return <CampaignsPage />;
-    return <ChooseCharacterPage />;
+    else if (path === '/' || (!me && !meLoading)) screen = <ChooseCharacterPage />;
+    else if (!me) screen = <Loading />;
+    else if ((m = match('/campaigns/:id', path))) screen = <CampaignPage key={m.id} id={m.id} />;
+    else if (match('/campaigns', path)) screen = <CampaignsPage />;
+    else screen = <ChooseCharacterPage />;
+    return <AppShell>{screen}</AppShell>;
 }
 
 export function App() {
@@ -43,6 +48,7 @@ export function App() {
     const playground = !!match('/diceroll', path);
     const loadStatus = useApp(s => s.loadStatus);
     const loadMe = useApp(s => s.loadMe);
+    const loadCampaigns = useApp(s => s.loadCampaigns);
 
     useEffect(() => {
         // A directly opened dice playground needs no server or player connection.
@@ -50,6 +56,7 @@ export function App() {
         socket.connect();
         void loadStatus();
         void loadMe();
+        void loadCampaigns();
         // Phones only allow sound after a tap; use the first one to unlock narration playback.
         const unlock = () => browserPlayer.unlock();
         window.addEventListener('pointerdown', unlock, { once: true });
@@ -58,7 +65,7 @@ export function App() {
             window.removeEventListener('pointerdown', unlock);
             window.removeEventListener('keydown', unlock);
         };
-    }, [loadStatus, loadMe, playground]);
+    }, [loadStatus, loadMe, loadCampaigns, playground]);
 
     return (
         <>

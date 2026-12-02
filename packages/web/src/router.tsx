@@ -16,9 +16,11 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
 }
 
 export function useLocation(): { path: string; query: URLSearchParams } {
+    const getHref = () => location.pathname + location.search;
     const href = useSyncExternalStore(
         cb => { listeners.add(cb); return () => listeners.delete(cb); },
-        () => location.pathname + location.search,
+        getHref,
+        getHref,
     );
     const url = new URL(href, location.origin);
     return { path: url.pathname, query: url.searchParams };

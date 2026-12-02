@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import { api, ApiError } from '../lib/api';
 import { getCharacterId, setCharacterId } from '../lib/identity';
 import { socket, type ConnectionState } from '../lib/socket';
-import type { CharacterView, ServerStatus } from '../lib/types';
+import type { CampaignListItem, CharacterView, ServerStatus } from '../lib/types';
 
 export interface Toast {
     id: number;
@@ -23,6 +23,9 @@ interface AppState {
     me: CharacterView | null;
     /** Still fetching `me` from the id this device remembers. */
     meLoading: boolean;
+    /** Saved campaigns shared between the persistent sidebar and CampaignsPage. */
+    campaigns: CampaignListItem[] | null;
+    campaignsError: string | null;
     /** characterId → progress of a running portrait batch. */
     portraits: Record<string, { done: number; total: number; variant: string }>;
     /** characterId → last portrait generation error (cleared when a new run starts or succeeds). */
@@ -32,6 +35,7 @@ interface AppState {
     toasts: Toast[];
     loadStatus(): Promise<void>;
     loadMe(): Promise<void>;
+    loadCampaigns(): Promise<void>;
     /** Play as this character from now on (the next table you sit at). */
     chooseCharacter(c: CharacterView): void;
     /** Back to choosing (your character died, was deleted, or is taken here). */
@@ -89,6 +93,8 @@ export const useApp = create<AppState>((set, get) => {
         connection: socket.state,
         me: null,
         meLoading: !!getCharacterId(),
+        campaigns: null,
+        campaignsError: null,
         portraits: {},
         portraitErrors: {},
         characterVersion: {},
@@ -113,6 +119,15 @@ export const useApp = create<AppState>((set, get) => {
                 // Deleted since: choose again. Anything else (a network blip) keeps who you are.
                 if (err instanceof ApiError && err.status === 404) get().forgetCharacter();
                 else set({ meLoading: false });
+            }
+        },
+
+        async loadCampaigns() {
+            try {
+                const campaigns = await api.campaigns();
+                set({ campaigns, campaignsError: null });
+            } catch (err) {
+                set(s => ({ campaigns: s.campaigns ?? [], campaignsError: (err as Error).message }));
             }
         },
 

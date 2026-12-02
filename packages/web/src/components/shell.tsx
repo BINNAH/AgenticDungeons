@@ -1,38 +1,209 @@
 /**
- * Pieces every screen shares: the top bar (with the character you play), the
- * server status banner, and toasts.
+ * Persistent app chrome shared across every lobby screen: the collapsible left
+ * sidebar (matching the play screen's SessionSidebar), right-side scrolling
+ * workspace, page header helper, server status banner, and toasts.
  */
-import type { ReactNode } from 'react';
-import { Link, navigate, useLocation } from '../router';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Link, match, navigate, useLocation } from '../router';
 import { useApp } from '../store/app';
-import { IconAlert, IconBack, IconLayers, IconSettings, IconX } from './icons';
+import { useSettings } from '../store/settings';
+import { IconAlert, IconBack, IconMap, IconPlus, IconSettings, IconSidebar, IconUsers, IconX } from './icons';
 import { openSettings } from './SettingsModal';
-import { Avatar, cx, IconButton } from './ui';
+import { Avatar, cx } from './ui';
+import './app-shell.css';
 
-export function AppHeader({ title, back, actions }: { title?: ReactNode; back?: string; actions?: ReactNode }) {
-    const me = useApp(s => s.me);
-    const { path } = useLocation();
+function ConnectionStatus() {
+    const connection = useApp(s => s.connection);
+    const ok = connection === 'open';
+    const label = ok ? 'Connected' : connection === 'closed' ? 'Offline' : 'Reconnecting…';
     return (
-        <header className="sticky top-0 z-30 bg-bg/90 backdrop-blur border-b border-line safe-top">
-            <div className="max-w-5xl mx-auto flex items-center gap-2 px-3 h-14">
-                {back ? (
-                    <IconButton label="Back" onClick={() => navigate(back)}><IconBack size={18} /></IconButton>
-                ) : (
-                    <Link to={me ? '/campaigns' : '/'} className="flex items-center gap-2 pr-1">
-                        <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={17} /></span>
-                    </Link>
-                )}
-                <div className="flex-1 min-w-0 font-display text-lg text-ink truncate">{title ?? 'AgenticDungeons'}</div>
-                {actions}
-                <IconButton label="Settings" onClick={() => openSettings()}><IconSettings size={17} /></IconButton>
-                {me && path !== '/' && (
-                    <Link to="/" title="You play this character. Tap to choose another."
-                        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-40">
-                        <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} /><span className="truncate">{me.name}</span>
-                    </Link>
-                )}
+        <div className="app-sidebar-status">
+            <div className="app-sidebar-connection" role="status" aria-label={label} title={label}>
+                <span className={cx('w-2 h-2 rounded-full shrink-0', ok ? 'bg-emerald-400' : connection === 'closed' ? 'bg-red-400 animate-pulse' : 'bg-amber-400 animate-pulse')} />
+                <span className="app-sidebar-label">{label}</span>
             </div>
-        </header>
+        </div>
+    );
+}
+
+export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMenuOpen: (open: boolean) => void }) {
+    const { path } = useLocation();
+    const me = useApp(s => s.me);
+    const campaigns = useApp(s => s.campaigns);
+    const { sidebarCollapsed, set } = useSettings();
+    const id = useId();
+    const sidebar = useRef<HTMLElement>(null);
+
+    const charMatch = match('/characters/:id', path);
+    const campaignMatch = match('/campaigns/:id', path);
+    const isNewChar = !!match('/characters/new', path);
+    const isCampaigns = !!match('/campaigns', path);
+    const isViewingMe = !!(me && charMatch?.id === me.id);
+    const isCharacters = path === '/' || (!me && !isNewChar && !charMatch) || (!!charMatch && !isViewingMe);
+
+    // Close the mobile drawer on navigation or when crossing to desktop width.
+    useEffect(() => { setMenuOpen(false); }, [path, setMenuOpen]);
+    useEffect(() => {
+        const media = window.matchMedia('(max-width: 640px)');
+        const update = () => { if (!media.matches) setMenuOpen(false); };
+        media.addEventListener('change', update);
+        return () => media.removeEventListener('change', update);
+    }, [setMenuOpen]);
+
+    useEffect(() => {
+        if (!menuOpen) return;
+        const panel = sidebar.current;
+        panel?.querySelector<HTMLButtonElement>('.app-sidebar-close')?.focus();
+        const keydown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') { event.preventDefault(); setMenuOpen(false); }
+            if (event.key !== 'Tab' || !panel) return;
+            const controls = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]')].filter(el => el.getClientRects().length > 0 && el.tabIndex >= 0);
+            const first = controls[0], last = controls.at(-1);
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        };
+        panel?.addEventListener('keydown', keydown);
+        return () => panel?.removeEventListener('keydown', keydown);
+    }, [menuOpen, setMenuOpen]);
+
+    return (
+        <>
+            {menuOpen && <button type="button" className="app-sidebar-backdrop" aria-label="Close navigation" tabIndex={-1} onClick={() => setMenuOpen(false)} />}
+            <aside ref={sidebar} id={id} className={cx('app-sidebar', sidebarCollapsed && 'is-collapsed', menuOpen && 'is-open')}
+                aria-label="Main navigation" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
+                <div className="app-sidebar-top">
+                    <Link to={me ? '/campaigns' : '/'} className="app-sidebar-label app-sidebar-brand">AgenticDungeons</Link>
+                    <button type="button" className="app-sidebar-collapse" title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed}
+                        onClick={() => set({ sidebarCollapsed: !sidebarCollapsed })}><IconSidebar size={18} /></button>
+                    <button type="button" className="app-sidebar-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><IconX size={18} /></button>
+                </div>
+
+                <nav className="app-sidebar-nav" aria-label="Primary">
+                    {me ? (
+                        <Link to="/campaigns" className="app-sidebar-item" aria-current={isCampaigns ? 'page' : undefined} title="Campaigns">
+                            <IconMap size={17} /><span className="app-sidebar-label">Campaigns</span>
+                        </Link>
+                    ) : (
+                        <button type="button" className="app-sidebar-item" disabled title="Choose a character first" aria-label="Campaigns (choose a character first)">
+                            <IconMap size={17} /><span className="app-sidebar-label">Campaigns</span>
+                        </button>
+                    )}
+                    <Link to="/" className="app-sidebar-item" aria-current={isCharacters ? 'page' : undefined} title="Characters">
+                        <IconUsers size={17} /><span className="app-sidebar-label">Characters</span>
+                    </Link>
+                    <Link to="/characters/new" className="app-sidebar-item" aria-current={isNewChar ? 'page' : undefined} title="New character">
+                        <IconPlus size={17} /><span className="app-sidebar-label">New character</span>
+                    </Link>
+                </nav>
+
+                {me && (
+                    <div className="app-sidebar-campaigns">
+                        <div className="app-sidebar-section-head">
+                            <span>Your campaigns</span>
+                            <button type="button" className="app-sidebar-section-action" title="New campaign" aria-label="New campaign"
+                                onClick={() => navigate('/campaigns?new=1')}><IconPlus size={13} /></button>
+                        </div>
+                        <div className="app-sidebar-campaign-list">
+                            {campaigns && campaigns.length > 0 ? campaigns.map(c => {
+                                const inParty = c.characters.some(ch => ch.id === me.id);
+                                const active = campaignMatch?.id === c.id;
+                                return (
+                                    <Link key={c.id} to={`/campaigns/${c.id}`} className="app-sidebar-campaign-item"
+                                        aria-current={active ? 'page' : undefined}
+                                        title={inParty ? `${c.name} (${me.name} is in the party)` : c.name}>
+                                        <span className={cx('app-sidebar-campaign-dot', inParty ? 'bg-sky-400' : 'bg-line')} aria-hidden="true" />
+                                        <span className="truncate flex-1">{c.name}</span>
+                                    </Link>
+                                );
+                            }) : campaigns !== null ? (
+                                <div className="app-sidebar-campaign-empty">No campaigns yet</div>
+                            ) : null}
+                        </div>
+                    </div>
+                )}
+
+                <div className="app-sidebar-footer">
+                    {me && (
+                        <Link to={`/characters/${me.id}`} className="app-sidebar-hero" aria-current={isViewingMe ? 'page' : undefined}
+                            title={`${me.name} — Character sheet`}>
+                            <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} />
+                            <span className="app-sidebar-label min-w-0 flex-1">
+                                <span className="block text-xs font-medium text-ink truncate">{me.name}</span>
+                                <span className="block text-[10px] text-dim truncate">
+                                    {[me.class, `Lv ${me.level}`].filter(Boolean).join(' · ') || 'Active character'}
+                                </span>
+                            </span>
+                        </Link>
+                    )}
+                    <button type="button" className="app-sidebar-item" title="Settings" aria-label="Settings"
+                        onClick={() => { setMenuOpen(false); openSettings(); }}>
+                        <IconSettings size={17} /><span className="app-sidebar-label">Settings</span>
+                    </button>
+                    <ConnectionStatus />
+                </div>
+            </aside>
+        </>
+    );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const { path } = useLocation();
+    const me = useApp(s => s.me);
+    const scroller = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        scroller.current?.scrollTo(0, 0);
+    }, [path]);
+
+    return (
+        <div className="app-shell">
+            <AppSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
+            <div className="app-main" inert={menuOpen}>
+                <header className="app-mobile-bar">
+                    <button type="button" className="app-mobile-launcher" aria-label="Open navigation" title="Open navigation"
+                        aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><IconSidebar size={19} /></button>
+                    <Link to={me ? '/campaigns' : '/'} className="flex-1 min-w-0 font-display text-base text-gold truncate">AgenticDungeons</Link>
+                    {me && (
+                        <Link to={`/characters/${me.id}`} title={`${me.name}'s sheet`}
+                            className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-36">
+                            <Avatar name={me.name} url={me.portraitUrl} size="xs" dead={me.died_at != null} />
+                            <span className="truncate">{me.name}</span>
+                        </Link>
+                    )}
+                </header>
+                <div ref={scroller} className="app-main-scroll">
+                    {children}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+/** Consistent top heading inside the right-hand workspace panel. */
+export function PageHeader({ title, subtitle, back, backLabel, actions }: {
+    title: ReactNode;
+    subtitle?: ReactNode;
+    back?: string;
+    backLabel?: string;
+    actions?: ReactNode;
+}) {
+    return (
+        <div className="space-y-3">
+            {back && (
+                <Link to={back} className="inline-flex items-center gap-1 text-xs text-dim hover:text-ink transition-colors -ml-1 px-1 py-0.5 rounded-lg">
+                    <IconBack size={14} /><span>{backLabel ?? 'Back'}</span>
+                </Link>
+            )}
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+                <div className="min-w-0 flex-1">
+                    <h1 className="font-display text-2xl sm:text-3xl text-ink leading-tight">{title}</h1>
+                    {subtitle && <p className="text-sm text-dim mt-1">{subtitle}</p>}
+                </div>
+                {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+            </div>
+        </div>
     );
 }
 

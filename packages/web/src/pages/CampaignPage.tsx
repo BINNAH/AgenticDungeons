@@ -3,8 +3,8 @@
  * AI allies), the narrator voice, and the campaign itself.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { IconBot, IconEdit, IconPin, IconPlay, IconPlus, IconSettings, IconTrash, IconX } from '../components/icons';
-import { AppHeader, StatusBanner } from '../components/shell';
+import { IconBack, IconBot, IconEdit, IconPin, IconPlay, IconPlus, IconSettings, IconTrash, IconX } from '../components/icons';
+import { StatusBanner } from '../components/shell';
 import {
     Avatar, Badge, Button, confirmDialog, cx, Field, formatDate, HpBar, IconButton, inputClass, Modal, SectionTitle, Spinner, Toggle,
 } from '../components/ui';
@@ -224,6 +224,7 @@ export function CampaignPage({ id }: { id: string }) {
     const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
     const [creating, setCreating] = useState(false);
+    const loadCampaigns = useApp(s => s.loadCampaigns);
     const me = useApp(s => s.me);
 
     const load = useCallback(() => {
@@ -238,16 +239,20 @@ export function CampaignPage({ id }: { id: string }) {
 
     if (error) {
         return (
-            <div className="flex-1"><AppHeader back="/campaigns" />
-                <div className="max-w-md mx-auto p-6 text-center space-y-4"><p className="text-sm text-red-300">{error}</p><Button onClick={() => navigate('/campaigns')}>Back</Button></div>
-            </div>
+            <main className="max-w-3xl mx-auto px-4 sm:px-8 py-12 text-center space-y-4">
+                <p className="text-sm text-red-300">{error}</p>
+                <Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>
+            </main>
         );
     }
-    if (!detail) return <div className="flex-1"><AppHeader back="/campaigns" /><div className="py-16 flex justify-center text-dim"><Spinner size={22} /></div></div>;
+    if (!detail) return <div className="py-20 flex justify-center text-dim"><Spinner size={22} /></div>;
 
     const { campaign, characters: party, sessions, scene } = detail;
     const live = sessions.filter(s => s.online);
-    const setParty = (characters: PartyMember[]) => setDetail(d => d && { ...d, characters });
+    const setParty = (characters: PartyMember[]) => {
+        setDetail(d => d && { ...d, characters });
+        void loadCampaigns();
+    };
 
     const newSession = async () => {
         setCreating(true);
@@ -257,21 +262,28 @@ export function CampaignPage({ id }: { id: string }) {
     };
 
     return (
-        <div className="flex-1">
-            <AppHeader back="/campaigns" title={campaign.name}
-                actions={<IconButton label="Edit campaign" onClick={() => setEditing(true)}><IconEdit size={16} /></IconButton>} />
-            <main className="max-w-2xl mx-auto px-4 py-6 space-y-7">
-                <StatusBanner />
-                <section className="rounded-2xl bg-surface border border-line p-4">
-                    <h1 className="font-display text-2xl text-ink">{campaign.name}</h1>
-                    {scene && <div className="mt-1 text-xs text-gold inline-flex items-center gap-1"><IconPin size={12} /> {scene.adventure !== campaign.name && `${scene.adventure} · `}{scene.location.name}</div>}
-                    {campaign.setting && <p className="text-sm text-dim mt-2 leading-relaxed whitespace-pre-wrap line-clamp-6">{campaign.setting}</p>}
-                    <div className="flex gap-3 mt-3 text-[11px] text-dim">
+        <main className="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-7">
+            <div className="flex items-center justify-between gap-2">
+                <Link to="/campaigns" className="inline-flex items-center gap-1 text-xs text-dim hover:text-ink transition-colors -ml-1 px-1 py-0.5 rounded-lg">
+                    <IconBack size={14} /><span>Campaigns</span>
+                </Link>
+                <Button size="sm" tone="ghost" onClick={() => setEditing(true)}>
+                    <IconEdit size={14} /> Edit campaign
+                </Button>
+            </div>
+
+            <StatusBanner />
+
+            <section className="rounded-2xl bg-surface border border-line p-5 space-y-4">
+                <div>
+                    <h1 className="font-display text-2xl sm:text-3xl text-ink leading-tight">{campaign.name}</h1>
+                    {scene && <div className="mt-1.5 text-xs text-gold inline-flex items-center gap-1"><IconPin size={12} /> {scene.adventure !== campaign.name && `${scene.adventure} · `}{scene.location.name}</div>}
+                    {campaign.setting && <p className="text-sm text-dim mt-2.5 leading-relaxed whitespace-pre-wrap line-clamp-6">{campaign.setting}</p>}
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 mt-3 text-[11px] text-dim">
                         <span>{party.length} in the party</span><span>{sessions.length} session{sessions.length === 1 ? '' : 's'}</span><span>Started {formatDate(campaign.created_at)}</span>
                     </div>
-                </section>
-
-                <section className="space-y-2">
+                </div>
+                <div className="pt-3 border-t border-line/70 space-y-2">
                     {live.map(s => (
                         <Button key={s.id} tone="green" size="lg" className="w-full" onClick={() => navigate(`/play/${s.id}`)}>
                             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Join “{s.title}” · {s.online} at the table
@@ -283,56 +295,60 @@ export function CampaignPage({ id }: { id: string }) {
                     {me && !party.some(c => c.id === me.id) && (
                         <p className="text-[11px] text-dim text-center">{me.name} joins the party when you sit down at the table.</p>
                     )}
-                </section>
+                </div>
+            </section>
 
-                <section>
-                    <SectionTitle>Party</SectionTitle>
-                    {party.length === 0 ? (
-                        <p className="px-4 py-5 rounded-2xl border border-dashed border-line text-dim text-sm">
-                            Nobody yet. Players join when they sit down; choose companions below.
-                        </p>
-                    ) : (
-                        <div className="space-y-2">
-                            {party.map(c => (
-                                <MemberRow key={c.id} c={c} mine={c.id === me?.id}
-                                    onRemove={async () => {
-                                        if (!await confirmDialog(<>Remove <b>{c.name}</b> from this party? They stay in your library.</>, { confirmLabel: 'Remove', danger: true })) return;
-                                        const p = await attempt(() => api.removeFromParty(campaign.id, c.id));
-                                        if (p) setParty(p);
-                                    }} />
-                            ))}
-                        </div>
-                    )}
-                    <AvailableCompanions key={campaign.id} campaignId={campaign.id} party={party} onAdded={setParty} />
-                </section>
-
-                {sessions.length > 0 && (
-                    <section>
-                        <SectionTitle>Sessions</SectionTitle>
-                        <div className="space-y-1.5">
-                            {sessions.map(s => (
-                                <SessionRow key={s.id} s={s} onDelete={async () => {
-                                    if (!await confirmDialog(<>Delete the session <b>{s.title}</b>? Its chat history is lost; the campaign's progress (location, HP, loot) stays.</>, { confirmLabel: 'Delete', danger: true })) return;
-                                    if (await attempt(() => api.deleteSession(s.id))) load();
+            <section>
+                <SectionTitle>Party</SectionTitle>
+                {party.length === 0 ? (
+                    <p className="px-4 py-5 rounded-2xl border border-dashed border-line text-dim text-sm">
+                        Nobody yet. Players join when they sit down; choose companions below.
+                    </p>
+                ) : (
+                    <div className="space-y-2">
+                        {party.map(c => (
+                            <MemberRow key={c.id} c={c} mine={c.id === me?.id}
+                                onRemove={async () => {
+                                    if (!await confirmDialog(<>Remove <b>{c.name}</b> from this party? They stay in your library.</>, { confirmLabel: 'Remove', danger: true })) return;
+                                    const p = await attempt(() => api.removeFromParty(campaign.id, c.id));
+                                    if (p) setParty(p);
                                 }} />
-                            ))}
-                        </div>
-                    </section>
+                        ))}
+                    </div>
                 )}
+                <AvailableCompanions key={campaign.id} campaignId={campaign.id} party={party} onAdded={setParty} />
+            </section>
 
+            {sessions.length > 0 && (
                 <section>
-                    <SectionTitle>Voice</SectionTitle>
-                    <VoiceSettings detail={detail} onChange={tts => setDetail(d => d && { ...d, tts })} />
+                    <SectionTitle>Sessions</SectionTitle>
+                    <div className="space-y-1.5">
+                        {sessions.map(s => (
+                            <SessionRow key={s.id} s={s} onDelete={async () => {
+                                if (!await confirmDialog(<>Delete the session <b>{s.title}</b>? Its chat history is lost; the campaign's progress (location, HP, loot) stays.</>, { confirmLabel: 'Delete', danger: true })) return;
+                                if (await attempt(() => api.deleteSession(s.id))) load();
+                            }} />
+                        ))}
+                    </div>
                 </section>
+            )}
 
-                <section className="pt-4 border-t border-line">
-                    <Button tone="danger" size="sm" onClick={async () => {
-                        if (!await confirmDialog(<>Delete <b>{campaign.name}</b> and all its sessions? Characters stay in your library.</>, { confirmLabel: 'Delete campaign', danger: true })) return;
-                        if (await attempt(() => api.deleteCampaign(campaign.id))) navigate('/campaigns');
-                    }}><IconTrash size={14} /> Delete campaign</Button>
-                </section>
-            </main>
-            {editing && <EditCampaign detail={detail} onClose={() => setEditing(false)} onSaved={load} />}
-        </div>
+            <section>
+                <SectionTitle>Voice</SectionTitle>
+                <VoiceSettings detail={detail} onChange={tts => setDetail(d => d && { ...d, tts })} />
+            </section>
+
+            <section className="pt-4 border-t border-line">
+                <Button tone="danger" size="sm" onClick={async () => {
+                    if (!await confirmDialog(<>Delete <b>{campaign.name}</b> and all its sessions? Characters stay in your library.</>, { confirmLabel: 'Delete campaign', danger: true })) return;
+                    if (await attempt(() => api.deleteCampaign(campaign.id))) {
+                        void loadCampaigns();
+                        navigate('/campaigns');
+                    }
+                }}><IconTrash size={14} /> Delete campaign</Button>
+            </section>
+
+            {editing && <EditCampaign detail={detail} onClose={() => setEditing(false)} onSaved={() => { load(); void loadCampaigns(); }} />}
+        </main>
     );
 }
