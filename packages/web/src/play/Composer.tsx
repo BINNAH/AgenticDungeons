@@ -98,12 +98,13 @@ export function Composer({ sessionId }: { sessionId: string }) {
                     </div>
                 )}
                 {waitingOn && <div className="col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
-                <div className="flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim sm:w-20">
+                <div className="flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
                     {me.length ? (
-                        <>
-                            <span className="flex flex-wrap justify-center gap-1">{me.map(c => <Avatar key={c.id} name={c.name} url={c.portraitUrl} size="md" className="border-bg" />)}</span>
-                            <span className="w-full truncate" title={`as ${me.map(c => c.name).join(' & ')}`}>as <span className="text-ink font-medium">{me.map(c => c.name).join(' & ')}</span></span>
-                        </>
+                        me.map(c => (
+                            <span key={c.id} title={c.name} role="img" aria-label={c.name}>
+                                <Avatar name={c.name} url={c.portraitUrl} size="lg" className="border-bg" />
+                            </span>
+                        ))
                     ) : (
                         <span>Watching</span>
                     )}
