@@ -35,9 +35,20 @@ function SessionStatus() {
     </div>;
 }
 
-export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings }: {
+export interface SessionPanelItem {
+    id: string;
+    label: string;
+    icon: ReactNode;
+    active: boolean;
+    controlsId?: string;
+    ariaLabel: string;
+    onSelect: (launcher: HTMLButtonElement) => void;
+}
+
+export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelItems }: {
     menuOpen: boolean; setMenuOpen: (open: boolean) => void;
     onOpenSettings?: () => void;
+    panelItems?: SessionPanelItem[];
 }) {
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
@@ -95,6 +106,17 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings }: {
                 {campaignName && session && <span title={session}>{session}</span>}
             </div>
             <SidebarButton label="Back to the campaign" icon={<IconBack size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}` : '/campaigns')}>Back to campaign</SidebarButton>
+            {panelItems && panelItems.length > 0 && (
+                <nav className="session-sidebar-panels" aria-label="Session views">
+                    {panelItems.map(item => (
+                        <SidebarButton key={item.id} label={item.ariaLabel} icon={item.icon}
+                            aria-controls={item.active ? item.controlsId : undefined} aria-expanded={item.active}
+                            onClick={event => item.onSelect(event.currentTarget)}>
+                            {item.label}
+                        </SidebarButton>
+                    ))}
+                </nav>
+            )}
             <div className="session-sidebar-footer">
                 {ttsServer && ttsEnabled && <SidebarButton label={voice ? 'Mute the DM voice' : 'Hear the DM voice'}
                     icon={voice ? <IconVolume size={17} /> : <IconMute size={17} />} aria-pressed={voice}

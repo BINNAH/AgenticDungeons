@@ -7,6 +7,7 @@ import { StrictMode, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { create } from 'zustand';
 import '../../src/index.css';
+import { IconUser, IconUsers } from '../../src/components/icons';
 import { PlaySurface } from '../../src/play/PlaySurface';
 import { SessionPanel } from '../../src/play/SessionPanel';
 import { TablePanel } from '../../src/play/TablePanel';
@@ -154,10 +155,10 @@ function Fixture() {
         {ready && <div className="shrink-0 px-3 py-1 text-xs bg-surface2"><button type="button" disabled={!!ready.entries.find(e => e.name === 'Seren')?.result}
             onClick={() => usePlay.getState().rollInitiative(ready.id, 'Seren')}>Simulate Seren’s roll on another device</button></div>}
         <PlaySurface sessionId="battlefield-fixture" onClosePanel={closePanel}
-            panelControls={<>
-                <button type="button" className="composer-panel-button" onClick={() => setPanel(panel === 'table' ? null : 'table')}>Table</button>
-                <button type="button" className="composer-panel-button" onClick={() => setPanel(character ? null : 'Aria')}>Character</button>
-            </>}
+            panelItems={[
+                { id: 'table', label: 'Table', icon: <IconUsers size={17} />, active: panel === 'table', controlsId: 'fixture-panel', ariaLabel: 'Toggle table', onSelect: () => setPanel(panel === 'table' ? null : 'table') },
+                { id: 'character', label: 'Character', icon: <IconUser size={17} />, active: !!character, controlsId: 'fixture-panel', ariaLabel: 'Toggle character', onSelect: () => setPanel(character ? null : 'Aria') },
+            ]}
             panel={panel && <SessionPanel id="fixture-panel" title={character?.name ?? 'Your table'} onClose={closePanel}>
                 {character ? <CharacterSheet character={character} /> : <div className="p-3"><TablePanel onOpenCharacter={setPanel} /></div>}
             </SessionPanel>} />

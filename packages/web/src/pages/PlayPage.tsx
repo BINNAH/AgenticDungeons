@@ -7,7 +7,7 @@ import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { Button, IconButton, Modal, Toggle } from '../components/ui';
 import { SessionPanel } from '../play/SessionPanel';
 import { TablePanel } from '../play/TablePanel';
-import { PlaySurface } from '../play/PlaySurface';
+import { PlaySurface, type SessionPanelItem } from '../play/PlaySurface';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
@@ -86,7 +86,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const dismissPanel = useCallback(() => setPanel(null), []);
     const closePanel = useCallback(() => {
         dismissPanel();
-        launcher.current?.focus();
+        if (launcher.current?.isConnected && launcher.current.getClientRects().length) launcher.current.focus();
     }, [dismissPanel]);
 
     useEffect(() => {
@@ -105,20 +105,32 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const mine = party.find(c => myIds.includes(c.id));
     const openCharacter = (id: string) => setPanel({ kind: 'character', characterId: id });
     const showingTable = !!panel && !character;
-    const panelControls = <>
-        <button type="button" className="composer-panel-button" aria-controls={panel ? panelId : undefined}
-            aria-expanded={showingTable} aria-label={showingTable ? 'Close table details' : 'Open table details'}
-            onClick={event => {
-                launcher.current = event.currentTarget;
+    const panelItems: SessionPanelItem[] = [
+        {
+            id: 'table',
+            label: 'Table',
+            icon: <IconUsers size={17} />,
+            active: showingTable,
+            controlsId: panelId,
+            ariaLabel: showingTable ? 'Close table details' : 'Open table details',
+            onSelect: button => {
+                launcher.current = button;
                 if (showingTable) closePanel(); else setPanel({ kind: 'table' });
-            }}><IconUsers size={15} /> Table</button>
-        {(mine || character) && <button type="button" className="composer-panel-button" aria-controls={panel ? panelId : undefined}
-            aria-expanded={!!character} aria-label={character ? 'Close character sheet' : 'Open your character sheet'}
-            onClick={event => {
-                launcher.current = event.currentTarget;
+            },
+        },
+        ...((mine || character) ? [{
+            id: 'character',
+            label: 'Character',
+            icon: <IconUser size={17} />,
+            active: !!character,
+            controlsId: panelId,
+            ariaLabel: character ? 'Close character sheet' : 'Open your character sheet',
+            onSelect: (button: HTMLButtonElement) => {
+                launcher.current = button;
                 if (character) closePanel(); else if (mine) openCharacter(mine.id);
-            }}><IconUser size={15} /> Character</button>}
-    </>;
+            },
+        }] : []),
+    ];
 
     if (loadError) {
         return (
@@ -131,7 +143,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
-            <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => setSettingsOpen(true)} panelControls={panelControls} onClosePanel={dismissPanel}
+            <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => setSettingsOpen(true)} panelItems={panelItems} onClosePanel={dismissPanel}
                 panel={panel && <SessionPanel id={panelId} title={character?.name ?? 'Your table'} onClose={closePanel}
                     actions={character && <>
                         <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>

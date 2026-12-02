@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { IconChat, IconSword } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { usePlay } from '../store/play';
@@ -7,16 +8,21 @@ import { SessionIntro, Transcript } from './ChatView';
 import { Composer, SeatBar } from './Composer';
 import { InitiativeReady, PlayerRoll } from './PlayerRoll';
 import { completedEncounters, type Encounter } from './encounters';
-import { SessionSidebar } from './SessionSidebar';
+import { SessionSidebar, type SessionPanelItem } from './SessionSidebar';
 import './play-surface.css';
 
+export type { SessionPanelItem };
+
 /** Battle takes the stage while story, table, and character share one side panel. */
-export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings, onClosePanel }: {
-    sessionId: string; panel?: ReactNode; panelControls?: ReactNode; onOpenSettings?: () => void; onClosePanel?: () => void;
+export function PlaySurface({ sessionId, panel, panelItems, onOpenSettings, onClosePanel }: {
+    sessionId: string; panel?: ReactNode; panelItems?: SessionPanelItem[]; onOpenSettings?: () => void; onClosePanel?: () => void;
 }) {
     const loading = usePlay(s => s.loading);
     const items = usePlay(s => s.items);
     const say = usePlay(s => s.say);
+    const playerRoll = usePlay(s => s.playerRoll);
+    const initiative = usePlay(s => s.initiative);
+    const needsAttention = !!playerRoll || !!initiative;
     const battle = useBattlePresentation();
     const liveAvailable = !!battle && !loading;
     const [replayState, setReplayState] = useState<{ key: string; run: number } | null>(null);
@@ -69,38 +75,62 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings, o
 
     return (
         <div className="play-layout">
-            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} />
-            <main className="play-surface" inert={menuOpen}>
-                <div className={cx('play-workspace', battleView && 'is-battle', !!panel && 'has-panel')}>
-                    <div className="play-stage" hidden={!battleView}>
-                        <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
-                            onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
-                            className="play-content is-combat">
-                            <div className="play-battle" hidden={!battleView || !!replay}>
-                                {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onBack={backToStory} storyId={`${id}-story`} />}
-                            </div>
-                            {replay && replayState && <div className="play-battle" hidden={!battleView}>
-                                <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
-                            </div>}
-                        </div>
-                    </div>
-                    <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && !!panel} aria-label="Session story" tabIndex={-1}>
-                        <div className="play-chat">
-                            {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
-                                : !items.length ? <SessionIntro onPick={say} />
-                                    : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
-                        </div>
-                    </section>
+            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={panelItems} />
+            <div className="play-main" inert={menuOpen}>
+                <div className={cx('play-body', !!panel && 'has-panel')}>
                     {panel}
+                    <main className="play-surface">
+                        <div className={cx('play-workspace', battleView && 'is-battle')}>
+                            <div className="play-stage" hidden={!battleView}>
+                                <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
+                                    onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
+                                    className="play-content is-combat">
+                                    <div className="play-battle" hidden={!battleView || !!replay}>
+                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onBack={backToStory} storyId={`${id}-story`} />}
+                                    </div>
+                                    {replay && replayState && <div className="play-battle" hidden={!battleView}>
+                                        <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
+                                    </div>}
+                                </div>
+                            </div>
+                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && !!panel} aria-label="Session story" tabIndex={-1}>
+                                <div className="play-chat">
+                                    {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
+                                        : !items.length ? <SessionIntro onPick={say} />
+                                            : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
+                                </div>
+                            </section>
+                        </div>
+                        <DiceTray />
+                        {!replay && <>
+                            {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
+                            <PlayerRoll />
+                            <SeatBar />
+                            <Composer key={sessionId} sessionId={sessionId} />
+                        </>}
+                    </main>
                 </div>
-                <DiceTray />
-                {!replay && <>
-                    {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
-                    <PlayerRoll />
-                    <SeatBar />
-                    <Composer key={sessionId} sessionId={sessionId} panelControls={panelControls} />
-                </>}
-            </main>
+                {panelItems && panelItems.length > 0 && (
+                    <nav className="session-bottom-bar" aria-label="Session views">
+                        <button type="button" className="session-bottom-tab" aria-current={!panel ? 'page' : undefined}
+                            aria-label={!!panel && needsAttention ? `${battleView ? 'Battle' : 'Story'} (roll waiting)` : undefined}
+                            onClick={() => onClosePanel?.()}>
+                            {battleView ? <IconSword size={17} /> : <IconChat size={17} />}
+                            <span>{battleView ? 'Battle' : 'Story'}</span>
+                            {!!panel && needsAttention && <span className="session-bottom-dot" aria-hidden="true" />}
+                        </button>
+                        {panelItems.map(item => (
+                            <button key={item.id} type="button" className="session-bottom-tab"
+                                aria-current={item.active ? 'page' : undefined}
+                                aria-controls={item.active ? item.controlsId : undefined}
+                                onClick={event => { if (!item.active) item.onSelect(event.currentTarget); }}>
+                                {item.icon}
+                                <span>{item.label}</span>
+                            </button>
+                        ))}
+                    </nav>
+                )}
+            </div>
         </div>
     );
 }

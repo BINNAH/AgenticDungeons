@@ -4,7 +4,7 @@
  * played on another device, or they've died), you watch until you choose
  * another.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { IconMic, IconStop, IconSend } from '../components/icons';
 import { Avatar, Button, cx } from '../components/ui';
 import { useApp } from '../store/app';
@@ -32,7 +32,7 @@ export function SeatBar() {
     );
 }
 
-export function Composer({ sessionId, panelControls }: { sessionId: string; panelControls?: ReactNode }) {
+export function Composer({ sessionId }: { sessionId: string }) {
     const say = usePlay(s => s.say);
     const abort = usePlay(s => s.abort);
     const busy = usePlay(s => s.busy);
@@ -90,7 +90,7 @@ export function Composer({ sessionId, panelControls }: { sessionId: string; pane
                 : dictation.notice;
 
     return (
-        <div className="shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
+        <div className="play-composer shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
             <div className="max-w-3xl mx-auto">
                 {dm && !dm.ready && (
                     <div className="mb-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
@@ -158,7 +158,6 @@ export function Composer({ sessionId, panelControls }: { sessionId: string; pane
                             <IconSend size={16} />
                         </button>
                     </div>
-                    {panelControls && <div className="composer-panel-controls" role="group" aria-label="Session panels">{panelControls}</div>}
                 </div>
                 {(voiceHelp || voiceStatus) && (
                     <div className="px-2 pt-1.5 text-xs text-dim">
