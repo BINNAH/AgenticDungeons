@@ -112,8 +112,8 @@ export const api = {
         input: { voice: string; style?: string; speed?: number; text?: string },
     ) => request<{ url: string; speed: number }>('POST', `/campaigns/${campaignId}/voice-preview`, input),
     narrate,
-    narratePlayer: (campaignId: string, playerSpeechId: string, mode: 'dialogue' | 'whole', onClip: (clip: NarrationClip) => void, signal?: AbortSignal) =>
-        readNarration(campaignId, { playerSpeechId, mode }, onClip, signal),
+    narratePlayer: (campaignId: string, playerSpeechId: string, onClip: (clip: NarrationClip) => void, signal?: AbortSignal) =>
+        readNarration(campaignId, { playerSpeechId }, onClip, signal),
 
     openConversation: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),

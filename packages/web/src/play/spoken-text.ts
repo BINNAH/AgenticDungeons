@@ -42,27 +42,47 @@ function findWords(haystack: string, needle: string, from = 0): number {
     return -1;
 }
 
+export interface SpokenPassage {
+    block: number;
+    beat?: number;
+    highlight: SpokenHighlight;
+}
+
 /** Follow previous clips through the blocks; identical dialogue must not light up every speaker. */
-export function spokenPassage(blocks: DmBlock[], speech: ActiveSpeech | null, onlyBlock?: number): { block: number; highlight: SpokenHighlight } | null {
+export function spokenPassage(blocks: DmBlock[], speech: ActiveSpeech | null, onlyBlock?: number): SpokenPassage | null {
     if (!speech) return null;
-    const texts = blocks.map(block => normalized(block.text, true).value);
-    let blockIndex = onlyBlock ?? 0;
+    const segments: { block: number; beat?: number; speaker?: string; text: string }[] = [];
+    for (let i = 0; i < blocks.length; i++) {
+        if (onlyBlock !== undefined && i !== onlyBlock) continue;
+        const block = blocks[i];
+        if (block.kind === 'narration') {
+            segments.push({ block: i, text: normalized(block.text, true).value });
+        } else {
+            const speaker = block.speaker.toLowerCase();
+            for (let b = 0; b < block.beats.length; b++) {
+                segments.push({ block: i, beat: b, speaker, text: normalized(block.beats[b].text, true).value });
+            }
+        }
+    }
+    let segIndex = 0;
     let from = 0;
-    let result: { block: number; highlight: SpokenHighlight } | null = null;
+    let result: SpokenPassage | null = null;
     for (const clip of [...speech.previous, speech]) {
         result = null;
         const needle = normalized(clip.text).value;
-        for (let i = blockIndex; i < blocks.length; i++) {
-            if (onlyBlock !== undefined && i !== onlyBlock) break;
-            const block = blocks[i];
-            const speaker = block.kind === 'dialogue' ? block.speaker.toLowerCase() : undefined;
-            if (speaker !== clip.speaker?.toLowerCase()) continue;
-            const at = findWords(texts[i], needle, i === blockIndex ? from : 0);
+        for (let i = segIndex; i < segments.length; i++) {
+            const seg = segments[i];
+            if (seg.speaker !== clip.speaker?.toLowerCase()) continue;
+            const at = findWords(seg.text, needle, i === segIndex ? from : 0);
             if (at < 0) continue;
             let occurrence = 0;
-            for (let earlier = findWords(texts[i], needle); earlier >= 0 && earlier < at; earlier = findWords(texts[i], needle, earlier + needle.length)) occurrence++;
-            result = { block: i, highlight: { text: clip.text, occurrence } };
-            blockIndex = i;
+            for (let earlier = findWords(seg.text, needle); earlier >= 0 && earlier < at; earlier = findWords(seg.text, needle, earlier + needle.length)) occurrence++;
+            result = {
+                block: seg.block,
+                ...(seg.beat !== undefined ? { beat: seg.beat } : {}),
+                highlight: { text: clip.text, occurrence },
+            };
+            segIndex = i;
             from = at + needle.length;
             break;
         }

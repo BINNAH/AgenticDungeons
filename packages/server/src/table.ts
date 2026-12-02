@@ -40,7 +40,7 @@ import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
 import { rollerAppearance, withDiceAppearance } from './dice-appearance';
-import { interpretPlayerSpeech, type PlayerSpeech } from './tts/player-speech';
+import type { PlayerSpeech } from './tts/player-speech';
 
 export interface TableDeps {
     db: GameDB;
@@ -89,7 +89,7 @@ export class Table {
     private illustratedThisTurn = false;
     private initiative: InitiativeGate | null = null;
     private playerRoll: PlayerRollGate | null = null;
-    private speechAbort: AbortController | null = null;
+    private turnAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
@@ -347,7 +347,7 @@ export class Table {
     }
 
     abort(): void {
-        this.speechAbort?.abort();
+        this.turnAbort?.abort();
         this.agent?.abort();
         this.initiative?.cancel();
         this.playerRoll?.cancel();
@@ -368,7 +368,7 @@ export class Table {
     }
 
     private async waitForPlayerRoll(toolCallId: string, request: PlayerRollRequest): Promise<void> {
-        if (this.speechAbort?.signal.aborted) throw new Error('Turn stopped. Ask for the action again when you are ready.');
+        if (this.turnAbort?.signal.aborted) throw new Error('Turn stopped. Ask for the action again when you are ready.');
         const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
         if (!ownerOf(request.characterId)) return;
         const gate = new PlayerRollGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'player_roll', prompt }));
@@ -571,25 +571,15 @@ export class Table {
             return;
         }
 
-        const speechAbort = new AbortController();
+        const turnAbort = new AbortController();
         for (const id of db.startCampaign(this.campaignId)) {
             this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(id)! });
         }
-        this.speechAbort = speechAbort;
-        const recentConversation = toTranscript(agent.state.messages.slice(-12))
-            .filter(entry => entry.kind === 'player' || entry.kind === 'dm').slice(-6)
-            .map(entry => ({ speaker: entry.kind === 'player' ? entry.speaker : 'Dungeon Master', text: entry.text.slice(-1500) }));
-        // Multi-character seats must be explicit about who speaks; never guess an identity from model output.
-        const speech: PlayerSpeech | null = characterIds.length === 1 ? {
-            id: messageId, characterId: characterIds[0],
-            ...await interpretPlayerSpeech(text,
-                this.deps.tts && db.isTtsEnabled(this.campaignId) ? llm : null, speechAbort.signal, recentConversation),
-        } : null;
-        if (speechAbort.signal.aborted) {
-            this.speechAbort = null;
-            this.broadcast({ type: 'dm_error', error: 'Turn stopped before the DM responded.' });
-            return;
-        }
+        this.turnAbort = turnAbort;
+        // Multi-character seats don't guess a single character voice.
+        const speech: PlayerSpeech | null = characterIds.length === 1
+            ? { id: messageId, characterId: characterIds[0] }
+            : null;
         if (speech) {
             store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
             this.broadcast({ type: 'player_speech', speech });
@@ -601,17 +591,14 @@ export class Table {
 
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
-            let stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
-            const note = speech?.inputMode === 'ooc' ? 'This player message is out of character; do not treat it as spoken dialogue or an action.'
-                : speech?.dialogue.length ? 'The player dialogue in this message is voiced separately. Respond without repeating it or inventing extra lines for their character.' : '';
-            if (note) stateNote = stateNote.replace('</game-state>', `${note}\n</game-state>`);
+            const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
             await agent.prompt(playerMessageForModel(speaker, text, stateNote));
         } catch (err) {
             this.broadcast({ type: 'dm_error', error: (err as Error).message });
         } finally {
             unsubscribe();
             this.turn = undefined;
-            this.speechAbort = null;
+            this.turnAbort = null;
             this.illustratedThisTurn = false;
             narration?.flush();
             store.saveMessages(this.sessionId, agent.state.messages);

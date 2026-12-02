@@ -11,7 +11,7 @@ import type { CampaignDetail, PartyMember } from '../lib/types';
 import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
-import { useSettings, type BattleRollAdvance, type DiceMode, type PlayerVoiceMode } from '../store/settings';
+import { useSettings, type BattleRollAdvance, type DiceMode } from '../store/settings';
 import { CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
 import { IconDice, IconEdit, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
@@ -89,23 +89,12 @@ function AudioSection() {
                 />
                 <SettingRow
                     label="Player voices"
-                    hint="Hear each player in their character’s selected voice. Out-of-character messages stay silent."
-                    control={
-                        <select
-                            aria-label="Player voices"
-                            value={s.playerVoice}
-                            onChange={e => { s.set({ playerVoice: e.target.value as PlayerVoiceMode }); browserPlayer.unlock(); }}
-                            className="bg-bg border border-line rounded-lg px-2.5 py-1.5 text-sm text-ink"
-                        >
-                            <option value="dialogue">Dialogue only</option>
-                            <option value="whole">Whole message</option>
-                            <option value="off">Off</option>
-                        </select>
-                    }
+                    hint="Hear each player’s messages in their character’s selected voice."
+                    control={<Toggle label="Player voices" checked={s.playerVoice} onChange={v => { s.set({ playerVoice: v }); if (v) browserPlayer.unlock(); }} />}
                 />
                 <SettingRow
                     label="Hear my character"
-                    hint="Play your own submitted dialogue on this device too."
+                    hint="Play your own messages on this device too."
                     control={<Toggle label="Hear my character" checked={s.hearSelf} onChange={v => s.set({ hearSelf: v })} />}
                 />
                 <SettingRow

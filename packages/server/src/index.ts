@@ -19,5 +19,5 @@ export { createComfyUi, fillWorkflow, DEFAULT_WORKFLOW_PATH, type ImageProvider,
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
 export type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, ScenePicture, ServerMessage, PlayerInfo } from './protocol';
-export type { PlayerInputMode, PlayerSpeech } from './tts/player-speech';
+export type { PlayerSpeech } from './tts/player-speech';
 export { describeScene, describeStartLocation, type SceneView, type StartLocation } from './scene';

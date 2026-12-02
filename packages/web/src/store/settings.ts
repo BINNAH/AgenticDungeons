@@ -8,12 +8,12 @@ import { diceThemes, type DiceTheme } from '../dice/themes';
 export type DiceMode = 'full' | 'quick' | 'off';
 /** confirm: pause after each battle roll with a Continue button; auto: advance after a brief hold. */
 export type BattleRollAdvance = 'confirm' | 'auto';
-export type PlayerVoiceMode = 'dialogue' | 'whole' | 'off';
 
 interface Settings {
     /** Play the DM's narration on this device. */
     voice: boolean;
-    playerVoice: PlayerVoiceMode;
+    /** Play player messages in their character's voice on this device. */
+    playerVoice: boolean;
     hearSelf: boolean;
     /** Synthesized sound effects (dice, hits, victory). */
     sfx: boolean;
@@ -25,7 +25,7 @@ interface Settings {
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, playerVoice: 'dialogue' as PlayerVoiceMode, hearSelf: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
+const defaults = { voice: true, playerVoice: true, hearSelf: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
 
 function load(): typeof defaults {
     try {
@@ -33,7 +33,7 @@ function load(): typeof defaults {
         return { ...defaults, ...saved,
             diceTheme: Object.hasOwn(diceThemes, saved.diceTheme) ? saved.diceTheme : 'obsidian',
             battleRollAdvance: ['confirm', 'auto'].includes(saved.battleRollAdvance) ? saved.battleRollAdvance : 'confirm',
-            playerVoice: ['dialogue', 'whole', 'off'].includes(saved.playerVoice) ? saved.playerVoice : 'dialogue',
+            playerVoice: typeof saved.playerVoice === 'boolean' ? saved.playerVoice : saved.playerVoice !== 'off',
             hearSelf: typeof saved.hearSelf === 'boolean' ? saved.hearSelf : true };
     } catch {
         return defaults;

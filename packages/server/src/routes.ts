@@ -322,15 +322,11 @@ export function createRoutes(deps: RouteDeps): Router {
             if (!db.isTtsEnabled(campaign.id)) throw new HttpError(400, 'Enable voice in campaign settings to hear player messages.');
             const character = characterOr404(saved.characterId);
             characterId = character.id;
-            if (!['dialogue', 'whole'].includes(req.body.mode)) throw new HttpError(400, 'Choose dialogue or whole-message playback.');
-            const lines = saved.inputMode === 'ooc' ? [] : req.body.mode === 'whole' ? [{ text: saved.text }] : saved.dialogue;
             chunks = [];
-            for (const line of lines) {
-                // Player text is never interpreted as DM speaker markup.
-                const chunker = new SentenceChunker(text => chunks.push({ text, speaker: character.name, direction: line.direction }));
-                chunker.push(line.text);
-                chunker.flush();
-            }
+            // Player text is never interpreted as DM speaker markup.
+            const chunker = new SentenceChunker(text => chunks.push({ text, speaker: character.name }));
+            chunker.push(saved.text);
+            chunker.flush();
         } else {
             chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
         }

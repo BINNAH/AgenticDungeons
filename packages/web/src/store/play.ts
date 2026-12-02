@@ -49,7 +49,7 @@ useSettings.subscribe((s, prev) => {
     }
     const latestPlayer = [...usePlay.getState().items].reverse().find(item => item.kind === 'player');
     const ownTurn = latestPlayer?.kind === 'player' && latestPlayer.playerId === socket.playerId;
-    if (s.playerVoice !== prev.playerVoice || (prev.hearSelf && !s.hearSelf && ownTurn)) {
+    if ((prev.playerVoice && !s.playerVoice) || (prev.hearSelf && !s.hearSelf && ownTurn)) {
         liveNarration.cancelPlayer();
         narration.discard(isPlayer);
     }
@@ -122,7 +122,7 @@ interface PlayState {
     abort(): void;
     /** Read a DM message aloud (again), stopping whatever was playing. */
     narrate(key: string, text: string): void;
-    narratePlayer(key: string, speech: PlayerSpeech, mode: 'dialogue' | 'whole'): void;
+    narratePlayer(key: string, speech: PlayerSpeech): void;
     /** Stop reading aloud. */
     stopNarration(): void;
     /** A rolling combat card just showed `name` at `hp`: show it in the panel too, ahead of the held-back state. */
@@ -301,14 +301,13 @@ export const usePlay = create<PlayState>((set, get) => {
                     const settings = useSettings.getState();
                     const player = [...state.items].reverse().find(item => item.kind === 'player');
                     const speech = player?.kind === 'player' ? player.speech : undefined;
-                    const mode = settings.playerVoice;
                     const mine = player?.kind === 'player' && player.playerId === socket.playerId;
-                    const shouldSpeak = state.ttsEnabled && speech && speech.id === liveTurnId && speech.inputMode !== 'ooc'
-                        && mode !== 'off' && (settings.hearSelf || !mine) && (mode === 'whole' || speech.dialogue.length > 0);
+                    const shouldSpeak = state.ttsEnabled && speech && speech.id === liveTurnId
+                        && settings.playerVoice && (settings.hearSelf || !mine);
                     const campaignId = state.campaignId;
                     liveNarration.start(liveTurnId, shouldSpeak && campaignId ? {
                         key: speech.id,
-                        read: (onClip, signal) => api.narratePlayer(campaignId, speech.id, mode, onClip, signal),
+                        read: (onClip, signal) => api.narratePlayer(campaignId, speech.id, onClip, signal),
                     } : undefined);
                 }
                 set({ dmActive: true });
@@ -444,13 +443,13 @@ export const usePlay = create<PlayState>((set, get) => {
                 .finally(() => narration.end(ticket));
         },
 
-        narratePlayer(key, speech, mode) {
+        narratePlayer(key, speech) {
             const campaignId = get().campaignId;
             if (!campaignId) return;
             browserPlayer.unlock();
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
-            api.narratePlayer(campaignId, speech.id, mode, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
+            api.narratePlayer(campaignId, speech.id, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
                 .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
                 .finally(() => narration.end(ticket));
         },

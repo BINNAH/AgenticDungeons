@@ -5,9 +5,14 @@
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
 
+export interface DialogueBeat {
+    text: string;
+    direction?: string;
+}
+
 export type DmBlock =
     | { kind: 'narration'; text: string }
-    | { kind: 'dialogue'; speaker: string; text: string; direction?: string };
+    | { kind: 'dialogue'; speaker: string; beats: DialogueBeat[] };
 
 const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
 /** `**Name:** "..."` or `**Name:** *(tone)* "..."` */
@@ -45,7 +50,8 @@ export function parseDialogueLine(line: string): { speaker: string; text: string
 
 /**
  * Split DM markdown into narration blocks and spoken NPC dialogue callouts.
- * Consecutive lines spoken by the same character merge into one callout.
+ * Consecutive lines spoken by the same character merge into one callout,
+ * preserving each distinct stage direction as its own beat inside the card.
  */
 export function splitDialogueBlocks(raw: string): DmBlock[] {
     if (!raw.trim()) return [];
@@ -73,18 +79,24 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
         if (dialogue) {
             flushNarration();
             const prev = blocks.at(-1);
-            if (
-                prev?.kind === 'dialogue'
-                && prev.speaker.toLowerCase() === dialogue.speaker.toLowerCase()
-                && prev.direction === dialogue.direction
-            ) {
-                prev.text = `${prev.text}\n\n${dialogue.text}`;
+            if (prev?.kind === 'dialogue' && prev.speaker.toLowerCase() === dialogue.speaker.toLowerCase()) {
+                const lastBeat = prev.beats.at(-1);
+                if (lastBeat && lastBeat.direction === dialogue.direction) {
+                    lastBeat.text = `${lastBeat.text}\n\n${dialogue.text}`;
+                } else {
+                    prev.beats.push({
+                        text: dialogue.text,
+                        ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                    });
+                }
             } else {
                 blocks.push({
                     kind: 'dialogue',
                     speaker: dialogue.speaker,
-                    text: dialogue.text,
-                    ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                    beats: [{
+                        text: dialogue.text,
+                        ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                    }],
                 });
             }
             continue;
@@ -103,15 +115,18 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
 /**
  * Rebuild `**Speaker:** "..."` (or `**Speaker** *(direction)*: "..."`) lines for
  * one dialogue block so replaying a single character card routes through the
- * server's NarrationChunker with that character's voice and direction (and hits
- * the audio cache).
+ * server's NarrationChunker with that character's voice and per-beat directions
+ * (and hits the audio cache).
  */
-export function dialogueVoiceText(speaker: string, text: string, direction?: string): string {
-    const prefix = direction ? `**${speaker}** *(${direction})*:` : `**${speaker}:**`;
-    return text
-        .split(/\n{2,}/)
-        .map(part => part.trim())
-        .filter(Boolean)
-        .map(part => `${prefix} ${part}`)
+export function dialogueVoiceText(speaker: string, beats: DialogueBeat[]): string {
+    return beats
+        .flatMap(({ text, direction }) => {
+            const prefix = direction ? `**${speaker}** *(${direction})*:` : `**${speaker}:**`;
+            return text
+                .split(/\n{2,}/)
+                .map(part => part.trim())
+                .filter(Boolean)
+                .map(part => `${prefix} ${part}`);
+        })
         .join('\n');
 }

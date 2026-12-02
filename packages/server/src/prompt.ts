@@ -38,7 +38,7 @@ export function toTranscript(messages: AgentMessage[], speech: SavedPlayerSpeech
             const match = body.match(PLAYER_LINE);
             const saved = speechByIndex.get(messageIndex);
             const metadata = saved && saved.text === (match?.[2] ?? body)
-                ? { id: saved.id, characterId: saved.characterId, inputMode: saved.inputMode, dialogue: saved.dialogue } : undefined;
+                ? { id: saved.id, characterId: saved.characterId } : undefined;
             out.push({ kind: 'player', speaker: match?.[1] ?? 'Player', text: match?.[2] ?? body, timestamp: m.timestamp,
                 ...(metadata ? { speech: metadata } : {}) });
         } else if (m.role === 'assistant') {

@@ -27,17 +27,17 @@ beforeEach(async () => {
     vi.clearAllMocks(); mocks.played.length = 0; mocks.finish.length = 0;
     mocks.session.mockResolvedValue({ session: { campaign_id: 'camp', title: 'Voices' }, transcript: [], busy: false });
     mocks.campaign.mockResolvedValue({ campaign: { name: 'Campaign' }, characters: [], gameState: { combat: null, enemies: [] }, scene: null, tts: { enabled: true } });
-    mocks.narratePlayer.mockImplementation(async (_campaign, _speech, _mode, emit: (clip: NarrationClip) => void) => {
-        emit({ index: 0, text: 'Hello', speaker: 'Aria', url: 'player' });
+    mocks.narratePlayer.mockImplementation(async (_campaign, _speech, emit: (clip: NarrationClip) => void) => {
+        emit({ index: 0, text: 'I say Hello', speaker: 'Aria', url: 'player' });
     });
-    useSettings.setState({ voice: true, playerVoice: 'dialogue', hearSelf: true, dice: 'off', sfx: false });
+    useSettings.setState({ voice: true, playerVoice: true, hearSelf: true, dice: 'off', sfx: false });
     await usePlay.getState().open('session');
 });
 afterEach(() => { usePlay.getState().close(); setDictationActive(false); });
 
 function turn(id = 'turn', playerId = 'alice', speech: Partial<PlayerSpeech> = {}) {
     mocks.receive({ type: 'player_message', messageId: id, playerId, speaker: 'Aria', text: 'I say Hello', portraitUrl: null, timestamp: 1 });
-    mocks.receive({ type: 'player_speech', speech: { id, characterId: 'character', inputMode: 'auto', dialogue: [{ text: 'Hello' }], ...speech } });
+    mocks.receive({ type: 'player_speech', speech: { id, characterId: 'character', ...speech } });
     mocks.receive({ type: 'dm_start', turnId: id });
     mocks.receive({ type: 'text_delta', delta: 'Welcome.' });
     mocks.receive({ type: 'tts', turnId: id, index: 0, segment: 0, text: 'Welcome.', url: 'dm' });
@@ -45,12 +45,12 @@ function turn(id = 'turn', playerId = 'alice', speech: Partial<PlayerSpeech> = {
 
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
-it('defaults to the player dialogue before the DM and stores replay metadata in the transcript', async () => {
+it('plays the player message before the DM and stores replay metadata in the transcript', async () => {
     turn(); await settle();
-    expect(mocks.narratePlayer).toHaveBeenCalledWith('camp', 'turn', 'dialogue', expect.any(Function), expect.any(AbortSignal));
+    expect(mocks.narratePlayer).toHaveBeenCalledWith('camp', 'turn', expect.any(Function), expect.any(AbortSignal));
     expect(mocks.played).toEqual(['player']);
     expect(usePlay.getState().items[0]).toMatchObject({ key: 'turn', speech: { characterId: 'character' } });
-    expect(useNarration.getState().speech).toMatchObject({ text: 'Hello', speaker: 'Aria' });
+    expect(useNarration.getState().speech).toMatchObject({ text: 'I say Hello', speaker: 'Aria' });
     mocks.finish[0]();
     expect(mocks.played).toEqual(['player', 'dm']);
     expect(useNarration.getState().speech).toMatchObject({ text: 'Welcome.', previous: [] });
@@ -64,8 +64,8 @@ it('retains passage and speaker metadata when replaying a character card or play
     });
     usePlay.getState().narrate('dm:b1', '**Maren:** "Come closer."');
     expect(useNarration.getState()).toMatchObject({ key: 'dm:b1', speech: { text: 'Come closer.', speaker: 'Maren' } });
-    usePlay.getState().narratePlayer('player', { id: 'player', characterId: 'aria', inputMode: 'auto', dialogue: [{ text: 'Hello' }] }, 'dialogue');
-    expect(useNarration.getState()).toMatchObject({ key: 'player', speech: { text: 'Hello', speaker: 'Aria' } });
+    usePlay.getState().narratePlayer('player', { id: 'player', characterId: 'aria' });
+    expect(useNarration.getState()).toMatchObject({ key: 'player', speech: { text: 'I say Hello', speaker: 'Aria' } });
     usePlay.getState().stopNarration();
     expect(useNarration.getState().speech).toBeNull();
     await settle();
@@ -78,21 +78,13 @@ it('plays other players with the DM muted, while own-voice and off preferences s
     expect(mocks.played).toEqual([]);
     turn('other', 'bob'); await settle();
     expect(mocks.played).toEqual(['player']);
-    useSettings.setState({ playerVoice: 'off' });
+    useSettings.setState({ playerVoice: false });
     turn('off', 'bob'); await settle();
     expect(mocks.narratePlayer).toHaveBeenCalledTimes(1);
 });
 
-it('requests whole-message playback for actions, but never for OOC messages', async () => {
-    useSettings.setState({ playerVoice: 'whole' });
-    turn('action', 'alice', { dialogue: [] }); await settle();
-    expect(mocks.narratePlayer).toHaveBeenCalledWith('camp', 'action', 'whole', expect.any(Function), expect.any(AbortSignal));
-    turn('ooc', 'alice', { inputMode: 'ooc', dialogue: [] }); await settle();
-    expect(mocks.narratePlayer).toHaveBeenCalledTimes(1);
-});
-
 it('rejects old-turn clips, honors stop and dictation, and resumes only with a fresh turn', async () => {
-    useSettings.setState({ playerVoice: 'off' });
+    useSettings.setState({ playerVoice: false });
     turn('new');
     mocks.receive({ type: 'tts', turnId: 'old', index: 1, segment: 0, text: 'Late', url: 'late' });
     usePlay.getState().stopNarration();
@@ -110,7 +102,7 @@ it('sends plain player text without requiring or claiming a message mode', () =>
 });
 
 it('holds post-combat DM narration until the combat animation finishes', () => {
-    useSettings.setState({ playerVoice: 'off' });
+    useSettings.setState({ playerVoice: false });
     turn();
     mocks.receive({ type: 'tool_start', id: 'attack', name: 'unit_action', args: {} });
     mocks.receive({ type: 'tool_end', id: 'attack', name: 'unit_action', isError: false, result: 'hit', events: [] });
@@ -127,7 +119,7 @@ it('holds post-combat DM narration until the combat animation finishes', () => {
 });
 
 it('rejoins the current audio turn without accepting delayed clips from a missed turn', () => {
-    useSettings.setState({ playerVoice: 'off' });
+    useSettings.setState({ playerVoice: false });
     turn('before-disconnect');
     mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
         gameState: { combat: null, enemies: [] }, scene: null, turnId: 'after-reconnect' });

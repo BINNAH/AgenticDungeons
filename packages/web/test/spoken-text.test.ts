@@ -32,7 +32,10 @@ it('advances repeated sentences within one paragraph and preserves Unicode offse
     const blocks = splitDialogueBlocks('Nobody moves. No. No. Élodie’s lantern glows.');
     const active = spokenPassage(blocks, { text: 'No.', previous: [{ text: 'No.' }] });
     expect(active?.highlight.occurrence).toBe(1);
-    expect(spokenRange(blocks[0].text, active!.highlight)).toEqual({ start: 18, end: 21 });
+    expect(blocks[0].kind).toBe('narration');
+    if (blocks[0].kind === 'narration') {
+        expect(spokenRange(blocks[0].text, active!.highlight)).toEqual({ start: 18, end: 21 });
+    }
     const unicode = '✨ “Élodie’s   lantern glows.”';
     const range = spokenRange(unicode, { text: "Élodie's lantern glows.", occurrence: 0 });
     expect(unicode.slice(range!.start, range!.end)).toBe('Élodie’s   lantern glows.');
@@ -75,6 +78,29 @@ it('highlights player dialogue within the message, but leaves other messages alo
     expect(html).toContain('speech-active');
     expect(html).toContain('I stand up. &quot;<mark class="spoken-text">Let’s go!</mark>&quot;');
     expect(renderToStaticMarkup(createElement(DmMessage, { item }))).not.toContain('speaking-indicator');
+});
+
+it('renders merged same-speaker beats in one card and highlights only the active beat', () => {
+    const mergedText = [
+        '**Elder Maren** *(flat, one-eyed stare)*: "Come closer."',
+        '**Elder Maren** *(taps her stick)*: "Come closer."',
+    ].join('\n');
+    const mergedItem: Extract<Item, { kind: 'dm' }> = { kind: 'dm', key: 'dm-merged', text: mergedText, thinking: '', streaming: false, timestamp: 0 };
+    playback.state = {
+        key: 'dm-merged',
+        playing: true,
+        speech: {
+            text: 'Come closer.',
+            speaker: 'Elder Maren',
+            previous: [{ text: 'Come closer.', speaker: 'Elder Maren' }],
+        },
+    };
+    const html = renderToStaticMarkup(createElement(DmMessage, { item: mergedItem }));
+    expect(html.match(/chat-dialogue-bubble/g)).toHaveLength(1);
+    expect(html).toContain('(flat, one-eyed stare)');
+    expect(html).toContain('(taps her stick)');
+    expect(html.match(/<mark class="spoken-text">Come closer\.<\/mark>/g)).toHaveLength(1);
+    expect(html.indexOf('<mark class="spoken-text">Come closer.</mark>')).toBeGreaterThan(html.indexOf('(taps her stick)'));
 });
 
 it('does not highlight a passage that has not reached the visible text yet', () => {

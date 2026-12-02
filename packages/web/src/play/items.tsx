@@ -15,9 +15,8 @@ import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
-import { useSettings } from '../store/settings';
 import { findEntityPortrait } from './cast';
-import { dialogueVoiceText, splitDialogueBlocks } from './dialogue';
+import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
 import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
@@ -82,14 +81,14 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     const [open, setOpen] = useState(false);
     const url = item.portraitUrl ?? portraitUrl;
     const { speech } = useSpeaking(item.key);
-    const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, text: item.text }], speech);
+    const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, beats: [{ text: item.text }] }], speech);
     return (
         <>
             <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse', speech && 'speech-active')}>
                 <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
                 <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
                     <div className={cx('flex flex-wrap items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
-                        {item.speaker}{item.speech?.inputMode === 'ooc' && <span className="text-dim font-normal"> · Out of character</span>}
+                        {item.speaker}
                         <PlayerVoiceButton item={item} />
                         <VoiceSettingsButton speaker={item.speaker} />
                         {speech && <SpeakingIndicator />}
@@ -113,12 +112,10 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
     const read = usePlay(s => s.narratePlayer);
     const stop = usePlay(s => s.stopNarration);
     const active = useNarration(s => s.key === item.key);
-    const setting = useSettings(s => s.playerVoice);
-    const mode = setting === 'whole' ? 'whole' : 'dialogue';
     const speech = item.speech;
-    if (!serverVoice || !campaignVoice || !speech || speech.inputMode === 'ooc' || (mode === 'dialogue' && !speech.dialogue.length)) return null;
-    const label = active ? 'Stop reading' : `Read ${item.speaker}’s ${mode === 'whole' ? 'message' : 'dialogue'} aloud`;
-    return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech, mode)}
+    if (!serverVoice || !campaignVoice || !speech) return null;
+    const label = active ? 'Stop reading' : `Read ${item.speaker}’s message aloud`;
+    return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech)}
         className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-dim hover:text-ink hover:bg-surface2">
         {active ? <IconStop size={13} /> : <IconPlay size={13} />}
     </button>;
@@ -170,18 +167,19 @@ function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud
     );
 }
 
-function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice, highlight }: {
+function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, subtleVoice, activeBeat, highlight }: {
     speaker: string;
-    direction?: string;
-    text: string;
+    beats: DialogueBeat[];
     portraitUrl: string | null;
     streaming: boolean;
     voiceKey: string;
     voiceText: string;
     subtleVoice: boolean;
+    activeBeat?: number;
     highlight?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
+    const headerDirection = beats[0]?.direction;
     return (
         <>
             <div className={cx('chat-dialogue group/dialogue flex items-start gap-3 sm:gap-3.5', highlight && 'speech-active')}>
@@ -191,9 +189,9 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                         <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
                             {speaker}
                         </div>
-                        {direction && (
+                        {headerDirection && (
                             <span className="text-[12px] italic text-dim/90 leading-tight truncate">
-                                ({direction})
+                                ({headerDirection})
                             </span>
                         )}
                         <VoiceButton
@@ -207,8 +205,21 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                         <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
                         {highlight && <SpeakingIndicator />}
                     </div>
-                    <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-bl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
-                        <MarkdownText text={text} highlight={highlight} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
+                    <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-bl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm space-y-2.5">
+                        {beats.map((beat, idx) => (
+                            <div key={idx}>
+                                {idx > 0 && beat.direction && (
+                                    <div className="text-[12px] italic text-dim/85 leading-snug mb-0.5">
+                                        ({beat.direction})
+                                    </div>
+                                )}
+                                <MarkdownText
+                                    text={beat.text}
+                                    highlight={activeBeat === idx ? highlight : undefined}
+                                    className={cx('text-[15px] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
+                                />
+                            </div>
+                        ))}
                     </div>
                 </div>
             </div>
@@ -269,13 +280,13 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                                 <DialogueCard
                                     key={idx}
                                     speaker={block.speaker}
-                                    direction={block.direction}
-                                    text={block.text}
+                                    beats={block.beats}
                                     portraitUrl={portrait?.(block.speaker) ?? null}
                                     streaming={isLastStreaming}
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
-                                    voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.text, block.direction)}
+                                    voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.beats)}
                                     subtleVoice={!singleDialogue}
+                                    activeBeat={passage?.block === idx ? passage.beat : undefined}
                                     highlight={passage?.block === idx ? passage.highlight : undefined}
                                 />
                             );
