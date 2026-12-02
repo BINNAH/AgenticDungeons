@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BattleDieBadge, battleDiceTiming, computeDockFlight, requiredRollFor } from '../src/components/combat/BattleDiceOverlay';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
+import { useSettings } from '../src/store/settings';
 
 describe('battle dice presentation', () => {
     it('holds the final outcome for ~2 seconds in normal mode and stays synchronized with the countdown bar', () => {
@@ -99,5 +100,18 @@ describe('battle dice presentation', () => {
         const fumbleHtml = renderToStaticMarkup(createElement(BattleDieBadge, { value: 1, total: 5, appearance }));
         expect(fumbleHtml).toContain('is-fumble');
         expect(fumbleHtml).toContain('>1<');
+    });
+
+    it('defaults battle roll pacing to manual confirm and allows switching to auto', () => {
+        const previous = useSettings.getState().battleRollAdvance;
+        try {
+            expect(previous).toBe('confirm');
+            useSettings.getState().set({ battleRollAdvance: 'auto' });
+            expect(useSettings.getState().battleRollAdvance).toBe('auto');
+            useSettings.getState().set({ battleRollAdvance: 'confirm' });
+            expect(useSettings.getState().battleRollAdvance).toBe('confirm');
+        } finally {
+            useSettings.getState().set({ battleRollAdvance: previous });
+        }
     });
 });

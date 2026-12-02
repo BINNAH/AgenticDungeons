@@ -220,6 +220,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     onBack?: () => void; backControlsId?: string;
 }) {
     const dice = useSettings(s => s.dice);
+    const battleRollAdvance = useSettings(s => s.battleRollAdvance);
     const diceEnabled = dice !== 'off';
     const [reducedMotion, setReducedMotion] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
     const [playing, setPlaying] = useState(animate && dice !== 'off' && !reducedMotion);
@@ -416,6 +417,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         matchup={rollMatchup}
                         mine={cast.isMine(activeRoll.who)}
                         quick={dice === 'quick'}
+                        confirm={battleRollAdvance === 'confirm'}
                         receded={diceReceded}
                         hidden={showLog}
                         onDone={finishRoll}

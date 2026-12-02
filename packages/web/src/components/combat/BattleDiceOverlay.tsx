@@ -175,11 +175,12 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
 }
 
 /** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that recedes behind the attack animation. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false, hidden = false, onDone }: {
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, receded = false, hidden = false, onDone }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
     quick: boolean;
+    confirm?: boolean;
     receded?: boolean;
     hidden?: boolean;
     onDone: () => void;
@@ -195,22 +196,23 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
     const [celebrating, setCelebrating] = useState(false);
     const canvasRef = useRef<HTMLDivElement>(null);
     const skipRef = useRef<() => void>(() => {});
+    const completedRef = useRef(false);
     const doneRef = useRef(onDone);
     doneRef.current = onDone;
+
+    const complete = () => {
+        if (completedRef.current) return;
+        completedRef.current = true;
+        doneRef.current();
+    };
 
     useEffect(() => {
         let disposed = false;
         let landed = false;
-        let completed = false;
         let skipping = false;
         let renderer: DiceRenderer | undefined;
         const timers: ReturnType<typeof setTimeout>[] = [];
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
-        const finish = () => {
-            if (disposed || completed) return;
-            completed = true;
-            doneRef.current();
-        };
         const land = () => {
             if (disposed || landed) return;
             landed = true;
@@ -224,7 +226,6 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
             }
             later(() => setPhase('total'), timing.totalDelayMs);
             later(() => setPhase('outcome'), timing.outcomeDelayMs);
-            later(finish, timing.dockDelayMs);
         };
         const fail = (error?: unknown) => {
             if (disposed) return;
@@ -235,7 +236,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
             land();
         };
         skipRef.current = () => {
-            if (disposed || completed) return;
+            if (disposed || completedRef.current) return;
             skipping = true;
             setCelebrating(false);
             renderer?.finish();
@@ -243,11 +244,10 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
             landed = true;
             timers.forEach(clearTimeout);
             setPhase('outcome');
-            finish();
+            complete();
         };
-        // Safety timeouts ensure combat playback can never stall if WebGL or RAF pauses.
+        // Fallback if WebGL or RAF stalls so the roll still lands cleanly.
         later(() => { if (!landed) fail(); }, 5500);
-        later(finish, 14_000);
         void import('../../dice/renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvasRef.current) return;
             renderer = createDiceRenderer(canvasRef.current, {
@@ -269,9 +269,18 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
         };
     }, [roll, theme, background, natural, timing]);
 
+    // Auto-continue mode advances after the ~2s hold; confirm mode waits for the Continue button.
+    useEffect(() => {
+        if (confirm || receded || phase !== 'outcome') return;
+        const timer = setTimeout(() => complete(), timing.holdMs);
+        return () => clearTimeout(timer);
+    }, [confirm, receded, phase, timing.holdMs]);
+
     const revealed = phase !== 'rolling';
+    const awaitingContinue = confirm && phase === 'outcome' && !receded;
+    const autoHolding = !confirm && phase === 'outcome' && !receded;
     const hasMatchup = !!matchup.right;
-    const progressTone = natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
+    const outcomeTone = natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
     const cardStyle = {
         ...diceAppearanceStyle(appearance),
         '--hold-ms': `${timing.holdMs}ms`,
@@ -295,7 +304,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
                     style={cardStyle}
                     aria-label={`${roll.who} · ${matchup.actionLabel}${matchup.right ? ` vs ${matchup.right.name}` : ''}`}
                 >
-                    {!receded && (
+                    {!receded && !awaitingContinue && (
                         <button type="button" className="battle-dice-skip" onClick={() => skipRef.current()} aria-label="Skip dice roll">
                             Skip
                         </button>
@@ -349,12 +358,21 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, receded = false,
                         ) : (
                             <div className="battle-dice-rolling-note" aria-hidden="true">Rolling…</div>
                         )}
-                    </div>
-                    <div className="battle-dice-progress" aria-hidden="true">
-                        {phase === 'outcome' && !receded && (
-                            <span className={cx('battle-dice-progress-bar', progressTone)} />
+                        {awaitingContinue && (
+                            <button
+                                type="button"
+                                className={cx('battle-dice-continue', outcomeTone)}
+                                onClick={complete}
+                            >
+                                Continue <span aria-hidden="true">→</span>
+                            </button>
                         )}
                     </div>
+                    {!confirm && (
+                        <div className="battle-dice-progress" aria-hidden="true">
+                            {autoHolding && <span className={cx('battle-dice-progress-bar', outcomeTone)} />}
+                        </div>
+                    )}
                 </section>
             </div>
         </div>

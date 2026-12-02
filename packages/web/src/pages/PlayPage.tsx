@@ -11,7 +11,7 @@ import { PlaySurface } from '../play/PlaySurface';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
-import { useSettings, type DiceMode, type PlayerVoiceMode } from '../store/settings';
+import { useSettings, type BattleRollAdvance, type DiceMode, type PlayerVoiceMode } from '../store/settings';
 import { DiceAppearanceSettings } from '../dice/DiceAppearanceSettings';
 
 function TableSettings({ onClose }: { onClose: () => void }) {
@@ -49,6 +49,12 @@ function TableSettings({ onClose }: { onClose: () => void }) {
                     <option value="full">Cinematic</option>
                     <option value="quick">Quick</option>
                     <option value="off">Instant</option>
+                </select>
+            ))}
+            {row('After battle rolls', 'Pause with a Continue button after each combat roll, or advance automatically.', (
+                <select aria-label="After battle rolls" value={s.battleRollAdvance} onChange={e => s.set({ battleRollAdvance: e.target.value as BattleRollAdvance })} className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
+                    <option value="confirm">Wait to continue</option>
+                    <option value="auto">Auto-continue</option>
                 </select>
             ))}
             {mine.map(character => <div key={character.id} className="pt-5"><DiceAppearanceSettings character={character} /></div>)}
