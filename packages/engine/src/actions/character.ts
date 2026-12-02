@@ -217,7 +217,7 @@ export const skillCheck = defineAction({
 
         const state = db.loadGameState(campaignId);
         const rageAdvantage = ability === 'str' && (state.raging?.includes(char.id) ?? false);
-        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, `${rageAdvantage ? '2d20 (advantage)' : '1d20'} ${signed(mod)}`);
+        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, `${rageAdvantage ? '2d20 (advantage)' : '1d20'} ${signed(mod)}`, { dc: params.dc, modifier: mod });
         const rolled = rageAdvantage ? roll('2d20kh1') : roll('1d20');
         const natural = rolled.total;
         const total = natural + mod;
@@ -820,7 +820,7 @@ export const stabilize = defineAction({
         } else {
             // Medicine check. Proficiency is assumed (simplification).
             const modifier = getMod(healer.stats, 'wis') + getProficiencyBonus(healer.level || 1);
-            await requestPlayerRoll(ctx, healer, `Medicine check to stabilize ${target.name}`, `1d20 ${signed(modifier)}`);
+            await requestPlayerRoll(ctx, healer, `Medicine check to stabilize ${target.name}`, `1d20 ${signed(modifier)}`, { dc: 10, modifier });
             const r = roll('1d20');
             const total = r.total + modifier;
             success = total >= 10;

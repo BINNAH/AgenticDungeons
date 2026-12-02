@@ -60,7 +60,7 @@ it('pauses perception for its owner, ignores forged dice, reconnects, and resume
     // The character being checked, not the sender of the DM turn, owns the dice.
     bob.send({ type: 'say', text: 'Does Aria see any tracks?' });
     const prompt = (await alice.waitFor('player_roll', m => !!m.prompt)).prompt!;
-    expect(prompt).toMatchObject({ characterId: ariaId, playerId: aliceId, label: 'perception check', dice: '1d20 +4' });
+    expect(prompt).toMatchObject({ characterId: ariaId, playerId: aliceId, label: 'perception check', dice: '1d20 +4', check: { dc: 15, modifier: 4 } });
     expect(dice).not.toHaveBeenCalled();
     expect(llm.calls).toHaveLength(1);
     expect(alice.all('tool_end')).toHaveLength(0);

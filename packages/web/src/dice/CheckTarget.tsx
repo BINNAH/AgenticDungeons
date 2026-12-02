@@ -1,0 +1,13 @@
+import './check-target.css';
+
+/** Skill checks pass on the total, including natural ones and twenties. */
+export function CheckTarget({ dc, modifier }: { dc: number; modifier: number }) {
+    const needed = Math.ceil(dc - modifier);
+    const requirement = needed <= 1 ? 'Any d20 roll passes'
+        : needed > 20 ? 'Even a 20 falls short' : `Roll ${needed}+ on the d20`;
+    return <div className="dice-check-target" aria-label="Roll needed to pass">
+        <div className="dice-check-target-dc"><span>To pass</span><strong>DC {dc}</strong></div>
+        <div className="dice-check-target-needed"><strong>{requirement}</strong>
+            <span>{modifier >= 0 ? '+' : '−'}{Math.abs(modifier)} modifier included · total {dc}+ to pass</span></div>
+    </div>;
+}

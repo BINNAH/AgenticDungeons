@@ -6,6 +6,7 @@ import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 import { dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
+import { CheckTarget } from './CheckTarget';
 import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
@@ -76,6 +77,7 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const natural = roll.values[roll.kept];
+    const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
     useEffect(() => {
         let disposed = false, landed = false;
         let renderer: DiceRenderer | undefined;
@@ -112,7 +114,8 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
             renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme,
-                duration: mode === 'quick' ? 650 : 1650, gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
+                duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
+                gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, natural]);
@@ -130,6 +133,7 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
                         <IconChevronDown size={14} className={minimized ? 'dice-tray-chevron is-up' : 'dice-tray-chevron'} /></button>
                 </div>
             </header>
+            {dc !== undefined && roll.modifier !== undefined && <CheckTarget dc={Number(dc)} modifier={roll.modifier} />}
             <div id={stageId} className="dice-tray-stage" hidden={minimized}>
                 <div className="dice-tray-canvas" ref={canvas} />
                 {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}

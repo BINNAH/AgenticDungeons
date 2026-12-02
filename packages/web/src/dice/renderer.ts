@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
+import { centeredDice, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
 import { diceThemes, type DiceTheme } from './themes';
 import type { ThrowGesture } from './gesture';
 import { faceAtlas, faceUvs } from './face-atlas';
@@ -82,7 +82,7 @@ export function prepareDiceAssets(theme: DiceTheme): void {
 }
 
 interface RendererOptions {
-    values: number[]; kept: number; theme: DiceTheme; duration: number;
+    values: number[]; kept: number; theme: DiceTheme; duration: number; centerDuration: number;
     gesture?: ThrowGesture;
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
@@ -120,6 +120,9 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const aspect = Math.max(1, container.clientWidth / Math.max(1, container.clientHeight));
     const width = Math.max(6, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
     const recording = simulateThrow(options.values, width, Math.random, options.gesture);
+    const centered = centeredDice(options.values);
+    const resting = recording.frames.at(-1)!;
+    const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));
     const { depth } = recording;
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
         new THREE.MeshStandardMaterial({ color: '#101e24', map: feltTexture(), roughness: .95 }));
@@ -156,6 +159,8 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const observer = new ResizeObserver(resize); observer.observe(container);
     let disposed = false, animation = 0, lastFrame = -1, lastSound = -100, landed = false;
     const start = performance.now();
+    const centerStart = options.duration + 120;
+    const end = centerStart + options.centerDuration;
     const animate = (now: number) => {
         if (disposed) return;
         try {
@@ -167,12 +172,20 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
                 die.position.copy(frame.positions[i]).lerp(next.positions[i], fraction);
                 die.quaternion.copy(frame.rotations[i]).slerp(next.rotations[i], fraction).multiply(recording.orientations[i]);
             });
+            const centering = Math.max(0, Math.min(1, (now - start - centerStart) / options.centerDuration));
+            if (centering > 0) {
+                const eased = centering * centering * (3 - 2 * centering);
+                dice.forEach((die, i) => {
+                    die.position.copy(resting.positions[i]).lerp(centered.positions[i], eased);
+                    die.quaternion.copy(restingRotations[i]).slerp(centered.rotations[i], eased);
+                });
+            }
             let strength = 0;
             for (let i = lastFrame + 1; i <= index; i++) strength = Math.max(strength, recording.frames[i].impact);
             if (strength > .5 && now - lastSound > 45) { options.onImpact(strength); lastSound = now; }
             lastFrame = index;
             renderer.render(scene, camera);
-            if (progress < 1) animation = requestAnimationFrame(animate);
+            if (centering < 1) animation = requestAnimationFrame(animate);
             else if (!landed) {
                 landed = true;
                 dice.forEach((die, i) => {
@@ -212,5 +225,5 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
         activeRenderers--;
         keepRenderer(renderer, release);
     };
-    return { dispose, finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + options.duration); } } };
+    return { dispose, finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + end); } } };
 }

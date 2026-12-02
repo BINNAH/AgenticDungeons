@@ -23,7 +23,7 @@ it('waits before drawing perception dice and still applies proficiency', async (
     const char = addCharacter(db, campaignId, FIGHTER);
     const gate = pendingRoll();
     const check = run(skillCheck, { ...ctx, onPlayerRoll: gate.onPlayerRoll }, { character_name: char.name, skill: 'perception', dc: 15 });
-    expect(gate.requests[0]).toMatchObject({ characterId: char.id, dice: '1d20 +2' });
+    expect(gate.requests[0]).toMatchObject({ characterId: char.id, dice: '1d20 +2', check: { dc: 15, modifier: 2 } });
     expect(gate.random).not.toHaveBeenCalled();
     gate.release();
     expect((await check).text).toContain('d20: 20 +2 = **22**');
@@ -95,6 +95,8 @@ it.each(['short rest', 'potion', 'second wind', 'medicine'] as const)('lets the 
             : kind === 'second wind' ? run(useFeature, context, { character_name: char.name, feature: 'second_wind' })
                 : run(stabilize, context, { healer: char.name, target: ally.name });
     expect(gate.requests[0]?.characterId).toBe(char.id);
+    if (kind === 'medicine') expect(gate.requests[0].check).toEqual({ dc: 10, modifier: 2 });
+    else expect(gate.requests[0].check).toBeUndefined();
     expect(gate.random).not.toHaveBeenCalled();
     expect(db.getCharacter(char.id)?.hp_current).toBe(1);
     gate.release(); await action;

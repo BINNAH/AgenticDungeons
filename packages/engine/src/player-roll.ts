@@ -6,6 +6,8 @@ export interface PlayerRollRequest {
     name: string;
     label: string;
     dice: string;
+    /** Known skill-check threshold, before any dice are drawn. */
+    check?: { dc: number; modifier: number };
 }
 
 export interface PlayerRollHost {
@@ -13,8 +15,8 @@ export interface PlayerRollHost {
 }
 
 /** One click can roll an action's dice together (an attack and its damage, for example). */
-export async function requestPlayerRoll(host: PlayerRollHost, character: CampaignCharacter, label: string, dice: string): Promise<void> {
+export async function requestPlayerRoll(host: PlayerRollHost, character: CampaignCharacter, label: string, dice: string, check?: PlayerRollRequest['check']): Promise<void> {
     if (!character.auto_combat) {
-        await host.onPlayerRoll?.({ characterId: character.id, name: character.name, label, dice });
+        await host.onPlayerRoll?.({ characterId: character.id, name: character.name, label, dice, ...(check && { check }) });
     }
 }

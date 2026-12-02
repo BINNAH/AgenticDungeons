@@ -45,6 +45,16 @@ export function orientResult(landed: Quaternion, value: number): Quaternion {
 export interface DiceFrame { positions: Vector3[]; rotations: Quaternion[]; impact: number }
 export interface DiceThrow { frames: DiceFrame[]; orientations: Quaternion[]; width: number; depth: number }
 
+/** A presentation pose: the same result face stays up, with its numeral upright. */
+export function centeredDice(values: number[]): DiceFrame {
+    const upright = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 0, -1), new Vector3(0, 1, 0));
+    return {
+        positions: values.map((_, i) => new Vector3((i - (values.length - 1) / 2) * 2.4, FACE_HEIGHT, .25)),
+        rotations: values.map(value => new Quaternion().setFromRotationMatrix(upright.clone().multiply(basis(numbers.indexOf(value)).invert()))),
+        impact: 0,
+    };
+}
+
 /** Record physics once, then replay it. Frame rate cannot change the landed face. */
 export function simulateThrow(values: number[], width: number, random = Math.random, gesture?: ThrowGesture): DiceThrow {
     if (!values.length || values.length > 2 || values.some(v => !Number.isInteger(v) || v < 1 || v > 20)) throw new Error('Invalid d20 result');

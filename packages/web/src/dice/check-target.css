@@ -1,0 +1,13 @@
+.dice-check-target { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid #c6a05c40; border-radius: 10px; background: #b88c3410; font-variant-numeric: tabular-nums; }
+.dice-check-target-dc { display: grid; gap: 2px; flex-shrink: 0; padding-right: 14px; border-right: 1px solid #c6a05c40; }
+.dice-check-target-dc > span { color: #b9a477; font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; }
+.dice-check-target-dc > strong { color: #f4dbac; font-size: 20px; line-height: 1.2; }
+.dice-check-target-needed { display: grid; gap: 3px; }
+.dice-check-target-needed > strong { color: #ede4d2; font-size: 13px; font-weight: 600; }
+.dice-check-target-needed > span { color: #a7b0bb; font-size: 11px; }
+.dice-tray > .dice-check-target { margin: 12px 18px 0; }
+@media (max-width: 480px) {
+    .dice-tray > .dice-check-target { margin-inline: 12px; }
+    .dice-check-target { gap: 10px; padding: 9px 10px; }
+    .dice-check-target-dc { padding-right: 10px; }
+}

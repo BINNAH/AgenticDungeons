@@ -36,6 +36,21 @@ it('shows the requested check, dice, and an accessible roll button to its owner'
     expect(html).toContain('1d20 +2');
     expect(html).toContain('Your roll. The DM is waiting for you.');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
+    expect(html).not.toContain('Roll needed to pass');
+});
+
+it.each([
+    [15, 2, 'Roll 13+ on the d20'],
+    [15, -2, 'Roll 17+ on the d20'],
+    [15, 14, 'Any d20 roll passes'],
+    [25, 2, 'Even a 20 falls short'],
+])('shows DC %s and modifier %s before the player rolls', (dc, modifier, requirement) => {
+    state.playerRoll!.check = { dc, modifier };
+    const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain(`DC ${dc}`);
+    expect(html).toContain(requirement);
+    expect(html).toContain(`total ${dc}+ to pass`);
+    expect(html).toContain('Roll dice');
 });
 
 it('shows spectators who is rolling without exposing a roll button', () => {

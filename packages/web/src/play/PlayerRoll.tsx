@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { Button } from '../components/ui';
+import { CheckTarget } from '../dice/CheckTarget';
 import { socket } from '../lib/socket';
 import type { PlayerRollPrompt } from '../lib/types';
 import { usePlay } from '../store/play';
@@ -36,6 +37,7 @@ function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
     const mine = !!prompt.playerId && prompt.playerId === socket.playerId;
     return (
         <section aria-label="Requested dice roll" className="shrink-0 border-t border-gold/30 bg-gold/10 px-3 py-3">
+            {prompt.check && <div className="max-w-3xl mx-auto mb-3"><CheckTarget {...prompt.check} /></div>}
             <div className="max-w-3xl mx-auto flex items-center gap-3 flex-wrap">
                 <span aria-hidden="true" className="text-3xl">🎲</span>
                 <div className="flex-1 min-w-0" role="status">
