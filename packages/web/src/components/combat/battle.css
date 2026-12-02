@@ -62,10 +62,9 @@
 .battle-die-badge.is-flying { box-shadow: 0 8px 22px #000a, 0 0 18px color-mix(in srgb, var(--tray-rail, #e8c58b) 45%, transparent); }
 .battle-die-badge.is-flying .battle-die-total { animation: battle-die-total-fade var(--dock-ms, 540ms) ease-out both; }
 .battle-dice-layer { position: absolute; inset: 0; z-index: 15; pointer-events: none; }
-.battle-dice-layer.is-receded { z-index: 2; }
 .battle-dice-layer.is-hidden { visibility: hidden; }
 .battle-dice-anchor { position: sticky; top: 0; left: 0; width: 100cqw; max-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 86%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: opacity .35s ease, filter .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1), box-shadow .35s ease, border-color .35s ease; }
+.battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 86%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: box-shadow .25s ease, border-color .25s ease; }
 .battle-dice-card.has-matchup.is-other { width: min(432px, calc(100% - 24px)); }
 .battle-dice-card.has-matchup.is-mine { width: min(476px, calc(100% - 24px)); }
 .battle-dice-card.is-solo.is-other { width: min(372px, calc(100% - 24px)); }
@@ -73,7 +72,6 @@
 .battle-dice-card.is-mine { border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }
 .battle-dice-card.is-twenty { border-color: #ebc56f; box-shadow: 0 14px 40px #0009, 0 0 28px #e3bc6742, inset 0 0 24px #b3841d12; }
 .battle-dice-card.is-one { border-color: #df758099; }
-.battle-dice-card.is-receded { pointer-events: none; animation: none; opacity: .62; filter: saturate(.78) brightness(.93); transform: scale(.97); box-shadow: 0 8px 24px #0006; }
 .battle-dice-matchup { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 14px 6px; }
 .battle-dice-spacer { display: block; }
 .battle-dice-actor { display: flex; align-items: center; gap: 8px; min-width: 0; }

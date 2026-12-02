@@ -284,9 +284,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         return () => media.removeEventListener('change', update);
     }, []);
     const canAnimate = playing && diceEnabled && !reducedMotion && (completed.current || animate);
-    const showBattleDice = canAnimate && !diceOnly && !!activeRoll;
-    const inBattleRoll = showBattleDice && phase === 'windup';
-    const diceReceded = showBattleDice && phase !== 'windup';
+    const inBattleRoll = canAnimate && !diceOnly && phase === 'windup' && !!activeRoll;
     const finishRoll = useCallback(() => {
         setPhase(motion ? 'travel' : 'impact');
     }, [motion]);
@@ -295,7 +293,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         if (diceOnly) return;
         const { queue, last } = useDiceTray.getState();
         if (!queue.length && last) dismissDice(last.id);
-    }, [diceOnly, showBattleDice]);
+    }, [diceOnly, inBattleRoll]);
     // Story view (diceOnly) plays combat rolls on the shared dice tray; watching
     // the battlefield plays them inline in BattleDiceOverlay and docks them overhead.
     useEffect(() => {
@@ -345,7 +343,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         ? 'Roll initiative when you’re ready. Everyone can roll together.'
         : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
     const showLog = logOpen && !initiative;
-    const rollMatchup = showBattleDice ? buildRollMatchup(beat, state.fighters, cast) : null;
+    const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast) : null;
     // Keep the current turn visible without scrolling the battlefield or the page.
     useEffect(() => {
         const strip = orderStrip.current;
@@ -410,7 +408,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         {initiative ? readyStatus : status ?? turnText}
                     </div>
                 </div>
-                {showBattleDice && activeRoll && rollMatchup && (
+                {inBattleRoll && activeRoll && rollMatchup && (
                     <BattleDiceOverlay
                         key={`${run}-${cursor}`}
                         roll={activeRoll}
@@ -418,7 +416,6 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         mine={cast.isMine(activeRoll.who)}
                         quick={dice === 'quick'}
                         confirm={battleRollAdvance === 'confirm'}
-                        receded={diceReceded}
                         hidden={showLog}
                         onDone={finishRoll}
                     />

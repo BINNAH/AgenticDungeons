@@ -206,14 +206,13 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
     );
 }
 
-/** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that recedes behind the attack animation. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, receded = false, hidden = false, onDone }: {
+/** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that clears before the attack animates. */
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, hidden = false, onDone }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
     quick: boolean;
     confirm?: boolean;
-    receded?: boolean;
     hidden?: boolean;
     onDone: () => void;
 }) {
@@ -303,14 +302,14 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
 
     // Auto-continue mode advances after the ~2s hold; confirm mode waits for the Continue button.
     useEffect(() => {
-        if (confirm || receded || phase !== 'outcome') return;
+        if (confirm || phase !== 'outcome') return;
         const timer = setTimeout(() => complete(), timing.holdMs);
         return () => clearTimeout(timer);
-    }, [confirm, receded, phase, timing.holdMs]);
+    }, [confirm, phase, timing.holdMs]);
 
     const revealed = phase !== 'rolling';
-    const awaitingContinue = confirm && phase === 'outcome' && !receded;
-    const autoHolding = !confirm && phase === 'outcome' && !receded;
+    const awaitingContinue = confirm && phase === 'outcome';
+    const autoHolding = !confirm && phase === 'outcome';
     const hasMatchup = !!matchup.right;
     const outcomeTone = natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
     const summary = phase !== 'rolling' ? formatBattleRollSummary(roll, phase) : null;
@@ -324,8 +323,8 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
 
     return (
         <div
-            className={cx('battle-dice-layer', receded && 'is-receded', hidden && 'is-hidden')}
-            aria-hidden={hidden || receded || undefined}
+            className={cx('battle-dice-layer', hidden && 'is-hidden')}
+            aria-hidden={hidden || undefined}
         >
             <div className="battle-dice-anchor">
                 <section
@@ -333,7 +332,6 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                         'battle-dice-card',
                         mine ? 'is-mine' : 'is-other',
                         hasMatchup ? 'has-matchup' : 'is-solo',
-                        receded && 'is-receded',
                         revealed && natural === 20 && 'is-twenty',
                         revealed && natural === 1 && 'is-one',
                     )}
@@ -371,7 +369,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                                 ))}
                             </div>
                         )}
-                        {celebrating && !receded && <NaturalTwentyBurst duration={timing.burstMs} />}
+                        {celebrating && <NaturalTwentyBurst duration={timing.burstMs} />}
                         <div className="battle-dice-result-slot">
                             <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
                                 {summary && (
@@ -390,7 +388,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                             </div>
                         </div>
                     </div>
-                    {!receded && (confirm || phase !== 'outcome') && (
+                    {(confirm || phase !== 'outcome') && (
                         <div className="battle-dice-footer">
                             {awaitingContinue ? (
                                 <button
