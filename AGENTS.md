@@ -8,6 +8,21 @@ Guidance for coding agents and humans working in this repo.
   repository, including for browser previews, UI verification, or troubleshooting.
   This project does not use that skill.
 
+## Concurrent Agent Development
+
+Multiple agents may be actively modifying this working directory simultaneously.
+
+- Treat changes you did not make as intentional work by another developer or agent.
+- Never revert, overwrite, or clean up changes outside your assigned task.
+- Avoid unrelated refactoring and formatting.
+- Read the latest version of a file immediately before modifying it. Prefer targeted edits over full-file rewrites.
+- If you encounter unrelated compilation errors or unfinished code, report them rather than attempting to fix them.
+- Do not stash, reset, switch branches, or perform destructive Git operations.
+- Stage and commit only your task's changes under the standing authorization in
+  **End-of-turn commits** below. Include other work only when explicitly requested.
+- If your task requires significant changes to shared infrastructure, notify the user.
+- Stay focused on your assigned feature.
+
 ## What this is
 
 AgenticDungeons: an AI Dungeon Master for 5e-compatible tabletop campaigns.
