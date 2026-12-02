@@ -135,7 +135,7 @@ export function CharacterPage({ id }: { id: string }) {
                 </Link>
                 <div className="flex items-center gap-2">
                     {!isMe && !dead && (
-                        <Button tone="blue" size="sm" onClick={() => { chooseCharacter(c); toast(`Now playing as ${c.name}`, 'success'); }}>
+                        <Button tone="blue" size="sm" onClick={() => { chooseCharacter(c); toast(`Now playing as ${c.name}`, 'success'); navigate('/campaigns'); }}>
                             Play as {c.name}
                         </Button>
                     )}

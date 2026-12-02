@@ -85,29 +85,40 @@ afterEach(() => {
 });
 
 describe('AppSidebar & AppShell', () => {
-    it('renders global navigation, disabled Campaigns until a character is chosen, and Settings footer', () => {
+    it('starts with character navigation and reveals campaigns after choosing a character', () => {
         const html = renderToStaticMarkup(createElement(AppSidebar, { menuOpen: false, setMenuOpen: () => {} }));
         expect(html).toContain('AgenticDungeons');
         expect(html).toContain('Characters');
         expect(html).toContain('New character');
-        expect(html).toContain('Choose a character first');
+        expect(html).not.toContain('href="/campaigns"');
         expect(html).toContain('Settings');
         expect(html).toContain('Connected');
         expect(html).not.toContain('Your campaigns');
     });
 
-    it('shows saved campaigns and active hero profile card once a character is selected', () => {
+    it('shows the selected hero and only their current campaign in the sidebar', () => {
         state.me = sampleHero;
-        state.campaigns = [sampleCampaign];
+        state.campaigns = [{ ...sampleCampaign, characters: [{ ...sampleHero, is_active: true, joined_at: 1, player: null, auto_combat: false }] },
+            { ...sampleCampaign, id: 'other', name: 'Another party' }];
         (globalThis.location as { pathname: string }).pathname = '/campaigns/camp-1';
         const html = renderToStaticMarkup(createElement(AppSidebar, { menuOpen: false, setMenuOpen: () => {} }));
-        expect(html).toContain('Your campaigns');
+        expect(html).toContain('Playing as');
         expect(html).toContain('The Goblin Cave');
         expect(html).toContain('href="/campaigns/camp-1"');
         expect(html).toContain('aria-current="page"');
         expect(html).toContain('Lyra');
         expect(html).toContain('Rogue · Lv 3');
         expect(html).toContain('href="/characters/hero-1"');
+        expect(html).not.toContain('Another party');
+        expect(html.indexOf('title="Characters"')).toBeLessThan(html.indexOf('title="Campaigns"'));
+        expect(html).toContain('href="/" class="app-sidebar-label app-sidebar-brand"');
+    });
+
+    it('highlights only New character on the creation screen', () => {
+        (globalThis.location as { pathname: string }).pathname = '/characters/new';
+        const html = renderToStaticMarkup(createElement(AppSidebar, { menuOpen: false, setMenuOpen: () => {} }));
+        expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+        expect(html).toContain('aria-current="page" title="New character"');
     });
 
     it('applies the collapsed class when sidebarCollapsed is enabled', () => {

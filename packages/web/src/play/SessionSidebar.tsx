@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { IconBack, IconSettings, IconSidebar, IconX } from '../components/icons';
+import { IconDoor, IconSettings, IconSidebar, IconX } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
-import { cx } from '../components/ui';
-import { navigate } from '../router';
+import { Avatar, cx } from '../components/ui';
+import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
@@ -53,11 +53,12 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
     const campaignId = usePlay(s => s.campaignId);
+    const me = useApp(s => s.me);
+    const characterPanel = panelItems?.find(item => item.id === 'character');
     const { sidebarCollapsed, set } = useSettings();
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLButtonElement>(null);
-    const session = campaignName && title.startsWith(campaignName) ? title.slice(campaignName.length).replace(/^\s*[\u2014\u2013-]\s*/, '') : title;
 
     // Close the phone menu at the desktop breakpoint; the rail is now visible.
     useEffect(() => {
@@ -93,17 +94,35 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
         <aside ref={sidebar} id={id} className={cx('session-sidebar', sidebarCollapsed && 'is-collapsed', menuOpen && 'is-open')}
             aria-label="Session menu" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
             <div className="session-sidebar-top">
-                <span className="session-sidebar-label session-sidebar-brand">AgenticDungeons</span>
+                <Link to="/" className="session-sidebar-label session-sidebar-brand">AgenticDungeons</Link>
                 <button type="button" className="session-sidebar-collapse" title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                     aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed}
                     onClick={() => set({ sidebarCollapsed: !sidebarCollapsed })}><IconSidebar size={18} /></button>
                 <button type="button" className="session-sidebar-close" aria-label="Close session menu" onClick={() => setMenuOpen(false)}><IconX size={18} /></button>
             </div>
-            <div className="session-sidebar-campaign session-sidebar-label">
-                <div title={campaignName || title}>{campaignName || title || 'Session'}</div>
-                {campaignName && session && <span title={session}>{session}</span>}
+            <div className="session-sidebar-campaign">
+                <h2 className="session-sidebar-label" title={campaignName || title}>{campaignName || title || 'Adventure'}</h2>
+                <Link to="/" className="session-sidebar-exit" title="Exit to characters" aria-label="Exit to characters"><IconDoor size={16} /></Link>
             </div>
-            <SidebarButton label="Back to the campaign" icon={<IconBack size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}` : '/campaigns')}>Back to campaign</SidebarButton>
+            {me && <div className="session-sidebar-identity">
+                <div className="session-sidebar-label session-sidebar-eyebrow">Playing as</div>
+                <button type="button" className="session-sidebar-hero" title={`${me.name} — Character sheet`}
+                    aria-label={`${me.name}'s character sheet`}
+                    aria-expanded={characterPanel ? characterPanel.active : undefined}
+                    aria-controls={characterPanel?.active ? characterPanel.controlsId : undefined}
+                    onClick={event => {
+                        setMenuOpen(false);
+                        if (characterPanel) characterPanel.onSelect(event.currentTarget);
+                        else navigate(`/characters/${me.id}`);
+                    }}>
+                    <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} />
+                    <span className="session-sidebar-label min-w-0 flex-1">
+                        <span className="block text-xs font-medium text-ink truncate">{me.name}</span>
+                        <span className="block text-[10px] text-dim truncate">{[me.class, `Lv ${me.level}`].filter(Boolean).join(' · ')}</span>
+                    </span>
+                </button>
+            </div>}
+            <SidebarButton label="Manage campaign" icon={<IconSettings size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}?manage=1` : '/campaigns')} />
             {panelItems && panelItems.length > 0 && (
                 <nav className="session-sidebar-panels" aria-label="Session views">
                     {panelItems.map(item => (

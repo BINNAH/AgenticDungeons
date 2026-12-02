@@ -86,10 +86,10 @@ export const api = {
 
     campaigns: () => request<{ campaigns: CampaignListItem[] }>('GET', '/campaigns').then(r => r.campaigns),
     campaign: (id: string) => request<CampaignDetail>('GET', `/campaigns/${id}`),
-    createCampaign: (input: { name: string; setting?: string; characterId?: string }) =>
+    createCampaign: (input: { name: string; setting?: string; characterId?: string; leaveCampaignId?: string }) =>
         request<{ campaign: Campaign }>('POST', '/campaigns', input).then(r => r.campaign),
-    createFromTemplate: (templateId: string, characterId?: string) =>
-        request<{ campaign: Campaign }>('POST', '/campaigns/from-template', { templateId, characterId }).then(r => r.campaign),
+    createFromTemplate: (templateId: string, characterId?: string, leaveCampaignId?: string) =>
+        request<{ campaign: Campaign }>('POST', '/campaigns/from-template', { templateId, characterId, leaveCampaignId }).then(r => r.campaign),
     updateCampaign: (id: string, input: { name?: string; setting?: string; dm_notes?: string }) =>
         request<{ campaign: Campaign }>('PUT', `/campaigns/${id}`, input).then(r => r.campaign),
     deleteCampaign: (id: string) => request<{ ok: true }>('DELETE', `/campaigns/${id}`),
@@ -115,7 +115,7 @@ export const api = {
     narratePlayer: (campaignId: string, playerSpeechId: string, mode: 'dialogue' | 'whole', onClip: (clip: NarrationClip) => void, signal?: AbortSignal) =>
         readNarration(campaignId, { playerSpeechId, mode }, onClip, signal),
 
-    createSession: (campaignId: string, title?: string) =>
+    openConversation: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),
     session: (id: string) =>
         request<{ session: SessionSummary; transcript: TranscriptEntry[]; busy: boolean; startLocation?: StartLocation | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[] }>('GET', `/sessions/${id}`),

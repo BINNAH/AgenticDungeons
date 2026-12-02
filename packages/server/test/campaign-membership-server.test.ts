@@ -103,7 +103,7 @@ it('reports REST conflicts, permits leaving, and never heals a repeated membersh
     expect(game.db.getHpCurrent(c.id)).toBe(c.hp_max);
 });
 
-it('recovers WebSocket joins before play and preserves resources across turns, reconnects, and later sessions', async () => {
+it('recovers WebSocket joins before play and resumes the same conversation without healing', async () => {
     const c = woundedWizard();
     const campaign = game.db.createCampaign({ name: 'Socket adventure' });
     const sessionId = game.store.createSession(campaign.id, 'Opening');
@@ -117,7 +117,11 @@ it('recovers WebSocket joins before play and preserves resources across turns, r
     game.db.useSpellSlot(c.id, 1);
     await seat(sessionId, c.id);
     const next = (await api('POST', `/campaigns/${campaign.id}/sessions`)).body.session.id;
-    await seat(next, c.id, 'membership-next-session');
+    expect(next).toBe(sessionId);
+    expect(game.store.listSessions(campaign.id)).toHaveLength(1);
+    await seat(next, c.id);
+    const history = await api('GET', `/sessions/${next}`);
+    expect(history.body.transcript.length).toBeGreaterThan(0);
     expect(game.db.getHpCurrent(c.id)).toBe(1);
     expect(game.db.getSpellState(c.id)!.slots[1].used).toBe(1);
 
@@ -125,6 +129,62 @@ it('recovers WebSocket joins before play and preserves resources across turns, r
     await seat(next, late.id, 'membership-late-client');
     expect(game.db.getHpCurrent(late.id)).toBe(1);
     expect(game.db.getSpellState(late.id)!.slots[1].used).toBe(1);
+});
+
+it('opens one campaign conversation even for simultaneous requests, preserving its history', async () => {
+    const campaign = game.db.createCampaign({ name: 'Continuous adventure' });
+    const opened = await Promise.all(Array.from({ length: 4 }, () => api('POST', `/campaigns/${campaign.id}/sessions`)));
+    expect(opened.map(r => r.status).sort()).toEqual([200, 200, 200, 201]);
+    const id = opened[0].body.session.id;
+    expect(opened.every(r => r.body.session.id === id)).toBe(true);
+    const messages = [{ role: 'user' as const, content: 'Remember the silver key.', timestamp: 1 }];
+    game.store.saveMessages(id, messages);
+    game.store.saveSummary(id, { text: 'We found a silver key.', messagesCovered: 1, createdAt: 1 });
+    const resumed = await api('POST', `/campaigns/${campaign.id}/sessions`, { title: 'Attempted new session' });
+    expect(resumed.body.session).toMatchObject({ id, title: campaign.name, message_count: 1 });
+    expect(game.store.getSession(id)?.messages).toEqual(messages);
+    expect(game.store.loadSummary(id)?.text).toBe('We found a silver key.');
+    const detail = await api('GET', `/campaigns/${campaign.id}`);
+    expect(detail.body.conversation.id).toBe(id);
+    expect(detail.body.sessions).toHaveLength(1);
+});
+
+it('explicitly starts another campaign while preserving the original story and other party members', async () => {
+    for (const [path, input] of [
+        ['/campaigns', { name: 'Next adventure' }],
+        ['/campaigns/from-template', { templateId: 'goblin_cave' }],
+    ] as const) {
+        const c = woundedWizard();
+        const companion = woundedWizard('Companion');
+        const old = game.db.createCampaign({ name: 'Saved adventure' });
+        game.db.addCharacterToCampaign(old.id, c.id);
+        game.db.addCharacterToCampaign(old.id, companion.id);
+        const session = game.store.openCampaignConversation(old.id, old.name).session;
+        const messages = [{ role: 'user' as const, content: 'Our story so far.', timestamp: 1 }];
+        game.store.saveMessages(session.id, messages);
+        const made = await api('POST', path, { ...input, characterId: c.id, leaveCampaignId: old.id });
+        expect(made.status).toBe(201);
+        expect(game.db.getCampaignCharacters(made.body.campaign.id).map(m => m.id)).toEqual([c.id]);
+        expect(game.db.getCampaignCharacters(old.id).map(m => m.id)).toEqual([companion.id]);
+        expect(game.store.getSession(session.id)?.messages).toEqual(messages);
+    }
+});
+
+it('keeps the original party when starting another campaign fails or uses stale membership', async () => {
+    const c = woundedWizard();
+    const old = game.db.createCampaign({ name: 'Original party' });
+    game.db.addCharacterToCampaign(old.id, c.id);
+    game.db.setHpCurrent(c.id, 1);
+    const before = game.db.listCampaigns();
+    const failed = await api('POST', '/campaigns/from-template', { templateId: 'missing', characterId: c.id, leaveCampaignId: old.id });
+    expect(failed.status).toBe(404);
+    expect(game.db.getCampaignCharacters(old.id).map(m => m.id)).toEqual([c.id]);
+    expect(game.db.getHpCurrent(c.id)).toBe(1);
+    expect(game.db.listCampaigns()).toEqual(before);
+    const stranger = woundedWizard('Other character');
+    const stale = await api('POST', '/campaigns', { name: 'New', characterId: stranger.id, leaveCampaignId: old.id });
+    expect(stale.status).toBe(409);
+    expect(game.db.listCampaigns()).toEqual(before);
 });
 
 it('rejects cross-campaign WebSocket joins and drops stale claims after a party move', async () => {

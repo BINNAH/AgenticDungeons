@@ -59,9 +59,15 @@
 .session-sidebar-brand { font-family: var(--font-display); font-size: 14px; color: var(--color-gold); padding-left: 8px; }
 .session-sidebar-collapse, .session-sidebar-close, .session-menu-launcher { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 9px; color: var(--color-dim); }
 .session-sidebar-collapse:hover, .session-sidebar-close:hover, .session-menu-launcher:hover { background: var(--color-surface2); color: var(--color-ink); }
-.session-sidebar-campaign { padding: 0 8px 12px; }
-.session-sidebar-campaign > div { font-family: var(--font-display); font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
-.session-sidebar-campaign > span { display: block; font-size: 10px; color: var(--color-dim); margin-top: 4px; overflow-wrap: anywhere; }
+.session-sidebar-campaign { display: flex; align-items: flex-start; gap: 6px; padding: 0 4px 12px 8px; }
+.session-sidebar-campaign > h2 { flex: 1; min-width: 0; padding-top: 5px; font-family: var(--font-display); font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+.session-sidebar-exit { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 9px; color: var(--color-dim); }
+.session-sidebar-exit:hover { background: var(--color-surface2); color: var(--color-ink); }
+.session-sidebar-identity { margin-bottom: 8px; }
+.session-sidebar-eyebrow { padding: 0 8px 4px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-dim); }
+.session-sidebar-hero { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border-radius: 10px; text-align: left; }
+.session-sidebar-hero:hover { background: var(--color-surface2); }
+.session-sidebar-hero[aria-expanded="true"] { background: #263c51; }
 .session-sidebar-panels { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-line); }
 .session-sidebar-button { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 38px; padding: 8px 10px; margin: 2px 0; border: 0; border-radius: 9px; text-align: left; font-size: 12px; font-weight: 400; color: var(--color-dim); transition: background .15s, color .15s; }
 .session-sidebar-button > svg { flex-shrink: 0; }
@@ -81,6 +87,8 @@
 @media (min-width: 641px) {
     .session-sidebar.is-collapsed { width: 56px; flex-basis: 56px; padding-inline: 8px; }
     .session-sidebar.is-collapsed .session-sidebar-label { display: none; }
+    .session-sidebar.is-collapsed .session-sidebar-campaign,
+    .session-sidebar.is-collapsed .session-sidebar-hero { justify-content: center; padding-inline: 0; }
     .session-sidebar.is-collapsed .session-sidebar-top, .session-sidebar.is-collapsed .session-sidebar-button, .session-sidebar.is-collapsed .session-connection { justify-content: center; }
     .session-sidebar.is-collapsed .session-sidebar-button { padding-inline: 0; }
     .session-sidebar.is-collapsed .session-sidebar-status { padding-inline: 0; }

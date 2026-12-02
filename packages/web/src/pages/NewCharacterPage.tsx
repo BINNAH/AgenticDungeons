@@ -178,7 +178,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     const setPortraitError = useApp(s => s.setPortraitError);
     const toast = useApp(s => s.toast);
 
-    const back = campaignId ? `/campaigns/${campaignId}` : '/';
+    const back = campaignId ? `/campaigns/${campaignId}?manage=1` : '/';
     const steps = portraitsOn ? PORTRAIT_STEPS : BASE_STEPS;
     const createdId = created?.id;
     const version = useApp(s => (createdId ? s.characterVersion[createdId] ?? 0 : 0));

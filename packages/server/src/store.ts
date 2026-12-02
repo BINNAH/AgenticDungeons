@@ -76,7 +76,9 @@ export class SessionStore {
         add('user_id', "TEXT NOT NULL DEFAULT 'default'");
         add('campaign_id', 'TEXT');
         add('start_location', 'TEXT');
+        add('campaign_conversation', 'INTEGER NOT NULL DEFAULT 0');
         db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_campaign ON conversations(campaign_id, updated_at DESC)');
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_campaign_conversation ON conversations(campaign_id) WHERE campaign_conversation = 1');
         db.exec(`CREATE TABLE IF NOT EXISTS player_speech (
             id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_index INTEGER NOT NULL, data TEXT NOT NULL,
             UNIQUE(session_id, message_index)
@@ -132,6 +134,26 @@ export class SessionStore {
 
     // ── Sessions ──────────────────────────────────────────────
 
+    /** The ongoing conversation, or the latest legacy session until first resumed. */
+    getCampaignConversation(campaignId: string): SessionSummary | null {
+        return this.db.prepare(`
+            SELECT id, campaign_id, title, created_at, updated_at, message_count, start_location
+            FROM conversations WHERE campaign_id = ?
+            ORDER BY campaign_conversation DESC, updated_at DESC, created_at DESC, rowid DESC LIMIT 1
+        `).get(campaignId) as SessionSummary | undefined ?? null;
+    }
+
+    /** Opening a campaign always resumes the same history, including across restarts. */
+    openCampaignConversation(campaignId: string, title: string, startLocation: string | null = null): { session: SessionSummary; created: boolean } {
+        return this.db.transaction(() => {
+            const existing = this.getCampaignConversation(campaignId);
+            const id = existing?.id ?? this.createSession(campaignId, title, startLocation);
+            this.db.prepare('UPDATE conversations SET campaign_conversation = 1 WHERE id = ?').run(id);
+            return { session: this.getCampaignConversation(campaignId)!, created: !existing };
+        }).immediate();
+    }
+
+    /** Low-level insertion retained for importing older sessions. Web play uses openCampaignConversation. */
     createSession(campaignId: string, title: string, startLocation: string | null = null): string {
         const id = randomUUID();
         const now = Date.now();

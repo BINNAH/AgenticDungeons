@@ -21,12 +21,19 @@ existing characters can keep their class.
 
 Each character belongs to **one campaign at a time**. Remove them from its
 party before joining another campaign; finish combat and any active DM turn
-first. Deleting a campaign also frees its characters.
+first. Starting a new adventure can explicitly leave the current party while
+keeping its campaign saved. Deleting a campaign also frees its characters.
+
+The home page is **Choose your character**. Pick or create a character, then
+choose a campaign. Each campaign continues in one conversation: returning to
+it resumes the story, while **Manage campaign** opens party and campaign settings.
+Older turns are summarized for the DM as needed; the full transcript stays saved.
+Existing campaigns resume their latest saved session, preserving earlier sessions.
 
 Living characters added during a new campaign's setup recover full HP, spell
 slots, hit dice, and class feature uses once. Level, XP, gear, gold, and
 consumables carry forward. Setup ends at the first DM turn or gameplay action;
-reconnecting, starting another session, and leaving/rejoining never repeat
+reconnecting, resuming the conversation, and leaving/rejoining never repeat
 recovery. Existing saves keep their resources. On upgrade, characters in
 multiple campaigns keep their most recently joined campaign active; older
 membership records are retained as inactive history.

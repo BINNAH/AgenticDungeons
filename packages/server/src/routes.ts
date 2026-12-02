@@ -118,9 +118,26 @@ export function createRoutes(deps: RouteDeps): Router {
         res.json({ campaigns: db.listCampaignsWithCharacters().map(c => ({ ...c, characters: c.characters.map(withUrls) })) });
     });
 
+    // Called inside campaign creation's transaction: an explicitly requested move
+    // either completes with the new campaign or leaves the original party intact.
+    const leavePreviousCampaign = (characterId: string | undefined, previous: unknown) => {
+        if (previous === undefined) return;
+        const campaignId = requireText(previous, 'leaveCampaignId');
+        if (!characterId) throw new HttpError(400, 'Choose a character before starting another campaign.');
+        campaignOr404(campaignId);
+        if (!db.getCampaignCharacters(campaignId).some(c => c.id === characterId)) {
+            throw new HttpError(409, 'Your character’s campaign changed. Refresh the campaign list before starting another.');
+        }
+        if (store.listSessions(campaignId).some(s => hub.activeTable(s.id)?.busy)) {
+            throw new HttpError(409, 'Wait for the DM to finish or stop the current turn before starting another campaign.');
+        }
+        db.removeCharacterFromCampaign(campaignId, characterId);
+    };
+
     router.post('/campaigns', (req, res) => {
         const characterId = req.body?.characterId === undefined ? undefined : requireText(req.body.characterId, 'characterId');
         const campaign = db.connection.transaction(() => {
+            leavePreviousCampaign(characterId, req.body?.leaveCampaignId);
             const created = db.createCampaign({
                 name: requireText(req.body?.name, 'name'),
                 setting: optionalText(req.body?.setting),
@@ -137,6 +154,7 @@ export function createRoutes(deps: RouteDeps): Router {
         const templateId = requireText(req.body?.templateId, 'templateId');
         const characterId = req.body?.characterId === undefined ? undefined : requireText(req.body.characterId, 'characterId');
         const campaign = db.connection.transaction(() => {
+            leavePreviousCampaign(characterId, req.body?.leaveCampaignId);
             const created = startCampaignFromTemplate(db, templateId);
             if (!created) throw new HttpError(404, `No campaign template "${templateId}". GET /campaign-templates lists them.`);
             if (characterId) db.addCharacterToCampaign(created.id, characterId);
@@ -157,6 +175,7 @@ export function createRoutes(deps: RouteDeps): Router {
             campaign,
             characters: db.getCampaignCharacters(campaign.id).map(withUrls),
             sessions: sessionsOf(campaign.id),
+            conversation: store.getCampaignConversation(campaign.id),
             gameState,
             scene: describeScene(gameState, deps.pictureUrl, deps.campaignAssetUrl),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getDmVoiceSettings().voice },
@@ -362,11 +381,11 @@ export function createRoutes(deps: RouteDeps): Router {
 
     router.post('/campaigns/:id/sessions', (req, res) => {
         const campaign = campaignOr404(req.params.id);
-        const title = optionalText(req.body?.title, 200)?.trim() || `${campaign.name} — ${new Date().toLocaleDateString()}`;
+        const title = optionalText(req.body?.title, 200)?.trim() || campaign.name;
         const startLocation = db.loadGameState(campaign.id).currentLocationId ?? null;
-        const id = store.createSession(campaign.id, title, startLocation);
-        db.updateCampaign(campaign.id, {}); // bump updated_at
-        res.status(201).json({ session: store.listSessions(campaign.id).find(s => s.id === id) });
+        const { session, created } = store.openCampaignConversation(campaign.id, title, startLocation);
+        if (created) db.updateCampaign(campaign.id, {}); // bump updated_at
+        res.status(created ? 201 : 200).json({ session });
     });
 
     router.get('/sessions/:id', (req, res) => {

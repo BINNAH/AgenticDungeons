@@ -4,7 +4,7 @@
  * workspace, page header helper, server status banner, and toasts.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Link, match, navigate, useLocation } from '../router';
+import { Link, match, useLocation } from '../router';
 import { useApp } from '../store/app';
 import { useSettings } from '../store/settings';
 import { IconAlert, IconBack, IconMap, IconPlus, IconSettings, IconSidebar, IconUsers, IconX } from './icons';
@@ -39,7 +39,8 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
     const isNewChar = !!match('/characters/new', path);
     const isCampaigns = !!match('/campaigns', path);
     const isViewingMe = !!(me && charMatch?.id === me.id);
-    const isCharacters = path === '/' || (!me && !isNewChar && !charMatch) || (!!charMatch && !isViewingMe);
+    const isCharacters = path === '/' || (!me && !isNewChar && !charMatch) || (!!charMatch && !isNewChar && !isViewingMe);
+    const currentCampaign = campaigns?.find(c => c.characters.some(ch => ch.id === me?.id));
 
     // Close the mobile drawer on navigation or when crossing to desktop width.
     useEffect(() => { setMenuOpen(false); }, [path, setMenuOpen]);
@@ -72,7 +73,7 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
             <aside ref={sidebar} id={id} className={cx('app-sidebar', sidebarCollapsed && 'is-collapsed', menuOpen && 'is-open')}
                 aria-label="Main navigation" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
                 <div className="app-sidebar-top">
-                    <Link to={me ? '/campaigns' : '/'} className="app-sidebar-label app-sidebar-brand">AgenticDungeons</Link>
+                    <Link to="/" className="app-sidebar-label app-sidebar-brand">AgenticDungeons</Link>
                     <button type="button" className="app-sidebar-collapse" title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                         aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed}
                         onClick={() => set({ sidebarCollapsed: !sidebarCollapsed })}><IconSidebar size={18} /></button>
@@ -80,15 +81,6 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
                 </div>
 
                 <nav className="app-sidebar-nav" aria-label="Primary">
-                    {me ? (
-                        <Link to="/campaigns" className="app-sidebar-item" aria-current={isCampaigns ? 'page' : undefined} title="Campaigns">
-                            <IconMap size={17} /><span className="app-sidebar-label">Campaigns</span>
-                        </Link>
-                    ) : (
-                        <button type="button" className="app-sidebar-item" disabled title="Choose a character first" aria-label="Campaigns (choose a character first)">
-                            <IconMap size={17} /><span className="app-sidebar-label">Campaigns</span>
-                        </button>
-                    )}
                     <Link to="/" className="app-sidebar-item" aria-current={isCharacters ? 'page' : undefined} title="Characters">
                         <IconUsers size={17} /><span className="app-sidebar-label">Characters</span>
                     </Link>
@@ -99,32 +91,7 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
 
                 {me && (
                     <div className="app-sidebar-campaigns">
-                        <div className="app-sidebar-section-head">
-                            <span>Your campaigns</span>
-                            <button type="button" className="app-sidebar-section-action" title="New campaign" aria-label="New campaign"
-                                onClick={() => navigate('/campaigns?new=1')}><IconPlus size={13} /></button>
-                        </div>
-                        <div className="app-sidebar-campaign-list">
-                            {campaigns && campaigns.length > 0 ? campaigns.map(c => {
-                                const inParty = c.characters.some(ch => ch.id === me.id);
-                                const active = campaignMatch?.id === c.id;
-                                return (
-                                    <Link key={c.id} to={`/campaigns/${c.id}`} className="app-sidebar-campaign-item"
-                                        aria-current={active ? 'page' : undefined}
-                                        title={inParty ? `${c.name} (${me.name} is in the party)` : c.name}>
-                                        <span className={cx('app-sidebar-campaign-dot', inParty ? 'bg-sky-400' : 'bg-line')} aria-hidden="true" />
-                                        <span className="truncate flex-1">{c.name}</span>
-                                    </Link>
-                                );
-                            }) : campaigns !== null ? (
-                                <div className="app-sidebar-campaign-empty">No campaigns yet</div>
-                            ) : null}
-                        </div>
-                    </div>
-                )}
-
-                <div className="app-sidebar-footer">
-                    {me && (
+                        <div className="app-sidebar-section-head"><span>Playing as</span></div>
                         <Link to={`/characters/${me.id}`} className="app-sidebar-hero" aria-current={isViewingMe ? 'page' : undefined}
                             title={`${me.name} — Character sheet`}>
                             <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} />
@@ -135,7 +102,20 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
                                 </span>
                             </span>
                         </Link>
-                    )}
+                        <Link to="/campaigns" className="app-sidebar-item" aria-current={isCampaigns ? 'page' : undefined} title="Campaigns">
+                            <IconMap size={17} /><span className="app-sidebar-label">{currentCampaign ? 'Campaigns' : 'Choose campaign'}</span>
+                        </Link>
+                        {currentCampaign && (
+                            <Link to={`/campaigns/${currentCampaign.id}`} className="app-sidebar-campaign-item app-sidebar-label"
+                                aria-current={campaignMatch?.id === currentCampaign.id ? 'page' : undefined} title={`Continue ${currentCampaign.name}`}>
+                                <span className="app-sidebar-campaign-dot bg-sky-400" aria-hidden="true" />
+                                <span className="truncate flex-1">{currentCampaign.name}</span>
+                            </Link>
+                        )}
+                    </div>
+                )}
+
+                <div className="app-sidebar-footer">
                     <button type="button" className="app-sidebar-item" title="Settings" aria-label="Settings"
                         onClick={() => { setMenuOpen(false); openSettings(); }}>
                         <IconSettings size={17} /><span className="app-sidebar-label">Settings</span>
@@ -164,7 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <header className="app-mobile-bar">
                     <button type="button" className="app-mobile-launcher" aria-label="Open navigation" title="Open navigation"
                         aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><IconSidebar size={19} /></button>
-                    <Link to={me ? '/campaigns' : '/'} className="flex-1 min-w-0 font-display text-base text-gold truncate">AgenticDungeons</Link>
+                    <Link to="/" className="flex-1 min-w-0 font-display text-base text-gold truncate">AgenticDungeons</Link>
                     {me && (
                         <Link to={`/characters/${me.id}`} title={`${me.name}'s sheet`}
                             className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-36">

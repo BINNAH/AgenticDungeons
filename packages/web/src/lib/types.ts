@@ -40,6 +40,7 @@ export interface CampaignDetail {
     campaign: Campaign;
     characters: PartyMember[];
     sessions: SessionSummary[];
+    conversation: SessionSummary | null;
     gameState: GameState;
     scene: SceneView | null;
     tts: { enabled: boolean; dmVoice: string | null };

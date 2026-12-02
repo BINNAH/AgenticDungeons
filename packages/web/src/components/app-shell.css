@@ -163,7 +163,7 @@
 @media (min-width: 641px) {
     .app-sidebar.is-collapsed { width: 56px; flex-basis: 56px; padding-inline: 8px; }
     .app-sidebar.is-collapsed .app-sidebar-label,
-    .app-sidebar.is-collapsed .app-sidebar-campaigns { display: none; }
+    .app-sidebar.is-collapsed .app-sidebar-section-head { display: none; }
     .app-sidebar.is-collapsed .app-sidebar-top,
     .app-sidebar.is-collapsed .app-sidebar-item,
     .app-sidebar.is-collapsed .app-sidebar-hero,
