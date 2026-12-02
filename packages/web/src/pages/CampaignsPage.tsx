@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { IconChevronRight, IconPlus, IconTrash } from '../components/icons';
 import { AppHeader, StatusBanner } from '../components/shell';
+import { RestartServerButton } from '../components/ServerControl';
 import { Avatar, Badge, Button, confirmDialog, Field, formatDate, IconButton, inputClass, Modal, SectionTitle, Spinner, cx } from '../components/ui';
 import { api } from '../lib/api';
 import type { CampaignListItem, CampaignTemplate } from '../lib/types';
@@ -117,6 +118,7 @@ export function CampaignsPage() {
         <div className="flex-1">
             <AppHeader title="Campaigns" />
             <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
+                <RestartServerButton labelClassName="inline" className="w-full min-h-11 border-line! bg-surface! text-ink! hover:bg-surface2!" />
                 <StatusBanner />
                 {currentCampaign && (
                     <p className="text-xs text-dim">{me?.name} is adventuring in <Link className="text-sky-300 underline" to={`/campaigns/${currentCampaign.id}`}>{currentCampaign.name}</Link>. Leave that party before starting or joining another campaign.</p>
