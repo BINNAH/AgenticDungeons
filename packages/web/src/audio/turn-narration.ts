@@ -1,7 +1,7 @@
 import type { NarrationClip } from '../lib/types';
 import { Narration } from './narration';
 
-interface DmClip { index: number; url: string | null; key: string | null; speed?: number }
+interface DmClip { index: number; url: string | null; key: string | null; speed?: number; text?: string; speaker?: string }
 interface Run {
     id: string;
     ticket: number;
@@ -48,7 +48,7 @@ export class TurnNarration {
             clearTimeout(timer);
             timer = setTimeout(timeout, 20_000);
             // The response arrives in order. Compact successful clips, including after a provider failure.
-            this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed);
+            this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed, clip);
         }, request.signal)).catch(() => {}).finally(finish);
         request.signal.addEventListener('abort', finish, { once: true });
     }
@@ -76,6 +76,7 @@ export class TurnNarration {
 
     private push(run: Run, clip: DmClip): void {
         if (clip.url === null) this.narration.skip(run.ticket, run.offset + clip.index);
-        else this.narration.push(run.ticket, run.offset + clip.index, clip.url, clip.key, clip.speed);
+        else this.narration.push(run.ticket, run.offset + clip.index, clip.url, clip.key, clip.speed,
+            clip.text ? { text: clip.text, speaker: clip.speaker } : undefined);
     }
 }

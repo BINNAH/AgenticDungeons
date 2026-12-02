@@ -24,8 +24,8 @@ import { applyLive, fromTranscript, isHeldBack, segmentKey, type Item } from '..
 import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
 import { useSettings } from './settings';
 
-/** Which DM message is being read aloud, for its play/stop button. */
-export const useNarration = create<NarrationState>(() => ({ key: null, playing: false }));
+/** Playback controls and the passage currently being read aloud. */
+export const useNarration = create<NarrationState>(() => ({ key: null, playing: false, speech: null }));
 
 export const browserPlayer = createBrowserPlayer();
 const narration = new Narration({
@@ -369,6 +369,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 liveNarration.accept(liveTurnId, {
                     index: msg.index, url: useSettings.getState().voice ? msg.url : null,
                     key: segmentKey(state.items, msg.segment), speed: msg.speed,
+                    text: msg.text, speaker: msg.speaker,
                 });
                 return;
             case 'error':
@@ -438,7 +439,7 @@ export const usePlay = create<PlayState>((set, get) => {
             if (!campaignId) return;
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
-            api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed), request.signal)
+            api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
                 .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
                 .finally(() => narration.end(ticket));
         },
@@ -449,7 +450,7 @@ export const usePlay = create<PlayState>((set, get) => {
             browserPlayer.unlock();
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
-            api.narratePlayer(campaignId, speech.id, mode, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed), request.signal)
+            api.narratePlayer(campaignId, speech.id, mode, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
                 .catch(err => { if (!request.signal.aborted) set({ notice: (err as Error).message }); })
                 .finally(() => narration.end(ticket));
         },

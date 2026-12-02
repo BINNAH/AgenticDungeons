@@ -6,12 +6,13 @@ function fakePlayer() {
     const played: string[] = [];
     const speeds: Array<number | undefined> = [];
     let done: (() => void) | null = null;
+    let started: (() => void) | undefined;
     let stops = 0;
     const player: ClipPlayer = {
-        play(url, cb, speed) { played.push(url); speeds.push(speed); done = cb; },
+        play(url, cb, speed, onPlaying) { played.push(url); speeds.push(speed); done = cb; started = onPlaying; },
         stop() { stops++; done = null; },
     };
-    return { player, played, speeds, finish: () => { const d = done; done = null; d?.(); }, stops: () => stops };
+    return { player, played, speeds, begin: () => started?.(), finish: () => { const d = done; done = null; d?.(); }, stops: () => stops };
 }
 
 /** Manual timers so the gap-skip is deterministic. */
@@ -33,6 +34,54 @@ function setup() {
 }
 
 describe('Narration', () => {
+    it('announces each audible passage, waits for playback to start, and clears on stop', () => {
+        const { n, p, states } = setup();
+        const turn = n.start();
+        const first = { text: 'Wait.', speaker: 'Maren' };
+        const second = { text: 'Come closer.', speaker: 'Maren' };
+        n.push(turn, 0, 'a', 'dm', undefined, first);
+        n.push(turn, 1, 'b', 'dm', undefined, second);
+        expect(n.state.speech).toBeNull(); // still downloading/buffering
+        p.begin();
+        expect(n.state.speech).toEqual({ ...first, previous: [] });
+        p.finish();
+        expect(n.state.speech).toBeNull();
+        p.begin();
+        expect(states.at(-1)?.speech).toEqual({ ...second, previous: [first] });
+        n.stop();
+        p.begin(); // a late browser callback cannot restore a stopped highlight
+        expect(n.state.speech).toBeNull();
+        const replay = n.start({ key: 'dm' });
+        n.push(replay, 0, 'a', 'dm', undefined, first);
+        p.begin();
+        expect(n.state.speech?.previous).toEqual([]);
+        n.end(replay);
+        p.finish();
+        expect(n.state.speech).toBeNull();
+    });
+
+    it('never highlights queued, held, muted, failed, or obsolete audio', () => {
+        let held = true;
+        const p = fakePlayer();
+        const n = new Narration({ player: p.player, held: () => held });
+        const turn = n.start();
+        n.push(turn, 0, 'held', 'dm', undefined, { text: 'Hidden.' });
+        expect(n.state.speech).toBeNull();
+        held = false;
+        n.resume();
+        p.finish(); // playback failed before onPlaying
+        expect(n.state.speech).toBeNull();
+        n.push(turn, 1, 'speaking', 'dm', undefined, { text: 'Visible.' });
+        p.begin();
+        expect(n.state.speech?.text).toBe('Visible.');
+        n.discard(() => true);
+        p.begin();
+        expect(n.state.speech).toBeNull();
+        n.setSuppressed(true);
+        n.push(turn, 2, 'late', 'dm', undefined, { text: 'Late.' });
+        expect(n.state.speech).toBeNull();
+    });
+
     it('plays clips in index order even when they arrive out of order', () => {
         const { p, n } = setup();
         const turn = n.start();
@@ -75,14 +124,14 @@ describe('Narration', () => {
     it('tracks which message is being read: during a live turn, only while a clip plays', () => {
         const { p, n } = setup();
         const turn = n.start();
-        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.state).toEqual({ key: null, playing: false, speech: null });
         n.push(turn, 0, 'a', 'm1');
-        expect(n.state).toEqual({ key: 'm1', playing: true });
+        expect(n.state).toEqual({ key: 'm1', playing: true, speech: null });
         n.push(turn, 1, 'b', 'm2'); // the text after a tool call
         p.finish();
-        expect(n.state).toEqual({ key: 'm2', playing: true });
+        expect(n.state).toEqual({ key: 'm2', playing: true, speech: null });
         p.finish();
-        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.state).toEqual({ key: null, playing: false, speech: null });
         expect(n.idle).toBe(true);
     });
 
@@ -92,7 +141,7 @@ describe('Narration', () => {
         n.push(turn, 0, 'a', 'm1');
         n.stop();
         expect(p.stops()).toBe(1);
-        expect(states.at(-1)).toEqual({ key: null, playing: false });
+        expect(states.at(-1)).toEqual({ key: null, playing: false, speech: null });
         n.push(turn, 1, 'b', 'm1');
         expect(p.played).toEqual(['a']);
     });
@@ -100,16 +149,16 @@ describe('Narration', () => {
     it('replays a message: loading until the first clip, then reading until the last clip has played', () => {
         const { p, n } = setup();
         const replay = n.start({ key: 'm1' });
-        expect(n.state).toEqual({ key: 'm1', playing: false }); // loading
+        expect(n.state).toEqual({ key: 'm1', playing: false, speech: null }); // loading
         n.push(replay, 0, 'a', 'm1');
-        expect(n.state).toEqual({ key: 'm1', playing: true });
+        expect(n.state).toEqual({ key: 'm1', playing: true, speech: null });
         p.finish();
-        expect(n.state).toEqual({ key: 'm1', playing: false }); // waiting for the next clip
+        expect(n.state).toEqual({ key: 'm1', playing: false, speech: null }); // waiting for the next clip
         n.push(replay, 1, 'b', 'm1');
         n.end(replay);
-        expect(n.state).toEqual({ key: 'm1', playing: true });
+        expect(n.state).toEqual({ key: 'm1', playing: true, speech: null });
         p.finish();
-        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.state).toEqual({ key: null, playing: false, speech: null });
         expect(p.played).toEqual(['a', 'b']);
     });
 
@@ -139,7 +188,7 @@ describe('Narration', () => {
         n.push(turn, 2, 'c', 'm2');
         p.finish();
         expect(p.played).toEqual(['a']);
-        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.state).toEqual({ key: null, playing: false, speech: null });
         expect(n.idle).toBe(false);
         t.fire(); // no gap timer may skip a held clip
         n.resume();
@@ -171,7 +220,7 @@ describe('Narration', () => {
         const replay = n.start({ key: 'm1', onCancel: () => { cancelled = true; } });
         n.push(replay, 0, 'replay', 'm1');
         expect(cancelled).toBe(true);
-        expect(n.state).toEqual({ key: null, playing: false });
+        expect(n.state).toEqual({ key: null, playing: false, speech: null });
         n.setSuppressed(false);
         n.push(replay, 1, 'late-replay', 'm1');
         n.push(during, 1, 'late-during', 'm2');

@@ -24,11 +24,13 @@ import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
+import { SpeakingIndicator, SpokenPlainText, useSpeaking } from './Speaking';
+import { rehypeSpokenHighlight, spokenPassage, type SpokenHighlight } from './spoken-text';
 
-export function MarkdownText({ text, className }: { text: string; className?: string }) {
+export function MarkdownText({ text, className, highlight }: { text: string; className?: string; highlight?: SpokenHighlight }) {
     return (
         <div className={cx('prose-dm', className)}>
-            <Markdown remarkPlugins={[remarkGfm]} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>
+            <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={highlight ? [[rehypeSpokenHighlight, highlight]] : []} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>
                 {text}
             </Markdown>
         </div>
@@ -79,21 +81,24 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
 }) {
     const [open, setOpen] = useState(false);
     const url = item.portraitUrl ?? portraitUrl;
+    const { speech } = useSpeaking(item.key);
+    const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, text: item.text }], speech);
     return (
         <>
-            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
+            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse', speech && 'speech-active')}>
                 <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
                 <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
-                    <div className={cx('flex items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
+                    <div className={cx('flex flex-wrap items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
                         {item.speaker}{item.speech?.inputMode === 'ooc' && <span className="text-dim font-normal"> · Out of character</span>}
                         <PlayerVoiceButton item={item} />
                         <VoiceSettingsButton speaker={item.speaker} />
+                        {speech && <SpeakingIndicator />}
                     </div>
                     <div className={cx(
                         'chat-player-text max-w-full px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
                         mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
                     )}>
-                        {item.text}
+                        <SpokenPlainText text={item.text} highlight={passage?.highlight} />
                     </div>
                 </div>
             </div>
@@ -165,7 +170,7 @@ function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud
     );
 }
 
-function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice }: {
+function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceKey, voiceText, subtleVoice, highlight }: {
     speaker: string;
     direction?: string;
     text: string;
@@ -174,11 +179,12 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
     voiceKey: string;
     voiceText: string;
     subtleVoice: boolean;
+    highlight?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
     return (
         <>
-            <div className="chat-dialogue group/dialogue flex items-start gap-3 sm:gap-3.5">
+            <div className={cx('chat-dialogue group/dialogue flex items-start gap-3 sm:gap-3.5', highlight && 'speech-active')}>
                 <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
                 <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
                     <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
@@ -199,9 +205,10 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                             className="-my-1.5"
                         />
                         <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
+                        {highlight && <SpeakingIndicator />}
                     </div>
                     <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-bl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
-                        <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
+                        <MarkdownText text={text} highlight={highlight} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
                     </div>
                 </div>
             </div>
@@ -222,6 +229,8 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
     const text = inline.text;
     const stillThinking = item.streaming && !text;
     const blocks = splitDialogueBlocks(text);
+    const { speech, block: replayBlock } = useSpeaking(item.key);
+    const passage = spokenPassage(blocks, speech, replayBlock);
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
     const showDmLabel = !singleDialogue;
     const showHeader = showDmLabel || !!thinking;
@@ -234,6 +243,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                     {showDmLabel && (
                         <span className="chat-message-heading font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
                     )}
+                    {passage && blocks[passage.block].kind === 'narration' && <SpeakingIndicator />}
                     {thinking && (
                         <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={() => setThinkingOpen(o => !o)} />
                     )}
@@ -266,6 +276,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
                                     voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.text, block.direction)}
                                     subtleVoice={!singleDialogue}
+                                    highlight={passage?.block === idx ? passage.highlight : undefined}
                                 />
                             );
                         }
@@ -273,7 +284,8 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                             <MarkdownText
                                 key={idx}
                                 text={block.text}
-                                className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret')}
+                                highlight={passage?.block === idx ? passage.highlight : undefined}
+                                className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
                             />
                         );
                     })}

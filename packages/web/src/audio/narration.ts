@@ -18,16 +18,28 @@
  */
 
 export interface ClipPlayer {
-    /** Play a clip at optional `speed` multiplier (default 1.0); call `done` when it ends or fails. */
-    play(url: string, done: () => void, speed?: number): void;
+    /** Call `onPlaying` when audio starts, and `done` when it ends or fails. */
+    play(url: string, done: () => void, speed?: number, onPlaying?: () => void): void;
     stop(): void;
+}
+
+export interface SpokenText {
+    text: string;
+    speaker?: string;
+}
+
+export interface ActiveSpeech extends SpokenText {
+    /** Earlier clips in this message, so repeated words highlight in reading order. */
+    previous: readonly SpokenText[];
 }
 
 export interface NarrationState {
     /** The DM message being voiced, or about to be (a replay that's loading). */
     key: string | null;
-    /** Sound is coming out right now. */
+    /** A clip is playing or buffering in the browser. */
     playing: boolean;
+    /** The audible passage; null while loading, held behind dice, or stopped. */
+    speech: ActiveSpeech | null;
 }
 
 export interface NarrationOptions {
@@ -54,6 +66,7 @@ interface Clip {
     url: string | null;
     key: string | null;
     speed?: number;
+    speech?: SpokenText;
 }
 
 export class Narration {
@@ -68,14 +81,16 @@ export class Narration {
     private key: string | null = null;
     private onCancel: (() => void) | null = null;
     private gapTimer: unknown = null;
-    private last: NarrationState = { key: null, playing: false };
+    private speech: ActiveSpeech | null = null;
+    private spoken = new Map<string | null, readonly SpokenText[]>();
+    private last: NarrationState = { key: null, playing: false, speech: null };
     private suppressed = false;
     private playbackId = 0;
 
     constructor(private readonly opts: NarrationOptions) {}
 
     get state(): NarrationState {
-        return { key: this.key, playing: this.playing };
+        return { key: this.key, playing: this.playing, speech: this.speech };
     }
 
     /** Nothing playing, queued, or loading. */
@@ -114,9 +129,9 @@ export class Narration {
     }
 
     /** A clip for this ticket; `key` is the DM message it voices. */
-    push(ticket: number, index: number, url: string, key: string | null, speed?: number): void {
+    push(ticket: number, index: number, url: string, key: string | null, speed?: number, speech?: SpokenText): void {
         if (this.suppressed || ticket !== this.ticket || index < this.expected) return;
-        this.waiting.set(index, { url, key, speed });
+        this.waiting.set(index, { url, key, speed, speech: speech && { text: speech.text, speaker: speech.speaker } });
         this.pump();
     }
 
@@ -137,6 +152,7 @@ export class Narration {
             this.playbackId++;
             if (this.playing) this.opts.player.stop();
             this.playing = false;
+            this.speech = null;
             this.key = null;
             this.replay = false;
         }
@@ -160,6 +176,8 @@ export class Narration {
         this.playbackId++;
         this.clearGap();
         this.waiting.clear();
+        this.spoken.clear();
+        this.speech = null;
         if (this.playing) this.opts.player.stop();
         this.playing = false;
         const cancel = this.onCancel;
@@ -191,17 +209,24 @@ export class Narration {
         this.notify();
         const ticket = this.ticket;
         const playbackId = ++this.playbackId;
+        const speech = clip.speech ? { ...clip.speech, previous: this.spoken.get(clip.key) ?? [] } : null;
+        if (speech) this.spoken.set(clip.key, [...speech.previous, clip.speech!]);
         this.opts.player.play(clip.url, () => {
             if (ticket !== this.ticket || playbackId !== this.playbackId) return;
             this.playing = false;
+            this.speech = null;
             this.pump();
-        }, clip.speed);
+        }, clip.speed, () => {
+            if (ticket !== this.ticket || playbackId !== this.playbackId || !this.playing) return;
+            this.speech = speech;
+            this.notify();
+        });
     }
 
     private notify(): void {
-        const { key, playing } = this;
-        if (key === this.last.key && playing === this.last.playing) return;
-        this.last = { key, playing };
+        const { key, playing, speech } = this;
+        if (key === this.last.key && playing === this.last.playing && speech === this.last.speech) return;
+        this.last = { key, playing, speech };
         this.opts.onChange?.(this.last);
     }
 
@@ -300,23 +325,25 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
             audio.pause();
             audio.onended = null;
             audio.onerror = null;
+            audio.onplaying = null;
         }
     };
 
-    const playElement = (url: string, rate: number, end: () => void) => {
+    const playElement = (url: string, rate: number, end: () => void, started: () => void) => {
         const a = el();
         a.onended = end;
         a.onerror = end;
+        a.onplaying = started;
         a.defaultPlaybackRate = rate;
         a.src = url;
         a.playbackRate = rate;
         a.play().catch(end);
     };
 
-    const playPcmStream = (url: string, end: () => void) => {
+    const playPcmStream = (url: string, end: () => void, started: () => void) => {
         const ac = ctx();
         if (!ac) {
-            playElement(appendWavFormat(url), 1, end);
+            playElement(appendWavFormat(url), 1, end, started);
             return;
         }
         const abort = new AbortController();
@@ -343,7 +370,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 if (ac.state !== 'running') {
                     // Autoplay blocked AudioContext; fall back to the unlocked <audio> element.
                     cancelStream = null;
-                    playElement(appendWavFormat(url), 1, end);
+                    playElement(appendWavFormat(url), 1, end, started);
                     return;
                 }
 
@@ -388,6 +415,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                             if (!stopped && readerDone && active.size === 0) end();
                         };
                         src.start(startAt);
+                        if (!scheduledAny) started();
                         scheduledAny = true;
                     }
                 } finally {
@@ -405,7 +433,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     };
 
     return {
-        play(url, done, speed) {
+        play(url, done, speed, onPlaying) {
             stopCurrent();
             const rate = typeof speed === 'number' && Number.isFinite(speed)
                 ? Math.max(0.5, Math.min(2.0, speed))
@@ -417,17 +445,18 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 done();
             };
             current = end;
+            const started = () => { if (current === end) onPlaying?.(); };
             if (isLiveAudioUrl(url)) {
                 // Use Web Audio PCM streaming at 1.0x for instant playback; at custom
                 // speeds fall back to progressive WAV on <audio> so pitch is preserved.
                 if (Math.abs(rate - 1) < 0.005) {
-                    playPcmStream(url, end);
+                    playPcmStream(url, end, started);
                 } else {
-                    playElement(appendWavFormat(url), rate, end);
+                    playElement(appendWavFormat(url), rate, end, started);
                 }
                 return;
             }
-            playElement(url, rate, end);
+            playElement(url, rate, end, started);
         },
         stop() {
             stopCurrent();
