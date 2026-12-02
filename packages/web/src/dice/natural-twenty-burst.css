@@ -1,0 +1,52 @@
+.dice-twenty-burst { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dice-tray-stage.has-throw > .dice-twenty-burst { bottom: 44px; }
+.dice-twenty-aura { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #ffd78100 12%, #ffc75c38 36%, #f7ae2414 56%, transparent 72%); opacity: 0; animation: dice-twenty-aura var(--burst-duration) ease-out both; }
+.dice-twenty-rays { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 4px #ffb92c99); }
+.dice-twenty-ring { fill: none; stroke: #ffe1a0; stroke-width: 1.5; transform-origin: 0 0; opacity: 0; animation: dice-twenty-ring var(--burst-duration) ease-out both; }
+.dice-twenty-ring.is-echo { stroke: #e6a942; stroke-width: .7; animation-name: dice-twenty-echo; }
+.dice-twenty-strike { fill: none; stroke: #fff2c9; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; animation: dice-twenty-strike var(--burst-duration) ease-out both; }
+.dice-twenty-strike.is-cross { stroke: #ffcf70; stroke-width: 1.4; animation-name: dice-twenty-cross; }
+.dice-twenty-spark { fill: #ffe4a5; opacity: 0; animation: dice-twenty-spark var(--burst-duration) cubic-bezier(.12,.65,.25,1) both; }
+.dice-twenty-spark:nth-of-type(3n) { fill: #fff8dd; }
+.dice-twenty-banner { position: absolute; bottom: 5px; left: 50%; display: flex; align-items: center; gap: 12px; width: max-content; padding: 5px 18px; border-block: 1px solid #efc36b70; background: linear-gradient(90deg, transparent, #172026ed 22%, #172026ed 78%, transparent); color: #ffe3a4; font: bold clamp(11px, 2vw, 15px) Georgia, serif; letter-spacing: .16em; text-transform: uppercase; text-shadow: 0 0 12px #ffbc4770; opacity: 0; animation: dice-twenty-banner var(--burst-duration) ease-out both; }
+.dice-twenty-banner span { font-size: 10px; color: #eebd63; }
+@keyframes dice-twenty-aura {
+    0% { opacity: 0; transform: scale(.65); }
+    16% { opacity: 1; }
+    65% { opacity: .5; }
+    100% { opacity: 0; transform: scale(1.15); }
+}
+@keyframes dice-twenty-ring {
+    0% { opacity: 0; transform: scale(.4); }
+    12% { opacity: .9; }
+    72%, 100% { opacity: 0; transform: scale(1.65); }
+}
+@keyframes dice-twenty-echo {
+    0%, 12% { opacity: 0; transform: scale(.5); }
+    28% { opacity: .65; }
+    90%, 100% { opacity: 0; transform: scale(1.85); }
+}
+@keyframes dice-twenty-strike {
+    0% { opacity: 0; stroke-dashoffset: 1; }
+    10% { opacity: .9; }
+    24% { stroke-dashoffset: 0; }
+    48%, 100% { opacity: 0; stroke-dashoffset: -1; }
+}
+@keyframes dice-twenty-cross {
+    0%, 9% { opacity: 0; stroke-dashoffset: 1; }
+    20% { opacity: .8; }
+    34% { stroke-dashoffset: 0; }
+    56%, 100% { opacity: 0; stroke-dashoffset: -1; }
+}
+@keyframes dice-twenty-spark {
+    0% { opacity: 0; transform: translate(calc(var(--spark-x) * .25), calc(var(--spark-y) * .25)) scale(.3); }
+    16% { opacity: 1; transform: translate(calc(var(--spark-x) * .45), calc(var(--spark-y) * .45)) scale(1); }
+    55% { opacity: .9; }
+    100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(.4); }
+}
+@keyframes dice-twenty-banner {
+    0%, 10% { opacity: 0; transform: translate(-50%, 7px) scale(.92); }
+    27%, 78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -3px) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .dice-twenty-burst { display: none; } }
