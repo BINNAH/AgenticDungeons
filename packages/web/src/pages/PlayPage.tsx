@@ -12,13 +12,16 @@ import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type DiceMode, type PlayerVoiceMode } from '../store/settings';
-import { diceThemes, type DiceTheme } from '../dice/themes';
+import { DiceAppearanceSettings } from '../dice/DiceAppearanceSettings';
 
 function TableSettings({ onClose }: { onClose: () => void }) {
     const s = useSettings();
     const ttsEnabled = usePlay(st => st.ttsEnabled);
     const status = useApp(st => st.status);
     const campaignId = usePlay(st => st.campaignId);
+    const party = usePlay(st => st.party);
+    const players = usePlay(st => st.players);
+    const mine = party.filter(c => myCharacterIds(players).includes(c.id));
     const row = (label: string, hint: string, control: React.ReactNode) => (
         <div className="flex items-center gap-3 py-3 border-b border-line last:border-0">
             <div className="flex-1">
@@ -29,7 +32,7 @@ function TableSettings({ onClose }: { onClose: () => void }) {
         </div>
     );
     return (
-        <Modal title="On this device" onClose={onClose}>
+        <Modal title="Player settings" onClose={onClose}>
             {row('DM and NPC voices', !status?.tts.enabled ? 'Voice is off on the server (TTS_PROVIDER).' : ttsEnabled ? 'Hear narration and NPC dialogue here.' : 'Voice is off for this campaign (campaign settings).',
                 <Toggle label="DM voice" checked={s.voice} onChange={v => { s.set({ voice: v }); if (v) browserPlayer.unlock(); }} />)}
             {row('Player voices', 'Hear each player in their character’s selected voice. Out-of-character messages stay silent.', (
@@ -48,12 +51,7 @@ function TableSettings({ onClose }: { onClose: () => void }) {
                     <option value="off">Instant</option>
                 </select>
             ))}
-            {row('Your dice', 'Choose a finish for the dice on this device.', (
-                <select aria-label="Dice finish" value={s.diceTheme} onChange={e => s.set({ diceTheme: e.target.value as DiceTheme })}
-                    className="bg-bg border border-line rounded-lg px-2 py-1.5 text-sm text-ink">
-                    {Object.entries(diceThemes).map(([key, theme]) => <option key={key} value={key}>{theme.name}</option>)}
-                </select>
-            ))}
+            {mine.map(character => <div key={character.id} className="pt-5"><DiceAppearanceSettings character={character} /></div>)}
             <div className="pt-3"><a href="/diceroll" target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">Open dice playground ↗</a></div>
             {campaignId && <div className="pt-3"><Link to={`/campaigns/${campaignId}`} className="text-xs text-accent hover:underline">Campaign settings (party, narrator voice) →</Link></div>}
         </Modal>

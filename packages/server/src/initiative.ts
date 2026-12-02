@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { InitiativeRequest } from '@agentic-dungeons/engine';
+import type { DiceAppearance, InitiativeRequest } from '@agentic-dungeons/engine';
 import type { InitiativePrompt } from './protocol';
 
 /** Gives a reconnect time to reclaim its seat; online players never time out. */
@@ -19,11 +19,13 @@ export class InitiativeGate {
 
     constructor(readonly toolCallId: string, private readonly request: InitiativeRequest,
         private readonly ownerOf: (characterId: string) => string | null,
-        private readonly changed: (prompt: InitiativePrompt) => void) {
+        private readonly changed: (prompt: InitiativePrompt) => void,
+        appearanceOf?: (id: string, name: string) => DiceAppearance) {
         this.done = new Promise<void>((resolve, reject) => { this.resolve = resolve; this.reject = reject; });
         this.entries = request.participants.map(p => {
             const playerId = p.characterType === 'pc' ? ownerOf(p.id) : null;
             return { characterId: p.id, name: p.name, characterType: p.characterType, playerId,
+                ...(appearanceOf && { diceAppearance: appearanceOf(p.id, p.name) }),
                 ...(!playerId ? { result: request.roll(p.id) } : {}) };
         });
     }

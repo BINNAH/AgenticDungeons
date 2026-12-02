@@ -12,6 +12,8 @@ import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
+import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
+import { diceAppearanceStyle } from './themes';
 import './dice.css';
 
 /** Skill checks run outside the virtualized transcript, including when scrolled away. */
@@ -21,7 +23,7 @@ function SkillRollPlayback() {
     const enabled = useSettings(s => s.dice !== 'off');
     useEffect(() => {
         if (!key || item?.kind !== 'tool' || item.name !== 'skill_check' || item.events.some(e => e.type !== 'text')) return;
-        const roll = skillRoll(item.result);
+        const roll = skillRoll(item.result, item.diceAppearance);
         if (!roll || !enabled || reducedDiceMotion()) { finishAnimation(key); return; }
         let active = true;
         const presentation = presentDice(roll);
@@ -31,11 +33,11 @@ function SkillRollPlayback() {
     return null;
 }
 
-export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
+export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance }) {
     const job = useDiceTray(s => s.queue[0] ?? s.last);
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
-    const theme = useSettings(s => s.diceTheme);
+    const theme = job?.roll.appearance?.color ?? appearance.color;
     useEffect(() => {
         if (mode === 'off' || reducedDiceMotion()) return;
         let active = true;
@@ -61,7 +63,7 @@ export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onT
     }, []);
     return <>{playback && <SkillRollPlayback />}{mode !== 'off' && (job
         ? <TrayRoll key={job.id} job={job} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
-        : onThrow && <section className="dice-tray dice-tray-ready" aria-label="Ready to throw dice">
+        : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
             <div className="dice-tray-stage has-throw"><ThrowSurface onThrow={onThrow} empty /></div>
         </section>)}</>;
@@ -70,7 +72,9 @@ export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onT
 function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
-    const [{ dice: mode, diceTheme: theme }] = useState(useSettings.getState);
+    const [{ dice: mode }] = useState(useSettings.getState);
+    const appearance = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
+    const theme = appearance.color, background = appearance.background;
     const canvas = useRef<HTMLDivElement>(null);
     const skip = useRef<() => void>(() => {});
     const minimized = useDiceTray(s => s.minimized);
@@ -122,16 +126,16 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
         later(() => { if (!landed) fail(); }, 5000);
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
-            renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme,
+            renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
                 duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
                 gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
-    }, [job, mode, theme, natural, burstMs]);
+    }, [job, mode, theme, background, natural, burstMs]);
     const revealed = phase !== 'rolling';
     return (
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
-            aria-label={`${roll.who} · ${roll.label}`}>
+            style={diceAppearanceStyle(appearance)} data-dice-color={theme} data-dice-background={background} aria-label={`${roll.who} · ${roll.label}`}>
             <header className="dice-tray-heading">
                 <div><span className="dice-tray-eyebrow">{roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
                     <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>

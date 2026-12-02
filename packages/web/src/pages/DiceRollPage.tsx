@@ -5,7 +5,8 @@ import { DiceTray } from '../dice/DiceTray';
 import { presentDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
 import type { DiceRoll } from '../dice/rolls';
 import type { ThrowGesture } from '../dice/gesture';
-import { diceThemes, type DiceTheme } from '../dice/themes';
+import { diceBackgrounds, diceThemes, type DiceTheme } from '../dice/themes';
+import type { DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
 import { Link } from '../router';
 import { useSettings, type DiceMode } from '../store/settings';
 import './dice-roll-page.css';
@@ -24,6 +25,7 @@ export function DiceRollPage() {
     const [second, setSecond] = useState(4);
     const [modifier, setModifier] = useState(1);
     const [dc, setDc] = useState(13);
+    const [background, setBackground] = useState<DiceBackground>('velvet');
     const [history, setHistory] = useState<DiceRoll[]>([]);
     const generation = useRef(0);
     const tray = useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ export function DiceRollPage() {
         const total = natural + modifier;
         const roll: DiceRoll = { who: 'Test character', label: 'Perception check', values: dice, kept: dice.indexOf(natural),
             modifier, total, target: `DC ${dc}`, success: total >= dc, outcome: total >= dc ? 'Success' : 'Failure',
-            rollMode: mode === 'normal' ? undefined : mode };
+            rollMode: mode === 'normal' ? undefined : mode, appearance: { color: settings.diceTheme, background } };
         const record = () => { if (generation.current === ticket) setHistory(rows => [roll, ...rows].slice(0, 8)); };
         if (settings.dice === 'off' || reducedDiceMotion()) { resetDice(); record(); }
         else void presentDice(roll, gesture).done.then(record);
@@ -80,6 +82,9 @@ export function DiceRollPage() {
                 <label className="dice-lab-field">Dice finish<select aria-label="Dice finish" value={settings.diceTheme} onChange={event => useSettings.setState({ diceTheme: event.target.value as DiceTheme })}>
                     {Object.entries(diceThemes).map(([key, theme]) => <option key={key} value={key}>{theme.name}</option>)}
                 </select></label>
+                <label className="dice-lab-field">Background style<select aria-label="Background style" value={background} onChange={event => setBackground(event.target.value as DiceBackground)}>
+                    {Object.entries(diceBackgrounds).map(([key, style]) => <option key={key} value={key}>{style.name}</option>)}
+                </select></label>
                 <label className="dice-lab-field">Animation speed<select aria-label="Animation speed" value={settings.dice} onChange={event => useSettings.setState({ dice: event.target.value as DiceMode })}>
                     <option value="full">Cinematic</option><option value="quick">Quick</option><option value="off">Instant</option>
                 </select></label>
@@ -98,7 +103,7 @@ export function DiceRollPage() {
                     <Button size="sm" disabled={pending} onClick={() => run([19, 2], 'disadvantage')}>Disadvantage</Button>
                 </div>
                 <div className="dice-lab-table" ref={tray}>
-                    <DiceTray playback={false} onThrow={gesture => run(undefined, rollMode, gesture)} />
+                    <DiceTray playback={false} appearance={{ color: settings.diceTheme, background }} onThrow={gesture => run(undefined, rollMode, gesture)} />
                     {!shown && settings.dice === 'off' && <div className="dice-lab-empty"><span aria-hidden="true">◇</span>
                         <p>{history.length ? `Last result: ${history[0].total} · ${history[0].outcome}` : 'The table is ready.'}</p>
                         <small>{history.length ? 'Instant and reduced-motion rolls appear in the results below.' : 'Roll your dice or choose a preset above.'}</small>

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { playSfx, type SoundName } from '../../audio/sfx';
 import { presentDice } from '../../dice/presentation';
 import { eventRoll } from '../../dice/rolls';
+import { diceBackgrounds } from '../../dice/themes';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { CombatEvent } from '../../lib/types';
 import { useSettings } from '../../store/settings';
 import { IconPlay, IconSword } from '../icons';
@@ -55,17 +57,17 @@ function soundFor(e: CombatEvent, cast: CombatCast): SoundName | undefined {
         case 'combat_end': return e.reason === 'victory' ? 'victory' : 'defeat';
     }
 }
-type Feedback = { label: string; value?: string; die?: number; total?: number; tone?: 'good' | 'bad' | 'gold' };
+type Feedback = { label: string; value?: string; die?: number; total?: number; tone?: 'good' | 'bad' | 'gold'; appearance?: DiceAppearance };
 function feedback(e: CombatEvent | undefined, name: string, landed: boolean): Feedback | undefined {
     if (!e) return;
     switch (e.type) {
         case 'initiative': {
             const entry = e.entries.find(i => i.name === name);
-            if (entry) return { label: landed ? 'Initiative' : 'Rolling initiative', die: entry.roll, total: entry.total };
+            if (entry) return { label: landed ? 'Initiative' : 'Rolling initiative', die: entry.roll, total: entry.total, appearance: entry.diceAppearance };
             break;
         }
         case 'attack':
-            if (e.attacker === name) return { label: e.spell ?? 'Attack', die: e.roll, total: e.total };
+            if (e.attacker === name) return { label: e.spell ?? 'Attack', die: e.roll, total: e.total, appearance: e.diceAppearance };
             if (e.target === name) return { label: landed ? e.crit ? 'Critical hit!' : e.hit ? 'Hit' : 'Miss' : 'Target', tone: landed && e.hit ? 'bad' : undefined };
             break;
         case 'damage':
@@ -78,10 +80,10 @@ function feedback(e: CombatEvent | undefined, name: string, landed: boolean): Fe
             break;
         case 'miss': if (e.target === name) return { label: 'Miss' }; break;
         case 'save':
-            if (e.target === name) return { label: landed ? e.saved ? 'Saved' : 'Failed save' : `${e.ability.toUpperCase()} save`, die: e.roll, total: e.total, tone: landed ? e.saved ? 'good' : 'bad' : undefined };
+            if (e.target === name) return { label: landed ? e.saved ? 'Saved' : 'Failed save' : `${e.ability.toUpperCase()} save`, die: e.roll, total: e.total, tone: landed ? e.saved ? 'good' : 'bad' : undefined, appearance: e.diceAppearance };
             break;
         case 'death_save':
-            if (e.name === name) return { label: landed ? e.result === 'nat_20_revive' ? 'Revived!' : e.result === 'success' ? 'Success' : e.result === 'nat_1_fail' ? 'Two failures' : 'Failure' : 'Death save', die: e.roll, tone: landed && e.result === 'nat_20_revive' ? 'gold' : undefined };
+            if (e.name === name) return { label: landed ? e.result === 'nat_20_revive' ? 'Revived!' : e.result === 'success' ? 'Success' : e.result === 'nat_1_fail' ? 'Two failures' : 'Failure' : 'Death save', die: e.roll, tone: landed && e.result === 'nat_20_revive' ? 'gold' : undefined, appearance: e.diceAppearance };
             break;
         case 'dying_start': if (e.name === name) return { label: 'Unconscious', tone: 'bad' }; break;
         case 'dying_stable': if (e.name === name) return { label: 'Stabilized', tone: 'good' }; break;
@@ -114,8 +116,8 @@ function Combatant({ fighter: f, cast, active, effect, rolling, beat, acting, lu
             <div className="battle-overhead" aria-hidden={initiative ? undefined : true}>
                 {initiative ?? (effect && <div key={beat} className={cx('battle-feedback', effect.tone && `is-${effect.tone}`)}>
                     <span className="battle-effect-label">{effect.label}</span>
-                    {effect.die !== undefined && <span className="inline-flex items-center gap-1">
-                        {rolling ? <span className="text-xs text-dim">Rolling…</span> : <InlineDie value={effect.die} />}
+                    {effect.die !== undefined && <span className="inline-flex items-center gap-1" style={effect.appearance ? { background: `linear-gradient(#0006, #0006), ${diceBackgrounds[effect.appearance.background].preview}`, padding: 3, borderRadius: 6 } : undefined}>
+                        {rolling ? <span className="text-xs text-dim">Rolling…</span> : <InlineDie value={effect.die} appearance={effect.appearance} />}
                         {!rolling && effect.total !== undefined && <span className="text-[10px]">= {effect.total}</span>}
                     </span>}
                     {effect.value && <strong className="battle-number">{effect.value}</strong>}

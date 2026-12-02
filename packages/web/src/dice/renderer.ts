@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
-import { diceThemes, type DiceTheme } from './themes';
+import { diceBackgrounds, diceThemes, type DiceTheme } from './themes';
+import { DEFAULT_DICE_APPEARANCE, type DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
+import { trayTexture } from './tray-texture';
 import type { ThrowGesture } from './gesture';
 import { faceAtlas, faceUvs } from './face-atlas';
 
@@ -50,27 +52,6 @@ function makeDie(theme: DiceTheme, texture: THREE.Texture, value: number) {
     return { group, material, highlight, outline, core: core.material };
 }
 
-let feltCanvas: HTMLCanvasElement | undefined;
-function feltTexture(): THREE.CanvasTexture {
-    if (feltCanvas) return makeFeltTexture(feltCanvas);
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#bbbbbb'; ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 5000; i++) {
-        ctx.fillStyle = i % 2 ? '#ffffff12' : '#00000018';
-        ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 2);
-    }
-    feltCanvas = canvas;
-    return makeFeltTexture(canvas);
-}
-
-function makeFeltTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(8, 3); texture.colorSpace = THREE.SRGBColorSpace;
-    return texture;
-}
-
 const newRenderer = () => new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
 let activeRenderers = 0;
 let spare: { renderer: THREE.WebGLRenderer; release: () => void; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -99,6 +80,7 @@ export function prepareDiceAssets(theme: DiceTheme): void {
 
 interface RendererOptions {
     values: number[]; kept: number; theme: DiceTheme; duration: number; centerDuration: number;
+    background?: DiceBackground;
     gesture?: ThrowGesture;
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
@@ -140,12 +122,14 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const resting = recording.frames.at(-1)!;
     const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));
     const { depth } = recording;
+    const background = options.background ?? DEFAULT_DICE_APPEARANCE.background;
+    const tray = diceBackgrounds[background];
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
-        new THREE.MeshStandardMaterial({ color: '#58313d', map: feltTexture(), roughness: .95 }));
+        new THREE.MeshStandardMaterial({ color: tray.floor, map: trayTexture(background), roughness: background === 'marble' ? .4 : .95 }));
     floor.position.y = -.09; floor.receiveShadow = true; scene.add(floor);
     for (const [x, z, w, d] of [[0, -depth / 2 - .09, width + .35, .18], [0, depth / 2 + .09, width + .35, .18],
         [-width / 2 - .09, 0, .18, depth], [width / 2 + .09, 0, .18, depth]]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .3, d), new THREE.MeshStandardMaterial({ color: '#947046', roughness: .48, metalness: .4 }));
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .3, d), new THREE.MeshStandardMaterial({ color: tray.rail, roughness: .48, metalness: .4 }));
         rail.position.set(x, .05, z); rail.castShadow = true; rail.receiveShadow = true; scene.add(rail);
     }
     const ambient = new THREE.HemisphereLight('#e0edff', '#36434b', 2.6); scene.add(ambient);

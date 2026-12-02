@@ -11,6 +11,7 @@ export * from './class-features';
 export * from './progression';
 export { GameDB, PartyMembershipError, deriveAc, type CreateCharacterInput, type UpdateCharacterInput } from './db';
 export * from './dice';
+export * from './dice-appearance';
 export * from './player-roll';
 export * from './events';
 export * from './srd';

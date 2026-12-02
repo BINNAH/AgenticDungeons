@@ -6,7 +6,7 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import {
-    applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass,
+    applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass, isDiceAppearance,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
     PartyMembershipError, resolveCampaignAsset, startCampaignFromTemplate,
     type Ability, type Character, type CharacterStats, type GameDB,
@@ -473,6 +473,14 @@ export function createRoutes(deps: RouteDeps): Router {
         characterOr404(req.params.id);
         db.deleteCharacter(req.params.id);
         res.json({ ok: true });
+    });
+
+    router.put('/characters/:id/dice-appearance', (req, res) => {
+        characterOr404(req.params.id);
+        if (!isDiceAppearance(req.body)) throw new HttpError(400, 'Choose a dice color and background from the available styles.');
+        const character = db.setCharacterDiceAppearance(req.params.id, req.body)!;
+        hub.broadcastAll({ type: 'character_updated', character });
+        res.json({ character: withUrls(character) });
     });
 
     router.put('/characters/:id/voice', (req, res) => {

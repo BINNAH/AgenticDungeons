@@ -1,7 +1,9 @@
 import type { CombatEvent } from '../lib/types';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 /** Presentation only: these numbers have already been rolled by the engine. */
 export interface DiceRoll {
+    appearance?: DiceAppearance;
     who: string;
     label: string;
     values: number[];
@@ -18,14 +20,14 @@ export interface DiceRoll {
 const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: advantage \(([^)]+)\): \[([^\]]+)\] →|:) (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
 const validFace = (n: number) => Number.isInteger(n) && n >= 1 && n <= 20;
 
-export function skillRoll(result: string | null): DiceRoll | null {
+export function skillRoll(result: string | null, appearance?: DiceAppearance): DiceRoll | null {
     const m = result && CHECK.exec(result);
     if (!m) return null;
     const [, who, skill, dc, advantage, pair, natural, mod, total, outcome] = m;
     const values = pair ? pair.split(',').map(Number) : [Number(natural)];
     const kept = values.indexOf(Number(natural));
     if (!values.every(validFace) || values.length > 2 || kept < 0) return null;
-    return { who, label: `${skill} check`, values, kept, modifier: Number(mod), total: Number(total),
+    return { who, label: `${skill} check`, values, kept, modifier: Number(mod), total: Number(total), ...(appearance && { appearance }),
         target: `DC ${dc}`, outcome: outcome === 'PASS' ? 'Success' : 'Failure', success: outcome === 'PASS', advantage,
         rollMode: advantage ? 'advantage' : undefined };
 }
@@ -53,5 +55,5 @@ export function eventRoll(event: CombatEvent | undefined): DiceRoll | null {
         result.kept = event.rolls.indexOf(event.roll);
         result.rollMode = event.rollMode === 'disadvantage' ? 'disadvantage' : 'advantage';
     }
-    return result;
+    return { ...result, ...(event.diceAppearance && { appearance: event.diceAppearance }) };
 }

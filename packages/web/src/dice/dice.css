@@ -1,4 +1,4 @@
-.dice-tray { flex-shrink: 0; width: min(780px, calc(100% - 24px)); align-self: center; margin: 4px 12px 10px; overflow: hidden; border: 1px solid #b8935555; border-radius: 18px; background: radial-gradient(ellipse at 50% 50%, #472d38 0, #291e27 65%, #1d181f 100%); box-shadow: 0 12px 40px #0006, inset 0 1px #e1c28814; animation: dice-tray-enter .18s ease-out; }
+.dice-tray { flex-shrink: 0; width: min(780px, calc(100% - 24px)); align-self: center; margin: 4px 12px 10px; overflow: hidden; border: 1px solid var(--tray-rail, #b8935555); border-radius: 18px; background: var(--tray-surround, #291e27); box-shadow: 0 12px 40px #0006, inset 0 1px #e1c28814; animation: dice-tray-enter .18s ease-out; }
 .dice-tray-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px 0; }
 .dice-tray-eyebrow { display: block; color: #b9a477; font-size: 9px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
 .dice-tray-heading p { margin: 3px 0 0; font-size: 13px; color: #99a5b4; }
@@ -42,9 +42,9 @@
 .dice-tray-suspense { font-size: 11px; color: #81909b; font-style: italic; }
 .dice-tray.is-twenty { border-color: #e3bc67; box-shadow: 0 0 24px #dfb35126, inset 0 0 30px #b3841d0d; transition: box-shadow .3s, border-color .3s; }
 .dice-tray.is-one .dice-tray-natural, .dice-tray.is-one .dice-tray-special { color: #dda0a7; }
-.dice-tray-fallback { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; gap: 20px; }
-.dice-tray-fallback span { display: grid; place-items: center; width: 76px; height: 83px; background: #314859; color: #8c9b9f; font: bold 32px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
-.dice-tray-fallback .is-kept { background: #2c4957; color: #f4dbac; }
+.dice-tray-fallback { position: absolute; inset: 8px 14px; display: flex; justify-content: center; align-items: center; gap: 20px; background: var(--tray-preview); border: 3px solid var(--tray-rail, #947046); }
+.dice-tray-fallback span { display: grid; place-items: center; width: 76px; height: 83px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .4; font: bold 32px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
+.dice-tray-fallback .is-kept { opacity: 1; }
 @keyframes dice-tray-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-height: 600px) { .dice-tray-stage { height: 100px; } .dice-tray-heading { padding-top: 6px; } .dice-tray-result { min-height: 40px; padding-bottom: 7px; } }
 @media (max-width: 480px) { .dice-tray { width: calc(100% - 12px); margin-inline: 6px; } .dice-tray-heading { padding-inline: 12px; } .dice-tray-result { gap: 7px; } }

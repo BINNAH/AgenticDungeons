@@ -352,7 +352,7 @@ function ToolShell({ icon, title, tone = 'neutral', children, details }: {
 
 function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const holding = useAnimations(s => s.queue.includes(item.key));
-    const roll = skillRoll(item.result);
+    const roll = skillRoll(item.result, item.diceAppearance);
     if (!roll) return <GenericTool item={item} />;
     return <DiceRollCard roll={roll} holding={holding} />;
 }

@@ -8,7 +8,9 @@
  *     format the original app stored in conversation history.
  */
 
-export type CombatEvent =
+import type { DiceAppearance } from './dice-appearance';
+
+export type CombatEvent = (
     | { type: 'combat_start'; round: number }
     | { type: 'initiative'; entries: InitiativeEntry[] }
     | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean; rolls?: number[]; rollMode?: 'normal' | 'advantage' | 'disadvantage' }
@@ -26,7 +28,8 @@ export type CombatEvent =
     | { type: 'dying_end'; characterId: string; name: string; reason: 'healed' | 'nat_20' }
     | { type: 'dying_stable'; characterId: string; name: string }
     | { type: 'character_died'; characterId: string; name: string; reason?: 'massive_damage' }
-    | { type: 'text'; content: string };
+    | { type: 'text'; content: string }
+) & { /** Host-supplied cosmetics captured with the roll, never a rules input. */ diceAppearance?: DiceAppearance };
 
 export interface SubRoll {
     natural: number;
@@ -36,6 +39,7 @@ export interface SubRoll {
 }
 
 export interface InitiativeEntry {
+    diceAppearance?: DiceAppearance;
     name: string;
     characterType: 'pc' | 'npc' | 'ally';
     roll: number;

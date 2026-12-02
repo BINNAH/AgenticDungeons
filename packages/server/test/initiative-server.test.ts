@@ -76,6 +76,8 @@ it('waits for both players, shares independent engine rolls, restores readiness 
     const partial = (await alice.waitFor('initiative', m => !!m.prompt?.entries.find(e => e.name === 'Bram')?.result)).prompt!;
     expect(partial.entries.find(e => e.name === 'Bram')?.result).toMatchObject({ roll: 20, modifier: 2, total: 22 });
     expect(partial.entries.find(e => e.name === 'Aria')?.result).toBeUndefined();
+    // Changing settings while another player is still rolling must not repaint Bram's completed roll.
+    game.db.setCharacterDiceAppearance(bramId, { color: 'ruby', background: 'forest' });
     bob.send({ type: 'roll_initiative', initiativeId: prompt.id, characterId: bramId });
     expect(game.db.loadGameState(campaignId).combat).toBeNull();
     expect(llm.calls).toHaveLength(1);
@@ -98,7 +100,7 @@ it('waits for both players, shares independent engine rolls, restores readiness 
     await reconnected.waitFor('dm_done');
     expect(ended.isError).toBe(false);
     const event = ended.events?.find(e => e.type === 'initiative');
-    expect(event?.entries).toEqual(expect.arrayContaining(ready.entries.map(e => e.result)));
+    expect(event?.entries).toEqual(expect.arrayContaining(ready.entries.map(e => ({ ...e.result, diceAppearance: e.diceAppearance }))));
     expect(game.db.loadGameState(campaignId).combat?.initiative[0]).toMatchObject({ id: ariaId, initiative: 24 });
     expect(llm.calls).toHaveLength(2);
     expect(elsewhere.all('initiative')).toHaveLength(0);

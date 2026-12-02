@@ -8,6 +8,7 @@
  */
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
+import { assignedDiceAppearance, isDiceAppearance, type DiceAppearance } from './dice-appearance';
 import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
 import { unarmoredAc } from './class-features';
 import { xpForLevel } from './progression';
@@ -150,6 +151,7 @@ export class GameDB {
         addColumn('characters', charCols, 'inventory', 'TEXT');
         addColumn('characters', charCols, 'spell_state', 'TEXT');
         addColumn('characters', charCols, 'voice_id', 'TEXT');
+        addColumn('characters', charCols, 'dice_appearance', 'TEXT');
         addColumn('characters', charCols, 'died_at', 'INTEGER');
         addColumn('characters', charCols, 'xp', 'INTEGER NOT NULL DEFAULT 0');
 
@@ -328,10 +330,20 @@ export class GameDB {
         })();
     }
 
-    /** Close setup when play begins; sessions and reconnects never reopen it. */
-    startCampaign(campaignId: string): void {
-        this.db.prepare('UPDATE campaigns SET started_at = ? WHERE id = ? AND started_at IS NULL AND deleted_at IS NULL')
-            .run(Date.now(), campaignId);
+    /** Close setup and assign unstyled AI companions. Returns IDs whose styles changed. */
+    startCampaign(campaignId: string): string[] {
+        return this.db.transaction(() => {
+            this.db.prepare('UPDATE campaigns SET started_at = ? WHERE id = ? AND started_at IS NULL AND deleted_at IS NULL')
+                .run(Date.now(), campaignId);
+            // Also covers old campaigns and companions added after play began.
+            const assigned: string[] = [];
+            for (const character of this.getCampaignCharacters(campaignId)) {
+                if (!character.auto_combat || character.dice_appearance) continue;
+                this.setCharacterDiceAppearance(character.id, assignedDiceAppearance(character.id));
+                assigned.push(character.id);
+            }
+            return assigned;
+        })();
     }
 
     // ── Character CRUD ───────────────────────────────────────────
@@ -377,7 +389,7 @@ export class GameDB {
             level, backstory: data.backstory || null,
             appearance: data.appearance || null, appearance_expanded: null, portrait: null,
             stats: data.stats || null, hp_max, hp_current, ac,
-            inventory, spell_state, voice_id: null, xp, died_at: null,
+            inventory, spell_state, voice_id: null, dice_appearance: null, xp, died_at: null,
             created_at: now, updated_at: now,
         };
     }
@@ -387,6 +399,7 @@ export class GameDB {
         return {
             ...rest,
             gender: row.gender ?? null,
+            dice_appearance: this.parseDiceAppearance(row.dice_appearance),
             xp: row.xp ?? 0,
             stats: row.stats ? JSON.parse(row.stats) : null,
             inventory: row.inventory ? JSON.parse(row.inventory) : null,
@@ -407,6 +420,20 @@ export class GameDB {
     getCharacter(id: string): Character | null {
         const row = this.db.prepare('SELECT * FROM characters WHERE id = ? AND deleted_at IS NULL').get(id);
         return row ? this.parseCharacterRow(row) : null;
+    }
+
+    private parseDiceAppearance(value: string | null): DiceAppearance | null {
+        try {
+            const parsed: unknown = value ? JSON.parse(value) : null;
+            return isDiceAppearance(parsed) ? { color: parsed.color, background: parsed.background } : null;
+        } catch { return null; }
+    }
+
+    setCharacterDiceAppearance(id: string, appearance: DiceAppearance): Character | null {
+        if (!isDiceAppearance(appearance)) throw new Error('Choose a dice color and background from the available styles.');
+        this.db.prepare('UPDATE characters SET dice_appearance = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
+            .run(JSON.stringify({ color: appearance.color, background: appearance.background }), Date.now(), id);
+        return this.getCharacter(id);
     }
 
     listCharacters(): Character[] {
@@ -490,6 +517,7 @@ export class GameDB {
         return {
             id, ...updated,
             voice_id: existing.voice_id ?? null,
+            dice_appearance: existing.dice_appearance ?? null,
             died_at: existing.died_at ?? null,
             created_at: existing.created_at,
             updated_at: now,

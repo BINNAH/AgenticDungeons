@@ -2,6 +2,8 @@
  * Core game types shared by the database, rules, and actions.
  */
 
+import type { DiceAppearance } from './dice-appearance';
+
 export interface CharacterStats {
     str: number;
     dex: number;
@@ -78,6 +80,8 @@ export interface Character {
     spell_state: SpellSlotState | null;
     /** TTS voice id for this character (app-defined, e.g. a Kokoro voice). */
     voice_id: string | null;
+    /** Shared dice cosmetics. Absent/null on characters that have not chosen a style. */
+    dice_appearance?: DiceAppearance | null;
     /** Cumulative experience points earned. */
     xp: number;
     /** Timestamp when the character permanently died (3 failed death saves). Null = alive. Record is kept as a tombstone. */

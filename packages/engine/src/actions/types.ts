@@ -94,7 +94,7 @@ export function defineAction<P extends TSchema>(action: GameAction<P>): GameActi
         ...action,
         execute(ctx, params) {
             if (ctx.campaignId && action.name !== 'read_character' && action.name !== 'roll_dice') {
-                ctx.db.startCampaign(ctx.campaignId);
+                for (const id of ctx.db.startCampaign(ctx.campaignId)) ctx.onCharacterUpdated?.(id);
             }
             return action.execute(ctx, params);
         },

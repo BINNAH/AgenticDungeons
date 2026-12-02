@@ -4,10 +4,28 @@ import { afterEach, expect, it } from 'vitest';
 import { DiceRollCard } from '../src/dice/DiceRollCard';
 import { dismissDice, finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
 import { skillRoll } from '../src/dice/rolls';
+import { applyLive, fromTranscript } from '../src/play/transcript';
+import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 
 afterEach(resetDice);
 
 const roll = skillRoll('**Aria** — athletics check (DC 25)\nd20 advantage (Rage): [4, 20] → 20 +2 = **22** vs DC 25\n**FAIL**')!;
+
+it('keeps server-supplied character styles in live and reloaded rolls, including instant result cards', () => {
+    const appearance = { color: 'ruby', background: 'ocean' } as const;
+    const result = '**Aria** — perception check (DC 12)\nd20: 18 +1 = **19** vs DC 12\n**PASS**';
+    const live = applyLive([], { type: 'tool_end', id: 'roll', name: 'skill_check', result, isError: false, diceAppearance: appearance });
+    const saved = fromTranscript([{ kind: 'tool', name: 'skill_check', args: {}, result, isError: false, timestamp: 1, details: { diceAppearance: appearance } }]);
+    for (const item of [live[0], saved[0]]) {
+        if (item.kind !== 'tool') throw new Error('Expected a roll');
+        const styled = skillRoll(item.result, item.diceAppearance)!;
+        expect(styled.appearance).toEqual(appearance);
+        const html = renderToStaticMarkup(createElement(DiceRollCard, { roll: styled }));
+        expect(html).toContain(`--dice-body:${diceThemes.ruby.body}`);
+        expect(html).toContain(`--tray-rail:${diceBackgrounds.ocean.rail}`);
+        expect(html).toContain('Rolled 18');
+    }
+});
 
 it('keeps the chat card and authoritative result after the floating roll is dismissed', async () => {
     const presentation = presentDice(roll);

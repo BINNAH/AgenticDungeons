@@ -7,6 +7,7 @@ import type {
     LevelUpSummary, NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 export class ApiError extends Error {
     constructor(readonly status: number, message: string) {
@@ -76,6 +77,8 @@ export interface CharacterInput {
 }
 
 export const api = {
+    setDiceAppearance: (id: string, appearance: DiceAppearance) =>
+        request<{ character: CharacterView }>('PUT', `/characters/${id}/dice-appearance`, appearance).then(r => r.character),
     status: () => request<ServerStatus>('GET', '/status'),
     srd: () => request<SrdData>('GET', '/srd'),
     templates: () => request<{ templates: CampaignTemplate[] }>('GET', '/campaign-templates').then(r => r.templates),

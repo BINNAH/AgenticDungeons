@@ -108,3 +108,33 @@ it('rolls for an absent character without blocking the table', async () => {
     expect(client.all('player_roll')).toHaveLength(0);
     expect(dice).toHaveBeenCalledOnce();
 });
+
+it('saves styles through REST and broadcasts the same roll appearance to players, spectators, and history', async () => {
+    const { client: alice } = await seat('alice', ariaId);
+    const { client: spectator } = await seat('spectator');
+    const base = ws.replace('ws://', 'http://').replace('/ws', '/api');
+    const appearance = { color: 'amethyst', background: 'arcane' };
+    const save = (body: unknown) => fetch(`${base}/characters/${ariaId}/dice-appearance`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect((await save({ color: 'invalid', background: 'arcane' })).status).toBe(400);
+    expect(game.db.getCharacter(ariaId)?.dice_appearance).toBeNull();
+    const response = await save(appearance);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ character: { dice_appearance: appearance } });
+    expect((await spectator.waitFor('character_updated', m => m.character.id === ariaId)).character.dice_appearance).toEqual(appearance);
+    replies.push({ toolCalls: [{ name: 'skill_check', args: { character_name: 'Aria', skill: 'perception', dc: 15 } }] });
+    alice.send({ type: 'say', text: 'I look around.' });
+    const prompt = (await alice.waitFor('player_roll', m => !!m.prompt)).prompt!;
+    alice.send({ type: 'roll', rollId: prompt.id });
+    const ownerRoll = await alice.waitFor('tool_end');
+    const viewerRoll = await spectator.waitFor('tool_end');
+    expect(ownerRoll.diceAppearance).toEqual(appearance);
+    expect(viewerRoll).toEqual(ownerRoll);
+    await alice.waitFor('dm_done');
+    await save({ color: 'ruby', background: 'forest' });
+    const history = await (await fetch(`${base}/sessions/${sessionId}`)).json() as { transcript: { kind: string }[] };
+    expect(history.transcript.find(entry => entry.kind === 'tool')).toMatchObject({ details: { diceAppearance: appearance } });
+    const character = await (await fetch(`${base}/characters/${ariaId}`)).json();
+    expect(character).toMatchObject({ character: { dice_appearance: { color: 'ruby', background: 'forest' } } });
+});

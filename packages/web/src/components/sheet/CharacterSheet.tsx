@@ -1,6 +1,6 @@
 /**
- * The full character sheet: Stats, Gear, Spells, Bio. Read-only unless
- * `editable` (then the Bio tab can generate portraits and pick a voice).
+ * The full character sheet: Stats, Gear, Spells, Bio, Dice. Read-only unless
+ * `editable` (then Bio and Dice can save portraits, voice, and dice styles).
  */
 import { useEffect, useState } from 'react';
 import {
@@ -19,14 +19,16 @@ import { LevelUpModal } from './LevelUpModal';
 import { PortraitGallery, PortraitStudio, usePortraits } from './Portraits';
 import { armorTip, spellTip, weaponTip } from './srdTips';
 import { Tooltip } from './Tooltip';
+import { DiceAppearanceSettings } from '../../dice/DiceAppearanceSettings';
 
-export type SheetTab = 'stats' | 'gear' | 'spells' | 'bio';
+export type SheetTab = 'stats' | 'gear' | 'spells' | 'bio' | 'dice';
 
 const TABS: { id: SheetTab; label: string }[] = [
     { id: 'stats', label: 'Stats' },
     { id: 'gear', label: 'Gear' },
     { id: 'spells', label: 'Spells' },
     { id: 'bio', label: 'Bio' },
+    { id: 'dice', label: 'Dice' },
 ];
 
 export function CharacterSheet({ character, dying, gameState, campaignId, editable, tab: initialTab = 'stats', onChanged }: {
@@ -55,6 +57,7 @@ export function CharacterSheet({ character, dying, gameState, campaignId, editab
                 {tab === 'gear' && <GearTab c={character} />}
                 {tab === 'spells' && <SpellsTab c={character} />}
                 {tab === 'bio' && <BioTab c={character} editable={editable} onChanged={onChanged} />}
+                {tab === 'dice' && <DiceAppearanceSettings key={character.id} character={character} editable={editable} onChanged={onChanged} />}
             </div>
         </div>
     );

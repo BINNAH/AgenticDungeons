@@ -9,6 +9,7 @@
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
 import type { CombatEvent, PlayerSpeech, ServerMessage, TranscriptEntry } from '../lib/types';
+import { isDiceAppearance, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 export type Item =
     | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech }
@@ -22,6 +23,7 @@ export type Item =
         result: string | null;
         isError: boolean;
         events: CombatEvent[];
+        diceAppearance?: DiceAppearance;
         /** Arrived live (play the combat animation), not loaded from history. */
         live: boolean;
         timestamp: number;
@@ -36,6 +38,11 @@ function eventsFrom(details: unknown): CombatEvent[] {
     return Array.isArray(events) ? (events as CombatEvent[]) : [];
 }
 
+function appearanceFrom(details: unknown): DiceAppearance | undefined {
+    const appearance = (details as { diceAppearance?: unknown } | undefined)?.diceAppearance;
+    return isDiceAppearance(appearance) ? appearance : undefined;
+}
+
 /** Items for a saved transcript. */
 export function fromTranscript(entries: TranscriptEntry[]): Item[] {
     return entries.map((e, i): Item => {
@@ -48,7 +55,7 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
             case 'tool':
                 return {
                     kind: 'tool', key: e.toolCallId ?? key, name: e.name, args: e.args, result: e.result, isError: e.isError,
-                    events: eventsFrom(e.details), live: false, timestamp: e.timestamp,
+                    events: eventsFrom(e.details), diceAppearance: appearanceFrom(e.details), live: false, timestamp: e.timestamp,
                 };
         }
     });
@@ -95,7 +102,7 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
                 events: [], live: true, timestamp: Date.now(),
             }];
         case 'tool_end': {
-            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [] };
+            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [], diceAppearance: msg.diceAppearance };
             const at = items.findIndex(i => i.kind === 'tool' && i.key === msg.id);
             if (at === -1) {
                 // Joined mid-turn and missed the start: show it anyway.

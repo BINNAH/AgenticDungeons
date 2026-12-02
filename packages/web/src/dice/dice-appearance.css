@@ -1,0 +1,12 @@
+.dice-appearance-settings, .dice-appearance-picker { display: grid; gap: 18px; }
+.dice-appearance-picker fieldset { min-width: 0; }
+.dice-appearance-picker legend { margin-bottom: 8px; color: #d5dce8; font-size: 12px; font-weight: 600; }
+.dice-style-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.dice-style-options button { display: flex; flex-direction: column; align-items: center; gap: 7px; min-height: 84px; padding: 8px 4px; border: 1px solid #52607866; border-radius: 10px; background: #ffffff04; color: #b4bfce; font-size: 10px; line-height: 1.3; }
+.dice-style-options button[aria-pressed=true] { border-color: #c4a5ed; background: #9c71cc25; color: #f1e6ff; box-shadow: inset 0 0 0 1px #c4a5ed; }
+.dice-style-options button:hover:not(:disabled) { border-color: #c4a5ed; }
+.dice-style-options button:focus-visible { outline: 2px solid #e3c484; outline-offset: 3px; }
+.dice-style-options button:disabled { opacity: .6; }
+.dice-color-swatch { display: grid; place-items: center; width: 37px; height: 40px; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); font: bold 15px Georgia, serif; }
+.dice-background-swatch { width: 100%; height: 40px; border: 3px solid; border-radius: 5px; }
+@media (max-width: 380px) { .dice-style-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

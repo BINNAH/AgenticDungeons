@@ -4,6 +4,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '../ui';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
+import { diceBackgrounds, diceThemes } from '../../dice/themes';
 
 export function DiceAnimation({ value, sides, count = 1, phase, onLanded, tumbleMs = 1300 }: {
     value: number;
@@ -56,7 +58,7 @@ export function DiceAnimation({ value, sides, count = 1, phase, onLanded, tumble
 }
 
 /** A small inline die that tumbles for `delay` ms, then shows the value. */
-export function InlineDie({ value, sides = 20, delay = 0 }: { value: number; sides?: number; delay?: number }) {
+export function InlineDie({ value, sides = 20, delay = 0, appearance }: { value: number; sides?: number; delay?: number; appearance?: DiceAppearance }) {
     const [rolling, setRolling] = useState(delay > 0);
     const [face, setFace] = useState(delay > 0 ? 1 + Math.floor(Math.random() * sides) : value);
     useEffect(() => {
@@ -68,7 +70,8 @@ export function InlineDie({ value, sides = 20, delay = 0 }: { value: number; sid
     const crit = !rolling && sides === 20 && value === 20;
     const fumble = !rolling && sides === 20 && value === 1;
     return (
-        <span className={cx(
+        <span style={appearance ? { background: diceThemes[appearance.color].body, color: diceThemes[appearance.color].ink,
+            border: `2px solid ${diceBackgrounds[appearance.background].rail}` } : undefined} className={cx(
             'inline-flex items-center justify-center min-w-[2rem] px-1.5 py-0.5 rounded-md font-mono font-bold text-sm transition-colors duration-300',
             rolling && 'animate-pulse bg-yellow-500/20 text-yellow-300',
             crit && 'bg-yellow-500/30 text-yellow-300 ring-1 ring-yellow-500/50',

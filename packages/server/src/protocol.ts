@@ -6,7 +6,7 @@
  * plays, and sends what its character says or does. Everyone at the table
  * receives the DM's streamed reply.
  */
-import type { Character, CombatEvent, GameState, InitiativeEntry, PlayerRollRequest } from '@agentic-dungeons/engine';
+import type { Character, CombatEvent, DiceAppearance, GameState, InitiativeEntry, PlayerRollRequest } from '@agentic-dungeons/engine';
 import type { SceneView } from './scene';
 import type { PlayerSpeech } from './tts/player-speech';
 
@@ -48,6 +48,7 @@ export interface InitiativePrompt {
     entries: {
         characterId: string;
         name: string;
+        diceAppearance?: DiceAppearance;
         characterType: InitiativeEntry['characterType'];
         playerId: string | null;
         /** Absent until that participant actually rolls. */
@@ -115,7 +116,7 @@ export type ServerMessage =
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown }
-    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[] }
+    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance }
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }

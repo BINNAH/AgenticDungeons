@@ -18,7 +18,7 @@ import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, PartyMembershipError, samePlayer,
-    type ActionContext, type CombatEvent, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
+    type ActionContext, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { combatOutcomes, combatOutcomeText } from '@agentic-dungeons/engine/combat-outcomes';
@@ -40,6 +40,7 @@ import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
+import { rollerAppearance, withDiceAppearance } from './dice-appearance';
 import { interpretPlayerSpeech, type PlayerSpeech } from './tts/player-speech';
 
 export interface TableDeps {
@@ -386,7 +387,9 @@ export class Table {
     private async waitForInitiative(toolCallId: string, request: InitiativeRequest): Promise<void> {
         const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
         if (!request.participants.some(p => p.characterType === 'pc' && ownerOf(p.id))) return;
-        const gate = new InitiativeGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'initiative', prompt }));
+        const party = this.deps.db.getCampaignCharacters(this.campaignId);
+        const gate = new InitiativeGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'initiative', prompt }),
+            (id, name) => rollerAppearance(party, this.campaignId, name, id));
         this.initiative = gate;
         this.broadcast({ type: 'initiative', prompt: gate.snapshot() });
         try { await gate.done; }
@@ -443,7 +446,11 @@ export class Table {
             label: action.label,
             description: action.description,
             parameters: action.parameters,
-            execute: (id: string, params: unknown) => action.execute(getContext(id), params),
+            execute: async (id: string, params: unknown) => {
+                const result = await action.execute(getContext(id), params);
+                const initiative = this.initiative?.toolCallId === id ? this.initiative.snapshot().entries : undefined;
+                return withDiceAppearance(result, db.getCampaignCharacters(this.campaignId), this.campaignId, action.name, params, initiative);
+            },
         }));
         if (scenePictures) {
             tools.push({
@@ -566,7 +573,9 @@ export class Table {
         }
 
         const speechAbort = new AbortController();
-        db.startCampaign(this.campaignId);
+        for (const id of db.startCampaign(this.campaignId)) {
+            this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(id)! });
+        }
         this.speechAbort = speechAbort;
         const recentConversation = toTranscript(agent.state.messages.slice(-12))
             .filter(entry => entry.kind === 'player' || entry.kind === 'dm').slice(-6)
@@ -645,7 +654,7 @@ export class Table {
                 break;
             case 'tool_execution_end': {
                 if (this.initiative?.toolCallId === event.toolCallId) this.initiative = null;
-                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[] } } | undefined;
+                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[]; diceAppearance?: DiceAppearance } } | undefined;
                 const text = (result?.content ?? []).map(c => c.text ?? '').join('\n');
                 this.broadcast({
                     type: 'tool_end',
@@ -654,6 +663,7 @@ export class Table {
                     isError: event.isError,
                     result: text,
                     events: result?.details?.events,
+                    diceAppearance: result?.details?.diceAppearance,
                 });
                 if (!event.isError && result?.details?.events?.some(e => e.type !== 'text')) {
                     narration?.outcomes(event.toolCallId, combatOutcomeText(combatOutcomes(result.details.events)));

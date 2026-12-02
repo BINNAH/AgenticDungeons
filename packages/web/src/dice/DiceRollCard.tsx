@@ -1,5 +1,6 @@
 import { DiceResult } from './DiceResult';
 import type { DiceRoll } from './rolls';
+import { diceAppearanceStyle } from './themes';
 import './dice.css';
 import './dice-roll-card.css';
 
@@ -7,7 +8,7 @@ import './dice-roll-card.css';
 export function DiceRollCard({ roll, holding = false }: { roll: DiceRoll; holding?: boolean }) {
     const natural = roll.values[roll.kept];
     return <section className={`dice-tray dice-roll-card${!holding && natural === 20 ? ' is-twenty' : ''}${!holding && natural === 1 ? ' is-one' : ''}`}
-        aria-label={`${roll.who} · ${roll.label}`}>
+        style={diceAppearanceStyle(roll.appearance)} aria-label={`${roll.who} · ${roll.label}`}>
         <header className="dice-tray-heading">
             <div><span className="dice-tray-eyebrow">{roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
                 <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>
