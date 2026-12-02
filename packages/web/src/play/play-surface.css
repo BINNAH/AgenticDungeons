@@ -25,6 +25,8 @@
 .session-panel-header { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 64px; padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-surface); }
 .session-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .play-workspace.is-battle .play-story { flex: 0 0 clamp(320px, 36cqw, 440px); border-left: 1px solid var(--color-line); background: var(--color-bg); }
+.play-workspace.is-battle .chat-portrait { width: 56px; height: 56px; }
+.play-workspace.is-battle .chat-portrait-frame { border-radius: 12px; }
 @container play-body (max-width: 760px) {
     .play-body.has-panel .play-surface { display: none; }
     .session-panel { flex: 1; border-right: 0; animation-name: slide-right; }
@@ -40,7 +42,9 @@
     .play-workspace.is-battle .chat-player { gap: 7px; }
     .play-workspace.is-battle .chat-player-text { padding: 6px 9px; border-radius: 10px; }
     .play-workspace.is-battle .chat-portrait { width: 28px; height: 28px; font-size: 12px; }
-    .play-workspace.is-battle .chat-dialogue { gap: 8px; padding: 8px; border-radius: 10px; }
+    .play-workspace.is-battle .chat-portrait-frame { border-radius: 8px; }
+    .play-workspace.is-battle .chat-dialogue { gap: 7px; }
+    .play-workspace.is-battle .chat-dialogue-bubble { padding: 6px 9px; border-radius: 10px; }
     .play-workspace.is-battle .chat-message-heading { font-size: 10px; }
     .play-workspace.is-battle .transcript-latest { bottom: 6px; padding: 4px 10px; font-size: 10px; }
 }

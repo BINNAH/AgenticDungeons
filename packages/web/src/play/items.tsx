@@ -35,7 +35,42 @@ export function MarkdownText({ text, className }: { text: string; className?: st
     );
 }
 
-// ── Player ───────────────────────────────────────────────────────────
+// ── Chat portraits & Player ──────────────────────────────────────────
+
+function ChatPortrait({ name, url, tone, onOpen }: {
+    name: string;
+    url: string | null;
+    tone: 'pc' | 'other' | 'dm';
+    onOpen: () => void;
+}) {
+    if (!url) {
+        return <Avatar name={name} size="lg" tone={tone === 'dm' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
+    }
+    const frameTone = tone === 'dm'
+        ? 'border-gold/35 hover:border-gold/65'
+        : tone === 'pc'
+            ? 'border-sky-400/35 hover:border-sky-300/65'
+            : 'border-line hover:border-ink/40';
+    return (
+        <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`View ${name}'s portrait`}
+            className={cx(
+                'chat-portrait-frame group shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/30 transition-colors cursor-zoom-in',
+                frameTone,
+            )}
+        >
+            <img
+                src={url}
+                alt={name}
+                className="chat-portrait w-20 h-20 sm:w-28 sm:h-28 object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200"
+                loading="lazy"
+                draggable={false}
+            />
+        </button>
+    );
+}
 
 export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: {
     item: Extract<Item, { kind: 'player' }>;
@@ -44,24 +79,18 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
 }) {
     const [open, setOpen] = useState(false);
     const url = item.portraitUrl ?? portraitUrl;
-    const avatar = <Avatar name={item.speaker} url={url} size="lg" className="chat-portrait sm:w-14 sm:h-14" />;
     return (
         <>
-            <div className={cx('chat-player flex gap-3 items-end', mine && 'flex-row-reverse')}>
-                {url ? (
-                    <button type="button" onClick={() => setOpen(true)} aria-label={`View ${item.speaker}'s portrait`}
-                        className="shrink-0 rounded-full cursor-zoom-in transition-opacity hover:opacity-90">
-                        {avatar}
-                    </button>
-                ) : avatar}
-                <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0', mine && 'items-end flex flex-col')}>
+            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-end', mine && 'flex-row-reverse')}>
+                <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
+                <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
                     <div className={cx('flex items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
                         {item.speaker}{item.speech?.inputMode === 'ooc' && <span className="text-dim font-normal"> · Out of character</span>}
                         <PlayerVoiceButton item={item} />
                         <VoiceSettingsButton speaker={item.speaker} />
                     </div>
                     <div className={cx(
-                        'chat-player-text px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
+                        'chat-player-text max-w-full px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
                         mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
                     )}>
                         {item.text}
@@ -125,7 +154,7 @@ function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud
         <button type="button" aria-label={label} title={label}
             onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
             className={cx(
-                'ml-auto inline-flex items-center justify-center w-7 h-7 rounded-lg transition-[opacity,color,background-color]',
+                'inline-flex items-center justify-center w-7 h-7 rounded-lg transition-[opacity,color,background-color]',
                 state === 'idle'
                     ? cx('text-dim hover:text-ink hover:bg-surface2', subtle && 'sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-visible:opacity-100')
                     : 'text-gold bg-surface2/70 hover:bg-surface2',
@@ -149,32 +178,15 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
     const [open, setOpen] = useState(false);
     return (
         <>
-            <div className="chat-dialogue group/dialogue flex items-start gap-3.5 rounded-2xl bg-surface border border-gold/20 px-4 py-3.5 shadow-sm">
-                {portraitUrl ? (
-                    <button
-                        type="button"
-                        onClick={() => setOpen(true)}
-                        aria-label={`View ${speaker}'s portrait`}
-                        className="group shrink-0 rounded-xl overflow-hidden border border-gold/30 hover:border-gold/60 shadow-sm transition-colors cursor-zoom-in"
-                    >
-                        <img
-                            src={portraitUrl}
-                            alt={speaker}
-                            className="chat-portrait w-12 h-12 sm:w-14 sm:h-14 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
-                            loading="lazy"
-                            draggable={false}
-                        />
-                    </button>
-                ) : (
-                    <Avatar name={speaker} size="lg" tone="dm" className="chat-portrait sm:w-14 sm:h-14" />
-                )}
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <div className="chat-message-heading font-display text-[14px] font-semibold tracking-wide text-gold leading-tight truncate">
+            <div className="chat-dialogue group/dialogue flex items-end gap-3 sm:gap-3.5">
+                <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
+                <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
+                    <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
+                        <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
                             {speaker}
                         </div>
                         {direction && (
-                            <span className="text-[12.5px] italic text-dim/90 leading-tight truncate">
+                            <span className="text-[12px] italic text-dim/90 leading-tight truncate">
                                 ({direction})
                             </span>
                         )}
@@ -184,11 +196,13 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                             streaming={streaming}
                             subtle={subtleVoice}
                             idleLabel={`Read ${speaker}'s line aloud`}
-                            className="-my-1.5 -mr-1"
+                            className="-my-1.5"
                         />
-                        <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5 -mr-1.5" />
+                        <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
                     </div>
-                    <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
+                    <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-bl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+                        <MarkdownText text={text} className={cx('text-[15px] text-ink/95', streaming && 'stream-caret')} />
+                    </div>
                 </div>
             </div>
             {open && portraitUrl && (
@@ -225,7 +239,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                     )}
                     {showDmLabel && (
                         <>
-                            <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="-my-1 -mr-1" />
+                            <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="ml-auto -my-1 -mr-1" />
                             <VoiceSettingsButton speaker={null} className="-my-1" />
                         </>
                     )}
