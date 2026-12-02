@@ -1,27 +1,77 @@
+.chat-dialogue-bubble > div {
+    transition: opacity 240ms ease;
+}
+
+.chat-dialogue-bubble .prose-dm,
+.chat-player-text,
+.prose-dm {
+    transition: color 220ms ease;
+}
+
+/* Spotlight by dimming: gently recede unspoken beats and sentences while the active line stays crisp. */
+.speech-active .chat-dialogue-bubble:has(.spoken-text) > div:not(:has(.spoken-text)) {
+    opacity: 0.48;
+}
+
+.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm,
+.speech-active .chat-player-text:has(.spoken-text),
+.speech-narration-active:has(.spoken-text) {
+    color: rgb(233 230 225 / 48%);
+}
+
+:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) strong {
+    color: rgb(255 255 255 / 52%);
+}
+
+:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) em {
+    color: rgb(230 214 194 / 48%);
+}
+
+:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) a {
+    color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+
+:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) code {
+    color: rgb(233 230 225 / 48%);
+}
+
+:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) :is(h1, h2, h3) {
+    color: color-mix(in srgb, var(--color-gold) 50%, transparent);
+}
+
 .spoken-text {
     color: #fff6e5;
-    background: rgb(217 173 124 / 27%);
-    border-radius: 3px;
-    box-shadow: 0 1px 0 rgb(240 196 137 / 65%);
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
+    background: transparent;
+    text-shadow: 0 0 14px rgb(217 173 124 / 26%);
+    animation: spoken-focus 220ms ease-out;
+}
+
+.prose-dm strong .spoken-text { color: #fff; }
+.prose-dm em .spoken-text { color: #f5e2c6; }
+.prose-dm a .spoken-text { color: var(--color-accent); }
+.prose-dm code .spoken-text { color: #fff6e5; }
+.prose-dm :is(h1, h2, h3) .spoken-text { color: var(--color-gold); }
+
+@keyframes spoken-focus {
+    from {
+        color: rgb(233 230 225 / 48%);
+        text-shadow: none;
+    }
 }
 
 .speech-active :is(.chat-portrait-frame, .chat-portrait:not(img)) {
-    outline: 2px solid var(--color-gold);
-    outline-offset: 3px;
-    box-shadow: 0 0 18px rgb(217 173 124 / 24%);
+    outline: 1.5px solid rgb(217 173 124 / 70%);
+    outline-offset: 2px;
+    box-shadow: 0 0 16px rgb(217 173 124 / 20%);
 }
 
 .speech-active :is(.chat-dialogue-bubble, .chat-player-text) {
-    border-color: rgb(217 173 124 / 65%);
-    box-shadow: 0 0 16px rgb(217 173 124 / 9%);
+    border-color: rgb(217 173 124 / 45%);
+    box-shadow: 0 0 16px rgb(217 173 124 / 8%);
 }
 
 .speech-narration-active {
-    border-radius: 4px;
-    background: rgb(217 173 124 / 6%);
-    box-shadow: -3px 0 0 var(--color-gold);
+    box-shadow: -2px 0 0 rgb(217 173 124 / 60%);
 }
 
 .speaking-indicator {
@@ -42,4 +92,11 @@
 .speaking-bars i:nth-child(2) { height: 11px; animation-delay: -300ms; }
 .speaking-bars i:nth-child(3) { height: 5px; animation-delay: -600ms; }
 @keyframes speaking-wave { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
-@media (prefers-reduced-motion: reduce) { .speaking-bars i { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .chat-dialogue-bubble > div,
+    .chat-dialogue-bubble .prose-dm,
+    .chat-player-text,
+    .prose-dm { transition: none; }
+    .spoken-text { animation: none; }
+    .speaking-bars i { animation: none; }
+}
