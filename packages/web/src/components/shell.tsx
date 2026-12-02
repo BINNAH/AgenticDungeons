@@ -5,9 +5,9 @@
 import type { ReactNode } from 'react';
 import { Link, navigate, useLocation } from '../router';
 import { useApp } from '../store/app';
-import { IconAlert, IconBack, IconLayers, IconX } from './icons';
+import { IconAlert, IconBack, IconLayers, IconSettings, IconX } from './icons';
+import { openSettings } from './SettingsModal';
 import { Avatar, cx, IconButton } from './ui';
-import { RestartServerButton } from './ServerControl';
 
 export function AppHeader({ title, back, actions }: { title?: ReactNode; back?: string; actions?: ReactNode }) {
     const me = useApp(s => s.me);
@@ -24,7 +24,7 @@ export function AppHeader({ title, back, actions }: { title?: ReactNode; back?: 
                 )}
                 <div className="flex-1 min-w-0 font-display text-lg text-ink truncate">{title ?? 'AgenticDungeons'}</div>
                 {actions}
-                <RestartServerButton />
+                <IconButton label="Settings" onClick={() => openSettings()}><IconSettings size={17} /></IconButton>
                 {me && path !== '/' && (
                     <Link to="/" title="You play this character. Tap to choose another."
                         className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-xl text-xs text-dim hover:text-ink hover:bg-surface2 transition-colors max-w-40">

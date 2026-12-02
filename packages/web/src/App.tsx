@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Toasts } from './components/shell';
 import { ServerControlHost } from './components/ServerControl';
+import { SettingsHost } from './components/SettingsModal';
 import { ConfirmHost, Spinner } from './components/ui';
 import { socket } from './lib/socket';
 import { CampaignPage } from './pages/CampaignPage';
@@ -64,6 +65,7 @@ export function App() {
             <Routes />
             <Toasts />
             <ConfirmHost />
+            {!playground && <SettingsHost />}
             {!playground && <ServerControlHost />}
         </>
     );

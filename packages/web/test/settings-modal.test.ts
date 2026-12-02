@@ -1,0 +1,112 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+    if (typeof globalThis.window === 'undefined') {
+        Object.assign(globalThis, {
+            window: {
+                addEventListener: () => {},
+                removeEventListener: () => {},
+                location: { pathname: '/', search: '', protocol: 'http:', host: 'localhost:3500' },
+                history: { pushState: () => {}, replaceState: () => {} },
+            },
+        });
+    }
+});
+
+import { SettingsModalContent } from '../src/components/SettingsModal';
+import { DiceAppearanceSettings } from '../src/dice/DiceAppearanceSettings';
+import { SessionSidebar } from '../src/play/SessionSidebar';
+import type { CharacterView } from '../src/lib/types';
+
+const sampleCharacter: CharacterView = {
+    id: 'char-1',
+    name: 'Lyra',
+    gender: 'Female',
+    race: 'Elf',
+    class: 'Rogue',
+    level: 3,
+    hp_current: 21,
+    hp_max: 21,
+    ac: 15,
+    xp: 900,
+    stats: { str: 10, dex: 16, con: 12, int: 14, wis: 12, cha: 13 },
+    backstory: null,
+    appearance: null,
+    appearance_expanded: null,
+    inventory: { equipped: {}, items: [], gold: 10 },
+    spell_state: null,
+    portrait: null,
+    voice_id: null,
+    dice_appearance: { color: 'amethyst', background: 'arcane' },
+    died_at: null,
+    created_at: 1,
+    updated_at: 1,
+    portraitUrl: null,
+    portraitsGenerating: false,
+};
+
+describe('SettingsModal sections', () => {
+    it('renders the Audio section with DM voice, player voices, and sound effects', () => {
+        const html = renderToStaticMarkup(createElement(SettingsModalContent, {
+            section: 'audio',
+            onSection: () => {},
+            onClose: () => {},
+        }));
+        expect(html).toContain('Audio');
+        expect(html).toContain('Dice');
+        expect(html).toContain('General');
+        expect(html).toContain('DM and NPC voices');
+        expect(html).toContain('Player voices');
+        expect(html).toContain('Hear my character');
+        expect(html).toContain('Sound effects');
+    });
+
+    it('renders the Dice section with animations and dice playground link', () => {
+        const html = renderToStaticMarkup(createElement(SettingsModalContent, {
+            section: 'dice',
+            onSection: () => {},
+            onClose: () => {},
+        }));
+        expect(html).toContain('Dice &amp; battle animations');
+        expect(html).toContain('Open dice playground');
+    });
+
+    it('renders the General section with battle roll pacing', () => {
+        const html = renderToStaticMarkup(createElement(SettingsModalContent, {
+            section: 'general',
+            onSection: () => {},
+            onClose: () => {},
+        }));
+        expect(html).toContain('After battle rolls');
+    });
+});
+
+describe('DiceAppearanceSettings studio layout', () => {
+    it('renders the side-by-side studio with preview, compact mobile switcher, all swatches, and save button', () => {
+        const html = renderToStaticMarkup(createElement(DiceAppearanceSettings, {
+            character: sampleCharacter,
+            showHeading: false,
+        }));
+        expect(html).toContain('Lyra');
+        expect(html).toContain('dice-appearance-studio');
+        expect(html).toContain('dice-picker-tabs');
+        expect(html).toContain('Obsidian &amp; gold');
+        expect(html).toContain('Royal velvet');
+        expect(html).toContain('Save dice style');
+    });
+});
+
+describe('SessionSidebar cleanup', () => {
+    it('keeps Settings in the sidebar footer without duplicating DM voice, Sound effects, or Restart server', () => {
+        const html = renderToStaticMarkup(createElement(SessionSidebar, {
+            menuOpen: false,
+            setMenuOpen: () => {},
+        }));
+        expect(html).toContain('Settings');
+        expect(html).not.toContain('DM voice');
+        expect(html).not.toContain('Sound effects');
+        expect(html).not.toContain('Restart server');
+    });
+});

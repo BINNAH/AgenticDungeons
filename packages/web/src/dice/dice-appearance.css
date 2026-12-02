@@ -1,16 +1,298 @@
-.dice-appearance-settings, .dice-appearance-picker { display: grid; gap: 18px; }
-.dice-tray.dice-appearance-preview { width: 100%; margin: 0; border-radius: 12px; box-shadow: inset 0 1px #e1c28814; animation: none; }
-.dice-appearance-preview .dice-tray-heading > div { min-width: 0; overflow-wrap: anywhere; }
-.dice-appearance-preview .dice-tray-stage { height: 150px; }
-.dice-appearance-preview-note { padding: 0 12px 12px; color: #99a5b4; font-size: 11px; text-align: center; }
-.dice-appearance-picker fieldset { min-width: 0; }
-.dice-appearance-picker legend { margin-bottom: 8px; color: #d5dce8; font-size: 12px; font-weight: 600; }
-.dice-style-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
-.dice-style-options button { display: flex; flex-direction: column; align-items: center; gap: 7px; min-height: 84px; padding: 8px 4px; border: 1px solid #52607866; border-radius: 10px; background: #ffffff04; color: #b4bfce; font-size: 10px; line-height: 1.3; }
-.dice-style-options button[aria-pressed=true] { border-color: #c4a5ed; background: #9c71cc25; color: #f1e6ff; box-shadow: inset 0 0 0 1px #c4a5ed; }
-.dice-style-options button:hover:not(:disabled) { border-color: #c4a5ed; }
-.dice-style-options button:focus-visible { outline: 2px solid #e3c484; outline-offset: 3px; }
-.dice-style-options button:disabled { opacity: .6; }
-.dice-color-swatch { display: grid; place-items: center; width: 37px; height: 40px; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); font: bold 15px Georgia, serif; }
-.dice-background-swatch { width: 100%; height: 40px; border: 3px solid; border-radius: 5px; }
-@media (max-width: 380px) { .dice-style-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.dice-appearance-shell {
+    container: dice-appearance / inline-size;
+    display: grid;
+    gap: 14px;
+}
+
+.dice-appearance-studio,
+.dice-appearance-readonly {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.dice-appearance-stage-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.dice-appearance-controls-col {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+    align-content: start;
+}
+
+.dice-appearance-picker {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.dice-tray.dice-appearance-preview {
+    width: 100%;
+    margin: 0;
+    border-radius: 12px;
+    box-shadow: inset 0 1px #e1c28814;
+    animation: none;
+}
+
+.dice-appearance-preview .dice-tray-heading > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.dice-appearance-preview .dice-tray-stage {
+    height: 142px;
+}
+
+.dice-appearance-preview-note {
+    padding: 0 12px 10px;
+    color: #99a5b4;
+    font-size: 11px;
+    text-align: center;
+}
+
+.dice-appearance-picker fieldset {
+    min-width: 0;
+}
+
+.dice-appearance-picker legend {
+    margin-bottom: 7px;
+    color: #d5dce8;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.dice-style-options {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.dice-style-options button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 70px;
+    padding: 7px 4px;
+    border: 1px solid #52607866;
+    border-radius: 10px;
+    background: #ffffff04;
+    color: #b4bfce;
+    font-size: 10px;
+    line-height: 1.25;
+    text-align: center;
+    transition: border-color .15s, background .15s, color .15s;
+}
+
+.dice-style-options button[aria-pressed=true] {
+    border-color: #c4a5ed;
+    background: #9c71cc25;
+    color: #f1e6ff;
+    box-shadow: inset 0 0 0 1px #c4a5ed;
+}
+
+.dice-style-options button:hover:not(:disabled) {
+    border-color: #c4a5ed;
+}
+
+.dice-style-options button:focus-visible {
+    outline: 2px solid #e3c484;
+    outline-offset: 2px;
+}
+
+.dice-style-options button:disabled {
+    opacity: .6;
+}
+
+.dice-color-swatch {
+    display: grid;
+    place-items: center;
+    width: 33px;
+    height: 36px;
+    clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%);
+    font: bold 14px Georgia, serif;
+}
+
+.dice-background-swatch {
+    width: 100%;
+    height: 34px;
+    border: 3px solid;
+    border-radius: 5px;
+}
+
+.dice-picker-tabs {
+    display: none;
+}
+
+.dice-appearance-stage-save {
+    display: block;
+}
+
+.dice-appearance-mobile-save {
+    display: none;
+}
+
+.dice-appearance-extra {
+    border-top: 1px solid var(--color-line);
+    padding-top: 10px;
+}
+
+/* Desktop / wide container: pinned live preview on the left, all tiles visible on the right. */
+@container dice-appearance (min-width: 560px) {
+    .dice-appearance-studio {
+        grid-template-columns: minmax(248px, 0.9fr) minmax(0, 1.15fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    .dice-appearance-stage-col {
+        position: sticky;
+        top: 0;
+    }
+}
+
+/* Narrow / mobile container: compact sticky dice tray on top + Color/Background switcher underneath. */
+@container dice-appearance (max-width: 559px) {
+    .dice-appearance-studio .dice-appearance-stage-col {
+        position: sticky;
+        top: var(--dice-sticky-top, 0px);
+        z-index: 4;
+        padding-bottom: 6px;
+        background: var(--dice-sticky-bg, var(--color-surface));
+    }
+
+    .dice-appearance-studio .dice-appearance-stage-save {
+        display: none;
+    }
+
+    .dice-appearance-studio .dice-appearance-mobile-save {
+        display: block;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-heading {
+        padding: 8px 12px 0;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-heading button {
+        min-height: 30px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-eyebrow {
+        display: none;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-heading p {
+        margin: 0;
+        font-size: 13px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-stage {
+        height: 102px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw {
+        padding-bottom: 28px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-tray-canvas,
+    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-tray-fallback,
+    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-throw-surface {
+        bottom: 28px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw .dice-throw-hint {
+        bottom: -28px;
+        height: 28px;
+        padding-top: 5px;
+        font-size: 10px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-throw-hint small {
+        display: none;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-fallback span {
+        width: 58px;
+        height: 64px;
+        font-size: 25px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-result {
+        min-height: 36px;
+        padding: 4px 10px 8px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-tray-natural {
+        font-size: 20px;
+    }
+
+    .dice-tray.dice-appearance-preview .dice-appearance-preview-note {
+        display: none;
+    }
+
+    .dice-appearance-picker.has-compact-tabs .dice-picker-tabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--color-bg);
+        border: 1px solid var(--color-line);
+    }
+
+    .dice-appearance-picker.has-compact-tabs .dice-picker-tabs button {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--color-dim);
+        transition: background .15s, color .15s;
+    }
+
+    .dice-appearance-picker.has-compact-tabs .dice-picker-tabs button small {
+        font-size: 10px;
+        font-weight: 400;
+        color: var(--color-dim);
+        opacity: .85;
+    }
+
+    .dice-appearance-picker.has-compact-tabs .dice-picker-tabs button[aria-selected="true"] {
+        background: var(--color-surface2);
+        color: var(--color-ink);
+    }
+
+    .dice-appearance-picker.has-compact-tabs .dice-picker-tabs button[aria-selected="true"] small {
+        color: #c4a5ed;
+        opacity: 1;
+    }
+
+    .dice-appearance-picker.has-compact-tabs fieldset legend {
+        display: none;
+    }
+
+    .dice-appearance-picker.has-compact-tabs[data-group="color"] fieldset[data-group="background"],
+    .dice-appearance-picker.has-compact-tabs[data-group="background"] fieldset[data-group="color"] {
+        display: none;
+    }
+
+    .dice-style-options button {
+        min-height: 64px;
+        padding: 6px 3px;
+    }
+}
+
+@container dice-appearance (max-width: 340px) {
+    .dice-style-options {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}

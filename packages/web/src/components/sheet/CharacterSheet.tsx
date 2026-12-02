@@ -57,7 +57,11 @@ export function CharacterSheet({ character, dying, gameState, campaignId, editab
                 {tab === 'gear' && <GearTab c={character} />}
                 {tab === 'spells' && <SpellsTab c={character} />}
                 {tab === 'bio' && <BioTab c={character} editable={editable} onChanged={onChanged} />}
-                {tab === 'dice' && <DiceAppearanceSettings key={character.id} character={character} editable={editable} onChanged={onChanged} />}
+                {tab === 'dice' && (
+                    <div style={{ ['--dice-sticky-top' as string]: '37px', ['--dice-sticky-bg' as string]: 'var(--color-bg)' }}>
+                        <DiceAppearanceSettings key={character.id} character={character} editable={editable} onChanged={onChanged} />
+                    </div>
+                )}
             </div>
         </div>
     );

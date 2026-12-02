@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { IconBack, IconMusic, IconMute, IconSettings, IconSidebar, IconVolume, IconX } from '../components/icons';
-import { RestartServerButton } from '../components/ServerControl';
+import { IconBack, IconSettings, IconSidebar, IconX } from '../components/icons';
+import { openSettings } from '../components/SettingsModal';
 import { cx } from '../components/ui';
 import { navigate } from '../router';
 import { useApp } from '../store/app';
-import { browserPlayer, usePlay } from '../store/play';
+import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 
 function SidebarButton({ label, icon, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: ReactNode }) {
@@ -53,9 +53,7 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
     const campaignId = usePlay(s => s.campaignId);
-    const ttsEnabled = usePlay(s => s.ttsEnabled);
-    const ttsServer = useApp(s => s.status?.tts.enabled);
-    const { voice, sfx, sidebarCollapsed, set } = useSettings();
+    const { sidebarCollapsed, set } = useSettings();
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLButtonElement>(null);
@@ -118,14 +116,8 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
                 </nav>
             )}
             <div className="session-sidebar-footer">
-                {ttsServer && ttsEnabled && <SidebarButton label={voice ? 'Mute the DM voice' : 'Hear the DM voice'}
-                    icon={voice ? <IconVolume size={17} /> : <IconMute size={17} />} aria-pressed={voice}
-                    onClick={() => { set({ voice: !voice }); if (!voice) browserPlayer.unlock(); }}>DM voice <small>{voice ? 'On' : 'Off'}</small></SidebarButton>}
-                <SidebarButton label={sfx ? 'Mute sound effects' : 'Turn sound effects on'} icon={<IconMusic size={17} />} aria-pressed={sfx}
-                    onClick={() => set({ sfx: !sfx })}>Sound effects <small>{sfx ? 'On' : 'Off'}</small></SidebarButton>
-                <SidebarButton label="Settings on this device" icon={<IconSettings size={17} />} disabled={!onOpenSettings}
-                    onClick={() => { setMenuOpen(false); onOpenSettings?.(); }}>Settings</SidebarButton>
-                <RestartServerButton className="session-sidebar-button" labelClassName="session-sidebar-label" onOpen={() => setMenuOpen(false)} />
+                <SidebarButton label="Settings" icon={<IconSettings size={17} />}
+                    onClick={() => { setMenuOpen(false); (onOpenSettings ?? (() => openSettings()))(); }}>Settings</SidebarButton>
                 <SessionStatus />
             </div>
         </aside>

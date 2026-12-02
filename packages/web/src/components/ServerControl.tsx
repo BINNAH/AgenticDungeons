@@ -12,6 +12,14 @@ const useServerControl = create<{
     error: string | null;
 }>(() => ({ info: null, open: false, restarting: false, error: null }));
 
+export function useServerControlInfo(): ServerControl | null {
+    return useServerControl(s => s.info);
+}
+
+export function openServerRestartModal(): void {
+    useServerControl.setState({ open: true, error: null });
+}
+
 export function RestartServerButton({ className, labelClassName = 'hidden sm:inline', onOpen }: {
     className?: string; labelClassName?: string; onOpen?: () => void;
 }) {
@@ -19,7 +27,7 @@ export function RestartServerButton({ className, labelClassName = 'hidden sm:inl
     if (!info) return null;
     return (
         <Button size="sm" tone="ghost" title="Restart server" aria-label="Restart server" className={className}
-            onClick={() => { onOpen?.(); useServerControl.setState({ open: true, error: null }); }}>
+            onClick={() => { onOpen?.(); openServerRestartModal(); }}>
             <IconRefresh size={16} /><span className={labelClassName}>Restart server</span>
         </Button>
     );
@@ -57,7 +65,7 @@ export function ServerControlHost() {
         <Modal title="Restart server" onClose={close} footer={
             <>
                 <Button tone="ghost" onClick={close} disabled={restarting}>Close</Button>
-                {info.restartToken && <Button tone="blue" busy={restarting} onClick={() => void restart()}>
+                {info.restartToken && <Button tone="red" busy={restarting} onClick={() => void restart()}>
                     {restarting ? 'Restarting…' : 'Restart server'}
                 </Button>}
             </>
