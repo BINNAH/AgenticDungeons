@@ -21,11 +21,20 @@ export function faceAtlas(theme: DiceTheme): HTMLCanvasElement {
         ctx.strokeStyle = `${colors.ink}50`; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(128, 18); ctx.lineTo(237, 229); ctx.lineTo(19, 229); ctx.closePath(); ctx.stroke();
         // Broad, high-contrast numerals survive the small, tilted faces on phones.
-        ctx.font = 'bold 108px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = 'bold 108px Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        const label = String(value), metrics = ctx.measureText(label);
+        const width = metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight;
+        const height = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+        // UVs put the triangle's centroid at (1/2, 2/3). Center the visible ink
+        // there, accounting for unequal side bearings and the font's baseline.
+        ctx.translate(SIZE / 2, SIZE * 2 / 3);
+        ctx.scale(Math.min(1, 148 / width), 1);
+        const x = (metrics.actualBoundingBoxLeft - metrics.actualBoundingBoxRight) / 2;
+        const y = (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
         ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = colors.body;
-        ctx.strokeText(String(value), 128, 155, 148);
-        ctx.fillStyle = colors.ink; ctx.fillText(String(value), 128, 155, 148);
-        if (value === 6 || value === 9) ctx.fillRect(110, 206, 36, 4);
+        ctx.strokeText(label, x, y);
+        ctx.fillStyle = colors.ink; ctx.fillText(label, x, y);
+        if (value === 6 || value === 9) ctx.fillRect(-18, height / 2 + 8, 36, 4);
         ctx.restore();
     }
     atlases.set(theme, canvas);
