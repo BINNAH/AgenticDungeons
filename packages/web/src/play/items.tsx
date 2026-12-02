@@ -387,9 +387,9 @@ function EnemyPortraitStrip({ text, overlay = false }: { text: string; overlay?:
     if (!found.length) return null;
     return (
         <>
-            <div className={cx('flex', overlay
-                ? 'absolute inset-x-0 bottom-0 gap-2 overflow-x-auto overscroll-x-contain rounded-b-xl bg-linear-to-t from-black/70 to-transparent p-2 pt-5 sm:gap-3 sm:p-3 sm:pt-6'
-                : 'mt-2.5 flex-wrap gap-3')}>
+            <div className={cx('flex flex-wrap justify-center', overlay
+                ? 'col-start-1 row-start-1 z-10 self-end gap-2 rounded-b-xl bg-linear-to-t from-black/70 to-transparent p-2 pt-5 sm:gap-3 sm:p-3 sm:pt-6'
+                : 'mt-2.5 gap-3')}>
                 {found.map((m, idx) => (
                     <button key={m.key} type="button" onClick={() => setOpen(idx)} aria-label={`View ${m.label}'s portrait`} title={m.label}
                         className={cx('group relative flex shrink-0 flex-col overflow-hidden border hover:border-red-400/70 transition-colors cursor-zoom-in text-left', overlay
@@ -420,8 +420,8 @@ function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
             title={<span>Arrived at <span className="text-gold font-display text-[14px]">{heading}</span></span>}
             details={<MarkdownText text={result.replace(/^##\s+.+\n?/m, '')} className="text-[13px] text-dim" />}
         >
-            <div className="@container relative max-w-xl">
-                {picture && <LocationPicture name={heading} url={picture} className="anim-fade-in" />}
+            <div className="@container grid max-w-xl">
+                {picture && <LocationPicture name={heading} url={picture} className="col-start-1 row-start-1 h-full min-h-0 anim-fade-in" />}
                 <EnemyPortraitStrip text={result} overlay={!!picture} />
             </div>
         </ToolShell>
