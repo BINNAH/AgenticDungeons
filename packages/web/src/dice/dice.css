@@ -1,4 +1,4 @@
-.dice-tray { flex-shrink: 0; width: min(780px, calc(100% - 24px)); align-self: center; margin: 4px 12px 10px; overflow: hidden; border: 1px solid #b8935555; border-radius: 18px; background: radial-gradient(ellipse at 50% 50%, #1d3035 0, #111b23 65%, #10151d 100%); box-shadow: 0 12px 40px #0006, inset 0 1px #e1c28814; animation: dice-tray-enter .18s ease-out; }
+.dice-tray { flex-shrink: 0; width: min(780px, calc(100% - 24px)); align-self: center; margin: 4px 12px 10px; overflow: hidden; border: 1px solid #b8935555; border-radius: 18px; background: radial-gradient(ellipse at 50% 50%, #472d38 0, #291e27 65%, #1d181f 100%); box-shadow: 0 12px 40px #0006, inset 0 1px #e1c28814; animation: dice-tray-enter .18s ease-out; }
 .dice-tray-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px 0; }
 .dice-tray-eyebrow { display: block; color: #b9a477; font-size: 9px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
 .dice-tray-heading p { margin: 3px 0 0; font-size: 13px; color: #99a5b4; }

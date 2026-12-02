@@ -141,7 +141,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));
     const { depth } = recording;
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
-        new THREE.MeshStandardMaterial({ color: '#101e24', map: feltTexture(), roughness: .95 }));
+        new THREE.MeshStandardMaterial({ color: '#58313d', map: feltTexture(), roughness: .95 }));
     floor.position.y = -.09; floor.receiveShadow = true; scene.add(floor);
     for (const [x, z, w, d] of [[0, -depth / 2 - .09, width + .35, .18], [0, depth / 2 + .09, width + .35, .18],
         [-width / 2 - .09, 0, .18, depth], [width / 2 + .09, 0, .18, depth]]) {
