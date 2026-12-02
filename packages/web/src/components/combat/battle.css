@@ -42,7 +42,7 @@
 .battle-feedback.is-docked-roll { animation: none; }
 .battle-effect-label { font-size: 9px; line-height: 1.15; overflow-wrap: anywhere; }
 .battle-die-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 3px; border-radius: 999px; background: color-mix(in srgb, var(--tray-surround, #182230) 90%, #090e16); border: 1px solid color-mix(in srgb, var(--tray-rail, #94774b) 70%, transparent); box-shadow: 0 3px 10px #0007; color: #e8eef7; line-height: 1; }
-.battle-die-badge.is-docked { animation: battle-die-settle .2s cubic-bezier(.22, 1, .36, 1) both; }
+.battle-die-badge.is-docked { animation: battle-die-settle .26s cubic-bezier(.22, 1, .36, 1) both; }
 .battle-die-badge.is-crit { border-color: #f0c96e; box-shadow: 0 0 14px #e8bd5a55, 0 3px 10px #0007; }
 .battle-die-badge.is-fumble { border-color: #e67c85b8; box-shadow: 0 0 10px #e67c8533, 0 3px 10px #0007; }
 .battle-die-svg { width: 22px; height: 24px; flex-shrink: 0; fill: none; stroke: var(--dice-ink, #f4dbac); stroke-width: 1.6; filter: drop-shadow(0 2px 3px #0006); }
@@ -52,46 +52,77 @@
 .battle-die-badge.is-crit .battle-die-total { color: #ffe39e; }
 .battle-die-badge.is-fumble .battle-die-total { color: #f7a6ae; }
 .battle-die-badge.is-flying { box-shadow: 0 8px 22px #000a, 0 0 18px color-mix(in srgb, var(--tray-rail, #e8c58b) 45%, transparent); }
-.battle-die-badge.is-flying .battle-die-total { animation: battle-die-total-fade var(--dock-ms, 340ms) ease-out both; }
+.battle-die-badge.is-flying .battle-die-total { animation: battle-die-total-fade var(--dock-ms, 540ms) ease-out both; }
 .battle-dice-layer { position: absolute; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
 .battle-dice-layer.is-hidden { visibility: hidden; }
-.battle-dice-card { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: auto; overflow: hidden; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 84%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .18s cubic-bezier(.22, 1, .36, 1) both; }
-.battle-dice-card.is-other { width: min(296px, calc(100% - 28px)); }
-.battle-dice-card.is-mine { width: min(376px, calc(100% - 28px)); border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }
+.battle-dice-card { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 85%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) both; }
+.battle-dice-card.has-matchup.is-other { width: min(424px, calc(100% - 24px)); }
+.battle-dice-card.has-matchup.is-mine { width: min(476px, calc(100% - 24px)); }
+.battle-dice-card.is-solo.is-other { width: min(352px, calc(100% - 24px)); }
+.battle-dice-card.is-solo.is-mine { width: min(396px, calc(100% - 24px)); }
+.battle-dice-card.is-mine { border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }
 .battle-dice-card.is-twenty { border-color: #ebc56f; box-shadow: 0 14px 40px #0009, 0 0 28px #e3bc6742, inset 0 0 24px #b3841d12; transition: box-shadow .25s, border-color .25s; }
 .battle-dice-card.is-one { border-color: #df758099; }
-.battle-dice-card.is-docking { pointer-events: none; animation: battle-dice-collapse calc(var(--dock-ms, 340ms) * .72) cubic-bezier(.4, 0, .85, .5) forwards; }
-.battle-dice-card.is-docking .battle-dice-canvas, .battle-dice-card.is-docking .battle-dice-fallback { opacity: 0; transition: opacity 60ms ease-out; }
-.battle-dice-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
-.battle-dice-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
-.battle-dice-callout { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; background: linear-gradient(135deg, #27567d, #1b3b56); border: 1px solid #82c8ff80; color: #e2f4ff; font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
-.battle-dice-mode { font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #c7b285; white-space: nowrap; }
-.battle-dice-subject { margin: 0; font-size: 12px; line-height: 1.25; color: #9eacbe; overflow-wrap: anywhere; }
-.battle-dice-card.is-mine .battle-dice-subject { font-size: 13px; }
-.battle-dice-subject strong { color: #eff2f6; font-weight: 600; }
-.battle-dice-skip { flex-shrink: 0; min-height: 26px; padding: 3px 8px; border-radius: 7px; font-size: 10px; line-height: 1; color: #a8b4c4; }
+.battle-dice-card.is-docking { pointer-events: none; animation: battle-dice-collapse calc(var(--dock-ms, 540ms) * .66) cubic-bezier(.4, 0, .85, .5) forwards; }
+.battle-dice-card.is-docking .battle-dice-canvas, .battle-dice-card.is-docking .battle-dice-fallback { opacity: 0; transition: opacity 70ms ease-out; }
+.battle-dice-skip { position: absolute; top: 5px; right: 7px; z-index: 3; min-height: 22px; padding: 2px 7px; border-radius: 6px; background: #0d141fa6; font-size: 10px; line-height: 1; color: #a8b4c4; }
 .battle-dice-skip:hover { color: #f4d8a3; background: #ffffff0e; }
 .battle-dice-skip:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
-.battle-dice-stage { position: relative; height: clamp(86px, 14vh, 114px); }
-.battle-dice-card.is-mine .battle-dice-stage { height: clamp(104px, 16vh, 140px); }
+.battle-dice-body { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px; }
+.battle-dice-actor { flex: 0 0 74px; width: 74px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.battle-dice-card.is-mine .battle-dice-actor { flex-basis: 80px; width: 80px; }
+.battle-dice-avatar { position: relative; border-radius: 50%; flex-shrink: 0; }
+.battle-dice-avatar > img, .battle-dice-avatar > div { width: 46px; height: 46px; border-width: 2px; }
+.battle-dice-actor.is-roller .battle-dice-avatar { box-shadow: 0 0 0 2px #86c7ff78, 0 4px 14px #0007; }
+.battle-dice-actor.is-roller[data-side="npc"] .battle-dice-avatar { box-shadow: 0 0 0 2px #e67f8c80, 0 4px 14px #0007; }
+.battle-dice-actor.is-target .battle-dice-avatar { box-shadow: 0 0 0 1px #e8bf8155, 0 4px 10px #0006; }
+.battle-dice-you { position: absolute; bottom: -4px; left: 50%; transform: translateX(-50%); font-size: 7px; font-weight: 700; letter-spacing: .08em; color: #bde4ff; background: #163349; border: 1px solid #3d6482; border-radius: 3px; padding: 0 4px; line-height: 1.3; }
+.battle-dice-actor-name { width: 100%; text-align: center; font-size: 10px; font-weight: 600; line-height: 1.2; color: #dce7f4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-dice-actor[data-side="npc"] .battle-dice-actor-name { color: #f0cfd2; }
+.battle-dice-hp { width: 100%; max-width: 66px; }
+.battle-dice-hp-text { display: block; text-align: center; margin-top: 2px; font: 8.5px var(--font-mono); color: #c4cedc; line-height: 1.1; }
+.battle-dice-hp-text > span { opacity: .55; }
+.battle-dice-center { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.battle-dice-action { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; padding-inline: 16px; }
+.battle-dice-badges { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 6px; }
+.battle-dice-callout { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: linear-gradient(135deg, #27567d, #1b3b56); border: 1px solid #82c8ff80; color: #e2f4ff; font-size: 8.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.battle-dice-mode { font-size: 8.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #c7b285; white-space: nowrap; }
+.battle-dice-action-line { display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; }
+.battle-dice-action-icon { flex-shrink: 0; }
+.battle-dice-action-icon.is-melee { color: #f0b878; }
+.battle-dice-action-icon.is-ranged { color: #8ad3b6; }
+.battle-dice-action-icon.is-spell { color: #c7a9ff; }
+.battle-dice-action-icon.is-save { color: #84c8ff; }
+.battle-dice-action-icon.is-death { color: #f28d97; }
+.battle-dice-action-label { font-size: 13px; font-weight: 600; color: #f1f4f8; line-height: 1.2; overflow-wrap: anywhere; }
+.battle-dice-card.is-mine .battle-dice-action-label { font-size: 14px; }
+.battle-dice-action-sub { font-size: 10px; color: #a7b4c6; line-height: 1.15; }
+.battle-dice-stage { position: relative; height: clamp(86px, 14vh, 112px); }
+.battle-dice-card.is-mine .battle-dice-stage { height: clamp(102px, 16vh, 134px); }
 .battle-dice-canvas { position: absolute; inset: 0; }
 .battle-dice-canvas canvas { display: block; width: 100%; height: 100%; }
 .battle-dice-rolling { position: absolute; bottom: 2px; left: 0; width: 100%; text-align: center; font-size: 9px; letter-spacing: .12em; color: #c7b996; pointer-events: none; }
-.battle-dice-fallback { position: absolute; inset: 6px 12px; display: flex; justify-content: center; align-items: center; gap: 14px; background: var(--tray-preview); border: 2px solid var(--tray-rail, #947046); border-radius: 6px; }
-.battle-dice-fallback span { display: grid; place-items: center; width: 52px; height: 58px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .45; font: bold 24px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
+.battle-dice-fallback { position: absolute; inset: 6px 10px; display: flex; justify-content: center; align-items: center; gap: 14px; background: var(--tray-preview); border: 2px solid var(--tray-rail, #947046); border-radius: 6px; }
+.battle-dice-fallback span { display: grid; place-items: center; width: 50px; height: 56px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .45; font: bold 22px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
 .battle-dice-fallback .is-kept { opacity: 1; }
-.battle-dice-result-wrap { min-height: 36px; display: flex; align-items: center; justify-content: center; padding: 2px 10px 8px; }
+.battle-dice-footer { min-height: 36px; display: flex; align-items: center; justify-content: center; padding: 6px 12px 8px; border-top: 1px solid #ffffff0e; background: #0000001e; }
+.battle-dice-req { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; font-variant-numeric: tabular-nums; }
+.battle-dice-req-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e3a23c24; border: 1px solid #f0bc6366; color: #ffd98a; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+.battle-dice-req-pill.is-settled { padding: 2px 6px; font-size: 9.5px; background: #e3a23c16; border-color: #f0bc6345; color: #ecc982; }
+.battle-dice-req.is-impossible .battle-dice-req-pill, .battle-dice-req-pill.is-impossible { background: #d9536724; border-color: #ef849260; color: #f9b0b8; }
+.battle-dice-req-detail { font-size: 10.5px; color: #cbb996; }
+.battle-dice-outcome-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 8px; }
 .battle-dice-rolling-note { font-size: 10px; color: #96a4b4; letter-spacing: .04em; }
-.battle-dice-card .dice-tray-result { min-height: 30px; padding: 2px 4px; gap: 6px; }
+.battle-dice-card .dice-tray-result { min-height: 26px; padding: 0 2px; gap: 6px; }
 .battle-dice-card .dice-tray-natural { font-size: 19px; }
 .battle-dice-card .dice-tray-math { font-size: 13px; }
 .battle-dice-card .dice-tray-math strong { font-size: 17px; }
 .battle-dice-card .dice-tray-target, .battle-dice-card .dice-tray-kept, .battle-dice-card .dice-tray-special { font-size: 10px; }
 .battle-dice-card .dice-tray-outcome { font-size: 9px; padding: 3px 6px; }
-.battle-dice-card.is-mine .dice-tray-natural { font-size: 22px; }
-.battle-dice-card.is-mine .dice-tray-math { font-size: 15px; }
-.battle-dice-card.is-mine .dice-tray-math strong { font-size: 19px; }
-.battle-dice-flight { position: absolute; z-index: 16; pointer-events: none; will-change: transform, opacity; animation: battle-die-dock var(--dock-ms, 340ms) cubic-bezier(.22, 1, .36, 1) forwards; }
+.battle-dice-card.is-mine .dice-tray-natural { font-size: 21px; }
+.battle-dice-card.is-mine .dice-tray-math { font-size: 14px; }
+.battle-dice-card.is-mine .dice-tray-math strong { font-size: 18px; }
+.battle-dice-flight { position: absolute; z-index: 16; pointer-events: none; will-change: transform, opacity; animation: battle-die-dock var(--dock-ms, 540ms) cubic-bezier(.22, 1, .36, 1) forwards; }
 .battle-feedback.is-bad { color: #ff8d93; }
 .battle-feedback.is-good { color: #83eac0; }
 .battle-feedback.is-gold { color: #ffe09a; }
@@ -205,8 +236,13 @@
     .battle-center { left: 10px; width: calc(100cqw - 20px); }
     .battle-log-view { padding-inline: 12px; }
     .battle-log-action > summary { padding: 10px; }
-    .battle-dice-card.is-other { width: min(260px, calc(100% - 20px)); }
-    .battle-dice-card.is-mine { width: min(312px, calc(100% - 20px)); }
+    .battle-dice-card.has-matchup.is-other, .battle-dice-card.has-matchup.is-mine { width: min(390px, calc(100% - 16px)); }
+    .battle-dice-card.is-solo.is-other, .battle-dice-card.is-solo.is-mine { width: min(320px, calc(100% - 16px)); }
+    .battle-dice-body { gap: 7px; padding: 8px 8px 6px; }
+    .battle-dice-actor, .battle-dice-card.is-mine .battle-dice-actor { flex-basis: 58px; width: 58px; }
+    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 36px; height: 36px; }
+    .battle-dice-actor-name { font-size: 9px; }
+    .battle-dice-hp-text { font-size: 8px; }
 }
 @media (max-height: 740px) {
     .battle-stage.is-initiative .battle-overhead { height: 34px; }
@@ -251,10 +287,12 @@
     .battle-overhead { height: 16px; }
     .battle-name { margin-top: 3px; }
     .battle-center:has(> .sr-only) { min-height: 8px; }
-    .battle-dice-header { padding: 5px 10px 2px; }
+    .battle-dice-body { padding: 6px 8px 4px; gap: 6px; }
+    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 32px; height: 32px; }
+    .battle-dice-hp-text { display: none; }
     .battle-dice-stage { height: 64px; }
-    .battle-dice-card.is-mine .battle-dice-stage { height: 76px; }
-    .battle-dice-result-wrap { min-height: 28px; padding-bottom: 5px; }
+    .battle-dice-card.is-mine .battle-dice-stage { height: 74px; }
+    .battle-dice-footer { min-height: 28px; padding: 4px 8px 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .battle-piece { transform: none !important; transition: none; }

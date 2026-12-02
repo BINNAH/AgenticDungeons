@@ -1,23 +1,60 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BattleDieBadge, battleDiceTiming, computeDockFlight } from '../src/components/combat/BattleDiceOverlay';
+import { BattleDieBadge, battleDiceTiming, computeDockFlight, requiredRollFor } from '../src/components/combat/BattleDiceOverlay';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 
 describe('battle dice presentation', () => {
-    it('gives player rolls a slightly longer hero reveal while keeping other combatants brisk', () => {
+    it('gives player rolls a slightly longer hero reveal while keeping flow deliberate and readable', () => {
         const mineNormal = battleDiceTiming(true, false);
         const otherNormal = battleDiceTiming(false, false);
         expect(mineNormal.throwMs).toBeGreaterThan(otherNormal.throwMs);
         expect(mineNormal.dockDelayMs).toBeGreaterThan(otherNormal.dockDelayMs);
-        expect(otherNormal.dockDelayMs).toBeLessThan(1000);
-        expect(mineNormal.dockDelayMs).toBeLessThan(1200);
+        expect(otherNormal.dockDelayMs).toBeGreaterThanOrEqual(1000);
+        expect(otherNormal.dockMs).toBeGreaterThanOrEqual(500);
+        expect(mineNormal.dockDelayMs).toBeLessThan(2000);
 
         const mineQuick = battleDiceTiming(true, true);
         const otherQuick = battleDiceTiming(false, true);
         expect(mineQuick.throwMs).toBeLessThan(mineNormal.throwMs);
         expect(otherQuick.throwMs).toBeLessThan(otherNormal.throwMs);
         expect(otherQuick.dockMs).toBeLessThan(otherNormal.dockMs);
+    });
+
+    it('computes 5e-accurate required rolls for attacks, saving throws, and death saves', () => {
+        const base = { who: 'Wolf 2', label: 'Attack', values: [12], kept: 0 };
+        expect(requiredRollFor({ ...base, target: 'AC 14', modifier: 4 }, 'melee')).toEqual({
+            badge: 'Need 10+',
+            detail: 'on d20 · AC 14 (+4)',
+        });
+        // Nat 1 always misses on attack rolls, so minimum required d20 is 2+.
+        expect(requiredRollFor({ ...base, target: 'AC 10', modifier: 12 }, 'melee')).toEqual({
+            badge: 'Need 2+',
+            detail: 'on d20 · AC 10 (+12)',
+        });
+        // Nat 20 always hits on attack rolls.
+        expect(requiredRollFor({ ...base, target: 'AC 26', modifier: 3 }, 'ranged')).toEqual({
+            badge: 'Need Nat 20',
+            detail: 'AC 26 (+3)',
+        });
+        // Saving throws pass/fail strictly by total vs DC.
+        expect(requiredRollFor({ ...base, target: 'DC 13', modifier: -1 }, 'save')).toEqual({
+            badge: 'Need 14+',
+            detail: 'on d20 · DC 13 (−1)',
+        });
+        expect(requiredRollFor({ ...base, target: 'DC 8', modifier: 9 }, 'save')).toEqual({
+            badge: 'Any roll',
+            detail: 'DC 8 (+9)',
+        });
+        expect(requiredRollFor({ ...base, target: 'DC 25', modifier: 2 }, 'save')).toEqual({
+            badge: 'DC 25',
+            detail: 'Cannot reach (+2)',
+            impossible: true,
+        });
+        expect(requiredRollFor({ ...base, target: undefined }, 'death_save')).toEqual({
+            badge: 'Need 10+',
+            detail: 'on d20 · 20 revives',
+        });
     });
 
     it('computes flight coordinates from the centered tray to the roller overhead slot', () => {

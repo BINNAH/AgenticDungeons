@@ -8,7 +8,7 @@ import type { CombatEvent } from '../../lib/types';
 import { useSettings } from '../../store/settings';
 import { IconBook, IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
-import { BattleDiceOverlay, BattleDieBadge } from './BattleDiceOverlay';
+import { BattleDiceOverlay, BattleDieBadge, type BattleRollActor, type BattleRollMatchup } from './BattleDiceOverlay';
 import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
 import { InitiativeRoll, type InitiativeControls } from './InitiativeRoll';
@@ -161,6 +161,55 @@ function beatFeedback(beat: BattleBeat | undefined, name: string, phase: BattleP
     }
 }
 
+function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cast: CombatCast): BattleRollMatchup | null {
+    const roll = beat?.roll;
+    if (!roll) return null;
+    const actor = (name: string, rolling: boolean): BattleRollActor => {
+        const fighter = fighters.find(f => f.name === name);
+        return {
+            name,
+            side: fighter?.side ?? cast.side(name),
+            portrait: cast.portrait(name),
+            hp: fighter?.hp,
+            max: fighter?.max,
+            down: fighter?.hp === 0 || !!fighter?.condition,
+            mine: cast.isMine(name),
+            rolling,
+        };
+    };
+    switch (roll.type) {
+        case 'attack': {
+            const kind = roll.spell ? 'spell' : roll.ranged ? 'ranged' : 'melee';
+            return {
+                actionLabel: roll.spell ?? (roll.ranged ? 'Ranged Attack' : 'Attack'),
+                kind,
+                left: actor(roll.attacker, true),
+                right: actor(roll.target, false),
+            };
+        }
+        case 'save': {
+            const spellEvent = beat.events.find(e => e.type === 'damage' && e.spell);
+            const spellName = spellEvent && spellEvent.type === 'damage' ? spellEvent.spell : undefined;
+            const source = beat.motion?.source && beat.motion.source !== roll.target ? beat.motion.source : undefined;
+            return {
+                actionLabel: `${roll.ability.toUpperCase()} Save`,
+                actionSublabel: spellName,
+                kind: 'save',
+                left: source ? actor(source, false) : actor(roll.target, true),
+                right: source ? actor(roll.target, true) : undefined,
+            };
+        }
+        case 'death_save':
+            return {
+                actionLabel: 'Death Save',
+                kind: 'death_save',
+                left: actor(roll.name, true),
+            };
+        default:
+            return null;
+    }
+}
+
 export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
@@ -293,6 +342,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         ? 'Roll initiative when you’re ready. Everyone can roll together.'
         : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
     const showLog = logOpen && !initiative;
+    const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast) : null;
     // Keep the current turn visible without scrolling the battlefield or the page.
     useEffect(() => {
         const strip = orderStrip.current;
@@ -352,10 +402,11 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                 {motion && phase === 'travel' && motion.kind !== 'melee' && <span key={`${run}-${cursor}`} className={`battle-projectile is-${motion.kind}`} aria-hidden="true" />}
                 {motion && landed && <span key={`${run}-${cursor}`} className={cx('battle-burst', `is-${motion.kind}`, !motion.hit && 'is-miss')} aria-hidden="true" />}
             </div></div>
-            {inBattleRoll && activeRoll && (
+            {inBattleRoll && activeRoll && rollMatchup && (
                 <BattleDiceOverlay
                     key={`${run}-${cursor}`}
                     roll={activeRoll}
+                    matchup={rollMatchup}
                     mine={cast.isMine(activeRoll.who)}
                     quick={dice === 'quick'}
                     hidden={showLog}
