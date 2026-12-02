@@ -148,9 +148,11 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
         const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .3, d), new THREE.MeshStandardMaterial({ color: '#947046', roughness: .48, metalness: .4 }));
         rail.position.set(x, .05, z); rail.castShadow = true; rail.receiveShadow = true; scene.add(rail);
     }
-    scene.add(new THREE.HemisphereLight('#e0edff', '#36434b', 2.6));
+    const ambient = new THREE.HemisphereLight('#e0edff', '#36434b', 2.6); scene.add(ambient);
     const light = new THREE.DirectionalLight('#fff1d5', 3.2);
     light.position.set(-3, 8, 3); light.castShadow = true;
+    const throwLightPosition = light.position.clone();
+    const revealLightPosition = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-10);
     light.shadow.mapSize.set(compact ? 512 : 1024, compact ? 512 : 1024);
     Object.assign(light.shadow.camera, { left: -11, right: 11, top: 6, bottom: -6 });
     light.shadow.bias = -.001; light.shadow.normalBias = .025; scene.add(light);
@@ -191,6 +193,11 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
             const centering = Math.max(0, Math.min(1, (now - start - centerStart) / options.centerDuration));
             if (centering > 0) {
                 const eased = centering * centering * (3 - 2 * centering);
+                // Bring the key light square to the result face and fade the side
+                // fill with the same easing as the dice, so adjacent faces recede.
+                light.position.copy(throwLightPosition).lerp(revealLightPosition, eased);
+                fill.intensity = 1.8 * (1 - eased);
+                ambient.intensity = 2.6 - 1.2 * eased;
                 dice.forEach(({ group: die, material, highlight, outline, core }, i) => {
                     die.position.copy(resting.positions[i]).lerp(centered.positions[i], eased);
                     die.quaternion.copy(restingRotations[i]).slerp(centered.rotations[i], eased);
