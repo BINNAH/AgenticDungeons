@@ -1,5 +1,5 @@
 /**
- * The session fills the viewport. Party and scene details open on demand.
+ * The party lives in the sidebar; character sheets and scene details open on demand.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { IconBack, IconUser, IconUsers } from '../components/icons';
@@ -95,6 +95,10 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
             <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => openSettings()} panelItems={panelItems} onClosePanel={dismissPanel}
+                characterNavigation={{ activeId: character?.id, controlsId: panelId, onSelect: (id, button) => {
+                    launcher.current = button;
+                    if (character?.id === id) closePanel(); else openCharacter(id);
+                } }}
                 panel={panel && <SessionPanel id={panelId} title={character?.name ?? 'Your table'} onClose={closePanel}
                     actions={character && <>
                         <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>

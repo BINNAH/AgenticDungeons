@@ -210,7 +210,7 @@ function PartyCard({ onOpenCharacter }: { onOpenCharacter: (id: string) => void 
     const ragingSet = new Set(raging ?? []);
     const watchers = players.filter(p => p.online && p.characterIds.length === 0).length;
     return (
-        <Card>
+        <Card className="session-table-party">
             <SectionTitle><span className="inline-flex items-center gap-1.5"><IconUsers size={13} /> Party</span></SectionTitle>
             <div className="space-y-2">
                 {party.map(c => (

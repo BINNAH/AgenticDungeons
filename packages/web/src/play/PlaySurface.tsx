@@ -8,14 +8,15 @@ import { SessionIntro, Transcript } from './ChatView';
 import { Composer, SeatBar } from './Composer';
 import { InitiativeReady, PlayerRoll } from './PlayerRoll';
 import { completedEncounters, type Encounter } from './encounters';
-import { SessionSidebar, type SessionPanelItem } from './SessionSidebar';
+import { SessionSidebar, type SessionCharacterNavigation, type SessionPanelItem } from './SessionSidebar';
 import './play-surface.css';
 
 export type { SessionPanelItem };
 
 /** Battle takes the stage while story, table, and character share one side panel. */
-export function PlaySurface({ sessionId, panel, panelItems, onOpenSettings, onClosePanel }: {
+export function PlaySurface({ sessionId, panel, panelItems, characterNavigation, onOpenSettings, onClosePanel }: {
     sessionId: string; panel?: ReactNode; panelItems?: SessionPanelItem[]; onOpenSettings?: () => void; onClosePanel?: () => void;
+    characterNavigation?: SessionCharacterNavigation;
 }) {
     const loading = usePlay(s => s.loading);
     const items = usePlay(s => s.items);
@@ -75,7 +76,7 @@ export function PlaySurface({ sessionId, panel, panelItems, onOpenSettings, onCl
 
     return (
         <div className="play-layout">
-            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={panelItems} />
+            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={panelItems} characterNavigation={characterNavigation} />
             <div className="play-main" inert={menuOpen}>
                 <div className={cx('play-body', !!panel && 'has-panel')}>
                     {panel}

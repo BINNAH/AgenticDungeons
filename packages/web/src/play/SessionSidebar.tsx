@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { IconDoor, IconSettings, IconSidebar, IconX } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
-import { Avatar, cx } from '../components/ui';
+import { cx } from '../components/ui';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
+import { SidebarParty, type SessionCharacterNavigation } from './SidebarParty';
+
+export type { SessionCharacterNavigation };
 
 function SidebarButton({ label, icon, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: ReactNode }) {
     return <button type="button" className="session-sidebar-button" title={label} aria-label={label} {...props}>
@@ -45,16 +48,16 @@ export interface SessionPanelItem {
     onSelect: (launcher: HTMLButtonElement) => void;
 }
 
-export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelItems }: {
+export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelItems, characterNavigation }: {
     menuOpen: boolean; setMenuOpen: (open: boolean) => void;
     onOpenSettings?: () => void;
     panelItems?: SessionPanelItem[];
+    characterNavigation?: SessionCharacterNavigation;
 }) {
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
     const campaignId = usePlay(s => s.campaignId);
-    const me = useApp(s => s.me);
-    const characterPanel = panelItems?.find(item => item.id === 'character');
+    const sidebarPanels = panelItems?.filter(item => !characterNavigation || item.id !== 'character');
     const { sidebarCollapsed, set } = useSettings();
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
@@ -104,28 +107,11 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
                 <h2 className="session-sidebar-label" title={campaignName || title}>{campaignName || title || 'Adventure'}</h2>
                 <Link to="/" className="session-sidebar-exit" title="Exit to characters" aria-label="Exit to characters"><IconDoor size={16} /></Link>
             </div>
-            {me && <div className="session-sidebar-identity">
-                <div className="session-sidebar-label session-sidebar-eyebrow">Playing as</div>
-                <button type="button" className="session-sidebar-hero" title={`${me.name} — Character sheet`}
-                    aria-label={`${me.name}'s character sheet`}
-                    aria-expanded={characterPanel ? characterPanel.active : undefined}
-                    aria-controls={characterPanel?.active ? characterPanel.controlsId : undefined}
-                    onClick={event => {
-                        setMenuOpen(false);
-                        if (characterPanel) characterPanel.onSelect(event.currentTarget);
-                        else navigate(`/characters/${me.id}`);
-                    }}>
-                    <Avatar name={me.name} url={me.portraitUrl} size="sm" dead={me.died_at != null} />
-                    <span className="session-sidebar-label min-w-0 flex-1">
-                        <span className="block text-xs font-medium text-ink truncate">{me.name}</span>
-                        <span className="block text-[10px] text-dim truncate">{[me.class, `Lv ${me.level}`].filter(Boolean).join(' · ')}</span>
-                    </span>
-                </button>
-            </div>}
+            <SidebarParty navigation={characterNavigation} onSelect={() => setMenuOpen(false)} />
             <SidebarButton label="Manage campaign" icon={<IconSettings size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}?manage=1` : '/campaigns')} />
-            {panelItems && panelItems.length > 0 && (
+            {sidebarPanels && sidebarPanels.length > 0 && (
                 <nav className="session-sidebar-panels" aria-label="Session views">
-                    {panelItems.map(item => (
+                    {sidebarPanels.map(item => (
                         <SidebarButton key={item.id} label={item.ariaLabel} icon={item.icon}
                             aria-controls={item.active ? item.controlsId : undefined} aria-expanded={item.active}
                             onClick={event => item.onSelect(event.currentTarget)}>
