@@ -6,7 +6,7 @@ import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CombatLog, hasCombatEvents } from '../components/combat/CombatEvents';
-import { InlineDie } from '../components/combat/DiceAnimation';
+import { DiceRollCard } from '../dice/DiceRollCard';
 import { skillRoll } from '../dice/rolls';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
@@ -354,22 +354,7 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const holding = useAnimations(s => s.queue.includes(item.key));
     const roll = skillRoll(item.result);
     if (!roll) return <GenericTool item={item} />;
-    const { who, label, modifier, total, target, advantage, success } = roll;
-    const natural = roll.values[roll.kept];
-    return (
-        <ToolShell icon="🎲" title={<span><span className="text-ink font-medium">{who}</span> · <span className="capitalize">{label}</span></span>}>
-            {holding ? <p className="text-xs text-dim">Rolling in the dice tray…</p> : <div className="flex items-center gap-2 flex-wrap">
-                <InlineDie value={natural} />
-                <span className="font-mono text-xs text-dim">{modifier! >= 0 ? '+' : ''}{modifier} = <span className="text-ink font-bold">{total}</span> vs {target}</span>
-                {advantage && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300">Adv · {advantage}</span>}
-                <span className={cx('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', success ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
-                    {success ? 'Success' : 'Fail'}
-                </span>
-                {natural === 20 && <span className="text-[11px] font-bold text-yellow-300">Natural 20!</span>}
-                {natural === 1 && <span className="text-[11px] font-bold text-red-400">Natural 1</span>}
-            </div>}
-        </ToolShell>
-    );
+    return <DiceRollCard roll={roll} holding={holding} />;
 }
 
 /** The starting location card shown at the top of the chat when a session opens. */

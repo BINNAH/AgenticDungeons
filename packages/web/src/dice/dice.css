@@ -3,7 +3,9 @@
 .dice-tray-eyebrow { display: block; color: #b9a477; font-size: 9px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
 .dice-tray-heading p { margin: 3px 0 0; font-size: 13px; color: #99a5b4; }
 .dice-tray-heading strong { color: #e9e8e3; font-weight: 600; }
-.dice-tray-heading button { flex-shrink: 0; min-height: 36px; padding: 4px 8px; border-radius: 8px; font-size: 11px; color: #a8b0be; }
+.dice-tray-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-height: 36px; padding: 4px 8px; border-radius: 8px; font-size: 11px; line-height: 1; color: #a8b0be; }
+.dice-tray-chevron { display: block; flex-shrink: 0; }
+.dice-tray-chevron.is-up { rotate: 180deg; }
 .dice-tray-heading button:hover { color: #f2d49f; background: #ffffff0a; }
 .dice-tray-heading button:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
 .dice-tray-controls { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }

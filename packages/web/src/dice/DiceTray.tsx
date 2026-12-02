@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { playDiceImpact, playSfx } from '../audio/sfx';
+import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
+import { dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
+import { DiceResult } from './DiceResult';
 import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
@@ -31,6 +33,12 @@ export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onT
     const job = useDiceTray(s => s.queue[0] ?? s.last);
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
+    // Gameplay floats briefly; the interactive playground keeps its table ready.
+    useEffect(() => {
+        if (!playback || pending || !job) return;
+        const timer = setTimeout(() => dismissDice(job.id), 5000);
+        return () => clearTimeout(timer);
+    }, [playback, pending, job]);
     useEffect(() => {
         if (mode === 'off') resetDice();
     }, [mode]);
@@ -100,7 +108,6 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, natural]);
     const revealed = phase !== 'rolling';
-    const total = phase === 'total' || phase === 'outcome';
     return (
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
             aria-label={`${roll.who} · ${roll.label}`}>
@@ -110,7 +117,8 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
                 <div className="dice-tray-controls">
                     {phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
                     <button type="button" onClick={() => minimizeDice(!minimized)} aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}
-                        aria-expanded={!minimized} aria-controls={stageId}>{minimized ? 'Expand' : 'Minimize'} <span aria-hidden="true">{minimized ? '⌃' : '⌄'}</span></button>
+                        aria-expanded={!minimized} aria-controls={stageId}>{minimized ? 'Expand' : 'Minimize'}
+                        <IconChevronDown size={14} className={minimized ? 'dice-tray-chevron is-up' : 'dice-tray-chevron'} /></button>
                 </div>
             </header>
             <div id={stageId} className="dice-tray-stage" hidden={minimized}>
@@ -120,18 +128,7 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
                     <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
                 {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
             </div>
-            <div className="dice-tray-result" role="status" aria-live="polite" aria-atomic="true">
-                {revealed ? <>
-                    <span className="dice-tray-natural">{natural}</span>
-                    {roll.values.length > 1 && <span className="dice-tray-kept">kept</span>}
-                    {total && roll.modifier !== undefined && <span className="dice-tray-math">{roll.modifier >= 0 ? '+' : '−'} {Math.abs(roll.modifier)} <span>=</span> <strong>{roll.total}</strong></span>}
-                    {total && roll.target && <span className="dice-tray-target">vs {roll.target}</span>}
-                    {phase === 'outcome' && <>
-                        {roll.outcome && <span className={`dice-tray-outcome ${roll.success ? 'is-success' : 'is-failure'}`}>{roll.outcome}</span>}
-                        {(natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
-                    </>}
-                </> : <span className="dice-tray-suspense">A little luck goes a long way.</span>}
-            </div>
+            <DiceResult roll={roll} phase={phase} />
         </section>
     );
 }

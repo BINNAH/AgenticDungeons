@@ -21,6 +21,11 @@ function settleDice(id: number, retain: boolean): void {
 /** Keep the same presentation object mounted, including its landed 3D canvas. */
 export function finishDice(id: number): void { settleDice(id, true); }
 
+/** Expiring an old result must never dismiss a newer roll or release narration. */
+export function dismissDice(id: number): void {
+    useDiceTray.setState(s => s.last?.id === id ? { last: null } : s);
+}
+
 export function minimizeDice(minimized: boolean): void { useDiceTray.setState({ minimized }); }
 
 export function presentDice(roll: DiceRoll, gesture?: ThrowGesture) {

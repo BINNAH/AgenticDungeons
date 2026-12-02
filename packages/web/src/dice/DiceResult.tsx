@@ -1,0 +1,21 @@
+import type { DiceRoll } from './rolls';
+
+/** The same authoritative arithmetic in the temporary tray and saved chat card. */
+export function DiceResult({ roll, phase = 'outcome' }: {
+    roll: DiceRoll; phase?: 'rolling' | 'die' | 'total' | 'outcome';
+}) {
+    const natural = roll.values[roll.kept];
+    const total = phase === 'total' || phase === 'outcome';
+    return <div className="dice-tray-result" role="status" aria-live="polite" aria-atomic="true">
+        {phase !== 'rolling' ? <>
+            <span className="dice-tray-natural">{natural}</span>
+            {roll.values.length > 1 && <span className="dice-tray-kept">kept</span>}
+            {total && roll.modifier !== undefined && <span className="dice-tray-math">{roll.modifier >= 0 ? '+' : '−'} {Math.abs(roll.modifier)} <span>=</span> <strong>{roll.total}</strong></span>}
+            {total && roll.target && <span className="dice-tray-target">vs {roll.target}</span>}
+            {phase === 'outcome' && <>
+                {roll.outcome && <span className={`dice-tray-outcome ${roll.success ? 'is-success' : 'is-failure'}`}>{roll.outcome}</span>}
+                {(natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
+            </>}
+        </> : <span className="dice-tray-suspense">A little luck goes a long way.</span>}
+    </div>;
+}
