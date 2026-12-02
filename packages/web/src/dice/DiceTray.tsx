@@ -6,6 +6,8 @@ import { useSettings } from '../store/settings';
 import { finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
 import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
+import type { ThrowGesture } from './gesture';
+import { ThrowSurface } from './ThrowSurface';
 import './dice.css';
 
 /** Skill checks run outside the virtualized transcript, including when scrolled away. */
@@ -25,8 +27,9 @@ function SkillRollPlayback() {
     return null;
 }
 
-export function DiceTray({ playback = true }: { playback?: boolean }) {
+export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
     const job = useDiceTray(s => s.queue[0] ?? s.last);
+    const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
     useEffect(() => {
         if (mode === 'off') resetDice();
@@ -37,10 +40,15 @@ export function DiceTray({ playback = true }: { playback?: boolean }) {
         media.addEventListener('change', update);
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
-    return <>{playback && <SkillRollPlayback />}{job && mode !== 'off' && <TrayRoll key={job.id} job={job} />}</>;
+    return <>{playback && <SkillRollPlayback />}{mode !== 'off' && (job
+        ? <TrayRoll key={job.id} job={job} onThrow={!pending ? onThrow : undefined} />
+        : onThrow && <section className="dice-tray dice-tray-ready" aria-label="Ready to throw dice">
+            <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
+            <div className="dice-tray-stage"><ThrowSurface onThrow={onThrow} empty /></div>
+        </section>)}</>;
 }
 
-function TrayRoll({ job }: { job: DicePresentation }) {
+function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?: ThrowGesture) => void }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode, diceTheme: theme }] = useState(useSettings.getState);
@@ -87,7 +95,7 @@ function TrayRoll({ job }: { job: DicePresentation }) {
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
             renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme,
-                duration: mode === 'quick' ? 650 : 1650, onImpact: playDiceImpact, onLanded: land, onError: fail });
+                duration: mode === 'quick' ? 650 : 1650, gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, natural]);
@@ -110,6 +118,7 @@ function TrayRoll({ job }: { job: DicePresentation }) {
                 {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
                 {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
                     <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
+                {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
             </div>
             <div className="dice-tray-result" role="status" aria-live="polite" aria-atomic="true">
                 {revealed ? <>

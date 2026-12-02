@@ -3,9 +3,53 @@ import { Quaternion } from 'three';
 import { faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
 import { finishDice, minimizeDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
 import { eventRoll, skillRoll } from '../src/dice/rolls';
+import type { ThrowGesture } from '../src/dice/gesture';
 
 afterEach(() => { resetDice(); vi.useRealTimers(); });
 const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+it('makes swipe direction and power change the physical trajectory', () => {
+    const gesture: ThrowGesture = { origin: { x: .5, y: .5 }, direction: { x: 1, y: 0 }, power: .2, spin: 0 };
+    const gentle = simulateThrow([13], 12, random(1), gesture);
+    const strong = simulateThrow([13], 12, random(1), { ...gesture, power: 1 });
+    const left = simulateThrow([13], 12, random(1), { ...gesture, direction: { x: -1, y: 0 } });
+    const down = simulateThrow([13], 12, random(1), { ...gesture, direction: { x: 0, y: 1 } });
+    expect(gentle.frames[5].positions[0].x).toBeGreaterThan(0);
+    expect(strong.frames[5].positions[0].x).toBeGreaterThan(gentle.frames[5].positions[0].x * 2);
+    expect(left.frames[5].positions[0].x).toBeLessThan(0);
+    expect(down.frames[5].positions[0].z).toBeGreaterThan(0);
+    expect(Math.abs(down.frames[5].positions[0].x)).toBeLessThan(.01);
+});
+
+it('preserves authoritative faces across gentle, hard, diagonal, and edge-origin swipes', () => {
+    for (let value = 1; value <= 20; value++) {
+        for (const power of [0, 1]) {
+            const values = [value, 21 - value];
+            const gesture: ThrowGesture = { origin: { x: value % 2, y: power }, direction: { x: value % 2 ? -1 : 1, y: power ? -1 : 1 }, power, spin: power ? -1 : 1 };
+            const recording = simulateThrow(values, 6, random(value), gesture);
+            const last = recording.frames.at(-1)!;
+            values.forEach((result, i) => {
+                const rotation = last.rotations[i].clone().multiply(recording.orientations[i]);
+                expect(normals[numbers.indexOf(result)].clone().applyQuaternion(rotation).y).toBeGreaterThan(.98);
+                expect(Math.abs(last.positions[i].x)).toBeLessThan(3);
+                expect(Math.abs(last.positions[i].z)).toBeLessThan(2.6);
+                expect(last.positions[i].y).toBeLessThan(.9);
+            });
+        }
+    }
+});
+
+it('keeps throw input with its own presentation without modifying the roll', async () => {
+    const roll = { who: 'Aria', label: 'Perception', values: [18], kept: 0 };
+    const gesture: ThrowGesture = { origin: { x: .25, y: .75 }, direction: { x: 0, y: -1 }, power: .8, spin: .5 };
+    const first = presentDice(roll, gesture), second = presentDice(roll);
+    const [a, b] = useDiceTray.getState().queue;
+    expect(a.gesture).toEqual(gesture);
+    expect(a.roll).toBe(roll);
+    expect(b.gesture).toBeUndefined();
+    resetDice();
+    await Promise.all([first.done, second.done]);
+});
 
 it('lands all twenty authoritative results on the upper face without changing the die hull or numbering', () => {
     expect(new Set(numbers).size).toBe(20);

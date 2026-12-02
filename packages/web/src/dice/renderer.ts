@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
 import { diceThemes, type DiceTheme } from './themes';
+import type { ThrowGesture } from './gesture';
 
 /** No remote assets: the numbered faces and subtle stone grain are drawn locally. */
 function faceTexture(value: number, theme: DiceTheme): THREE.CanvasTexture {
@@ -65,6 +66,7 @@ function feltTexture(): THREE.CanvasTexture {
 
 interface RendererOptions {
     values: number[]; kept: number; theme: DiceTheme; duration: number;
+    gesture?: ThrowGesture;
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
 
@@ -89,7 +91,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     camera.position.set(0, 12, 6); camera.lookAt(0, .3, 0);
     const aspect = Math.max(1, container.clientWidth / Math.max(1, container.clientHeight));
     const width = Math.max(6, Math.min(18, aspect * 6 - 1));
-    const recording = simulateThrow(options.values, width);
+    const recording = simulateThrow(options.values, width, Math.random, options.gesture);
     const { depth } = recording;
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
         new THREE.MeshStandardMaterial({ color: '#101e24', map: feltTexture(), roughness: .95 }));

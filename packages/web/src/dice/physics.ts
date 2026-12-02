@@ -1,5 +1,6 @@
 import { Body, ConvexPolyhedron, Material, ContactMaterial, Plane, Vec3, World } from 'cannon-es';
 import { IcosahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import type { ThrowGesture } from './gesture';
 
 export const DIE_RADIUS = 1.05;
 const geometry = new IcosahedronGeometry(DIE_RADIUS, 0);
@@ -45,9 +46,19 @@ export interface DiceFrame { positions: Vector3[]; rotations: Quaternion[]; impa
 export interface DiceThrow { frames: DiceFrame[]; orientations: Quaternion[]; width: number; depth: number }
 
 /** Record physics once, then replay it. Frame rate cannot change the landed face. */
-export function simulateThrow(values: number[], width: number, random = Math.random): DiceThrow {
+export function simulateThrow(values: number[], width: number, random = Math.random, gesture?: ThrowGesture): DiceThrow {
     if (!values.length || values.length > 2 || values.some(v => !Number.isInteger(v) || v < 1 || v > 20)) throw new Error('Invalid d20 result');
     const depth = 5.2;
+    // Screen down maps to +z on the tilted table. Clamp energy and spawn points
+    // so even an extreme flick stays inside the physics tray.
+    const finite = (n: number, fallback = 0) => Number.isFinite(n) ? n : fallback;
+    const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, finite(n)));
+    const direction = gesture ? new Vector3(finite(gesture.direction.x), 0, finite(gesture.direction.y) / .8944).normalize() : null;
+    if (direction?.lengthSq() === 0) direction.set(1, 0, 0);
+    const power = gesture ? clamp(gesture.power, 0, 1) : 0;
+    const speed = 3 + power * 17;
+    const spread = (values.length - 1) * 1.1;
+    const margin = DIE_RADIUS + .1;
     const world = new World({ gravity: new Vec3(0, -28, 0), allowSleep: true });
     const material = new Material('dice');
     world.addContactMaterial(new ContactMaterial(material, material, { friction: .48, restitution: .34 }));
@@ -67,9 +78,18 @@ export function simulateThrow(values: number[], width: number, random = Math.ran
         const shape = new ConvexPolyhedron({ vertices: vertices.map(v => new Vec3(v.x, v.y, v.z)), faces });
         const body = new Body({ mass: 1, shape, material, linearDamping: .25, angularDamping: .22,
             sleepSpeedLimit: .12, sleepTimeLimit: .25 });
-        body.position.set(-width / 2 + 1.2 + i * 2.2, 2.6 + i * .4, -.6 + random() * 1.1);
-        body.velocity.set(6 + random() * 4, -1, (random() - .5) * 4);
-        body.angularVelocity.set(9 + random() * 9, random() * 14, 5 + random() * 13);
+        if (gesture && direction) {
+            const x = clamp((clamp(gesture.origin.x, 0, 1) - .5) * width, -width / 2 + margin + spread, width / 2 - margin - spread);
+            const z = clamp((clamp(gesture.origin.y, 0, 1) - .5) * depth, -depth / 2 + margin, depth / 2 - margin);
+            body.position.set(x + i * 2.2 - spread, 1.3 + i * .15, z);
+            body.velocity.set(direction.x * speed, 1 + power * 5, direction.z * speed);
+            const tumble = 5 + power * 17;
+            body.angularVelocity.set(direction.z * tumble, (clamp(gesture.spin, -1, 1) * 1.5 + direction.x * .4) * tumble, -direction.x * tumble);
+        } else {
+            body.position.set(-width / 2 + 1.2 + i * 2.2, 2.6 + i * .4, -.6 + random() * 1.1);
+            body.velocity.set(6 + random() * 4, -1, (random() - .5) * 4);
+            body.angularVelocity.set(9 + random() * 9, random() * 14, 5 + random() * 13);
+        }
         body.quaternion.setFromEuler(random() * 6, random() * 6, random() * 6);
         body.addEventListener('collide', (event: { contact: { getImpactVelocityAlongNormal(): number } }) => {
             impact = Math.max(impact, Math.abs(event.contact.getImpactVelocityAlongNormal()));

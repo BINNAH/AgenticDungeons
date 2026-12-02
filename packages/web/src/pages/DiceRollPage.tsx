@@ -4,6 +4,7 @@ import { Button, Toggle } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { presentDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
 import type { DiceRoll } from '../dice/rolls';
+import type { ThrowGesture } from '../dice/gesture';
 import { diceThemes, type DiceTheme } from '../dice/themes';
 import { Link } from '../router';
 import { useSettings, type DiceMode } from '../store/settings';
@@ -32,7 +33,7 @@ export function DiceRollPage() {
         useSettings.setState(original);
     }, [original]);
 
-    const run = (values?: number[], mode = rollMode) => {
+    const run = (values?: number[], mode = rollMode, gesture?: ThrowGesture) => {
         if (useDiceTray.getState().queue.length) return;
         unlockSfx();
         const bounds = tray.current?.getBoundingClientRect();
@@ -49,7 +50,7 @@ export function DiceRollPage() {
             rollMode: mode === 'normal' ? undefined : mode };
         const record = () => { if (generation.current === ticket) setHistory(rows => [roll, ...rows].slice(0, 8)); };
         if (settings.dice === 'off' || reducedDiceMotion()) { resetDice(); record(); }
-        else void presentDice(roll).done.then(record);
+        else void presentDice(roll, gesture).done.then(record);
     };
     const clear = () => { generation.current++; resetDice(); setHistory([]); };
     const numberField = (label: string, value: number, change: (value: number) => void, min: number, max: number, disabled = false) => (
@@ -61,7 +62,7 @@ export function DiceRollPage() {
         <header className="dice-lab-heading">
             <div><Link to="/campaigns" className="text-xs text-dim hover:text-ink">← Back to campaigns</Link>
                 <p className="dice-lab-eyebrow">Component playground</p><h1>Dice rolls</h1>
-                <p>Try a toss, tune the finish, or land a perfect twenty. These rolls stay here and never affect a campaign.</p></div>
+                <p>Drag or swipe across the tray to throw. Your direction and speed control the toss. These rolls stay here and never affect a campaign.</p></div>
             <span className="dice-lab-tag">LOCAL TEST</span>
         </header>
         <div className="dice-lab-layout">
@@ -97,8 +98,8 @@ export function DiceRollPage() {
                     <Button size="sm" disabled={pending} onClick={() => run([19, 2], 'disadvantage')}>Disadvantage</Button>
                 </div>
                 <div className="dice-lab-table" ref={tray}>
-                    <DiceTray playback={false} />
-                    {!shown && <div className="dice-lab-empty"><span aria-hidden="true">◇</span>
+                    <DiceTray playback={false} onThrow={gesture => run(undefined, rollMode, gesture)} />
+                    {!shown && settings.dice === 'off' && <div className="dice-lab-empty"><span aria-hidden="true">◇</span>
                         <p>{history.length ? `Last result: ${history[0].total} · ${history[0].outcome}` : 'The table is ready.'}</p>
                         <small>{history.length ? 'Instant and reduced-motion rolls appear in the results below.' : 'Roll your dice or choose a preset above.'}</small>
                     </div>}

@@ -14,6 +14,16 @@
 .dice-tray-stage { position: relative; height: clamp(125px, 21vh, 210px); }
 .dice-tray-canvas { position: absolute; inset: 0; }
 .dice-tray-canvas canvas { display: block; width: 100%; height: 100%; }
+.dice-throw-surface { position: absolute; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; border-radius: 12px; color: #eed4a1; }
+.dice-throw-surface.is-aiming { cursor: grabbing; background: #e8c58b08; }
+.dice-throw-surface:focus-visible { outline: 2px solid #e8c58b; outline-offset: -4px; }
+.dice-throw-aim { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; filter: drop-shadow(0 2px 3px #0009); }
+.dice-throw-emblem { position: absolute; width: 66px; height: 73px; left: calc(50% - 33px); top: calc(45% - 36px); fill: #a4824520; stroke: #e1be7a99; stroke-width: 1.5; }
+.dice-throw-hint { position: absolute; bottom: 6px; left: 12px; right: 12px; text-align: center; font-size: 11px; pointer-events: none; text-shadow: 0 1px 5px #000; }
+.dice-throw-hint small { display: block; margin-top: 3px; font-size: 10px; color: #9babb5; }
+.dice-throw-power { display: block; width: 96px; height: 3px; margin: 8px auto 2px; border-radius: 3px; background: #ffffff18; overflow: hidden; }
+.dice-throw-power > span { display: block; height: 100%; background: linear-gradient(90deg, #80c8b3, #efd19a); }
+.dice-tray-ready { border-style: dashed; }
 .dice-tray-rolling { position: absolute; bottom: 1px; left: 0; width: 100%; text-align: center; font-size: 10px; letter-spacing: .12em; color: #c7b996; pointer-events: none; }
 .dice-tray-result { min-height: 56px; padding: 7px 16px 13px; display: flex; gap: 9px; align-items: center; justify-content: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .dice-tray-natural { color: #f4dbac; font-size: 25px; font-family: Georgia, serif; font-weight: bold; }
