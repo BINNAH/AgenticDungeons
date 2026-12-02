@@ -65,37 +65,37 @@
 .battle-dice-layer.is-receded { z-index: 2; }
 .battle-dice-layer.is-hidden { visibility: hidden; }
 .battle-dice-anchor { position: sticky; top: 0; left: 0; width: 100cqw; max-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 85%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: opacity .35s ease, filter .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1), box-shadow .35s ease, border-color .35s ease; }
-.battle-dice-card.has-matchup.is-other { width: min(424px, calc(100% - 24px)); }
+.battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 86%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: opacity .35s ease, filter .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1), box-shadow .35s ease, border-color .35s ease; }
+.battle-dice-card.has-matchup.is-other { width: min(432px, calc(100% - 24px)); }
 .battle-dice-card.has-matchup.is-mine { width: min(476px, calc(100% - 24px)); }
-.battle-dice-card.is-solo.is-other { width: min(352px, calc(100% - 24px)); }
-.battle-dice-card.is-solo.is-mine { width: min(396px, calc(100% - 24px)); }
+.battle-dice-card.is-solo.is-other { width: min(372px, calc(100% - 24px)); }
+.battle-dice-card.is-solo.is-mine { width: min(416px, calc(100% - 24px)); }
 .battle-dice-card.is-mine { border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }
 .battle-dice-card.is-twenty { border-color: #ebc56f; box-shadow: 0 14px 40px #0009, 0 0 28px #e3bc6742, inset 0 0 24px #b3841d12; }
 .battle-dice-card.is-one { border-color: #df758099; }
 .battle-dice-card.is-receded { pointer-events: none; animation: none; opacity: .62; filter: saturate(.78) brightness(.93); transform: scale(.97); box-shadow: 0 8px 24px #0006; }
-.battle-dice-skip { position: absolute; top: 5px; right: 7px; z-index: 3; min-height: 22px; padding: 2px 7px; border-radius: 6px; background: #0d141fa6; font-size: 10px; line-height: 1; color: #a8b4c4; }
-.battle-dice-skip:hover { color: #f4d8a3; background: #ffffff0e; }
-.battle-dice-skip:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
-.battle-dice-body { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px; }
-.battle-dice-actor { flex: 0 0 74px; width: 74px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
-.battle-dice-card.is-mine .battle-dice-actor { flex-basis: 80px; width: 80px; }
+.battle-dice-matchup { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 14px 6px; }
+.battle-dice-spacer { display: block; }
+.battle-dice-actor { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.battle-dice-actor.is-right { flex-direction: row-reverse; text-align: right; }
 .battle-dice-avatar { position: relative; border-radius: 50%; flex-shrink: 0; }
-.battle-dice-avatar > img, .battle-dice-avatar > div { width: 46px; height: 46px; border-width: 2px; }
-.battle-dice-actor.is-roller .battle-dice-avatar { box-shadow: 0 0 0 2px #86c7ff78, 0 4px 14px #0007; }
-.battle-dice-actor.is-roller[data-side="npc"] .battle-dice-avatar { box-shadow: 0 0 0 2px #e67f8c80, 0 4px 14px #0007; }
-.battle-dice-actor.is-target .battle-dice-avatar { box-shadow: 0 0 0 1px #e8bf8155, 0 4px 10px #0006; }
-.battle-dice-you { position: absolute; bottom: -4px; left: 50%; transform: translateX(-50%); font-size: 7px; font-weight: 700; letter-spacing: .08em; color: #bde4ff; background: #163349; border: 1px solid #3d6482; border-radius: 3px; padding: 0 4px; line-height: 1.3; }
-.battle-dice-actor-name { width: 100%; text-align: center; font-size: 10px; font-weight: 600; line-height: 1.2; color: #dce7f4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-dice-avatar > img, .battle-dice-avatar > div { width: 38px; height: 38px; border-width: 2px; }
+.battle-dice-actor.is-roller .battle-dice-avatar { box-shadow: 0 0 0 2px #86c7ff78, 0 3px 10px #0007; }
+.battle-dice-actor.is-roller[data-side="npc"] .battle-dice-avatar { box-shadow: 0 0 0 2px #e67f8c80, 0 3px 10px #0007; }
+.battle-dice-actor.is-target .battle-dice-avatar { box-shadow: 0 0 0 1px #e8bf8155, 0 3px 8px #0006; }
+.battle-dice-you { position: absolute; bottom: -4px; left: 50%; transform: translateX(-50%); font-size: 6.5px; font-weight: 700; letter-spacing: .08em; color: #bde4ff; background: #163349; border: 1px solid #3d6482; border-radius: 3px; padding: 0 3px; line-height: 1.3; }
+.battle-dice-actor-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.battle-dice-actor-name { display: block; font-size: 11px; font-weight: 600; line-height: 1.2; color: #dce7f4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .battle-dice-actor[data-side="npc"] .battle-dice-actor-name { color: #f0cfd2; }
-.battle-dice-hp { width: 100%; max-width: 66px; }
-.battle-dice-hp-text { display: block; text-align: center; margin-top: 2px; font: 8.5px var(--font-mono); color: #c4cedc; line-height: 1.1; }
+.battle-dice-hp { display: flex; align-items: center; gap: 5px; max-width: 96px; }
+.battle-dice-hp > div { flex: 1; min-width: 28px; }
+.battle-dice-actor.is-right .battle-dice-hp { flex-direction: row-reverse; margin-left: auto; }
+.battle-dice-hp-text { flex-shrink: 0; font: 9px var(--font-mono); color: #b8c5d6; line-height: 1; font-variant-numeric: tabular-nums; }
 .battle-dice-hp-text > span { opacity: .55; }
-.battle-dice-center { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.battle-dice-action { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; padding-inline: 16px; }
+.battle-dice-action { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; min-width: 0; }
 .battle-dice-badges { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 6px; }
-.battle-dice-callout { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: linear-gradient(135deg, #27567d, #1b3b56); border: 1px solid #82c8ff80; color: #e2f4ff; font-size: 8.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
-.battle-dice-mode { font-size: 8.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #c7b285; white-space: nowrap; }
+.battle-dice-callout { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: linear-gradient(135deg, #27567d, #1b3b56); border: 1px solid #82c8ff80; color: #e2f4ff; font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.battle-dice-mode { font-size: 8px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #c7b285; white-space: nowrap; }
 .battle-dice-action-line { display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; }
 .battle-dice-action-icon { flex-shrink: 0; }
 .battle-dice-action-icon.is-melee { color: #f0b878; }
@@ -103,19 +103,35 @@
 .battle-dice-action-icon.is-spell { color: #c7a9ff; }
 .battle-dice-action-icon.is-save { color: #84c8ff; }
 .battle-dice-action-icon.is-death { color: #f28d97; }
-.battle-dice-action-label { font-size: 13px; font-weight: 600; color: #f1f4f8; line-height: 1.2; overflow-wrap: anywhere; }
+.battle-dice-action-label { font-size: 13px; font-weight: 600; color: #f1f4f8; line-height: 1.2; white-space: nowrap; }
 .battle-dice-card.is-mine .battle-dice-action-label { font-size: 14px; }
-.battle-dice-action-sub { font-size: 10px; color: #a7b4c6; line-height: 1.15; }
-.battle-dice-stage { position: relative; height: clamp(86px, 14vh, 112px); }
-.battle-dice-card.is-mine .battle-dice-stage { height: clamp(102px, 16vh, 134px); }
+.battle-dice-action-sub { font-size: 9.5px; color: #a7b4c6; line-height: 1.1; }
+.battle-dice-need { font-size: 10px; font-weight: 500; line-height: 1.2; color: #b5a78b; letter-spacing: .02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.battle-dice-need.is-impossible { color: #e29aa2; }
+.battle-dice-stage { position: relative; width: 100%; height: clamp(104px, 16vh, 134px); }
+.battle-dice-card.is-mine .battle-dice-stage { height: clamp(118px, 18vh, 150px); }
 .battle-dice-canvas { position: absolute; inset: 0; }
 .battle-dice-canvas canvas { display: block; width: 100%; height: 100%; }
-.battle-dice-rolling { position: absolute; bottom: 2px; left: 0; width: 100%; text-align: center; font-size: 9px; letter-spacing: .12em; color: #c7b996; pointer-events: none; }
-.battle-dice-fallback { position: absolute; inset: 6px 10px; display: flex; justify-content: center; align-items: center; gap: 14px; background: var(--tray-preview); border: 2px solid var(--tray-rail, #947046); border-radius: 6px; }
-.battle-dice-fallback span { display: grid; place-items: center; width: 50px; height: 56px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .45; font: bold 22px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
+.battle-dice-fallback { position: absolute; inset: 6px 14px; display: flex; justify-content: center; align-items: center; gap: 16px; background: var(--tray-preview); border: 2px solid var(--tray-rail, #947046); border-radius: 6px; }
+.battle-dice-fallback span { display: grid; place-items: center; width: 54px; height: 60px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .45; font: bold 24px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
 .battle-dice-fallback .is-kept { opacity: 1; }
-.battle-dice-footer { min-height: 36px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 6px 12px 9px; border-top: 1px solid #ffffff0e; background: #0000001e; }
-.battle-dice-continue { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 5px 16px; border-radius: 999px; border: 1px solid #7cc0fa80; background: linear-gradient(135deg, #25557c, #1a3b58); color: #e8f5ff; font-size: 11px; font-weight: 600; letter-spacing: .04em; box-shadow: 0 3px 12px #0005, inset 0 1px #ffffff24; cursor: pointer; touch-action: manipulation; animation: battle-float .18s ease-out both; transition: background .15s, border-color .15s, transform .12s; }
+.battle-dice-footer { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-top: 1px solid #ffffff0e; background: #00000024; }
+.battle-dice-summary { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
+.battle-dice-verdict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; animation: battle-float .16s ease-out both; }
+.battle-dice-total { font-size: 22px; font-weight: 700; line-height: 1.05; color: #f2f4f8; font-variant-numeric: tabular-nums; }
+.battle-dice-total.is-gold { color: #ffe194; }
+.battle-dice-total.is-good { color: #9bf2cb; }
+.battle-dice-total.is-bad { color: #f7b2b8; }
+.battle-dice-outcome { border-radius: 5px; padding: 3px 7px; font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1.1; white-space: nowrap; }
+.battle-dice-outcome.is-success { color: #78ebbe; background: #13573a75; }
+.battle-dice-outcome.is-failure { color: #f4a8ad; background: #5d233c75; }
+.battle-dice-outcome.is-gold { color: #ffe49c; background: #75531a85; }
+.battle-dice-breakdown { font: 11px var(--font-mono); color: #96a4b6; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.battle-dice-rolling-note { font-size: 11px; color: #96a4b4; letter-spacing: .04em; }
+.battle-dice-skip { flex-shrink: 0; min-height: 28px; padding: 4px 10px; border-radius: 8px; background: #ffffff08; font-size: 11px; line-height: 1; color: #a8b4c4; cursor: pointer; }
+.battle-dice-skip:hover { color: #f4d8a3; background: #ffffff14; }
+.battle-dice-skip:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
+.battle-dice-continue { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 15px; border-radius: 999px; border: 1px solid #7cc0fa80; background: linear-gradient(135deg, #25557c, #1a3b58); color: #e8f5ff; font-size: 11px; font-weight: 600; letter-spacing: .04em; box-shadow: 0 3px 12px #0005, inset 0 1px #ffffff24; cursor: pointer; touch-action: manipulation; animation: battle-float .18s ease-out both; transition: background .15s, border-color .15s, transform .12s; }
 .battle-dice-continue:hover { background: linear-gradient(135deg, #2f6999, #224b6e); border-color: #a4d5ffb0; }
 .battle-dice-continue:active { transform: scale(.97); }
 .battle-dice-continue:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
@@ -125,22 +141,6 @@
 .battle-dice-continue.is-good:hover { background: linear-gradient(135deg, #237455, #18523d); }
 .battle-dice-continue.is-bad { border-color: #e48c9670; background: linear-gradient(135deg, #5c2734, #3f1a24); color: #ffe0e4; }
 .battle-dice-continue.is-bad:hover { background: linear-gradient(135deg, #743242, #532230); }
-.battle-dice-req { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; font-variant-numeric: tabular-nums; }
-.battle-dice-req-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e3a23c24; border: 1px solid #f0bc6366; color: #ffd98a; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
-.battle-dice-req-pill.is-settled { padding: 2px 6px; font-size: 9.5px; background: #e3a23c16; border-color: #f0bc6345; color: #ecc982; }
-.battle-dice-req.is-impossible .battle-dice-req-pill, .battle-dice-req-pill.is-impossible { background: #d9536724; border-color: #ef849260; color: #f9b0b8; }
-.battle-dice-req-detail { font-size: 10.5px; color: #cbb996; }
-.battle-dice-outcome-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 8px; }
-.battle-dice-rolling-note { font-size: 10px; color: #96a4b4; letter-spacing: .04em; }
-.battle-dice-card .dice-tray-result { min-height: 26px; padding: 0 2px; gap: 6px; }
-.battle-dice-card .dice-tray-natural { font-size: 19px; }
-.battle-dice-card .dice-tray-math { font-size: 13px; }
-.battle-dice-card .dice-tray-math strong { font-size: 17px; }
-.battle-dice-card .dice-tray-target, .battle-dice-card .dice-tray-kept, .battle-dice-card .dice-tray-special { font-size: 10px; }
-.battle-dice-card .dice-tray-outcome { font-size: 9px; padding: 3px 6px; }
-.battle-dice-card.is-mine .dice-tray-natural { font-size: 21px; }
-.battle-dice-card.is-mine .dice-tray-math { font-size: 14px; }
-.battle-dice-card.is-mine .dice-tray-math strong { font-size: 18px; }
 .battle-dice-progress { position: relative; height: 3px; width: 100%; background: #ffffff0c; overflow: hidden; }
 .battle-dice-progress-bar { display: block; width: 100%; height: 100%; transform-origin: left center; background: linear-gradient(90deg, #5da7e8, #9ad1ff); animation: battle-dice-drain var(--hold-ms, 2000ms) linear forwards; }
 .battle-dice-progress-bar.is-gold { background: linear-gradient(90deg, #e3a73b, #ffe49c); }
@@ -250,13 +250,14 @@
     .battle-center { left: 10px; width: calc(100cqw - 20px); }
     .battle-log-view { padding-inline: 12px; }
     .battle-log-action > summary { padding: 10px; }
-    .battle-dice-card.has-matchup.is-other, .battle-dice-card.has-matchup.is-mine { width: min(390px, calc(100% - 16px)); }
-    .battle-dice-card.is-solo.is-other, .battle-dice-card.is-solo.is-mine { width: min(320px, calc(100% - 16px)); }
-    .battle-dice-body { gap: 7px; padding: 8px 8px 6px; }
-    .battle-dice-actor, .battle-dice-card.is-mine .battle-dice-actor { flex-basis: 58px; width: 58px; }
-    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 36px; height: 36px; }
-    .battle-dice-actor-name { font-size: 9px; }
+    .battle-dice-card.has-matchup.is-other, .battle-dice-card.has-matchup.is-mine { width: min(396px, calc(100% - 16px)); }
+    .battle-dice-card.is-solo.is-other, .battle-dice-card.is-solo.is-mine { width: min(340px, calc(100% - 16px)); }
+    .battle-dice-matchup { gap: 6px; padding: 8px 10px 5px; }
+    .battle-dice-actor { gap: 5px; }
+    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 32px; height: 32px; }
+    .battle-dice-actor-name { font-size: 10px; }
     .battle-dice-hp-text { font-size: 8px; }
+    .battle-dice-footer { padding: 7px 10px; }
 }
 @media (max-height: 740px) {
     .battle-stage.is-initiative .battle-overhead { height: 34px; }
@@ -302,12 +303,13 @@
     .battle-overhead { height: 16px; }
     .battle-name { margin-top: 3px; }
     .battle-center:has(> .sr-only) { min-height: 8px; }
-    .battle-dice-body { padding: 6px 8px 4px; gap: 6px; }
-    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 32px; height: 32px; }
+    .battle-dice-matchup { padding: 6px 8px 4px; gap: 6px; }
+    .battle-dice-avatar > img, .battle-dice-avatar > div { width: 28px; height: 28px; }
     .battle-dice-hp-text { display: none; }
-    .battle-dice-stage { height: 64px; }
-    .battle-dice-card.is-mine .battle-dice-stage { height: 74px; }
-    .battle-dice-footer { min-height: 28px; padding: 4px 8px 5px; }
+    .battle-dice-stage { height: 74px; }
+    .battle-dice-card.is-mine .battle-dice-stage { height: 84px; }
+    .battle-dice-footer { min-height: 38px; padding: 5px 10px; }
+    .battle-dice-total { font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .battle-piece { transform: none !important; transition: none; }

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BattleDieBadge, battleDiceTiming, computeDockFlight, requiredRollFor } from '../src/components/combat/BattleDiceOverlay';
+import { BattleDieBadge, battleDiceTiming, computeDockFlight, formatBattleRollSummary, requiredRollFor } from '../src/components/combat/BattleDiceOverlay';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 import { useSettings } from '../src/store/settings';
 
@@ -100,6 +100,20 @@ describe('battle dice presentation', () => {
         const fumbleHtml = renderToStaticMarkup(createElement(BattleDieBadge, { value: 1, total: 5, appearance }));
         expect(fumbleHtml).toContain('is-fumble');
         expect(fumbleHtml).toContain('>1<');
+    });
+
+    it('formats a clean two-level battle roll summary across reveal phases', () => {
+        const miss = { who: 'Wolf 2', label: 'Attack', values: [12], kept: 0, modifier: 4, total: 16, target: 'AC 18', outcome: 'Miss', success: false };
+        expect(formatBattleRollSummary(miss, 'die')).toEqual({ headline: '12', breakdown: 'd20 rolled 12' });
+        expect(formatBattleRollSummary(miss, 'total')).toEqual({ headline: '16', outcome: undefined, breakdown: '12 + 4 · vs AC 18' });
+        expect(formatBattleRollSummary(miss, 'outcome')).toEqual({ headline: '16', outcome: 'Miss', breakdown: '12 + 4 · vs AC 18' });
+
+        const critAdv = { who: 'Aria', label: 'Attack', values: [4, 20], kept: 1, modifier: 5, total: 25, target: 'AC 15', outcome: 'Critical hit!', success: true };
+        expect(formatBattleRollSummary(critAdv, 'outcome')).toEqual({
+            headline: '25',
+            outcome: 'Critical hit!',
+            breakdown: 'Natural 20 · 20 (4, 20) + 5 · vs AC 15',
+        });
     });
 
     it('defaults battle roll pacing to manual confirm and allows switching to auto', () => {

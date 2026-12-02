@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact, playSfx } from '../../audio/sfx';
-import { DiceResult } from '../../dice/DiceResult';
 import { NaturalTwentyBurst } from '../../dice/NaturalTwentyBurst';
 import type { DiceRenderer } from '../../dice/renderer';
 import type { DiceRoll } from '../../dice/rolls';
@@ -130,21 +129,54 @@ function ActionIcon({ kind }: { kind: BattleRollKind }) {
     }
 }
 
+export interface BattleRollSummary {
+    headline: string;
+    outcome?: string;
+    breakdown: string;
+}
+
+/** Build a scannable two-level summary: hero total + verdict, with quiet uniform breakdown. */
+export function formatBattleRollSummary(roll: DiceRoll, phase: 'die' | 'total' | 'outcome'): BattleRollSummary {
+    const natural = roll.values[roll.kept];
+    const showTotal = phase === 'total' || phase === 'outcome';
+    const headline = String(showTotal && roll.total !== undefined ? roll.total : natural);
+    const outcome = phase === 'outcome' ? roll.outcome : undefined;
+    if (!showTotal) {
+        const breakdown = roll.values.length > 1
+            ? `Rolled ${roll.values.join(' & ')} · kept ${natural}`
+            : `d20 rolled ${natural}`;
+        return { headline, breakdown };
+    }
+    const parts: string[] = [];
+    if (natural === 20) parts.push('Natural 20');
+    else if (natural === 1) parts.push('Natural 1');
+    const dieText = roll.values.length > 1 ? `${natural} (${roll.values.join(', ')})` : String(natural);
+    if (roll.modifier !== undefined) {
+        parts.push(`${dieText} ${roll.modifier >= 0 ? '+' : '−'} ${Math.abs(roll.modifier)}`);
+    } else if (!parts.length) {
+        parts.push(`d20 (${dieText})`);
+    }
+    if (roll.target) parts.push(`vs ${roll.target}`);
+    return { headline, outcome, breakdown: parts.join(' · ') };
+}
+
 function MatchupActor({ actor, side }: { actor: BattleRollActor; side: 'left' | 'right' }) {
     const showHp = actor.hp !== undefined && actor.max !== undefined && actor.max > 0;
     return (
         <div className={cx('battle-dice-actor', `is-${side}`, actor.rolling ? 'is-roller' : 'is-target')} data-side={actor.side}>
             <div className="battle-dice-avatar">
-                <Avatar name={actor.name} url={actor.portrait} size="lg" tone={actor.side === 'npc' ? 'npc' : 'pc'} dead={actor.down} />
+                <Avatar name={actor.name} url={actor.portrait} size="md" tone={actor.side === 'npc' ? 'npc' : 'pc'} dead={actor.down} />
                 {actor.mine && <span className="battle-dice-you">YOU</span>}
             </div>
-            <span className="battle-dice-actor-name" title={actor.name}>{actor.name}</span>
-            {showHp && (
-                <div className="battle-dice-hp" aria-label={`${actor.name}: ${actor.hp} of ${actor.max} hit points`}>
-                    <HpBar hp={actor.hp!} max={actor.max!} height="h-1" />
-                    <span className="battle-dice-hp-text">{actor.hp}<span>/{actor.max}</span></span>
-                </div>
-            )}
+            <div className="battle-dice-actor-meta">
+                <span className="battle-dice-actor-name" title={actor.name}>{actor.name}</span>
+                {showHp && (
+                    <div className="battle-dice-hp" aria-label={`${actor.name}: ${actor.hp} of ${actor.max} hit points`}>
+                        <HpBar hp={actor.hp!} max={actor.max!} height="h-1" />
+                        <span className="battle-dice-hp-text">{actor.hp}<span>/{actor.max}</span></span>
+                    </div>
+                )}
+            </div>
         </div>
     );
 }
@@ -281,6 +313,10 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
     const autoHolding = !confirm && phase === 'outcome' && !receded;
     const hasMatchup = !!matchup.right;
     const outcomeTone = natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
+    const summary = phase !== 'rolling' ? formatBattleRollSummary(roll, phase) : null;
+    const needTarget = required
+        ? (roll.target ? `${required.badge} · ${roll.target}` : required.badge)
+        : null;
     const cardStyle = {
         ...diceAppearanceStyle(appearance),
         '--hold-ms': `${timing.holdMs}ms`,
@@ -304,68 +340,78 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                     style={cardStyle}
                     aria-label={`${roll.who} · ${matchup.actionLabel}${matchup.right ? ` vs ${matchup.right.name}` : ''}`}
                 >
-                    {!receded && !awaitingContinue && (
-                        <button type="button" className="battle-dice-skip" onClick={() => skipRef.current()} aria-label="Skip dice roll">
-                            Skip
-                        </button>
-                    )}
-                    <div className="battle-dice-body">
+                    <header className="battle-dice-matchup">
                         <MatchupActor actor={matchup.left} side="left" />
-                        <div className="battle-dice-center">
-                            <header className="battle-dice-action">
-                                {(mine || roll.rollMode) && (
-                                    <div className="battle-dice-badges">
-                                        {mine && <span className="battle-dice-callout">Your roll</span>}
-                                        {roll.rollMode && <span className="battle-dice-mode">{roll.rollMode}{roll.advantage ? ` · ${roll.advantage}` : ''}</span>}
-                                    </div>
-                                )}
-                                <div className="battle-dice-action-line">
-                                    <ActionIcon kind={matchup.kind} />
-                                    <strong className="battle-dice-action-label">{matchup.actionLabel}</strong>
+                        <div className="battle-dice-action">
+                            {(mine || roll.rollMode) && (
+                                <div className="battle-dice-badges">
+                                    {mine && <span className="battle-dice-callout">Your roll</span>}
+                                    {roll.rollMode && <span className="battle-dice-mode">{roll.rollMode}{roll.advantage ? ` · ${roll.advantage}` : ''}</span>}
                                 </div>
-                                {matchup.actionSublabel && <span className="battle-dice-action-sub">{matchup.actionSublabel}</span>}
-                            </header>
-                            <div className="battle-dice-stage">
-                                <div className="battle-dice-canvas" ref={canvasRef} />
-                                {!revealed && <span className="battle-dice-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
-                                {fallback && (
-                                    <div className="battle-dice-fallback" aria-hidden="true">
-                                        {roll.values.map((value, i) => (
-                                            <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>
-                                        ))}
-                                    </div>
-                                )}
-                                {celebrating && !receded && <NaturalTwentyBurst duration={timing.burstMs} />}
+                            )}
+                            <div className="battle-dice-action-line">
+                                <ActionIcon kind={matchup.kind} />
+                                <strong className="battle-dice-action-label">{matchup.actionLabel}</strong>
                             </div>
+                            {matchup.actionSublabel && <span className="battle-dice-action-sub">{matchup.actionSublabel}</span>}
+                            {needTarget && (
+                                <span className={cx('battle-dice-need', required?.impossible && 'is-impossible')}>
+                                    {needTarget}
+                                </span>
+                            )}
                         </div>
-                        {matchup.right && <MatchupActor actor={matchup.right} side="right" />}
+                        {matchup.right ? <MatchupActor actor={matchup.right} side="right" /> : <span className="battle-dice-spacer" aria-hidden="true" />}
+                    </header>
+                    <div className="battle-dice-stage">
+                        <div className="battle-dice-canvas" ref={canvasRef} />
+                        {fallback && (
+                            <div className="battle-dice-fallback" aria-hidden="true">
+                                {roll.values.map((value, i) => (
+                                    <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>
+                                ))}
+                            </div>
+                        )}
+                        {celebrating && !receded && <NaturalTwentyBurst duration={timing.burstMs} />}
                     </div>
                     <div className="battle-dice-footer">
-                        {revealed ? (
-                            <div className="battle-dice-outcome-row">
-                                <DiceResult roll={roll} phase={phase} />
-                                {required && (
-                                    <span className={cx('battle-dice-req-pill is-settled', required.impossible && 'is-impossible')}>
-                                        {required.badge}
-                                    </span>
-                                )}
-                            </div>
-                        ) : required ? (
-                            <div className={cx('battle-dice-req', required.impossible && 'is-impossible')} role="status">
-                                <span className="battle-dice-req-pill">{required.badge}</span>
-                                {required.detail && <span className="battle-dice-req-detail">{required.detail}</span>}
-                            </div>
-                        ) : (
-                            <div className="battle-dice-rolling-note" aria-hidden="true">Rolling…</div>
-                        )}
-                        {awaitingContinue && (
-                            <button
-                                type="button"
-                                className={cx('battle-dice-continue', outcomeTone)}
-                                onClick={complete}
-                            >
-                                Continue <span aria-hidden="true">→</span>
-                            </button>
+                        <div className="battle-dice-summary" role="status" aria-live="polite" aria-atomic="true">
+                            {summary ? (
+                                <>
+                                    <div className="battle-dice-verdict">
+                                        <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
+                                        {summary.outcome && (
+                                            <span className={cx('battle-dice-outcome', roll.success ? 'is-success' : 'is-failure', natural === 20 && 'is-gold')}>
+                                                {summary.outcome}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className="battle-dice-breakdown">{summary.breakdown}</span>
+                                </>
+                            ) : (
+                                <span className="battle-dice-rolling-note">
+                                    Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…
+                                </span>
+                            )}
+                        </div>
+                        {!receded && (
+                            awaitingContinue ? (
+                                <button
+                                    type="button"
+                                    className={cx('battle-dice-continue', outcomeTone)}
+                                    onClick={complete}
+                                >
+                                    Continue <span aria-hidden="true">→</span>
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    className="battle-dice-skip"
+                                    onClick={() => skipRef.current()}
+                                    aria-label="Skip dice roll"
+                                >
+                                    Skip
+                                </button>
+                            )
                         )}
                     </div>
                     {!confirm && (
