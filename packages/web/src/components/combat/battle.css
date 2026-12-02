@@ -1,6 +1,6 @@
 .battle-panel, .battle-panel-inner { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .battle-stage { position: relative; container-type: inline-size; display: flex; flex: 1; flex-direction: column; min-height: 0; color: #e9e6e1; border: 1px solid #4c4850; border-radius: 14px; overflow: hidden; background: #121722; box-shadow: 0 8px 30px #0003; }
-.battle-hud { position: absolute; inset: 8px 10px auto; z-index: 10; display: flex; align-items: start; gap: 12px; pointer-events: none; }
+.battle-hud { position: absolute; inset: 8px 10px auto; z-index: 20; display: flex; align-items: start; gap: 12px; pointer-events: none; }
 .battle-hud > * { pointer-events: auto; }
 .battle-controls { display: flex; flex: 0 0 auto; gap: 4px; margin-left: auto; }
 .battle-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 5px 9px; border: 1px solid #879ab333; border-radius: 8px; background: #101722e8; box-shadow: 0 2px 8px #0003; font-size: 10px; color: #c6d5e9; white-space: nowrap; touch-action: manipulation; }
@@ -39,7 +39,59 @@
 .battle-unit.is-acting { z-index: 5; }
 .battle-overhead { height: 40px; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; z-index: 7; }
 .battle-feedback { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #c9d9f4; text-align: center; animation: battle-float .5s ease-out both; }
+.battle-feedback.is-docked-roll { animation: none; }
 .battle-effect-label { font-size: 9px; line-height: 1.15; overflow-wrap: anywhere; }
+.battle-die-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 3px; border-radius: 999px; background: color-mix(in srgb, var(--tray-surround, #182230) 90%, #090e16); border: 1px solid color-mix(in srgb, var(--tray-rail, #94774b) 70%, transparent); box-shadow: 0 3px 10px #0007; color: #e8eef7; line-height: 1; }
+.battle-die-badge.is-docked { animation: battle-die-settle .2s cubic-bezier(.22, 1, .36, 1) both; }
+.battle-die-badge.is-crit { border-color: #f0c96e; box-shadow: 0 0 14px #e8bd5a55, 0 3px 10px #0007; }
+.battle-die-badge.is-fumble { border-color: #e67c85b8; box-shadow: 0 0 10px #e67c8533, 0 3px 10px #0007; }
+.battle-die-svg { width: 22px; height: 24px; flex-shrink: 0; fill: none; stroke: var(--dice-ink, #f4dbac); stroke-width: 1.6; filter: drop-shadow(0 2px 3px #0006); }
+.battle-die-hull { fill: var(--dice-body, #172333); }
+.battle-die-svg text { fill: var(--dice-ink, #f4dbac); stroke: none; font: 700 32px Georgia, serif; }
+.battle-die-total { font: 600 10px var(--font-mono); color: #dce7f5; white-space: nowrap; }
+.battle-die-badge.is-crit .battle-die-total { color: #ffe39e; }
+.battle-die-badge.is-fumble .battle-die-total { color: #f7a6ae; }
+.battle-die-badge.is-flying { box-shadow: 0 8px 22px #000a, 0 0 18px color-mix(in srgb, var(--tray-rail, #e8c58b) 45%, transparent); }
+.battle-die-badge.is-flying .battle-die-total { animation: battle-die-total-fade var(--dock-ms, 340ms) ease-out both; }
+.battle-dice-layer { position: absolute; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
+.battle-dice-layer.is-hidden { visibility: hidden; }
+.battle-dice-card { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: auto; overflow: hidden; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 84%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .18s cubic-bezier(.22, 1, .36, 1) both; }
+.battle-dice-card.is-other { width: min(296px, calc(100% - 28px)); }
+.battle-dice-card.is-mine { width: min(376px, calc(100% - 28px)); border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }
+.battle-dice-card.is-twenty { border-color: #ebc56f; box-shadow: 0 14px 40px #0009, 0 0 28px #e3bc6742, inset 0 0 24px #b3841d12; transition: box-shadow .25s, border-color .25s; }
+.battle-dice-card.is-one { border-color: #df758099; }
+.battle-dice-card.is-docking { pointer-events: none; animation: battle-dice-collapse calc(var(--dock-ms, 340ms) * .72) cubic-bezier(.4, 0, .85, .5) forwards; }
+.battle-dice-card.is-docking .battle-dice-canvas, .battle-dice-card.is-docking .battle-dice-fallback { opacity: 0; transition: opacity 60ms ease-out; }
+.battle-dice-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
+.battle-dice-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.battle-dice-callout { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; background: linear-gradient(135deg, #27567d, #1b3b56); border: 1px solid #82c8ff80; color: #e2f4ff; font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.battle-dice-mode { font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #c7b285; white-space: nowrap; }
+.battle-dice-subject { margin: 0; font-size: 12px; line-height: 1.25; color: #9eacbe; overflow-wrap: anywhere; }
+.battle-dice-card.is-mine .battle-dice-subject { font-size: 13px; }
+.battle-dice-subject strong { color: #eff2f6; font-weight: 600; }
+.battle-dice-skip { flex-shrink: 0; min-height: 26px; padding: 3px 8px; border-radius: 7px; font-size: 10px; line-height: 1; color: #a8b4c4; }
+.battle-dice-skip:hover { color: #f4d8a3; background: #ffffff0e; }
+.battle-dice-skip:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
+.battle-dice-stage { position: relative; height: clamp(86px, 14vh, 114px); }
+.battle-dice-card.is-mine .battle-dice-stage { height: clamp(104px, 16vh, 140px); }
+.battle-dice-canvas { position: absolute; inset: 0; }
+.battle-dice-canvas canvas { display: block; width: 100%; height: 100%; }
+.battle-dice-rolling { position: absolute; bottom: 2px; left: 0; width: 100%; text-align: center; font-size: 9px; letter-spacing: .12em; color: #c7b996; pointer-events: none; }
+.battle-dice-fallback { position: absolute; inset: 6px 12px; display: flex; justify-content: center; align-items: center; gap: 14px; background: var(--tray-preview); border: 2px solid var(--tray-rail, #947046); border-radius: 6px; }
+.battle-dice-fallback span { display: grid; place-items: center; width: 52px; height: 58px; background: var(--dice-body, #314859); color: var(--dice-ink, #f4dbac); opacity: .45; font: bold 24px Georgia, serif; clip-path: polygon(50% 0, 97% 25%, 97% 75%, 50% 100%, 3% 75%, 3% 25%); }
+.battle-dice-fallback .is-kept { opacity: 1; }
+.battle-dice-result-wrap { min-height: 36px; display: flex; align-items: center; justify-content: center; padding: 2px 10px 8px; }
+.battle-dice-rolling-note { font-size: 10px; color: #96a4b4; letter-spacing: .04em; }
+.battle-dice-card .dice-tray-result { min-height: 30px; padding: 2px 4px; gap: 6px; }
+.battle-dice-card .dice-tray-natural { font-size: 19px; }
+.battle-dice-card .dice-tray-math { font-size: 13px; }
+.battle-dice-card .dice-tray-math strong { font-size: 17px; }
+.battle-dice-card .dice-tray-target, .battle-dice-card .dice-tray-kept, .battle-dice-card .dice-tray-special { font-size: 10px; }
+.battle-dice-card .dice-tray-outcome { font-size: 9px; padding: 3px 6px; }
+.battle-dice-card.is-mine .dice-tray-natural { font-size: 22px; }
+.battle-dice-card.is-mine .dice-tray-math { font-size: 15px; }
+.battle-dice-card.is-mine .dice-tray-math strong { font-size: 19px; }
+.battle-dice-flight { position: absolute; z-index: 16; pointer-events: none; will-change: transform, opacity; animation: battle-die-dock var(--dock-ms, 340ms) cubic-bezier(.22, 1, .36, 1) forwards; }
 .battle-feedback.is-bad { color: #ff8d93; }
 .battle-feedback.is-good { color: #83eac0; }
 .battle-feedback.is-gold { color: #ffe09a; }
@@ -115,11 +167,35 @@
 .battle-burst.is-miss { border-style: dashed; border-color: #b1bfcb; box-shadow: none; }
 @keyframes battle-flight { from { transform: translate(0, 0) rotate(var(--flight-angle)) scale(.6); opacity: .5; } 20% { opacity: 1; } to { transform: translate(var(--flight-x), var(--flight-y)) rotate(var(--flight-angle)) scale(1); opacity: 1; } }
 @keyframes battle-burst { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
+@keyframes battle-dice-enter {
+    from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.92); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes battle-dice-collapse {
+    from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    to { opacity: 0; transform: translate(calc(-50% + var(--dock-card-x, 0px)), calc(-50% + var(--dock-card-y, 0px))) scale(.64); }
+}
+@keyframes battle-die-dock {
+    0% { transform: translate(-50%, -50%) translate(0, 0) scale(1.9); opacity: .96; }
+    45% { transform: translate(-50%, -50%) translate(calc(var(--flight-dx) * .52), calc(var(--flight-dy) * .52 + var(--flight-arc-y, -14px))) scale(1.3); opacity: 1; }
+    100% { transform: translate(-50%, -50%) translate(var(--flight-dx), var(--flight-dy)) scale(1); opacity: 1; }
+}
+@keyframes battle-die-total-fade {
+    0%, 55% { opacity: 0; }
+    100% { opacity: 1; }
+}
+@keyframes battle-die-settle {
+    0% { transform: scale(1.16); }
+    100% { transform: scale(1); }
+}
 @container (max-width: 600px) {
     .battle-field { --unit-size: 44px; --slot-width: 78px; padding: 52px 10px 8px; min-width: calc(var(--rank-size) * var(--slot-width) + 20px); gap: 8px; }
     .battle-overhead { height: 28px; }
     .battle-name { font-size: 10px; margin-top: 6px; height: 24px; }
     .battle-effect-label { font-size: 8px; }
+    .battle-die-badge { padding: 1px 5px 1px 2px; gap: 3px; }
+    .battle-die-svg { width: 18px; height: 20px; }
+    .battle-die-total { font-size: 8.5px; }
     .battle-number { font-size: 22px; }
     .battle-hud { inset-inline: 6px; gap: 6px; }
     .battle-controls { gap: 3px; }
@@ -129,6 +205,8 @@
     .battle-center { left: 10px; width: calc(100cqw - 20px); }
     .battle-log-view { padding-inline: 12px; }
     .battle-log-action > summary { padding: 10px; }
+    .battle-dice-card.is-other { width: min(260px, calc(100% - 20px)); }
+    .battle-dice-card.is-mine { width: min(312px, calc(100% - 20px)); }
 }
 @media (max-height: 740px) {
     .battle-stage.is-initiative .battle-overhead { height: 34px; }
@@ -140,6 +218,8 @@
     .battle-health { margin-top: 2px; }
     .battle-health > span { margin-top: 2px; font-size: 8px; }
     .battle-condition { font-size: 7px; margin-top: 2px; }
+    .battle-dice-stage { height: 82px; }
+    .battle-dice-card.is-mine .battle-dice-stage { height: 98px; }
 }
 @media (max-width: 640px) and (max-height: 740px) {
     .battle-field { --unit-size: 36px; gap: 4px; }
@@ -162,6 +242,8 @@
     .battle-health > span { margin-top: 2px; font-size: 8px; line-height: 1; }
     .battle-condition { margin-top: 2px; font-size: 7px; line-height: 1; }
     .battle-stage.is-initiative .battle-overhead { height: 34px; }
+    .battle-dice-stage { height: 74px; }
+    .battle-dice-card.is-mine .battle-dice-stage { height: 88px; }
 }
 @container play-stage (max-height: 380px) {
     .battle-field { --unit-size: 36px; gap: 2px; padding-bottom: 4px; }
@@ -169,8 +251,13 @@
     .battle-overhead { height: 16px; }
     .battle-name { margin-top: 3px; }
     .battle-center:has(> .sr-only) { min-height: 8px; }
+    .battle-dice-header { padding: 5px 10px 2px; }
+    .battle-dice-stage { height: 64px; }
+    .battle-dice-card.is-mine .battle-dice-stage { height: 76px; }
+    .battle-dice-result-wrap { min-height: 28px; padding-bottom: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .battle-piece { transform: none !important; transition: none; }
     .battle-projectile, .battle-burst { display: none; }
+    .battle-dice-card, .battle-dice-flight, .battle-die-badge { animation: none !important; transition: none !important; }
 }
