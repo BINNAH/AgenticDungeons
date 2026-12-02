@@ -12,16 +12,31 @@ Guidance for coding agents and humans working in this repo.
 
 Multiple agents may be actively modifying this working directory simultaneously.
 
+### Code Changes
+
 - Treat changes you did not make as intentional work by another developer or agent.
 - Never revert, overwrite, or clean up changes outside your assigned task.
 - Avoid unrelated refactoring and formatting.
 - Read the latest version of a file immediately before modifying it. Prefer targeted edits over full-file rewrites.
 - If you encounter unrelated compilation errors or unfinished code, report them rather than attempting to fix them.
-- Do not stash, reset, switch branches, or perform destructive Git operations.
-- Stage and commit only your task's changes under the standing authorization in
-  **End-of-turn commits** below. Include other work only when explicitly requested.
 - If your task requires significant changes to shared infrastructure, notify the user.
 - Stay focused on your assigned feature.
+
+### Git Workflow
+
+- Automatically commit and push after each completed implementation or meaningful update.
+- Track which files you personally modify throughout your task.
+- Never use `git add .`, `git add -A`, or `git commit -a`.
+- Explicitly add newly created files when necessary.
+- Use `git commit --only -m "message" -- <specific files>` to commit only files associated with your task.
+- Review the relevant diff before committing. `--only` commits the current contents of each named file, including any other agent's edits. If a file contains another agent's uncommitted changes, do not commit that file without coordination.
+- Use descriptive, feature-specific commit messages.
+- Never stash, reset, switch branches, amend existing commits, force-push, or perform destructive Git operations.
+- If Git encounters a temporary lock or concurrent operation conflict, retry safely a limited number of times. If it persists, report the blocker.
+- Never manually delete Git lock files.
+- Before pushing, refresh the upstream tracking ref and review outgoing commits. A push publishes all outgoing commits on the branch. If they include unrelated work by another agent, coordinate rather than pushing it automatically.
+- If a push fails, retry a normal push. If the remote has diverged, notify the user rather than automatically merging or rebasing.
+- Never commit or push unrelated changes belonging to other agents.
 
 ## What this is
 
@@ -189,6 +204,10 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   the completed work with a clear, descriptive message and push it to the
   current branch's remote. This is standing authorization to commit and push;
   do not ask for confirmation each turn.
+- Follow the **Concurrent Agent Development / Git Workflow** rules above. If
+  overlapping edits, unresolved Git conflicts or locks, or unrelated outgoing
+  commits prevent a safe commit or push, report the blocker rather than forcing
+  completion.
 - Run the checks appropriate to the changes before committing and report any
   failures in the final reply.
 - Preserve unrelated work. Include pre-existing changes when the user asks to
