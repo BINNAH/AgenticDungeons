@@ -150,6 +150,9 @@ describe('battle presentation', () => {
         expect(selected.before).toEqual(opening);
         expect(selected.item.events).toEqual([hit, damage]);
         expect(selected.hasOpening).toBe(true);
+        expect(selected.openingKey).toBe('opening');
+        expect(selectBattle(items, 'victory')?.openingKey).toBe('opening');
+        expect(selectBattle(items, 'next')?.openingKey).toBe('next');
         expect(selectBattle(items, 'next')?.before).toEqual([]);
         expect(selectBattle(items, 'missing')).toBeNull();
     });

@@ -216,7 +216,7 @@ export function selectBattle(items: Item[], activeKey?: string) {
     }
     const before = items.slice(start, end).flatMap(i => i.kind === 'tool' ? i.events : []);
     const hasOpening = [...before, ...item.events].some(e => e.type === 'combat_start');
-    return { item, before, hasOpening };
+    return { item, before, hasOpening, openingKey: hasOpening ? items[start].key : undefined };
 }
 
 const mod = (n: number) => n >= 0 ? `+${n}` : String(n);

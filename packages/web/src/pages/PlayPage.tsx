@@ -78,10 +78,11 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const [settings, setSettingsOpen] = useState(false);
     const panelId = useId();
     const launcher = useRef<HTMLButtonElement | null>(null);
+    const dismissPanel = useCallback(() => setPanel(null), []);
     const closePanel = useCallback(() => {
-        setPanel(null);
+        dismissPanel();
         launcher.current?.focus();
-    }, []);
+    }, [dismissPanel]);
 
     useEffect(() => {
         void open(sessionId);
@@ -125,7 +126,7 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
-            <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => setSettingsOpen(true)} panelControls={panelControls}
+            <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => setSettingsOpen(true)} panelControls={panelControls} onClosePanel={dismissPanel}
                 panel={panel && <SessionPanel id={panelId} title={character?.name ?? 'Your table'} onClose={closePanel}
                     actions={character && <>
                         <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>

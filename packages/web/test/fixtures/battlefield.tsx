@@ -3,11 +3,14 @@
  * Check HP at impact, held narration, replay isolation, skip, off, reduced motion,
  * and narrow/short viewports. The counters must not change during replay.
  */
-import { StrictMode } from 'react';
+import { StrictMode, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { create } from 'zustand';
 import '../../src/index.css';
 import { PlaySurface } from '../../src/play/PlaySurface';
+import { SessionPanel } from '../../src/play/SessionPanel';
+import { TablePanel } from '../../src/play/TablePanel';
+import { CharacterSheet } from '../../src/components/sheet/CharacterSheet';
 import { applyBattleEvents, battleFromTable } from '../../src/components/combat/battle';
 import type { CombatEvent, GameState, InitiativePrompt, PartyMember } from '../../src/lib/types';
 import { socket } from '../../src/lib/socket';
@@ -130,6 +133,10 @@ function Fixture() {
     const diagnostics = useDiagnostics();
     const dice = useSettings(s => s.dice);
     const ready = usePlay(s => s.initiative);
+    const party = usePlay(s => s.party);
+    const [panel, setPanel] = useState<string | null>(null);
+    const closePanel = useCallback(() => setPanel(null), []);
+    const character = party.find(c => c.id === panel);
     return <div className="h-dvh flex flex-col overflow-hidden">
         <header className="shrink-0 h-12 px-3 flex items-center gap-2 border-b border-line">
             <span className="font-display text-sm">Battlefield lab</span>
@@ -146,7 +153,14 @@ function Fixture() {
         </header>
         {ready && <div className="shrink-0 px-3 py-1 text-xs bg-surface2"><button type="button" disabled={!!ready.entries.find(e => e.name === 'Seren')?.result}
             onClick={() => usePlay.getState().rollInitiative(ready.id, 'Seren')}>Simulate Seren’s roll on another device</button></div>}
-        <PlaySurface sessionId="battlefield-fixture" />
+        <PlaySurface sessionId="battlefield-fixture" onClosePanel={closePanel}
+            panelControls={<>
+                <button type="button" className="composer-panel-button" onClick={() => setPanel(panel === 'table' ? null : 'table')}>Table</button>
+                <button type="button" className="composer-panel-button" onClick={() => setPanel(character ? null : 'Aria')}>Character</button>
+            </>}
+            panel={panel && <SessionPanel id="fixture-panel" title={character?.name ?? 'Your table'} onClose={closePanel}>
+                {character ? <CharacterSheet character={character} /> : <div className="p-3"><TablePanel onOpenCharacter={setPanel} /></div>}
+            </SessionPanel>} />
         <output className="shrink-0 text-[10px] text-dim px-2" aria-label="Playback diagnostics">HP updates: {diagnostics.hpUpdates} · Completed: {diagnostics.completions} · Impact: {diagnostics.lastImpact}</output>
     </div>;
 }

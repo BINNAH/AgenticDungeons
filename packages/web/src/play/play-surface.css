@@ -1,7 +1,11 @@
 .play-layout { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
-.play-surface { container: play-surface / inline-size; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding-top: env(safe-area-inset-top); }
+.play-surface { position: relative; container: play-surface / inline-size; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding-top: env(safe-area-inset-top); }
+/* Dice float over play without a backdrop or taking space from the battlefield. */
+.play-surface > .dice-tray { position: absolute; z-index: 20; top: calc(64px + env(safe-area-inset-top)); left: 50%; translate: -50% 0; margin: 0; max-height: calc(100% - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
 .play-workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
-.play-stage { container: play-stage / inline-size; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.play-stage, .play-story { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.play-stage { container: play-stage / inline-size; }
+.play-stage[hidden], .play-story[hidden] { display: none; }
 .play-view-bar { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--color-line); }
 .play-view-title { color: var(--color-dim); font-size: 12px; }
 .play-battle-link, .encounter-replay { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 4px 8px; border-radius: 8px; color: var(--color-gold); font-size: 12px; touch-action: manipulation; }
@@ -10,6 +14,7 @@
 .play-content { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
 .play-content.is-combat { padding: 12px; background: #10141c; }
 .play-battle, .play-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.play-chat { flex: 1; }
 .play-battle[hidden], .play-chat[hidden] { display: none; }
 
 /* The composer stays full width so its panel toggles never move or get covered. */
@@ -19,11 +24,13 @@
 .composer-panel-button[aria-expanded="true"] { background: #263c51; color: #c4e6ff; }
 /* Grow the panel's layout space as it enters, keeping its contents at full width. */
 @keyframes session-panel-open { from { margin-right: calc(-1 * var(--session-panel-width)); } to { margin-right: 0; } }
-.session-panel { --session-panel-width: clamp(360px, 36cqw, 440px); display: flex; flex-direction: column; flex: 0 0 var(--session-panel-width); min-width: 0; min-height: 0; border-left: 1px solid var(--color-line); background: var(--color-bg); animation: session-panel-open .2s ease-out; }
+.session-panel, .play-workspace.is-battle .play-story { --session-panel-width: clamp(320px, 36cqw, 440px); flex: 0 0 var(--session-panel-width); border-left: 1px solid var(--color-line); background: var(--color-bg); }
+.session-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; animation: session-panel-open .2s ease-out; }
 .session-panel-header { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 64px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-surface); }
 .session-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-@container play-surface (max-width: 880px) {
-    .play-workspace.has-panel .play-stage { display: none; }
+@container play-surface (max-width: 760px) {
+    .play-workspace.has-panel .play-stage, .play-workspace.has-panel .play-story,
+    .play-workspace.is-battle .play-story { display: none; }
     .session-panel { flex: 1; border-left: 0; animation-name: slide-left; }
 }
 @media (pointer: coarse), (max-width: 640px) {
