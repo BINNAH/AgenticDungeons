@@ -372,10 +372,8 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                             </div>
                         )}
                         {celebrating && !receded && <NaturalTwentyBurst duration={timing.burstMs} />}
-                    </div>
-                    <div className="battle-dice-footer">
-                        <div className="battle-dice-summary" role="status" aria-live="polite" aria-atomic="true">
-                            {summary ? (
+                        <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
+                            {summary && (
                                 <>
                                     <div className="battle-dice-verdict">
                                         <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
@@ -387,21 +385,19 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                                     </div>
                                     <span className="battle-dice-breakdown">{summary.breakdown}</span>
                                 </>
-                            ) : (
-                                <span className="battle-dice-rolling-note">
-                                    Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…
-                                </span>
                             )}
                         </div>
                         {!receded && (
                             awaitingContinue ? (
-                                <button
-                                    type="button"
-                                    className={cx('battle-dice-continue', outcomeTone)}
-                                    onClick={complete}
-                                >
-                                    Continue <span aria-hidden="true">→</span>
-                                </button>
+                                <div className="battle-dice-stage-continue">
+                                    <button
+                                        type="button"
+                                        className={cx('battle-dice-continue', outcomeTone)}
+                                        onClick={complete}
+                                    >
+                                        Continue <span aria-hidden="true">→</span>
+                                    </button>
+                                </div>
                             ) : (
                                 <button
                                     type="button"
