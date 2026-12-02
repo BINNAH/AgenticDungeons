@@ -19,8 +19,10 @@ it('renders player messages with an enlarged framed portrait outside the speech 
     expect(html).toContain('w-20 h-20 sm:w-28 sm:h-28');
     expect(html).toContain('aria-label="View Aria&#x27;s portrait"');
     expect(html).toContain('chat-player-text');
+    expect(html).toContain('rounded-tr-md');
     expect(html).toContain('I check the ancient lock.');
-    // Portrait frame sits outside the speech bubble, not nested inside it.
+    // Speaker header sits above the portrait + bubble row, and the portrait sits outside the bubble.
+    expect(html.indexOf('chat-message-heading')).toBeLessThan(html.indexOf('chat-portrait-frame'));
     expect(html.indexOf('chat-portrait-frame')).toBeLessThan(html.indexOf('chat-player-text'));
 });
 
@@ -65,16 +67,18 @@ it('renders layered DM NPC dialogue with an enlarged portrait outside a speech b
     expect(html).toContain('chat-portrait-frame');
     expect(html).toContain('w-20 h-20 sm:w-28 sm:h-28');
     expect(html).toContain('chat-dialogue-bubble');
-    expect(html).toContain('rounded-bl-md');
+    expect(html).toContain('rounded-tl-md');
     expect(html).toContain('Elder Maren');
     expect(html).toContain('(dry, gravelly)');
-    // Portrait and speaker header are outside the speech bubble, and dialogue text is inside it.
-    const portraitIdx = html.indexOf('chat-portrait-frame');
+    // Speaker header sits above the portrait + bubble row, and stage directions live inside the bubble.
     const headingIdx = html.indexOf('Elder Maren');
+    const portraitIdx = html.indexOf('chat-portrait-frame');
     const bubbleIdx = html.indexOf('chat-dialogue-bubble');
+    const directionIdx = html.indexOf('(dry, gravelly)');
     const quoteIdx = html.indexOf('either the help or the problem');
-    expect(portraitIdx).toBeGreaterThan(-1);
+    expect(headingIdx).toBeGreaterThan(-1);
+    expect(headingIdx).toBeLessThan(portraitIdx);
     expect(portraitIdx).toBeLessThan(bubbleIdx);
-    expect(headingIdx).toBeLessThan(bubbleIdx);
-    expect(bubbleIdx).toBeLessThan(quoteIdx);
+    expect(bubbleIdx).toBeLessThan(directionIdx);
+    expect(directionIdx).toBeLessThan(quoteIdx);
 });

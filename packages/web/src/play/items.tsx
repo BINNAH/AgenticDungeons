@@ -84,20 +84,24 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, beats: [{ text: item.text }] }], speech);
     return (
         <>
-            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse', speech && 'speech-active')}>
-                <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
-                <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
-                    <div className={cx('flex flex-wrap items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
+            <div className={cx('flex flex-col', mine ? 'items-end' : 'items-start', speech && 'speech-active')}>
+                <div className={cx('flex flex-wrap items-center gap-1.5 mb-1.5 px-1', mine && 'flex-row-reverse')}>
+                    <span className={cx('chat-message-heading font-display text-[13.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-dim')}>
                         {item.speaker}
-                        <PlayerVoiceButton item={item} />
-                        <VoiceSettingsButton speaker={item.speaker} />
-                        {speech && <SpeakingIndicator />}
-                    </div>
-                    <div className={cx(
-                        'chat-player-text max-w-full px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
-                        mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
-                    )}>
-                        <SpokenPlainText text={item.text} highlight={passage?.highlight} />
+                    </span>
+                    <PlayerVoiceButton item={item} />
+                    <VoiceSettingsButton speaker={item.speaker} className="-my-1.5" />
+                    {speech && <SpeakingIndicator />}
+                </div>
+                <div className={cx('chat-player flex w-full gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
+                    <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
+                    <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
+                        <div className={cx(
+                            'chat-player-text max-w-full px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
+                            mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-tr-md' : 'bg-surface2 border border-line rounded-tl-md',
+                        )}>
+                            <SpokenPlainText text={item.text} highlight={passage?.highlight} />
+                        </div>
                     </div>
                 </div>
             </div>
@@ -116,7 +120,7 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
     if (!serverVoice || !campaignVoice || !speech) return null;
     const label = active ? 'Stop reading' : `Read ${item.speaker}’s message aloud`;
     return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech)}
-        className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-dim hover:text-ink hover:bg-surface2">
+        className="-my-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg text-dim hover:text-ink hover:bg-surface2">
         {active ? <IconStop size={13} /> : <IconPlay size={13} />}
     </button>;
 }
@@ -179,47 +183,43 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     highlight?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
-    const headerDirection = beats[0]?.direction;
     return (
         <>
-            <div className={cx('chat-dialogue group/dialogue flex items-start gap-3 sm:gap-3.5', highlight && 'speech-active')}>
-                <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
-                <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
-                    <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
-                        <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
-                            {speaker}
-                        </div>
-                        {headerDirection && (
-                            <span className="text-[12px] italic text-dim/90 leading-tight truncate">
-                                ({headerDirection})
-                            </span>
-                        )}
-                        <VoiceButton
-                            itemKey={voiceKey}
-                            text={voiceText}
-                            streaming={streaming}
-                            subtle={subtleVoice}
-                            idleLabel={`Read ${speaker}'s line aloud`}
-                            className="-my-1.5"
-                        />
-                        <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
-                        {highlight && <SpeakingIndicator />}
+            <div className={cx('group/dialogue flex flex-col items-start', highlight && 'speech-active')}>
+                <div className="flex items-center gap-1.5 mb-1.5 px-1 flex-wrap">
+                    <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
+                        {speaker}
                     </div>
-                    <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-bl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm space-y-2.5">
-                        {beats.map((beat, idx) => (
-                            <div key={idx}>
-                                {idx > 0 && beat.direction && (
-                                    <div className="text-[12px] italic text-dim/85 leading-snug mb-0.5">
-                                        ({beat.direction})
-                                    </div>
-                                )}
-                                <MarkdownText
-                                    text={beat.text}
-                                    highlight={activeBeat === idx ? highlight : undefined}
-                                    className={cx('text-[15px] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
-                                />
-                            </div>
-                        ))}
+                    <VoiceButton
+                        itemKey={voiceKey}
+                        text={voiceText}
+                        streaming={streaming}
+                        subtle={subtleVoice}
+                        idleLabel={`Read ${speaker}'s line aloud`}
+                        className="-my-1.5"
+                    />
+                    <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
+                    {highlight && <SpeakingIndicator />}
+                </div>
+                <div className="chat-dialogue flex w-full items-start gap-3 sm:gap-3.5">
+                    <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
+                    <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
+                        <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-tl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm space-y-2.5">
+                            {beats.map((beat, idx) => (
+                                <div key={idx}>
+                                    {beat.direction && (
+                                        <div className="text-[12px] italic text-dim/85 leading-snug mb-0.5">
+                                            ({beat.direction})
+                                        </div>
+                                    )}
+                                    <MarkdownText
+                                        text={beat.text}
+                                        highlight={activeBeat === idx ? highlight : undefined}
+                                        className={cx('text-[15px] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
+                                    />
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 </div>
             </div>
