@@ -95,6 +95,12 @@ describe('DiceAppearanceSettings studio layout', () => {
         expect(html).toContain('Obsidian &amp; gold');
         expect(html).toContain('Royal velvet');
         expect(html).toContain('Save dice style');
+        expect(html).toContain('Roll d20');
+        expect(html).toContain('Throw dice:');
+        expect(html).not.toContain('Flick the dice');
+        expect(html).not.toContain('dice-tray-result');
+        expect(html).not.toContain('Test rolls');
+        expect(html).not.toContain('has-throw');
     });
 });
 

@@ -5,7 +5,9 @@ import { readThrow, type PointerSample, type ThrowBounds, type ThrowGesture } fr
 interface Drag { id: number; start: PointerSample; samples: PointerSample[]; bounds: ThrowBounds }
 
 /** Pointer capture keeps a mouse or finger throw intact even past the tray edge. */
-export function ThrowSurface({ onThrow, empty = false }: { onThrow: (gesture?: ThrowGesture) => void; empty?: boolean }) {
+export function ThrowSurface({ onThrow, empty = false, showHint = true }: {
+    onThrow: (gesture?: ThrowGesture) => void; empty?: boolean; showHint?: boolean;
+}) {
     const drag = useRef<Drag | null>(null);
     const [touch, setTouch] = useState<{ x: number; y: number; width: number; height: number; trail: string } | null>(null);
     const frame = useRef(0);
@@ -35,7 +37,7 @@ export function ThrowSurface({ onThrow, empty = false }: { onThrow: (gesture?: T
         });
     };
     return <div className={`dice-throw-surface${touch ? ' is-touching' : ''}`} role="button" tabIndex={0}
-        aria-label="Throw dice: flick and release, or press Enter" onContextMenu={event => event.preventDefault()}
+        aria-label="Throw dice: swipe or drag and release, or press Enter" onContextMenu={event => event.preventDefault()}
         onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0 || drag.current) return;
             event.preventDefault(); unlockSfx();
@@ -70,7 +72,7 @@ export function ThrowSurface({ onThrow, empty = false }: { onThrow: (gesture?: T
             <circle cx={touch.x} cy={touch.y} r="17" fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeOpacity=".65" strokeWidth="1.5" />
             <circle cx={touch.x} cy={touch.y} r="3" fill="currentColor" />
         </svg>}
-        <span className="dice-throw-hint">{touch ? 'Flick, then let go' : 'Flick the dice'}
-            <small>{touch ? 'A quick swipe gives them a kick.' : empty ? 'Swipe quickly and release. Or use Roll dice.' : 'Swipe quickly to toss again.'}</small></span>
+        {showHint && <span className="dice-throw-hint">{touch ? 'Flick, then let go' : 'Flick the dice'}
+            <small>{touch ? 'A quick swipe gives them a kick.' : empty ? 'Swipe quickly and release. Or use Roll dice.' : 'Swipe quickly to toss again.'}</small></span>}
     </div>;
 }

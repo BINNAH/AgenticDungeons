@@ -34,9 +34,14 @@
 .dice-tray.dice-appearance-preview {
     width: 100%;
     margin: 0;
+    padding-bottom: 4px;
     border-radius: 12px;
     box-shadow: inset 0 1px #e1c28814;
     animation: none;
+}
+
+.dice-appearance-preview .dice-tray-heading {
+    padding: 10px 14px 2px;
 }
 
 .dice-appearance-preview .dice-tray-heading > div {
@@ -45,14 +50,13 @@
 }
 
 .dice-appearance-preview .dice-tray-stage {
-    height: 142px;
+    height: clamp(196px, 28dvh, 232px);
 }
 
-.dice-appearance-preview-note {
-    padding: 0 12px 10px;
-    color: #99a5b4;
-    font-size: 11px;
-    text-align: center;
+.dice-appearance-preview .dice-tray-fallback span {
+    width: 82px;
+    height: 90px;
+    font-size: 34px;
 }
 
 .dice-appearance-picker fieldset {
@@ -146,7 +150,7 @@
 /* Desktop / wide container: pinned live preview on the left, all tiles visible on the right. */
 @container dice-appearance (min-width: 560px) {
     .dice-appearance-studio {
-        grid-template-columns: minmax(248px, 0.9fr) minmax(0, 1.15fr);
+        grid-template-columns: minmax(264px, 1fr) minmax(0, 1.12fr);
         gap: 20px;
         align-items: start;
     }
@@ -157,14 +161,23 @@
     }
 }
 
-/* Narrow / mobile container: compact sticky dice tray on top + Color/Background switcher underneath. */
+/* Narrow / mobile container: tall sticky dice tray on top + Color/Background switcher underneath. */
 @container dice-appearance (max-width: 559px) {
+    .dice-appearance-studio {
+        gap: 10px;
+    }
+
     .dice-appearance-studio .dice-appearance-stage-col {
         position: sticky;
         top: var(--dice-sticky-top, 0px);
         z-index: 4;
         padding-bottom: 6px;
         background: var(--dice-sticky-bg, var(--color-surface));
+    }
+
+    .dice-appearance-controls-col,
+    .dice-appearance-picker {
+        gap: 10px;
     }
 
     .dice-appearance-studio .dice-appearance-stage-save {
@@ -176,7 +189,7 @@
     }
 
     .dice-tray.dice-appearance-preview .dice-tray-heading {
-        padding: 8px 12px 0;
+        padding: 8px 12px 2px;
     }
 
     .dice-tray.dice-appearance-preview .dice-tray-heading button {
@@ -193,47 +206,17 @@
     }
 
     .dice-tray.dice-appearance-preview .dice-tray-stage {
-        height: 102px;
+        height: clamp(190px, 31dvh, 240px);
     }
 
-    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw {
-        padding-bottom: 28px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-tray-canvas,
-    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-tray-fallback,
-    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw > .dice-throw-surface {
-        bottom: 28px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-stage.has-throw .dice-throw-hint {
-        bottom: -28px;
-        height: 28px;
-        padding-top: 5px;
-        font-size: 10px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-throw-hint small {
-        display: none;
+    .dice-tray.dice-appearance-preview .dice-tray-fallback {
+        inset: 6px 10px;
     }
 
     .dice-tray.dice-appearance-preview .dice-tray-fallback span {
-        width: 58px;
-        height: 64px;
-        font-size: 25px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-result {
-        min-height: 36px;
-        padding: 4px 10px 8px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-natural {
-        font-size: 20px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-appearance-preview-note {
-        display: none;
+        width: 84px;
+        height: 92px;
+        font-size: 35px;
     }
 
     .dice-appearance-picker.has-compact-tabs .dice-picker-tabs {
@@ -294,5 +277,11 @@
 @container dice-appearance (max-width: 340px) {
     .dice-style-options {
         grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (max-height: 540px) {
+    .dice-appearance-studio .dice-appearance-stage-col {
+        position: static;
     }
 }

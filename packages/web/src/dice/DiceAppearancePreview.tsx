@@ -3,7 +3,6 @@ import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact, unlockSfx } from '../audio/sfx';
 import { Button } from '../components/ui';
 import { useSettings } from '../store/settings';
-import { DiceResult } from './DiceResult';
 import type { ThrowGesture } from './gesture';
 import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
@@ -74,13 +73,13 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
             <div><span className="dice-tray-eyebrow">Style preview</span><p><strong>{who}</strong></p></div>
             <Button size="sm" tone="amber" disabled={rolling} onClick={() => throwDice()}>{rolling ? 'Rolling…' : 'Roll d20'}</Button>
         </header>
-        <div className="dice-tray-stage has-throw">
+        <div className="dice-tray-stage">
             <div className="dice-tray-canvas" ref={canvas} />
             {fallback && !rolling && <div className="dice-tray-fallback" aria-hidden="true"><span className="is-kept">{roll.values[0]}</span></div>}
-            {rolling && <span className="dice-tray-rolling">Rolling d20…</span>}
-            {!rolling && <ThrowSurface onThrow={throwDice} />}
+            {!rolling && <ThrowSurface onThrow={throwDice} showHint={false} />}
         </div>
-        <DiceResult roll={roll} phase={rolling ? 'rolling' : 'outcome'} />
-        <p className="dice-appearance-preview-note">Test rolls don’t affect the game.</p>
+        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {rolling ? 'Rolling d20' : `Rolled ${roll.values[0]}`}
+        </span>
     </section>;
 }
