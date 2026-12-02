@@ -37,7 +37,7 @@ export function useBattlePresentation() {
 }
 
 /** Story plays the shared dice tray; watching battle adds movement and impact effects. */
-export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean }) {
+export function BattlePanel({ battle, watching, onBack, storyId }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean; onBack?: () => void; storyId?: string }) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
     // Keep the chosen view when a new action remounts its animation player.
     const [logOpen, setLogOpen] = useState(false);
@@ -45,11 +45,11 @@ export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnTy
         <div className="battle-panel">
             <div className="battle-panel-inner">
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
-                    logOpen={false} onLogOpenChange={setLogOpen}
+                    logOpen={false} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
                     backgroundUrl={backgroundUrl}
-                    logOpen={logOpen} onLogOpenChange={setLogOpen}
+                    logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}
@@ -60,7 +60,7 @@ export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnTy
 }
 
 /** Replay is local: it never reveals live HP or completes the live animation queue. */
-export function BattleReplay({ encounter }: { encounter: Encounter }) {
+export function BattleReplay({ encounter, onBack, storyId }: { encounter: Encounter; onBack?: () => void; storyId?: string }) {
     const cast = useCast();
     const backgrounds = usePlay(s => s.arenaBackgrounds);
     const [logOpen, setLogOpen] = useState(false);
@@ -68,6 +68,6 @@ export function BattleReplay({ encounter }: { encounter: Encounter }) {
     const [events] = useState(encounter.events);
     return <div className="battle-panel"><div className="battle-panel-inner">
         <CombatEvents events={events} cast={cast} animate backgroundUrl={encounterBackground(encounter.items, backgrounds)}
-            logOpen={logOpen} onLogOpenChange={setLogOpen} />
+            logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId} />
     </div></div>;
 }

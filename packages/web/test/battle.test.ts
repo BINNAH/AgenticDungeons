@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import type { CombatEvent, InitiativePrompt } from '../src/lib/types';
 import type { Item } from '../src/play/transcript';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, initiativeBattle, prepareBattle, revealedBattleEvents, selectBattle, settleBattle } from '../src/components/combat/battle';
+import { CombatEvents } from '../src/components/combat/CombatEvents';
 
 const side = (name: string) => name.startsWith('Goblin') ? 'npc' as const : 'pc' as const;
 const opening: CombatEvent[] = [
@@ -162,5 +165,39 @@ describe('battle presentation', () => {
         expect(eventText(damage)).toContain('8/12 HP');
         expect(eventText({ type: 'save', target: 'Aria', ability: 'dex', roll: 8, modifier: -1, total: 7, dc: 12, saved: false })).toContain('8-1 = 7 vs DC 12 · Failed');
         expect(eventText({ type: 'text', content: 'Aria takes the Dodge action.' })).toBe('Aria takes the Dodge action.');
+    });
+
+    it('renders floating icon-only back, replay, and combat log HUD buttons with tooltips', () => {
+        const cast = { portrait: () => null, side, isMine: (name: string) => name === 'Aria' };
+        const html = renderToStaticMarkup(createElement(CombatEvents, {
+            events: [hit, damage],
+            cast,
+            animate: false,
+            logOpen: false,
+            onLogOpenChange: vi.fn(),
+            onBack: vi.fn(),
+            backControlsId: 'story-panel',
+        }));
+        expect(html).toContain('aria-label="Back to story"');
+        expect(html).toContain('data-tooltip="Back to story"');
+        expect(html).toContain('aria-controls="story-panel"');
+        expect(html).toContain('aria-label="Replay"');
+        expect(html).toContain('data-tooltip="Replay"');
+        expect(html).toContain('aria-label="Combat log"');
+        expect(html).toContain('data-tooltip="Combat log"');
+        expect(html).not.toMatch(/<\/svg>\s*(Replay|Combat log|Back to story)/);
+
+        const logHtml = renderToStaticMarkup(createElement(CombatEvents, {
+            events: [hit, damage],
+            cast,
+            animate: false,
+            logOpen: true,
+            onLogOpenChange: vi.fn(),
+            onBack: vi.fn(),
+        }));
+        expect(logHtml).toContain('aria-label="Back to story"');
+        expect(logHtml).toContain('aria-label="Battle animation"');
+        expect(logHtml).toContain('data-tooltip="Battle animation"');
+        expect(logHtml).not.toMatch(/<\/svg>\s*Battle animation/);
     });
 });

@@ -6,7 +6,7 @@ import { eventRoll } from '../../dice/rolls';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { CombatEvent } from '../../lib/types';
 import { useSettings } from '../../store/settings';
-import { IconBook, IconPlay, IconSword } from '../icons';
+import { IconArrowLeft, IconBook, IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
 import { BattleDiceOverlay, BattleDieBadge, type BattleRollActor, type BattleRollMatchup } from './BattleDiceOverlay';
 import { combatLogRows } from './combat-log';
@@ -210,13 +210,14 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
     backgroundUrl?: string | null;
     diceOnly?: boolean;
     logOpen: boolean; onLogOpenChange: (open: boolean) => void;
+    onBack?: () => void; backControlsId?: string;
 }) {
     const dice = useSettings(s => s.dice);
     const diceEnabled = dice !== 'off';
@@ -356,6 +357,10 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     return (
         <section className={cx('battle-stage', !!initiative && 'is-initiative', showLog && 'is-log')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
             <div className="battle-hud">
+                {onBack && <button type="button" className="battle-hud-button battle-hud-icon battle-back-button" onClick={onBack}
+                    aria-label="Back to story" aria-controls={backControlsId} data-tooltip="Back to story">
+                    <IconArrowLeft size={15} />
+                </button>}
                 {!showLog && (initiative ? <span className="battle-roll-wait">Roll initiative · {waiting.length ? `${waiting.length} still to roll` : 'Everyone is ready'}</span> :
                     <ol ref={orderStrip} className="battle-order" aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
                         {order.map((f, index) => <li key={f.name} aria-current={!state.outcome && f.name === actor ? 'step' : undefined}
@@ -365,10 +370,15 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         </li>)}
                     </ol>)}
                 <div className="battle-controls">
-                {!initiative && (playing ? <button type="button" onClick={finish}>Skip animation</button> : events.length > 0 && dice !== 'off' && !reducedMotion ?
-                    <button type="button" onClick={() => { onLogOpenChange(false); completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}><IconPlay size={12} /> Replay</button> : null)}
-                {!initiative && <button type="button" aria-pressed={showLog} aria-controls={viewId} onClick={() => onLogOpenChange(!showLog)}>
-                    {showLog ? <IconSword size={13} /> : <IconBook size={13} />}{showLog ? 'Battle animation' : 'Combat log'}
+                {!initiative && (playing ? <button type="button" className="battle-hud-button" onClick={finish}>Skip animation</button> : events.length > 0 && dice !== 'off' && !reducedMotion ?
+                    <button type="button" className="battle-hud-button battle-hud-icon" aria-label="Replay" data-tooltip="Replay"
+                        onClick={() => { onLogOpenChange(false); completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}>
+                        <IconPlay size={14} />
+                    </button> : null)}
+                {!initiative && <button type="button" className="battle-hud-button battle-hud-icon" aria-pressed={showLog} aria-controls={viewId}
+                    aria-label={showLog ? 'Battle animation' : 'Combat log'} data-tooltip={showLog ? 'Battle animation' : 'Combat log'}
+                    onClick={() => onLogOpenChange(!showLog)}>
+                    {showLog ? <IconSword size={15} /> : <IconBook size={15} />}
                 </button>}
                 </div>
             </div>

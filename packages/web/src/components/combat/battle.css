@@ -1,12 +1,20 @@
 .battle-panel, .battle-panel-inner { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .battle-stage { position: relative; container-type: inline-size; display: flex; flex: 1; flex-direction: column; min-height: 0; color: #e9e6e1; border: 1px solid #4c4850; border-radius: 14px; overflow: hidden; background: #121722; box-shadow: 0 8px 30px #0003; }
-.battle-hud { position: absolute; inset: 8px 10px auto; z-index: 20; display: flex; align-items: start; gap: 12px; pointer-events: none; }
+.battle-hud { position: absolute; inset: 8px 10px auto; z-index: 20; display: flex; align-items: start; gap: 8px; pointer-events: none; }
 .battle-hud > * { pointer-events: auto; }
 .battle-controls { display: flex; flex: 0 0 auto; gap: 4px; margin-left: auto; }
-.battle-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 5px 9px; border: 1px solid #879ab333; border-radius: 8px; background: #101722e8; box-shadow: 0 2px 8px #0003; font-size: 10px; color: #c6d5e9; white-space: nowrap; touch-action: manipulation; }
-.battle-controls button:hover { background: #27384b; color: white; }
-.battle-controls button[aria-pressed="true"] { border-color: #77baff60; color: #c7e8ff; }
-.battle-controls button:focus-visible, .battle-order:focus-visible, .battle-log-view:focus-visible { outline: 2px solid #a4d5ff; outline-offset: -2px; }
+.battle-controls:empty { display: none; }
+.battle-hud-button { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 5px 9px; border: 1px solid #879ab333; border-radius: 8px; background: #101722e8; box-shadow: 0 2px 8px #0003; font-size: 10px; color: #c6d5e9; white-space: nowrap; touch-action: manipulation; transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.battle-hud-icon { width: 32px; height: 32px; padding: 0; }
+.battle-hud-button:hover { background: #27384b; color: white; }
+.battle-hud-button[aria-pressed="true"] { border-color: #77baff60; color: #c7e8ff; }
+.battle-hud-button:focus-visible, .battle-order:focus-visible, .battle-log-view:focus-visible { outline: 2px solid #a4d5ff; outline-offset: -2px; }
+.battle-hud-button[data-tooltip]::after { content: attr(data-tooltip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; padding: 4px 8px; border: 1px solid #879ab340; border-radius: 6px; background: #0d131df2; box-shadow: 0 4px 14px #0008; color: #e2ecf8; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(-2px); transition: opacity 120ms ease, transform 120ms ease; }
+.battle-back-button[data-tooltip]::after { left: 0; right: auto; }
+.battle-hud-button[data-tooltip]:focus-visible::after { opacity: 1; transform: translateY(0); }
+@media (hover: hover) {
+    .battle-hud-button[data-tooltip]:hover::after { opacity: 1; transform: translateY(0); }
+}
 .battle-order { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 3px; padding: 3px; min-height: 32px; margin: 0; overflow-x: auto; scrollbar-width: thin; list-style: none; border: 1px solid #879ab326; border-radius: 8px; background: #101722d9; }
 .battle-order:empty { display: none; }
 .battle-order-entry { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; border: 1px solid transparent; border-radius: 5px; padding: 3px 6px; font-size: 9px; white-space: nowrap; }
@@ -226,7 +234,7 @@
     .battle-number { font-size: 22px; }
     .battle-hud { inset-inline: 6px; gap: 6px; }
     .battle-controls { gap: 3px; }
-    .battle-controls button { padding-inline: 7px; }
+    .battle-hud-button:not(.battle-hud-icon) { padding-inline: 7px; }
     .battle-order-entry { padding-inline: 4px; }
     .battle-order-entry > :last-child { max-width: 64px; }
     .battle-center { left: 10px; width: calc(100cqw - 20px); }
@@ -261,7 +269,8 @@
     .battle-status { padding-block: 4px; }
 }
 @media (pointer: coarse) {
-    .battle-controls button { min-height: 44px; }
+    .battle-hud-button { min-height: 44px; }
+    .battle-hud-icon { width: 44px; height: 44px; }
     .battle-field { padding-top: 62px; }
     .battle-log-view { padding-top: 66px; }
 }
@@ -294,4 +303,5 @@
     .battle-piece { transform: none !important; transition: none; }
     .battle-projectile, .battle-burst { display: none; }
     .battle-dice-card, .battle-dice-progress-bar, .battle-die-badge { animation: none !important; transition: none !important; }
+    .battle-hud-button, .battle-hud-button[data-tooltip]::after { transition: none; }
 }

@@ -8,11 +8,6 @@
 .play-stage, .play-story { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .play-stage { container: play-stage / inline-size; }
 .play-stage[hidden], .play-story[hidden] { display: none; }
-.play-view-bar { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--color-line); }
-.play-view-title { color: var(--color-dim); font-size: 12px; }
-.play-battle-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 4px 8px; border-radius: 8px; color: var(--color-gold); font-size: 12px; touch-action: manipulation; }
-.play-battle-link:hover { color: var(--color-ink); background: var(--color-surface2); }
-.play-battle-link:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
 .combat-replay-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--color-gold) 28%, transparent); background: color-mix(in srgb, var(--color-gold) 8%, transparent); color: var(--color-gold); font-size: 12px; font-weight: 500; touch-action: manipulation; transition: background .15s, border-color .15s, color .15s; }
 .combat-replay-button:hover { background: color-mix(in srgb, var(--color-gold) 16%, transparent); border-color: color-mix(in srgb, var(--color-gold) 45%, transparent); color: var(--color-ink); }
 .combat-replay-button:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
@@ -93,7 +88,8 @@
     .session-sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 25; background: #0009; }
     .session-menu-launcher:not([hidden]) { display: inline-flex; position: absolute; z-index: 10; top: calc(9px + env(safe-area-inset-top)); left: 10px; color: var(--color-ink); background: #1c2534; border: 1px solid var(--color-line); box-shadow: 0 2px 8px #0006; }
     .play-workspace:not(.is-battle) .transcript-header { padding-top: 52px; }
-    .play-view-bar { gap: 4px; padding: 5px 6px 5px 54px; }
+    .play-workspace.is-battle .battle-hud { padding-left: 40px; }
+    .play-workspace.is-battle .battle-stage.is-log .battle-hud { padding-left: 48px; }
     .play-content.is-combat { padding: 6px; }
     .session-panel-header { padding-left: 56px; }
 }

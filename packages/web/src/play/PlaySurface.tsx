@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { IconBack } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { usePlay } from '../store/play';
@@ -74,20 +73,14 @@ export function PlaySurface({ sessionId, panel, panelControls, onOpenSettings, o
             <main className="play-surface" inert={menuOpen}>
                 <div className={cx('play-workspace', battleView && 'is-battle', !!panel && 'has-panel')}>
                     <div className="play-stage" hidden={!battleView}>
-                        <div className="play-view-bar">
-                            <span className="play-view-title">{replay ? 'Battle replay' : 'Battle animation'}</span>
-                            <button type="button" className="play-battle-link" onClick={backToStory} aria-controls={`${id}-story`}>
-                                <IconBack size={15} /> Back to story
-                            </button>
-                        </div>
-                        <div ref={content} id={id} role="region" tabIndex={-1} aria-label="Battle animation"
+                        <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
                             onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
                             className="play-content is-combat">
                             <div className="play-battle" hidden={!battleView || !!replay}>
-                                {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} />}
+                                {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onBack={backToStory} storyId={`${id}-story`} />}
                             </div>
                             {replay && replayState && <div className="play-battle" hidden={!battleView}>
-                                <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} />
+                                <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
                             </div>}
                         </div>
                     </div>
