@@ -362,7 +362,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                         </div>
                         {matchup.right ? <MatchupActor actor={matchup.right} side="right" /> : <span className="battle-dice-spacer" aria-hidden="true" />}
                     </header>
-                    <div className="battle-dice-stage">
+                    <div className={cx('battle-dice-stage', roll.values.length > 1 && 'has-two-dice')}>
                         <div className="battle-dice-canvas" ref={canvasRef} />
                         {fallback && (
                             <div className="battle-dice-fallback" aria-hidden="true">
@@ -372,32 +372,34 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                             </div>
                         )}
                         {celebrating && !receded && <NaturalTwentyBurst duration={timing.burstMs} />}
-                        <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
-                            {summary && (
-                                <>
-                                    <div className="battle-dice-verdict">
-                                        <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
-                                        {summary.outcome && (
-                                            <span className={cx('battle-dice-outcome', roll.success ? 'is-success' : 'is-failure', natural === 20 && 'is-gold')}>
-                                                {summary.outcome}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="battle-dice-breakdown">{summary.breakdown}</span>
-                                </>
-                            )}
+                        <div className="battle-dice-result-slot">
+                            <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
+                                {summary && (
+                                    <>
+                                        <div className="battle-dice-verdict">
+                                            <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
+                                            {summary.outcome && (
+                                                <span className={cx('battle-dice-outcome', roll.success ? 'is-success' : 'is-failure', natural === 20 && 'is-gold')}>
+                                                    {summary.outcome}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <span className="battle-dice-breakdown">{summary.breakdown}</span>
+                                    </>
+                                )}
+                            </div>
                         </div>
-                        {!receded && (
-                            awaitingContinue ? (
-                                <div className="battle-dice-stage-continue">
-                                    <button
-                                        type="button"
-                                        className={cx('battle-dice-continue', outcomeTone)}
-                                        onClick={complete}
-                                    >
-                                        Continue <span aria-hidden="true">→</span>
-                                    </button>
-                                </div>
+                    </div>
+                    {!receded && (confirm || phase !== 'outcome') && (
+                        <div className="battle-dice-footer">
+                            {awaitingContinue ? (
+                                <button
+                                    type="button"
+                                    className={cx('battle-dice-continue', outcomeTone)}
+                                    onClick={complete}
+                                >
+                                    Continue <span aria-hidden="true">→</span>
+                                </button>
                             ) : (
                                 <button
                                     type="button"
@@ -407,9 +409,9 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                                 >
                                     Skip
                                 </button>
-                            )
-                        )}
-                    </div>
+                            )}
+                        </div>
+                    )}
                     {!confirm && (
                         <div className="battle-dice-progress" aria-hidden="true">
                             {autoHolding && <span className={cx('battle-dice-progress-bar', outcomeTone)} />}
