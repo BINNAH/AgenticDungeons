@@ -94,8 +94,6 @@ export const api = {
         request<{ characters: PartyMember[] }>('POST', `/campaigns/${campaignId}/characters`, { characterId }).then(r => r.characters),
     removeFromParty: (campaignId: string, characterId: string) =>
         request<{ characters: PartyMember[] }>('DELETE', `/campaigns/${campaignId}/characters/${characterId}`).then(r => r.characters),
-    setAlly: (campaignId: string, characterId: string, enabled: boolean) =>
-        request<{ characters: PartyMember[] }>('PUT', `/campaigns/${campaignId}/characters/${characterId}/ally`, { enabled }).then(r => r.characters),
     setCampaignTts: (id: string, input: { enabled?: boolean; dmVoice?: string | null }) =>
         request<{ enabled: boolean; dmVoice: string | null }>('PUT', `/campaigns/${id}/tts`, input),
     voiceSettings: (campaignId: string, speaker?: string | null) => {

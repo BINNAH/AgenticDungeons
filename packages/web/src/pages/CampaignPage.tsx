@@ -141,7 +141,7 @@ function SessionRow({ s, onDelete }: { s: SessionSummary; onDelete: () => void }
     );
 }
 
-function MemberRow({ c, mine, onAlly, onRemove }: { c: PartyMember; mine: boolean; onAlly: (v: boolean) => void; onRemove: () => void }) {
+function MemberRow({ c, mine, onRemove }: { c: PartyMember; mine: boolean; onRemove: () => void }) {
     const hp = c.hp_current ?? c.hp_max ?? 0;
     const max = c.hp_max ?? 0;
     return (
@@ -161,10 +161,7 @@ function MemberRow({ c, mine, onAlly, onRemove }: { c: PartyMember; mine: boolea
                     </div>
                 </div>
             </Link>
-            <label className="flex flex-col items-center gap-1 shrink-0" title="An AI ally: the DM runs their combat turns automatically. Leave off for characters a player controls.">
-                <Toggle label={`${c.name} is an AI ally`} checked={c.auto_combat} onChange={onAlly} />
-                <span className="text-[9px] text-dim uppercase tracking-wide inline-flex items-center gap-0.5"><IconBot size={10} /> AI ally</span>
-            </label>
+            {c.auto_combat && <Badge tone="green" className="shrink-0"><IconBot size={12} /> AI ally</Badge>}
             <IconButton label={`Remove ${c.name} from the party`} onClick={onRemove} className="hover:text-red-300!"><IconX size={15} /></IconButton>
         </div>
     );
@@ -298,7 +295,6 @@ export function CampaignPage({ id }: { id: string }) {
                         <div className="space-y-2">
                             {party.map(c => (
                                 <MemberRow key={c.id} c={c} mine={c.id === me?.id}
-                                    onAlly={async v => { const p = await attempt(() => api.setAlly(campaign.id, c.id, v)); if (p) setParty(p); }}
                                     onRemove={async () => {
                                         if (!await confirmDialog(<>Remove <b>{c.name}</b> from this party? They stay in your library.</>, { confirmLabel: 'Remove', danger: true })) return;
                                         const p = await attempt(() => api.removeFromParty(campaign.id, c.id));
