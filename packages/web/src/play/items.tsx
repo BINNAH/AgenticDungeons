@@ -5,7 +5,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { combatOutcomes, combatOutcomeText } from '@agentic-dungeons/engine/combat-outcomes';
+import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard } from '../dice/DiceRollCard';
 import { skillRoll } from '../dice/rolls';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
@@ -18,6 +18,7 @@ import { useNarration, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks } from './dialogue';
+import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
@@ -453,25 +454,53 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     );
 }
 
-export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+export type CombatBattleAction =
+    | { kind: 'replay'; encounter: Encounter; onOpen: () => void }
+    | { kind: 'live'; onOpen: () => void };
+
+export const ToolCard = memo(function ToolCard({ item, battleAction, battleControlsId }: {
+    item: Extract<Item, { kind: 'tool' }>;
+    battleAction?: CombatBattleAction;
+    battleControlsId?: string;
+}) {
     // Outcomes wait for their battlefield animation, just like the following DM text.
     const animating = useAnimations(s => s.queue.includes(item.key));
     if (!item.isError && item.result !== null && item.events.some(e => e.type !== 'text')) {
         const outcomes = combatOutcomes(item.events);
+        const actionLabel = battleAction?.kind === 'replay' ? 'Replay battle' : 'View battle';
+        const actionAriaLabel = battleAction?.kind === 'replay'
+            ? `Replay battle (${battleAction.encounter.outcome.reason === 'victory' ? 'victory' : 'defeat'})`
+            : 'View live battle';
         return (
             <div>
                 <CombatArtwork toolCallId={item.key} animating={animating} opening />
-                {animating ? <p className="py-2 text-xs text-dim">Playing on the battlefield…</p>
-                    : outcomes.length > 0 && <div className="group/dialogue flex items-start gap-2 border-l-2 border-gold/30 pl-3 py-1">
-                        <ol aria-label="Combat outcomes" className="min-w-0 flex-1 space-y-1.5">
+                {animating ? (
+                    <div className="flex items-center gap-3 py-2 text-xs text-dim">
+                        <span>Playing on the battlefield…</span>
+                        {battleAction?.kind === 'live' && (
+                            <button type="button" className="combat-replay-button" onClick={battleAction.onOpen}
+                                aria-controls={battleControlsId} aria-label={actionAriaLabel}>
+                                <IconSword size={13} /> {actionLabel}
+                            </button>
+                        )}
+                    </div>
+                ) : outcomes.length > 0 && (
+                    <div className="border-l-2 border-gold/30 pl-3 py-1">
+                        <ol aria-label="Combat outcomes" className="min-w-0 space-y-1.5">
                             {outcomes.map(line => <li key={line.key} className={cx('chat-combat-outcome flex items-start gap-2 text-[15px] leading-relaxed break-words',
                                 line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : 'text-ink')}>
                                 <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />
                                 <span>{line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}</span>
                             </li>)}
                         </ol>
-                        <VoiceButton itemKey={item.key} text={combatOutcomeText(outcomes)} streaming={false} subtle idleLabel="Read combat outcomes aloud" />
-                    </div>}
+                        {battleAction && (
+                            <button type="button" className="combat-replay-button mt-2.5" onClick={battleAction.onOpen}
+                                aria-controls={battleControlsId} aria-label={actionAriaLabel}>
+                                <IconSword size={13} /> {actionLabel}
+                            </button>
+                        )}
+                    </div>
+                )}
                 <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
             </div>
         );

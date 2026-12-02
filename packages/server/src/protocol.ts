@@ -134,8 +134,6 @@ export type ServerMessage =
          * calls came before it (each tool call ends a segment).
          */
         segment: number;
-        /** Engine outcome narration belongs to this tool, between DM text segments. */
-        toolCallId?: string;
     } & NarrationClip)
     | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string }
     | { type: 'portrait_done'; characterId: string; error?: string }

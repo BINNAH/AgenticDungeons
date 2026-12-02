@@ -6,11 +6,10 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { expect, it, vi } from 'vitest';
 import { setRandomSource } from '@agentic-dungeons/engine';
-import { combatOutcomes, combatOutcomeText } from '@agentic-dungeons/engine/combat-outcomes';
 import { createGameServer } from '../src/app';
 import { scriptedLlm, TestClient, type Reply } from './helpers';
 
-it.each(['buffered', 'streaming'] as const)('narrates outcomes between DM segments with %s speech and preserves full tool details', async mode => {
+it.each(['buffered', 'streaming'] as const)('speaks only DM prose around combat with %s speech and preserves full tool details', async mode => {
     const dir = mkdtempSync(join(tmpdir(), 'agentic-combat-voice-'));
     const restoreDice = setRandomSource(() => 0.999999);
     const replies: Reply[] = [
@@ -48,26 +47,14 @@ it.each(['buffered', 'streaming'] as const)('narrates outcomes between DM segmen
         const result = await client.waitFor('tool_end');
         await client.waitFor('tts', clip => clip.text === 'Silence returns.');
         const clips = client.all('tts');
+        expect(clips).toHaveLength(2);
         expect(clips[0]).toMatchObject({ index: 0, segment: 0, text: 'Steel flashes.' });
-        expect(clips.at(-1)).toMatchObject({ segment: 1, text: 'Silence returns.' });
-        expect(clips.at(-1)?.toolCallId).toBeUndefined();
-        const outcomes = clips.filter(clip => clip.toolCallId === result.id);
-        expect(outcomes.length).toBeGreaterThan(0);
-        expect(outcomes.map(clip => clip.text).join(' ').replace(/\s+/g, ' '))
-            .toBe(combatOutcomeText(combatOutcomes(result.events!)).replace(/\s+/g, ' '));
-        expect(outcomes.every(clip => clip.segment === 1 && !clip.speaker)).toBe(true);
-        expect(clips.map(clip => clip.index)).toEqual(clips.map((_, index) => index));
+        expect(clips[1]).toMatchObject({ index: 1, segment: 1, text: 'Silence returns.' });
         const synthesis = mode === 'streaming' ? synthesizeStream : synthesize;
-        expect(synthesis.mock.calls.length).toBeGreaterThan(0);
+        expect(synthesis.mock.calls.map(([text]) => text)).toEqual(['Steel flashes.', 'Silence returns.']);
         expect(synthesis.mock.calls.every(([, voice]) => voice === 'dm')).toBe(true);
         expect(result.events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'attack', roll: 20, ac: 10 })]));
         expect(result.result).toContain('<!--COMBAT_EVENTS-->');
-        const replay = await fetch(`${base}/api/campaigns/${campaign.id}/narration`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: combatOutcomeText(combatOutcomes(result.events!)) }),
-        });
-        expect(replay.ok).toBe(true);
-        expect(await replay.text()).toContain('Aria hits Wolf');
     } finally {
         client?.close(); game.close();
         await new Promise<void>(resolve => server.close(() => resolve()));

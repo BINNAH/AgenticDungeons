@@ -92,22 +92,19 @@ it('sends plain player text without requiring or claiming a message mode', () =>
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'say', text: 'Hello!' });
 });
 
-it('plays combat outcomes between DM segments, waiting for their own dice before speaking', () => {
+it('holds post-combat DM narration until the combat animation finishes', () => {
     useSettings.setState({ playerVoice: 'off' });
     turn();
     mocks.receive({ type: 'tool_start', id: 'attack', name: 'unit_action', args: {} });
     mocks.receive({ type: 'tool_end', id: 'attack', name: 'unit_action', isError: false, result: 'hit', events: [] });
     enqueueAnimation('attack');
-    mocks.receive({ type: 'tts', turnId: 'turn', index: 1, segment: 1, toolCallId: 'attack', text: 'Aria hits Wolf for 4 damage!', url: 'outcome' });
     mocks.receive({ type: 'text_delta', delta: 'The wolf staggers.' });
-    mocks.receive({ type: 'tts', turnId: 'turn', index: 2, segment: 1, text: 'The wolf staggers.', url: 'after' });
+    mocks.receive({ type: 'tts', turnId: 'turn', index: 1, segment: 1, text: 'The wolf staggers.', url: 'after' });
     mocks.finish[0]();
     expect(mocks.played).toEqual(['dm']);
     finishAnimation('attack');
-    expect(mocks.played).toEqual(['dm', 'outcome']);
-    expect(useNarration.getState()).toEqual({ key: 'attack', playing: true });
-    mocks.finish[1]();
-    expect(mocks.played).toEqual(['dm', 'outcome', 'after']);
+    expect(mocks.played).toEqual(['dm', 'after']);
+    expect(useNarration.getState().playing).toBe(true);
 });
 
 it('rejoins the current audio turn without accepting delayed clips from a missed turn', () => {

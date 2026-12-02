@@ -12,9 +12,8 @@ import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useCast } from './cast';
-import { EncounterCard } from './EncounterCard';
-import { withEncounterLinks, type Encounter } from './encounters';
-import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard } from './items';
+import { activeCombatToolKey, completedEncounters, type Encounter } from './encounters';
+import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard, type CombatBattleAction } from './items';
 import { LocationPicture } from './LocationPicture';
 import { holdIndex, type Item } from './transcript';
 
@@ -45,16 +44,18 @@ function Footer({ context }: { context?: ListContext }) {
 function Header({ context }: { context?: ListContext }) {
     if (context?.startLocation && context.startPicture) {
         return (
-            <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-1.5">
+            <div className="transcript-header max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-1.5">
                 <StartLocationCard location={context.startLocation} picture={context.startPicture} />
             </div>
         );
     }
-    return <div className="h-3" />;
+    return <div className="transcript-header h-3" />;
 }
 
-export function Transcript({ onOpenEncounter }: {
+export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId }: {
     onOpenEncounter: (encounter: Encounter) => void;
+    onOpenLiveBattle?: () => void;
+    battleControlsId?: string;
 }) {
     const items = usePlay(s => s.items);
     const party = usePlay(s => s.party);
@@ -93,7 +94,14 @@ export function Transcript({ onOpenEncounter }: {
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
     const revealed = useMemo(() => holdAt === -1 ? items : items.slice(0, holdAt + 1), [items, holdAt]);
-    const visible = useMemo(() => withEncounterLinks(revealed, queue), [revealed, queue]);
+    const encounterByTool = useMemo(
+        () => new Map(completedEncounters(revealed, queue).map(encounter => [encounter.endToolKey, encounter])),
+        [revealed, queue],
+    );
+    const liveToolKey = useMemo(
+        () => onOpenLiveBattle ? activeCombatToolKey(revealed, queue) : null,
+        [onOpenLiveBattle, revealed, queue],
+    );
 
     const myNames = useMemo(() => {
         const ids = new Set(myCharacterIds(players));
@@ -121,7 +129,15 @@ export function Transcript({ onOpenEncounter }: {
                 return <PlayerLine item={item} mine={mine} portraitUrl={portraitByName.get(first) ?? null} />;
             }
             case 'dm': return <DmMessage item={item} portrait={cast.portrait} />;
-            case 'tool': return <ToolCard item={item} />;
+            case 'tool': {
+                const encounter = encounterByTool.get(item.key);
+                const battleAction: CombatBattleAction | undefined = encounter
+                    ? { kind: 'replay', encounter, onOpen: () => { unstick(); onOpenEncounter(encounter); } }
+                    : liveToolKey === item.key && onOpenLiveBattle
+                        ? { kind: 'live', onOpen: onOpenLiveBattle }
+                        : undefined;
+                return <ToolCard item={item} battleAction={battleAction} battleControlsId={battleControlsId} />;
+            }
             case 'notice': return <Notice item={item} />;
         }
     };
@@ -131,7 +147,7 @@ export function Transcript({ onOpenEncounter }: {
             <Virtuoso
                 ref={list}
                 className="h-full overscroll-contain"
-                data={visible}
+                data={revealed}
                 context={context}
                 computeItemKey={(_, item) => item.key}
                 initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
@@ -142,11 +158,7 @@ export function Transcript({ onOpenEncounter }: {
                 atBottomThreshold={12}
                 increaseViewportBy={{ top: 800, bottom: 400 }}
                 itemContent={(_, item) => <div className="transcript-item max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
-                    {item.kind === 'encounter' ? <EncounterCard encounter={item}
-                        onOpen={() => {
-                            unstick();
-                            onOpenEncounter(item);
-                        }} /> : render(item)}
+                    {render(item)}
                 </div>}
                 components={{ Header, Footer }}
             />

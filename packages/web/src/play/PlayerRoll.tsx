@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { Button } from '../components/ui';
 import { CheckTarget } from '../dice/CheckTarget';
@@ -7,13 +8,20 @@ import type { PlayerRollPrompt } from '../lib/types';
 import { usePlay } from '../store/play';
 
 /** Ready-up is part of the story too; watching the battle is never required to play. */
-export function InitiativeReady() {
+export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } = {}) {
     const prompt = usePlay(s => s.initiative);
     const rollInitiative = usePlay(s => s.rollInitiative);
     if (!prompt) return null;
     return <section aria-label="Roll initiative" className="shrink-0 max-h-48 overflow-y-auto border-t border-gold/30 bg-gold/10 px-3 py-3">
         <div className="max-w-3xl mx-auto">
-            <p className="text-sm text-ink font-medium mb-2">Combat begins · Roll initiative</p>
+            <div className="flex items-center justify-between gap-2 mb-2">
+                <p className="text-sm text-ink font-medium">Combat begins · Roll initiative</p>
+                {onOpenBattle && (
+                    <button type="button" className="combat-replay-button" onClick={onOpenBattle} aria-label="View live battle">
+                        <IconSword size={13} /> View battle
+                    </button>
+                )}
+            </div>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
                 {prompt.entries.map(entry => <div key={`${prompt.id}-${entry.characterId}`} className="flex items-center gap-3 text-xs">
                     <span className="text-ink">{entry.name}</span>

@@ -21,7 +21,6 @@ import {
     type ActionContext, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
-import { combatOutcomes, combatOutcomeText } from '@agentic-dungeons/engine/combat-outcomes';
 import { randomUUID } from 'node:crypto';
 import { createCompactor } from './compaction';
 import { matchExpression } from './images/portraits';
@@ -665,9 +664,6 @@ export class Table {
                     events: result?.details?.events,
                     diceAppearance: result?.details?.diceAppearance,
                 });
-                if (!event.isError && result?.details?.events?.some(e => e.type !== 'text')) {
-                    narration?.outcomes(event.toolCallId, combatOutcomeText(combatOutcomes(result.details.events)));
-                }
                 const state = this.deps.db.loadGameState(this.campaignId);
                 if (!event.isError && result?.details?.events?.some(e => e.type === 'combat_start')) {
                     try { this.deps.arenaBackgrounds?.capture(this.sessionId, event.toolCallId, state); }
@@ -700,10 +696,9 @@ export class Table {
         const caster = createVoiceCaster(db, this.campaignId, tts);
         let index = 0;
         let segment = 0;
-        let toolCallId: string | undefined;
         let chain: Promise<void> = Promise.resolve();
         const chunker = new NarrationChunker(({ text, speaker, direction }) => {
-            const clip = { index: index++, segment, ...(toolCallId ? { toolCallId } : {}) };
+            const clip = { index: index++, segment };
             chain = chain.then(async () => {
                 const resolved = await caster.resolve(speaker, direction);
                 const narrated = await audio.narrateStream(
@@ -733,14 +728,6 @@ export class Table {
                 chunker.resetSegment(); // a tool call is a natural pause in the narration
                 segment++;
             },
-            outcomes: (id, text) => {
-                if (!text) return;
-                chunker.resetSegment();
-                toolCallId = id;
-                chunker.push(text);
-                chunker.resetSegment();
-                toolCallId = undefined;
-            },
             flush: () => chunker.flush(),
         };
     }
@@ -751,8 +738,6 @@ interface TurnNarration {
     push(delta: string): void;
     /** Speak what's buffered; text after the tool call is the turn's next segment. */
     toolCall(): void;
-    /** Speak resolved engine outcomes in the DM voice before the next text segment. */
-    outcomes(toolCallId: string, text: string): void;
     /** End of the turn: speak what's left. */
     flush(): void;
 }
