@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact, playSfx } from '../../audio/sfx';
 import { NaturalTwentyBurst } from '../../dice/NaturalTwentyBurst';
+import type { ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
 import type { DiceRoll } from '../../dice/rolls';
 import { diceAppearanceStyle } from '../../dice/themes';
@@ -207,13 +208,14 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
 }
 
 /** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that clears before the attack animates. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, hidden = false, onDone }: {
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, hidden = false, gesture, onDone }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
     quick: boolean;
     confirm?: boolean;
     hidden?: boolean;
+    gesture?: ThrowGesture;
     onDone: () => void;
 }) {
     const appearance = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
@@ -222,6 +224,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
     const natural = roll.values[roll.kept];
     const required = requiredRollFor(roll, matchup.kind);
     const [timing] = useState(() => battleDiceTiming(mine, quick));
+    const [initialGesture] = useState(gesture);
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const [celebrating, setCelebrating] = useState(false);
@@ -288,6 +291,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                 background,
                 duration: timing.throwMs,
                 centerDuration: timing.centerMs,
+                gesture: initialGesture,
                 onImpact: playDiceImpact,
                 onLanded: land,
                 onError: fail,
@@ -298,7 +302,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
             timers.forEach(clearTimeout);
             renderer?.dispose();
         };
-    }, [roll, theme, background, natural, timing]);
+    }, [roll, theme, background, natural, timing, initialGesture]);
 
     // Auto-continue mode advances after the ~2s hold; confirm mode waits for the Continue button.
     useEffect(() => {

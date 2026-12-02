@@ -4,7 +4,7 @@ import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { NaturalTwentyBurst } from './NaturalTwentyBurst';
@@ -24,17 +24,18 @@ function SkillRollPlayback() {
     useEffect(() => {
         if (!key || item?.kind !== 'tool' || item.name !== 'skill_check' || item.events.some(e => e.type !== 'text')) return;
         const roll = skillRoll(item.result, item.diceAppearance);
-        if (!roll || !enabled || reducedDiceMotion()) { finishAnimation(key); return; }
+        if (!roll || !enabled || reducedDiceMotion()) { clearThrow(key); finishAnimation(key); return; }
         let active = true;
-        const presentation = presentDice(roll);
-        void presentation.done.then(() => { if (active) finishAnimation(key); });
+        const presentation = presentDice(roll, throwForTool(key));
+        void presentation.done.then(() => { clearThrow(key); if (active) finishAnimation(key); });
         return () => { active = false; presentation.cancel(); };
     }, [key, item, enabled]);
     return null;
 }
 
 export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance }) {
-    const job = useDiceTray(s => s.queue[0] ?? s.last);
+    const playerRoll = usePlay(s => playback ? s.playerRoll : null);
+    const job = useDiceTray(s => s.queue[0] ?? (playback && playerRoll ? null : s.last));
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
     const theme = job?.roll.appearance?.color ?? appearance.color;

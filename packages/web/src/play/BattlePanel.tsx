@@ -47,7 +47,7 @@ export function BattlePanel({ battle, watching, onBack, storyId }: { battle: Non
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
                     logOpen={false} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
-                <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
+                <CombatEvents key={selected?.item.key ?? 'table'} toolCallId={selected?.item.key} events={selected?.item.events ?? []} previous={selected?.before}
                     backgroundUrl={backgroundUrl}
                     logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}

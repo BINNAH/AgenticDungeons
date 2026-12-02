@@ -1,7 +1,7 @@
 /** A fixed battle formation. The event cursor moves; the combatants do not. */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { playSfx, type SoundName } from '../../audio/sfx';
-import { dismissDice, presentDice, useDiceTray } from '../../dice/presentation';
+import { clearThrow, dismissDice, presentDice, throwForTool, useDiceTray } from '../../dice/presentation';
 import { eventRoll } from '../../dice/rolls';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { CombatEvent } from '../../lib/types';
@@ -210,8 +210,9 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
+    toolCallId?: string;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
     backgroundUrl?: string | null;
@@ -286,8 +287,9 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const canAnimate = playing && diceEnabled && !reducedMotion && (completed.current || animate);
     const inBattleRoll = canAnimate && !diceOnly && phase === 'windup' && !!activeRoll;
     const finishRoll = useCallback(() => {
+        if (toolCallId) clearThrow(toolCallId);
         setPhase(motion ? 'travel' : 'impact');
-    }, [motion]);
+    }, [motion, toolCallId]);
     // Clear any lingering retained story tray once the user is watching the battlefield.
     useEffect(() => {
         if (diceOnly) return;
@@ -299,10 +301,14 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     useEffect(() => {
         if (!canAnimate || !diceOnly || phase !== 'windup' || !activeRoll) return;
         let active = true;
-        const presentation = presentDice(activeRoll);
-        void presentation.done.then(() => { if (active) setPhase(motion ? 'travel' : 'impact'); });
+        const gesture = cast.isMine(activeRoll.who) ? throwForTool(toolCallId) : undefined;
+        const presentation = presentDice(activeRoll, gesture);
+        void presentation.done.then(() => {
+            if (gesture) clearThrow(toolCallId);
+            if (active) setPhase(motion ? 'travel' : 'impact');
+        });
         return () => { active = false; presentation.cancel(); };
-    }, [canAnimate, diceOnly, phase, activeRoll, motion]);
+    }, [canAnimate, diceOnly, phase, activeRoll, motion, cast, toolCallId]);
     useEffect(() => {
         if (!playing || dice === 'off' || reducedMotion || (completed.current === false && !animate)) { finish(); return; }
         if (!beat) { finish(); return; }
@@ -417,6 +423,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         quick={dice === 'quick'}
                         confirm={battleRollAdvance === 'confirm'}
                         hidden={showLog}
+                        gesture={cast.isMine(activeRoll.who) ? throwForTool(toolCallId) : undefined}
                         onDone={finishRoll}
                     />
                 )}

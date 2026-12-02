@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { finishDice, minimizeDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
+import { clearThrow, finishDice, minimizeDice, presentDice, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
 import { eventRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
 
@@ -69,6 +69,21 @@ it('preserves authoritative faces across gentle, hard, diagonal, and edge-origin
             });
         }
     }
+});
+
+it('remembers a player swipe for its matching tool call until cleared or reset', () => {
+    const gesture: ThrowGesture = { origin: { x: .3, y: .7 }, direction: { x: .6, y: -.8 }, power: .75, spin: .2 };
+    rememberThrow('tool-1', gesture);
+    expect(throwForTool('tool-1')).toEqual(gesture);
+    expect(throwForTool('tool-1')).toEqual(gesture);
+    expect(throwForTool('tool-2')).toBeUndefined();
+    clearThrow('tool-2');
+    expect(throwForTool('tool-1')).toEqual(gesture);
+    clearThrow('tool-1');
+    expect(throwForTool('tool-1')).toBeUndefined();
+    rememberThrow('tool-3', gesture);
+    resetDice();
+    expect(throwForTool('tool-3')).toBeUndefined();
 });
 
 it('keeps throw input with its own presentation without modifying the roll', async () => {

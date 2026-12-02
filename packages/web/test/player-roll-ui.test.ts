@@ -1,16 +1,39 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { InitiativePrompt, PlayerRollPrompt } from '../src/lib/types';
+import { diceBackgrounds, diceThemes } from '../src/dice/themes';
+import type { DiceMode } from '../src/store/settings';
 
-const state = vi.hoisted(() => ({ playerRoll: null as PlayerRollPrompt | null, roll: vi.fn(), initiative: null as InitiativePrompt | null, rollInitiative: vi.fn() }));
+const state = vi.hoisted(() => ({
+    playerRoll: null as PlayerRollPrompt | null,
+    roll: vi.fn(),
+    initiative: null as InitiativePrompt | null,
+    rollInitiative: vi.fn(),
+    party: [] as { id: string; dice_appearance?: DiceAppearance }[],
+    dice: 'full' as DiceMode,
+    trayQueue: [] as unknown[],
+    animQueue: [] as string[],
+}));
 vi.mock('../src/store/play', () => ({ usePlay: (selector: (value: typeof state) => unknown) => selector(state) }));
+vi.mock('../src/store/settings', () => ({ useSettings: (selector: (value: { dice: DiceMode }) => unknown) => selector({ dice: state.dice }) }));
+vi.mock('../src/store/animation', () => ({ useAnimations: (selector: (value: { queue: string[] }) => unknown) => selector({ queue: state.animQueue }) }));
+vi.mock('../src/dice/presentation', () => ({
+    reducedDiceMotion: () => false,
+    rememberThrow: vi.fn(),
+    useDiceTray: (selector: (value: { queue: unknown[] }) => unknown) => selector({ queue: state.trayQueue }),
+}));
 vi.mock('../src/lib/socket', () => ({ socket: { playerId: 'alice' } }));
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 
 beforeEach(() => {
     state.playerRoll = { id: 'check', toolCallId: 'tool', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
     state.initiative = null;
+    state.party = [{ id: 'a', dice_appearance: { color: 'emerald', background: 'forest' } }];
+    state.dice = 'full';
+    state.trayQueue = [];
+    state.animQueue = [];
 });
 
 it('offers initiative in the story only for the owning player and shows server results', () => {
@@ -30,13 +53,35 @@ it('offers initiative in the story only for the owning player and shows server r
     expect(renderToStaticMarkup(createElement(InitiativeReady))).toBe('');
 });
 
-it('shows the requested check, dice, and an accessible roll button to its owner', () => {
+it('opens the swipeable dice modal with character style and an accessible roll button for its owner', () => {
     const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('dice-tray dice-tray-prompt is-mine');
+    expect(html).toContain(`--dice-body:${diceThemes.emerald.body}`);
+    expect(html).toContain(`--tray-rail:${diceBackgrounds.forest.rail}`);
+    expect(html).toContain('dice-throw-surface');
     expect(html).toContain('Perception check');
     expect(html).toContain('1d20 +2');
     expect(html).toContain('Your roll. The DM is waiting for you.');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
     expect(html).not.toContain('Roll needed to pass');
+});
+
+it('keeps the roll button accessible without a 3D throw stage when dice animations are off', () => {
+    state.dice = 'off';
+    const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('dice-tray dice-tray-prompt is-mine');
+    expect(html).not.toContain('dice-throw-surface');
+    expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
+});
+
+it('waits until any currently animating dice roll finishes before popping up the next prompt', () => {
+    state.animQueue = ['previous-roll'];
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+    state.animQueue = [];
+    state.trayQueue = [{ id: 1 }];
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+    state.trayQueue = [];
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toContain('dice-tray-prompt');
 });
 
 it.each([
@@ -53,10 +98,11 @@ it.each([
     expect(html).toContain('Roll dice');
 });
 
-it('shows spectators who is rolling without exposing a roll button', () => {
+it('shows spectators who is rolling without exposing a throw surface or roll button', () => {
     state.playerRoll!.playerId = 'bob';
     const html = renderToStaticMarkup(createElement(PlayerRoll));
     expect(html).toContain('Waiting for Aria to roll');
+    expect(html).not.toContain('dice-throw-surface');
     expect(html).not.toContain('<button');
 });
 

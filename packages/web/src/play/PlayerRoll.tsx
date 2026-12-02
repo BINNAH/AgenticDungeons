@@ -1,11 +1,18 @@
-import { useState } from 'react';
-import { IconSword } from '../components/icons';
+import { useEffect, useId, useState } from 'react';
+import { DEFAULT_DICE_APPEARANCE } from '@agentic-dungeons/engine/dice-appearance';
+import { IconChevronDown, IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
-import { Button } from '../components/ui';
 import { CheckTarget } from '../dice/CheckTarget';
+import type { ThrowGesture } from '../dice/gesture';
+import { reducedDiceMotion, rememberThrow, useDiceTray } from '../dice/presentation';
+import { diceAppearanceStyle } from '../dice/themes';
+import { ThrowSurface } from '../dice/ThrowSurface';
 import { socket } from '../lib/socket';
 import type { PlayerRollPrompt } from '../lib/types';
+import { useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
+import { useSettings } from '../store/settings';
+import '../dice/dice.css';
 
 /** Ready-up is part of the story too; watching the battle is never required to play. */
 export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } = {}) {
@@ -33,30 +40,94 @@ export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } 
     </section>;
 }
 
-/** Outside the scrolling transcript so a requested roll is reachable in either play view. */
+/** Opens the floating dice modal directly so the player can swipe or drag to roll. */
 export function PlayerRoll() {
     const prompt = usePlay(s => s.playerRoll);
-    return prompt ? <RollPrompt key={prompt.id} prompt={prompt} /> : null;
+    const trayBusy = useDiceTray(s => s.queue.length > 0);
+    const animBusy = useAnimations(s => s.queue.length > 0);
+    if (!prompt || trayBusy || animBusy) return null;
+    return <RollPrompt key={prompt.id} prompt={prompt} />;
 }
 
 function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
     const roll = usePlay(s => s.roll);
+    const party = usePlay(s => s.party);
+    const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
+    const [minimized, setMinimized] = useState(false);
+    const stageId = useId();
     const mine = !!prompt.playerId && prompt.playerId === socket.playerId;
+    const appearance = party?.find(c => c.id === prompt.characterId)?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
+    const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
+    const rollMode = /\bdisadvantage\b/i.test(prompt.dice) ? 'disadvantage' : /\badvantage\b/i.test(prompt.dice) ? 'advantage' : undefined;
+
+    useEffect(() => {
+        if (!showStage) return;
+        let active = true;
+        const warm = () => { void import('../dice/renderer').then(m => { if (active) m.prepareDiceAssets(appearance.color); }).catch(() => {}); };
+        const idle = typeof requestIdleCallback === 'function';
+        const token = idle ? requestIdleCallback(warm, { timeout: 500 }) : window.setTimeout(warm, 80);
+        return () => { active = false; if (idle) cancelIdleCallback(token); else clearTimeout(token); };
+    }, [showStage, appearance.color]);
+
+    const triggerRoll = (gesture?: ThrowGesture) => {
+        if (!mine || sent) return;
+        setSent(true);
+        rememberThrow(prompt.toolCallId, gesture);
+        roll(prompt.id);
+    };
+
     return (
-        <section aria-label="Requested dice roll" className="shrink-0 border-t border-gold/30 bg-gold/10 px-3 py-3">
-            {prompt.check && <div className="max-w-3xl mx-auto mb-3"><CheckTarget {...prompt.check} /></div>}
-            <div className="max-w-3xl mx-auto flex items-center gap-3 flex-wrap">
-                <span aria-hidden="true" className="text-3xl">🎲</span>
-                <div className="flex-1 min-w-0" role="status">
-                    <p className="text-sm text-ink"><strong>{prompt.name}</strong> · <span className="capitalize">{prompt.label}</span></p>
-                    <p className="text-xs text-dim mt-0.5">{prompt.dice}</p>
-                    <p className="text-xs text-gold mt-1">{mine ? 'Your roll. The DM is waiting for you.'
-                        : prompt.playerId ? `Waiting for ${prompt.name} to roll…` : `Waiting for ${prompt.name} to reconnect…`}</p>
+        <section
+            aria-label="Requested dice roll"
+            className={`dice-tray dice-tray-prompt${mine ? ' is-mine' : ' is-waiting'}${minimized ? ' is-minimized' : ''}`}
+            style={diceAppearanceStyle(appearance)}
+            data-dice-color={appearance.color}
+            data-dice-background={appearance.background}
+        >
+            <header className="dice-tray-heading">
+                <div>
+                    <span className="dice-tray-eyebrow">
+                        {mine ? (rollMode ? `Your roll · ${rollMode}` : 'Your roll')
+                            : prompt.playerId ? 'Waiting for roll' : 'Player away'}
+                    </span>
+                    <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
                 </div>
-                {mine && <Button disabled={sent} onClick={() => { setSent(true); roll(prompt.id); }}>
-                    {sent ? 'Rolling…' : 'Roll dice'}
-                </Button>}
+                <div className="dice-tray-controls">
+                    {mine && (
+                        <button type="button" className="dice-tray-roll-btn" disabled={sent} onClick={() => triggerRoll()}>
+                            {sent ? 'Rolling…' : 'Roll dice'}
+                        </button>
+                    )}
+                    {showStage && (
+                        <button
+                            type="button"
+                            onClick={() => setMinimized(m => !m)}
+                            aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}
+                            aria-expanded={!minimized}
+                            aria-controls={stageId}
+                        >
+                            {minimized ? 'Expand' : 'Minimize'}
+                            <IconChevronDown size={14} className={minimized ? 'dice-tray-chevron is-up' : 'dice-tray-chevron'} />
+                        </button>
+                    )}
+                </div>
+            </header>
+            {!minimized && prompt.check && <CheckTarget {...prompt.check} />}
+            {showStage && (
+                <div id={stageId} className="dice-tray-stage has-throw" hidden={minimized}>
+                    <div className="dice-tray-prompt-bed" aria-hidden="true" />
+                    {sent
+                        ? <span className="dice-tray-rolling">Rolling…</span>
+                        : <ThrowSurface onThrow={triggerRoll} empty />}
+                </div>
+            )}
+            <div className="dice-tray-prompt-footer" role="status">
+                <span className="dice-tray-prompt-dice">{prompt.dice}</span>
+                <span className="dice-tray-prompt-status">
+                    {mine ? (sent ? 'Rolling…' : 'Your roll. The DM is waiting for you.')
+                        : prompt.playerId ? `Waiting for ${prompt.name} to roll…` : `Waiting for ${prompt.name} to reconnect…`}
+                </span>
             </div>
         </section>
     );

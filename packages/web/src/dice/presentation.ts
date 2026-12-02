@@ -5,7 +5,23 @@ import type { ThrowGesture } from './gesture';
 export interface DicePresentation { id: number; roll: DiceRoll; gesture?: ThrowGesture }
 export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean }>(() => ({ queue: [], last: null, minimized: false }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
+let pendingThrow: { toolCallId: string; gesture: ThrowGesture } | null = null;
 let serial = 0;
+
+/** Remember a player's swipe/drag so the engine's resulting 3D dice throw uses it. */
+export function rememberThrow(toolCallId: string, gesture: ThrowGesture | undefined): void {
+    pendingThrow = gesture ? { toolCallId, gesture } : null;
+}
+
+/** Read the remembered swipe/drag for a matching tool call (StrictMode-safe until cleared). */
+export function throwForTool(toolCallId: string | undefined): ThrowGesture | undefined {
+    return toolCallId && pendingThrow?.toolCallId === toolCallId ? pendingThrow.gesture : undefined;
+}
+
+/** Clear the remembered swipe/drag once its tool call's roll finishes or is replaced. */
+export function clearThrow(toolCallId?: string): void {
+    if (!toolCallId || pendingThrow?.toolCallId === toolCallId) pendingThrow = null;
+}
 
 /** Release narration independently of the visible tray. No game actions are sent. */
 function settleDice(id: number, retain: boolean): void {
@@ -40,6 +56,7 @@ export function presentDice(roll: DiceRoll, gesture?: ThrowGesture) {
 
 export function resetDice(): void {
     for (const id of [...pending.keys()]) settleDice(id, false);
+    pendingThrow = null;
     useDiceTray.setState({ last: null, minimized: false });
 }
 

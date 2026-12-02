@@ -11,7 +11,7 @@ import { create } from 'zustand';
 import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
 import { TurnNarration } from '../audio/turn-narration';
 import { playSfx, unlockSfx } from '../audio/sfx';
-import { reducedDiceMotion, resetDice } from '../dice/presentation';
+import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
 import { skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
@@ -273,7 +273,11 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             }
             case 'player_roll':
-                if (msg.prompt) runningTool = msg.prompt.toolCallId;
+                if (msg.prompt) {
+                    runningTool = msg.prompt.toolCallId;
+                    const last = useDiceTray.getState().last;
+                    if (last) dismissDice(last.id);
+                }
                 set({ playerRoll: msg.prompt });
                 return;
             case 'initiative':
