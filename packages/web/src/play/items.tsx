@@ -386,7 +386,7 @@ export function StartLocationCard({ location, picture }: { location: StartLocati
 }
 
 /** Extract unique monsters with portraits from tool output lines like "- Goblin 1: HP 7, AC 15, CR 0.25". */
-function EnemyPortraitStrip({ text }: { text: string }) {
+function EnemyPortraitStrip({ text, overlay = false }: { text: string; overlay?: boolean }) {
     const portraits = usePlay(s => s.portraits);
     const [open, setOpen] = useState<number | null>(null);
     const seen = new Set<string>();
@@ -402,12 +402,20 @@ function EnemyPortraitStrip({ text }: { text: string }) {
     if (!found.length) return null;
     return (
         <>
-            <div className="mt-2.5 flex flex-wrap gap-3">
+            <div className={cx('flex', overlay
+                ? 'absolute inset-x-0 bottom-0 gap-2 overflow-x-auto overscroll-x-contain rounded-b-xl bg-linear-to-t from-black/70 to-transparent p-2 pt-5 sm:gap-3 sm:p-3 sm:pt-6'
+                : 'mt-2.5 flex-wrap gap-3')}>
                 {found.map((m, idx) => (
-                    <button key={m.key} type="button" onClick={() => setOpen(idx)} aria-label={`View ${m.label}'s portrait`}
-                        className="group flex flex-col overflow-hidden rounded-2xl bg-red-500/10 hover:bg-red-500/15 border border-red-500/25 hover:border-red-400/50 shadow-sm transition-colors cursor-zoom-in text-left w-32 sm:w-40">
-                        <img src={m.url} alt={m.label} className="w-32 h-32 sm:w-40 sm:h-40 object-cover block group-hover:scale-[1.02] transition-transform duration-200" draggable={false} />
-                        <span className="px-2.5 py-1.5 text-xs font-medium text-red-200 truncate">{m.label}</span>
+                    <button key={m.key} type="button" onClick={() => setOpen(idx)} aria-label={`View ${m.label}'s portrait`} title={m.label}
+                        className={cx('group relative flex shrink-0 flex-col overflow-hidden border hover:border-red-400/70 transition-colors cursor-zoom-in text-left', overlay
+                            ? 'w-[clamp(5rem,20cqw,7rem)] rounded-xl bg-surface border-red-400/50 shadow-lg shadow-black/50'
+                            : 'w-32 sm:w-40 rounded-2xl bg-red-500/10 hover:bg-red-500/15 border-red-500/25 shadow-sm')}>
+                        <img src={m.url} alt={m.label} className="w-full aspect-square object-cover block group-hover:scale-[1.02] transition-transform duration-200" draggable={false} />
+                        <span className={cx('text-xs font-medium text-red-200', overlay
+                            ? 'absolute inset-x-0 bottom-0 bg-linear-to-t from-black/95 via-black/70 to-transparent px-2 pb-1.5 pt-5 leading-tight'
+                            : 'px-2.5 py-1.5 truncate')}>
+                            <span className={overlay ? 'line-clamp-2 break-words' : undefined}>{m.label}</span>
+                        </span>
                     </button>
                 ))}
             </div>
@@ -427,8 +435,10 @@ function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
             title={<span>Arrived at <span className="text-gold font-display text-[14px]">{heading}</span></span>}
             details={<MarkdownText text={result.replace(/^##\s+.+\n?/m, '')} className="text-[13px] text-dim" />}
         >
-            {picture && <LocationPicture name={heading} url={picture} className="max-w-xl anim-fade-in" />}
-            <EnemyPortraitStrip text={result} />
+            <div className="@container relative max-w-xl">
+                {picture && <LocationPicture name={heading} url={picture} className="anim-fade-in" />}
+                <EnemyPortraitStrip text={result} overlay={!!picture} />
+            </div>
         </ToolShell>
     );
 }
