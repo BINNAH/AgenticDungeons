@@ -37,7 +37,7 @@ export function ThrowSurface({ onThrow, empty = false, showHint = true }: {
         });
     };
     return <div className={`dice-throw-surface${touch ? ' is-touching' : ''}`} role="button" tabIndex={0}
-        aria-label="Throw dice: swipe or drag and release, or press Enter" onContextMenu={event => event.preventDefault()}
+        aria-label="Throw dice: flick and release, or press Enter" onContextMenu={event => event.preventDefault()}
         onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0 || drag.current) return;
             event.preventDefault(); unlockSfx();
