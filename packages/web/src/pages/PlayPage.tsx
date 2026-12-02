@@ -54,6 +54,7 @@ function TableSettings({ onClose }: { onClose: () => void }) {
                     {Object.entries(diceThemes).map(([key, theme]) => <option key={key} value={key}>{theme.name}</option>)}
                 </select>
             ))}
+            <div className="pt-3"><a href="/diceroll" target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">Open dice playground ↗</a></div>
             {campaignId && <div className="pt-3"><Link to={`/campaigns/${campaignId}`} className="text-xs text-accent hover:underline">Campaign settings (party, narrator voice) →</Link></div>}
         </Modal>
     );

@@ -68,7 +68,9 @@ interface RendererOptions {
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
 
-export function createDiceRenderer(container: HTMLElement, options: RendererOptions): () => void {
+export interface DiceRenderer { dispose(): void; finish(): void }
+
+export function createDiceRenderer(container: HTMLElement, options: RendererOptions): DiceRenderer {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     try { return initializeRenderer(renderer, container, options); }
     catch (error) {
@@ -77,7 +79,7 @@ export function createDiceRenderer(container: HTMLElement, options: RendererOpti
     }
 }
 
-function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElement, options: RendererOptions): () => void {
+function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElement, options: RendererOptions): DiceRenderer {
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -113,7 +115,8 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     container.appendChild(renderer.domElement);
     renderer.domElement.setAttribute('aria-hidden', 'true');
     const resize = () => {
-        const w = Math.max(1, container.clientWidth), h = Math.max(1, container.clientHeight);
+        const w = container.clientWidth, h = container.clientHeight;
+        if (!w || !h) return; // Minimized trays keep their settled canvas and camera.
         const halfHeight = Math.max(2.8, (width + 1) / (w / h) / 2);
         Object.assign(camera, { left: -halfHeight * w / h, right: halfHeight * w / h, top: halfHeight, bottom: -halfHeight, near: .1, far: 50 });
         camera.updateProjectionMatrix(); renderer.setSize(w, h); renderer.render(scene, camera);
@@ -157,7 +160,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const lost = (event: Event) => { event.preventDefault(); options.onError(); };
     renderer.domElement.addEventListener('webglcontextlost', lost);
     animation = requestAnimationFrame(animate);
-    return () => {
+    const dispose = () => {
         disposed = true; cancelAnimationFrame(animation); observer.disconnect();
         renderer.domElement.removeEventListener('webglcontextlost', lost);
         scene.traverse(object => {
@@ -168,4 +171,5 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
         });
         light.shadow.dispose(); renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
     };
+    return { dispose, finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + options.duration); } } };
 }

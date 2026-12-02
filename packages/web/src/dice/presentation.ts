@@ -2,32 +2,39 @@ import { create } from 'zustand';
 import type { DiceRoll } from './rolls';
 
 export interface DicePresentation { id: number; roll: DiceRoll }
-export const useDiceTray = create<{ queue: DicePresentation[] }>(() => ({ queue: [] }));
+export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean }>(() => ({ queue: [], last: null, minimized: false }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
 let serial = 0;
 
-/** Canceling/finishing only releases presentation; it never sends a game action. */
-export function finishDice(id: number): void {
+/** Release narration independently of the visible tray. No game actions are sent. */
+function settleDice(id: number, retain: boolean): void {
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
     clearTimeout(entry.timer);
-    useDiceTray.setState(s => ({ queue: s.queue.filter(job => job.id !== id) }));
+    useDiceTray.setState(s => ({ queue: s.queue.filter(job => job.id !== id),
+        last: retain ? s.queue.find(job => job.id === id) ?? s.last : s.last }));
     entry.resolve();
 }
+
+/** Keep the same presentation object mounted, including its landed 3D canvas. */
+export function finishDice(id: number): void { settleDice(id, true); }
+
+export function minimizeDice(minimized: boolean): void { useDiceTray.setState({ minimized }); }
 
 export function presentDice(roll: DiceRoll) {
     const id = ++serial;
     const done = new Promise<void>(resolve => {
         // A missing canvas or an unmounted view must never hold narration forever.
-        pending.set(id, { resolve, timer: setTimeout(() => finishDice(id), 15_000) });
+        pending.set(id, { resolve, timer: setTimeout(() => settleDice(id, false), 15_000) });
     });
-    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll }] }));
-    return { done, cancel: () => finishDice(id) };
+    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll }], minimized: false }));
+    return { done, cancel: () => settleDice(id, false) };
 }
 
 export function resetDice(): void {
-    for (const id of [...pending.keys()]) finishDice(id);
+    for (const id of [...pending.keys()]) settleDice(id, false);
+    useDiceTray.setState({ last: null, minimized: false });
 }
 
 export function reducedDiceMotion(): boolean {

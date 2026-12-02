@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { playDiceImpact, playSfx } from '../audio/sfx';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { finishDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
+import { finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, useDiceTray, type DicePresentation } from './presentation';
+import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
 import './dice.css';
 
@@ -24,8 +25,8 @@ function SkillRollPlayback() {
     return null;
 }
 
-export function DiceTray() {
-    const job = useDiceTray(s => s.queue[0]);
+export function DiceTray({ playback = true }: { playback?: boolean }) {
+    const job = useDiceTray(s => s.queue[0] ?? s.last);
     const mode = useSettings(s => s.dice);
     useEffect(() => {
         if (mode === 'off') resetDice();
@@ -36,7 +37,7 @@ export function DiceTray() {
         media.addEventListener('change', update);
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
-    return <><SkillRollPlayback />{job && mode !== 'off' && <TrayRoll key={job.id} job={job} />}</>;
+    return <>{playback && <SkillRollPlayback />}{job && mode !== 'off' && <TrayRoll key={job.id} job={job} />}</>;
 }
 
 function TrayRoll({ job }: { job: DicePresentation }) {
@@ -44,12 +45,15 @@ function TrayRoll({ job }: { job: DicePresentation }) {
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode, diceTheme: theme }] = useState(useSettings.getState);
     const canvas = useRef<HTMLDivElement>(null);
+    const skip = useRef<() => void>(() => {});
+    const minimized = useDiceTray(s => s.minimized);
+    const stageId = useId();
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const natural = roll.values[roll.kept];
     useEffect(() => {
         let disposed = false, landed = false;
-        let cleanup: (() => void) | undefined;
+        let renderer: DiceRenderer | undefined;
         const timers: ReturnType<typeof setTimeout>[] = [];
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
         const land = () => {
@@ -63,32 +67,45 @@ function TrayRoll({ job }: { job: DicePresentation }) {
             later(() => finishDice(job.id), quick ? 650 : 1150);
         };
         const fail = (error?: unknown) => {
-            if (disposed || landed) return;
+            if (disposed) return;
             if (error) console.warn('3D dice unavailable; showing the roll directly.', error);
-            cleanup?.(); cleanup = undefined;
+            renderer?.dispose(); renderer = undefined;
             setFallback(true); land();
+        };
+        skip.current = () => {
+            if (disposed) return;
+            renderer?.finish();
+            if (!renderer) setFallback(true);
+            landed = true;
+            timers.forEach(clearTimeout);
+            setPhase('outcome');
+            finishDice(job.id);
         };
         if (reducedDiceMotion()) { finishDice(job.id); return; }
         // Loading/GPU failures fall back to readable results, never a stuck roll.
-        later(fail, 5000);
+        later(() => { if (!landed) fail(); }, 5000);
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
-            cleanup = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme,
+            renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme,
                 duration: mode === 'quick' ? 650 : 1650, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
-        return () => { disposed = true; timers.forEach(clearTimeout); cleanup?.(); };
+        return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, natural]);
     const revealed = phase !== 'rolling';
     const total = phase === 'total' || phase === 'outcome';
     return (
-        <section className={`dice-tray${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
+        <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
             aria-label={`${roll.who} · ${roll.label}`}>
             <header className="dice-tray-heading">
                 <div><span className="dice-tray-eyebrow">{roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
                     <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>
-                <button type="button" onClick={() => finishDice(job.id)} aria-label="Skip dice animation">Skip <span aria-hidden="true">↗</span></button>
+                <div className="dice-tray-controls">
+                    {phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
+                    <button type="button" onClick={() => minimizeDice(!minimized)} aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}
+                        aria-expanded={!minimized} aria-controls={stageId}>{minimized ? 'Expand' : 'Minimize'} <span aria-hidden="true">{minimized ? '⌃' : '⌄'}</span></button>
+                </div>
             </header>
-            <div className="dice-tray-stage">
+            <div id={stageId} className="dice-tray-stage" hidden={minimized}>
                 <div className="dice-tray-canvas" ref={canvas} />
                 {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
                 {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { Quaternion } from 'three';
 import { faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
+import { finishDice, minimizeDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
 import { eventRoll, skillRoll } from '../src/dice/rolls';
 
 afterEach(() => { resetDice(); vi.useRealTimers(); });
@@ -85,4 +85,37 @@ it('releases each presentation exactly once on skip, cancellation, reset, or tim
     await vi.advanceTimersByTimeAsync(15_000); await third.done;
     expect(useDiceTray.getState().queue).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+});
+
+it('releases narration while retaining the same landed presentation until the user minimizes it', async () => {
+    vi.useFakeTimers();
+    const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [18], kept: 0 });
+    const job = useDiceTray.getState().queue[0];
+    finishDice(job.id);
+    await presentation.done;
+    expect(useDiceTray.getState().queue).toEqual([]);
+    expect(useDiceTray.getState().last).toBe(job);
+    // The player's effect cleans up after narration is released; this must not hide the tray.
+    presentation.cancel();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useDiceTray.getState().last).toBe(job);
+    expect(useDiceTray.getState().minimized).toBe(false);
+    minimizeDice(true);
+    expect(useDiceTray.getState()).toMatchObject({ minimized: true, last: job, queue: [] });
+    minimizeDice(false);
+    expect(useDiceTray.getState().last).toBe(job);
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it('opens the next roll after minimization and clears retained dice when leaving the session', async () => {
+    const roll = { who: 'Aria', label: 'Perception', values: [18], kept: 0 };
+    const first = presentDice(roll);
+    const job = useDiceTray.getState().queue[0];
+    finishDice(job.id); await first.done;
+    minimizeDice(true);
+    const second = presentDice({ ...roll, values: [1] });
+    expect(useDiceTray.getState().minimized).toBe(false);
+    expect(useDiceTray.getState().queue[0].roll.values).toEqual([1]);
+    resetDice(); await second.done;
+    expect(useDiceTray.getState()).toEqual({ queue: [], last: null, minimized: false });
 });

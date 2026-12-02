@@ -14,6 +14,7 @@ import { browserPlayer } from './store/play';
 
 // The play screen (chat, markdown, combat) loads on demand; the lobby stays light.
 const PlayPage = lazy(() => import('./pages/PlayPage').then(m => ({ default: m.PlayPage })));
+const DiceRollPage = lazy(() => import('./pages/DiceRollPage').then(m => ({ default: m.DiceRollPage })));
 
 function Loading() {
     return <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>;
@@ -24,6 +25,7 @@ function Routes() {
     const me = useApp(s => s.me);
     const meLoading = useApp(s => s.meLoading);
     let m: Record<string, string> | null;
+    if (match('/diceroll', path)) return <Suspense fallback={<Loading />}><DiceRollPage /></Suspense>;
     if (match('/characters/new', path)) return <NewCharacterPage campaignId={query.get('campaign')} />;
     if ((m = match('/characters/:id', path))) return <CharacterPage key={m.id} id={m.id} />;
     // Everything past the first screen is played as someone: choose first, then carry on.
@@ -36,10 +38,14 @@ function Routes() {
 }
 
 export function App() {
+    const { path } = useLocation();
+    const playground = !!match('/diceroll', path);
     const loadStatus = useApp(s => s.loadStatus);
     const loadMe = useApp(s => s.loadMe);
 
     useEffect(() => {
+        // A directly opened dice playground needs no server or player connection.
+        if (playground) return;
         socket.connect();
         void loadStatus();
         void loadMe();
@@ -47,14 +53,18 @@ export function App() {
         const unlock = () => browserPlayer.unlock();
         window.addEventListener('pointerdown', unlock, { once: true });
         window.addEventListener('keydown', unlock, { once: true });
-    }, [loadStatus, loadMe]);
+        return () => {
+            window.removeEventListener('pointerdown', unlock);
+            window.removeEventListener('keydown', unlock);
+        };
+    }, [loadStatus, loadMe, playground]);
 
     return (
         <>
             <Routes />
             <Toasts />
             <ConfirmHost />
-            <ServerControlHost />
+            {!playground && <ServerControlHost />}
         </>
     );
 }
