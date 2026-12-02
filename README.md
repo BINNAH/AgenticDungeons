@@ -42,8 +42,10 @@ npm run build            # the web UI
 npm start                # http://localhost:3500 — API at /api, WebSocket at /ws
 ```
 
-When you open the app at **localhost on the server computer**, **Restart server**
-in the top bar reloads server code and `.env` settings. The page waits for the
+Open the app at **localhost on the server computer**, or at its **local IP
+address from a phone on the same network**. **Restart server** on the home and
+campaigns pages reloads server code and `.env` settings. Devices on the local
+network can use this control; public internet clients cannot. The page waits for the
 new process and refreshes automatically; other players reconnect to their
 tables. Saved campaigns and characters remain in place. Finish or stop an
 active DM turn before restarting, and save any unfinished form edits.
