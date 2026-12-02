@@ -27,7 +27,7 @@ interface ListContext {
 
 function Footer({ context }: { context?: ListContext }) {
     return (
-        <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
+        <div className="transcript-footer max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
             {context?.holding ? (
                 <div className="flex items-center gap-2 text-xs text-dim py-2 animate-pulse"><IconSword size={13} /> Waiting for the dice…</div>
             ) : context?.thinking ? (
@@ -130,7 +130,7 @@ export function Transcript({ onOpenEncounter }: {
         <div className="relative flex-1 min-h-0">
             <Virtuoso
                 ref={list}
-                className="h-full"
+                className="h-full overscroll-contain"
                 data={visible}
                 context={context}
                 computeItemKey={(_, item) => item.key}
@@ -139,9 +139,9 @@ export function Transcript({ onOpenEncounter }: {
                 followOutput={() => (stick.current ? 'smooth' : false)}
                 totalListHeightChanged={() => { if (stick.current) toBottom(); }}
                 atBottomStateChange={bottom => { if (bottom) restick(); }}
-                atBottomThreshold={120}
+                atBottomThreshold={12}
                 increaseViewportBy={{ top: 800, bottom: 400 }}
-                itemContent={(_, item) => <div className="max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
+                itemContent={(_, item) => <div className="transcript-item max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
                     {item.kind === 'encounter' ? <EncounterCard encounter={item}
                         onOpen={() => {
                             unstick();
@@ -154,7 +154,7 @@ export function Transcript({ onOpenEncounter }: {
                 <button
                     type="button"
                     onClick={() => { restick(); toBottom('smooth'); }}
-                    className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised"
+                    className="transcript-latest absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised"
                 >
                     <IconChevronDown size={14} /> Latest
                 </button>

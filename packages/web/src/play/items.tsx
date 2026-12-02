@@ -43,10 +43,10 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
 }) {
     const [open, setOpen] = useState(false);
     const url = item.portraitUrl ?? portraitUrl;
-    const avatar = <Avatar name={item.speaker} url={url} size="lg" className="sm:w-14 sm:h-14" />;
+    const avatar = <Avatar name={item.speaker} url={url} size="lg" className="chat-portrait sm:w-14 sm:h-14" />;
     return (
         <>
-            <div className={cx('flex gap-3 items-end', mine && 'flex-row-reverse')}>
+            <div className={cx('chat-player flex gap-3 items-end', mine && 'flex-row-reverse')}>
                 {url ? (
                     <button type="button" onClick={() => setOpen(true)} aria-label={`View ${item.speaker}'s portrait`}
                         className="shrink-0 rounded-full cursor-zoom-in transition-opacity hover:opacity-90">
@@ -60,7 +60,7 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
                         <VoiceSettingsButton speaker={item.speaker} />
                     </div>
                     <div className={cx(
-                        'px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
+                        'chat-player-text px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
                         mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-br-md' : 'bg-surface2 border border-line rounded-bl-md',
                     )}>
                         {item.text}
@@ -148,7 +148,7 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
     const [open, setOpen] = useState(false);
     return (
         <>
-            <div className="group/dialogue flex items-start gap-3.5 rounded-2xl bg-surface border border-gold/20 px-4 py-3.5 shadow-sm">
+            <div className="chat-dialogue group/dialogue flex items-start gap-3.5 rounded-2xl bg-surface border border-gold/20 px-4 py-3.5 shadow-sm">
                 {portraitUrl ? (
                     <button
                         type="button"
@@ -159,17 +159,17 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
                         <img
                             src={portraitUrl}
                             alt={speaker}
-                            className="w-12 h-12 sm:w-14 sm:h-14 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
+                            className="chat-portrait w-12 h-12 sm:w-14 sm:h-14 object-cover block group-hover:scale-[1.03] transition-transform duration-200"
                             loading="lazy"
                             draggable={false}
                         />
                     </button>
                 ) : (
-                    <Avatar name={speaker} size="lg" tone="dm" className="sm:w-14 sm:h-14" />
+                    <Avatar name={speaker} size="lg" tone="dm" className="chat-portrait sm:w-14 sm:h-14" />
                 )}
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <div className="font-display text-[14px] font-semibold tracking-wide text-gold leading-tight truncate">
+                        <div className="chat-message-heading font-display text-[14px] font-semibold tracking-wide text-gold leading-tight truncate">
                             {speaker}
                         </div>
                         {direction && (
@@ -217,7 +217,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
             {showHeader && (
                 <div className={cx('flex items-center gap-2.5 px-1', thinkingOpen ? 'mb-1.5' : startsWithDialogue ? 'mb-2' : 'mb-1.5')}>
                     {showDmLabel && (
-                        <span className="font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
+                        <span className="chat-message-heading font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
                     )}
                     {thinking && (
                         <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={() => setThinkingOpen(o => !o)} />
@@ -464,7 +464,7 @@ export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, {
                 {animating ? <p className="py-2 text-xs text-dim">Playing on the battlefield…</p>
                     : outcomes.length > 0 && <div className="group/dialogue flex items-start gap-2 border-l-2 border-gold/30 pl-3 py-1">
                         <ol aria-label="Combat outcomes" className="min-w-0 flex-1 space-y-1.5">
-                            {outcomes.map(line => <li key={line.key} className={cx('flex items-start gap-2 text-[15px] leading-relaxed break-words',
+                            {outcomes.map(line => <li key={line.key} className={cx('chat-combat-outcome flex items-start gap-2 text-[15px] leading-relaxed break-words',
                                 line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : 'text-ink')}>
                                 <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />
                                 <span>{line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}</span>

@@ -153,6 +153,23 @@
     .battle-field { padding-top: 62px; }
     .battle-log-view { padding-top: 66px; }
 }
+/* The mobile chat shares the available height, so size the formation to its pane. */
+@container play-stage (max-height: 500px) {
+    .battle-field { gap: 4px; }
+    .battle-unit { padding-bottom: 0; }
+    .battle-overhead { height: 20px; }
+    .battle-name { height: 12px; margin-top: 5px; font-size: 9px; -webkit-line-clamp: 1; }
+    .battle-health > span { margin-top: 2px; font-size: 8px; line-height: 1; }
+    .battle-condition { margin-top: 2px; font-size: 7px; line-height: 1; }
+    .battle-stage.is-initiative .battle-overhead { height: 34px; }
+}
+@container play-stage (max-height: 380px) {
+    .battle-field { --unit-size: 36px; gap: 2px; padding-bottom: 4px; }
+    .battle-side-label { display: none; }
+    .battle-overhead { height: 16px; }
+    .battle-name { margin-top: 3px; }
+    .battle-center:has(> .sr-only) { min-height: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
     .battle-piece { transform: none !important; transition: none; }
     .battle-projectile, .battle-burst { display: none; }
