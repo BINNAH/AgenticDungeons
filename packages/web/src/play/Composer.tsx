@@ -91,28 +91,25 @@ export function Composer({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="play-composer shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
-            <div className="max-w-3xl mx-auto">
+            <div className="max-w-3xl mx-auto grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
                 {dm && !dm.ready && (
-                    <div className="mb-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
+                    <div className="col-span-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                         No DM model is set up, so nobody will answer. {dm.hint}
                     </div>
                 )}
-                <div className="flex items-center gap-2 mb-1.5 text-[11px] text-dim min-h-5">
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {me.length ? (
-                            <>
-                                <span className="flex -space-x-1.5">{me.map(c => <Avatar key={c.id} name={c.name} url={c.portraitUrl} size="xs" className="border-bg" />)}</span>
-                                <span className="truncate">as <span className="text-ink font-medium">{me.map(c => c.name).join(' & ')}</span></span>
-                            </>
-                        ) : (
-                            <span className="truncate">Watching</span>
-                        )}
-                    </span>
-                    <span className="flex-1" />
-                    {waitingOn && <span className="truncate text-right">Waiting for <span className="text-sky-300">{waitingOn.name}</span></span>}
+                {waitingOn && <div className="col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
+                <div className="flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim sm:w-20">
+                    {me.length ? (
+                        <>
+                            <span className="flex flex-wrap justify-center gap-1">{me.map(c => <Avatar key={c.id} name={c.name} url={c.portraitUrl} size="md" className="border-bg" />)}</span>
+                            <span className="w-full truncate" title={`as ${me.map(c => c.name).join(' & ')}`}>as <span className="text-ink font-medium">{me.map(c => c.name).join(' & ')}</span></span>
+                        </>
+                    ) : (
+                        <span>Watching</span>
+                    )}
                 </div>
                 <div className={cx(
-                    'rounded-2xl border bg-surface px-2 py-1.5 transition-colors',
+                    'min-w-0 rounded-2xl border bg-surface px-2 py-1.5 transition-colors',
                     myTurn ? 'border-sky-400/60 turn-glow' : 'border-line focus-within:border-sky-400/40',
                 )}>
                     <div className="flex items-end gap-2">
@@ -160,7 +157,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                     </div>
                 </div>
                 {(voiceHelp || voiceStatus) && (
-                    <div className="px-2 pt-1.5 text-xs text-dim">
+                    <div className="col-start-2 px-2 text-xs text-dim">
                         <div className="flex items-center gap-2">
                             <p role="status" className="flex-1 min-w-0">{dictation.hint ?? voiceStatus ?? 'Tap the mic, speak, then tap again to review and send.'}</p>
                             {dictation.active && <button type="button" onClick={dictation.cancel}
