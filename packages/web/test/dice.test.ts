@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { Quaternion, Vector3 } from 'three';
-import { centeredDice, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
+import { OrthographicCamera, Quaternion, Vector3 } from 'three';
+import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
 import { finishDice, minimizeDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
 import { eventRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
@@ -8,24 +8,32 @@ import type { ThrowGesture } from '../src/dice/gesture';
 afterEach(() => { resetDice(); vi.useRealTimers(); });
 const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 
-it('centers single and paired dice with every authoritative face upright and readable throughout the transition', () => {
+it('enlarges and centers all result faces square to the camera with upright numerals and no floor or dice overlap', () => {
+    const camera = new OrthographicCamera();
+    camera.position.set(0, 12, 6); camera.lookAt(0, .3, 0);
+    const forward = camera.getWorldDirection(new Vector3()).negate();
+    const screenUp = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     for (let value = 1; value <= 20; value++) {
         for (const values of [[value], [value, 21 - value]]) {
-            const centered = centeredDice(values);
+            const centered = centeredDice(values, camera.quaternion);
             expect(centered.positions.reduce((x, p) => x + p.x, 0)).toBeCloseTo(0);
-            if (values.length === 2) expect(centered.positions[0].distanceTo(centered.positions[1])).toBeGreaterThan(DIE_RADIUS * 2);
+            if (values.length === 2) expect(centered.positions[0].distanceTo(centered.positions[1])).toBeGreaterThan(DIE_RADIUS * DICE_REVEAL_SCALE * 2);
             const recording = simulateThrow(values, 6, random(value));
             values.forEach((result, i) => {
                 const face = numbers.indexOf(result);
                 const normal = normals[face];
                 const up = vertices[faces[face][0]].clone().addScaledVector(normal, -vertices[faces[face][0]].dot(normal)).normalize();
-                expect(up.applyQuaternion(centered.rotations[i]).distanceTo(new Vector3(0, 0, -1))).toBeLessThan(.00001);
+                expect(up.applyQuaternion(centered.rotations[i]).distanceTo(screenUp)).toBeLessThan(.00001);
+                expect(normal.clone().applyQuaternion(centered.rotations[i]).dot(forward)).toBeCloseTo(1, 8);
+                expect(centered.positions[i].clone().sub(new Vector3(0, .3, 0)).dot(screenUp)).toBeCloseTo(0, 8);
                 const rotation = recording.frames.at(-1)!.rotations[i].clone().multiply(recording.orientations[i]);
                 for (const t of [0, .25, .5, .75, 1]) {
-                    expect(normal.clone().applyQuaternion(rotation.clone().slerp(centered.rotations[i], t)).y).toBeGreaterThan(.98);
+                    expect(normal.clone().applyQuaternion(rotation.clone().slerp(centered.rotations[i], t)).dot(forward)).toBeGreaterThan(.85);
                 }
                 for (const vertex of vertices) {
-                    expect(vertex.clone().applyQuaternion(centered.rotations[i]).add(centered.positions[i]).y).toBeGreaterThan(-.00001);
+                    const point = vertex.clone().applyQuaternion(centered.rotations[i]).multiplyScalar(DICE_REVEAL_SCALE).add(centered.positions[i]);
+                    expect(point.y).toBeGreaterThan(0);
+                    expect(Math.abs(point.x)).toBeLessThan(3);
                 }
             });
         }

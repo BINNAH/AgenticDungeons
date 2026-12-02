@@ -59,14 +59,14 @@ export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onT
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
     return <>{playback && <SkillRollPlayback />}{mode !== 'off' && (job
-        ? <TrayRoll key={job.id} job={job} onThrow={!pending ? onThrow : undefined} />
+        ? <TrayRoll key={job.id} job={job} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
-            <div className="dice-tray-stage"><ThrowSurface onThrow={onThrow} empty /></div>
+            <div className="dice-tray-stage has-throw"><ThrowSurface onThrow={onThrow} empty /></div>
         </section>)}</>;
 }
 
-function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?: ThrowGesture) => void }) {
+function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode, diceTheme: theme }] = useState(useSettings.getState);
@@ -134,7 +134,7 @@ function TrayRoll({ job, onThrow }: { job: DicePresentation; onThrow?: (gesture?
                 </div>
             </header>
             {dc !== undefined && roll.modifier !== undefined && <CheckTarget dc={Number(dc)} modifier={roll.modifier} />}
-            <div id={stageId} className="dice-tray-stage" hidden={minimized}>
+            <div id={stageId} className={`dice-tray-stage${interactive ? ' has-throw' : ''}`} hidden={minimized}>
                 <div className="dice-tray-canvas" ref={canvas} />
                 {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
                 {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>

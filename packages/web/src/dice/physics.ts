@@ -45,12 +45,18 @@ export function orientResult(landed: Quaternion, value: number): Quaternion {
 export interface DiceFrame { positions: Vector3[]; rotations: Quaternion[]; impact: number }
 export interface DiceThrow { frames: DiceFrame[]; orientations: Quaternion[]; width: number; depth: number }
 
-/** A presentation pose: the same result face stays up, with its numeral upright. */
-export function centeredDice(values: number[]): DiceFrame {
-    const upright = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 0, -1), new Vector3(0, 1, 0));
+export const DICE_REVEAL_SCALE = 1.35;
+
+/** Lift the results clear of the felt, facing the orthographic camera exactly. */
+export function centeredDice(values: number[], cameraRotation: Quaternion): DiceFrame {
+    const forward = new Vector3(0, 0, 1).applyQuaternion(cameraRotation);
+    const right = new Vector3(1, 0, 0).applyQuaternion(cameraRotation);
+    const height = DIE_RADIUS * DICE_REVEAL_SCALE + .08;
+    // Stay on the camera's center line as the dice lift and grow.
+    const center = new Vector3(0, .3, 0).addScaledVector(forward, (height - .3) / forward.y);
     return {
-        positions: values.map((_, i) => new Vector3((i - (values.length - 1) / 2) * 2.4, FACE_HEIGHT, .25)),
-        rotations: values.map(value => new Quaternion().setFromRotationMatrix(upright.clone().multiply(basis(numbers.indexOf(value)).invert()))),
+        positions: values.map((_, i) => center.clone().addScaledVector(right, (i - (values.length - 1) / 2) * 2.2 * DICE_REVEAL_SCALE)),
+        rotations: values.map(value => cameraRotation.clone().multiply(new Quaternion().setFromRotationMatrix(basis(numbers.indexOf(value)).invert()))),
         impact: 0,
     };
 }

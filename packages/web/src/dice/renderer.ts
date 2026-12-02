@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { centeredDice, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
+import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
 import { diceThemes, type DiceTheme } from './themes';
 import type { ThrowGesture } from './gesture';
 import { faceAtlas, faceUvs } from './face-atlas';
@@ -12,7 +12,7 @@ function faceTexture(theme: DiceTheme): THREE.CanvasTexture {
     return texture;
 }
 
-function makeDie(theme: DiceTheme, texture: THREE.Texture): THREE.Group {
+function makeDie(theme: DiceTheme, texture: THREE.Texture, value: number) {
     const group = new THREE.Group();
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(DIE_RADIUS, 0),
         new THREE.MeshStandardMaterial({ color: diceThemes[theme].ink, metalness: .55, roughness: .35 }));
@@ -28,10 +28,26 @@ function makeDie(theme: DiceTheme, texture: THREE.Texture): THREE.Group {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.computeVertexNormals();
     const material = new THREE.MeshStandardMaterial({ map: texture, metalness: .1, roughness: .48 });
-    const mesh = new THREE.Mesh(geometry, material);
+    const highlight = material.clone();
+    highlight.emissive.set('#ffffff'); highlight.emissiveMap = texture; highlight.emissiveIntensity = 0;
+    const resultFace = numbers.indexOf(value), offset = resultFace * 3;
+    if (offset) geometry.addGroup(0, offset, 0);
+    geometry.addGroup(offset, 3, 1);
+    if (offset < 57) geometry.addGroup(offset + 3, 57 - offset, 0);
+    const mesh = new THREE.Mesh(geometry, [material, highlight]);
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
-    return group;
+    // A narrow gold rim identifies the kept face without obscuring its numeral.
+    const face = faces[resultFace];
+    const center = face.reduce((v, index) => v.add(vertices[index]), new THREE.Vector3()).divideScalar(3);
+    const ring = [.035, .085].map(inset => face.map(index => vertices[index].clone().lerp(center, inset).addScaledVector(normals[resultFace], .01)));
+    const border = new THREE.BufferGeometry().setFromPoints(face.flatMap((_, i) => {
+        const next = (i + 1) % 3;
+        return [ring[0][i], ring[0][next], ring[1][next], ring[0][i], ring[1][next], ring[1][i]];
+    }));
+    const outline = new THREE.MeshBasicMaterial({ color: '#f4cd84', transparent: true, opacity: 0, depthWrite: false });
+    group.add(new THREE.Mesh(border, outline));
+    return { group, material, highlight, outline, core: core.material };
 }
 
 let feltCanvas: HTMLCanvasElement | undefined;
@@ -120,7 +136,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const aspect = Math.max(1, container.clientWidth / Math.max(1, container.clientHeight));
     const width = Math.max(6, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
     const recording = simulateThrow(options.values, width, Math.random, options.gesture);
-    const centered = centeredDice(options.values);
+    const centered = centeredDice(options.values, camera.quaternion);
     const resting = recording.frames.at(-1)!;
     const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));
     const { depth } = recording;
@@ -140,11 +156,11 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     light.shadow.bias = -.001; light.shadow.normalBias = .025; scene.add(light);
     const fill = new THREE.DirectionalLight('#84bbf6', 1.8); fill.position.set(5, 3, -4); scene.add(fill);
     const texture = faceTexture(options.theme);
-    const dice = options.values.map((_, i) => {
-        const die = makeDie(options.theme, texture);
-        die.position.copy(recording.frames[0].positions[i]);
-        die.quaternion.copy(recording.frames[0].rotations[i]).multiply(recording.orientations[i]);
-        scene.add(die); return die;
+    const dice = options.values.map((value, i) => {
+        const die = makeDie(options.theme, texture, value);
+        die.group.position.copy(recording.frames[0].positions[i]);
+        die.group.quaternion.copy(recording.frames[0].rotations[i]).multiply(recording.orientations[i]);
+        scene.add(die.group); return die;
     });
     container.appendChild(renderer.domElement);
     renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -168,16 +184,23 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
             const cursor = progress * (recording.frames.length - 1);
             const index = Math.floor(cursor), fraction = cursor - index;
             const frame = recording.frames[index], next = recording.frames[Math.min(index + 1, recording.frames.length - 1)];
-            dice.forEach((die, i) => {
+            dice.forEach(({ group: die }, i) => {
                 die.position.copy(frame.positions[i]).lerp(next.positions[i], fraction);
                 die.quaternion.copy(frame.rotations[i]).slerp(next.rotations[i], fraction).multiply(recording.orientations[i]);
             });
             const centering = Math.max(0, Math.min(1, (now - start - centerStart) / options.centerDuration));
             if (centering > 0) {
                 const eased = centering * centering * (3 - 2 * centering);
-                dice.forEach((die, i) => {
+                dice.forEach(({ group: die, material, highlight, outline, core }, i) => {
                     die.position.copy(resting.positions[i]).lerp(centered.positions[i], eased);
                     die.quaternion.copy(restingRotations[i]).slerp(centered.rotations[i], eased);
+                    die.scale.setScalar(1 + (DICE_REVEAL_SCALE - 1) * eased);
+                    const kept = i === options.kept;
+                    material.color.setScalar(1 - (kept ? .25 : .6) * eased);
+                    highlight.color.setScalar(1 - (kept ? 0 : .6) * eased);
+                    highlight.emissiveIntensity = kept ? .65 * eased : 0;
+                    outline.opacity = kept ? .9 * eased : 0;
+                    core.color.set(diceThemes[options.theme].ink).multiplyScalar(1 - (kept ? 0 : .6) * eased);
                 });
             }
             let strength = 0;
@@ -188,15 +211,6 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
             if (centering < 1) animation = requestAnimationFrame(animate);
             else if (!landed) {
                 landed = true;
-                dice.forEach((die, i) => {
-                    if (i === options.kept) {
-                        const numbered = die.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-                        numbered.material.emissive.set(diceThemes[options.theme].ink).multiplyScalar(.025);
-                        return;
-                    }
-                    die.traverse(obj => { if (obj instanceof THREE.Mesh) obj.material.color.multiplyScalar(.4); });
-                });
-                renderer.render(scene, camera);
                 options.onLanded();
             }
         } catch (error) { options.onError(error); }
