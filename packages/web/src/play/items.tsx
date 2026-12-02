@@ -81,7 +81,7 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     const url = item.portraitUrl ?? portraitUrl;
     return (
         <>
-            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-end', mine && 'flex-row-reverse')}>
+            <div className={cx('chat-player flex gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
                 <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
                 <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
                     <div className={cx('flex items-center gap-1 text-[11px] font-semibold mb-1 px-1', mine ? 'text-sky-300' : 'text-dim')}>
@@ -178,7 +178,7 @@ function DialogueCard({ speaker, direction, text, portraitUrl, streaming, voiceK
     const [open, setOpen] = useState(false);
     return (
         <>
-            <div className="chat-dialogue group/dialogue flex items-end gap-3 sm:gap-3.5">
+            <div className="chat-dialogue group/dialogue flex items-start gap-3 sm:gap-3.5">
                 <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
                 <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
                     <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
