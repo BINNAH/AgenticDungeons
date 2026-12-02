@@ -19,8 +19,9 @@ vi.mock('../src/audio/narration', async original => ({
     }),
 }));
 
-import { usePlay, setDictationActive } from '../src/store/play';
+import { usePlay, useNarration, setDictationActive } from '../src/store/play';
 import { useSettings } from '../src/store/settings';
+import { enqueueAnimation, finishAnimation } from '../src/store/animation';
 
 beforeEach(async () => {
     vi.clearAllMocks(); mocks.played.length = 0; mocks.finish.length = 0;
@@ -89,6 +90,24 @@ it('rejects old-turn clips, honors stop and dictation, and resumes only with a f
 it('sends plain player text without requiring or claiming a message mode', () => {
     usePlay.getState().say('Hello!');
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'say', text: 'Hello!' });
+});
+
+it('plays combat outcomes between DM segments, waiting for their own dice before speaking', () => {
+    useSettings.setState({ playerVoice: 'off' });
+    turn();
+    mocks.receive({ type: 'tool_start', id: 'attack', name: 'unit_action', args: {} });
+    mocks.receive({ type: 'tool_end', id: 'attack', name: 'unit_action', isError: false, result: 'hit', events: [] });
+    enqueueAnimation('attack');
+    mocks.receive({ type: 'tts', turnId: 'turn', index: 1, segment: 1, toolCallId: 'attack', text: 'Aria hits Wolf for 4 damage!', url: 'outcome' });
+    mocks.receive({ type: 'text_delta', delta: 'The wolf staggers.' });
+    mocks.receive({ type: 'tts', turnId: 'turn', index: 2, segment: 1, text: 'The wolf staggers.', url: 'after' });
+    mocks.finish[0]();
+    expect(mocks.played).toEqual(['dm']);
+    finishAnimation('attack');
+    expect(mocks.played).toEqual(['dm', 'outcome']);
+    expect(useNarration.getState()).toEqual({ key: 'attack', playing: true });
+    mocks.finish[1]();
+    expect(mocks.played).toEqual(['dm', 'outcome', 'after']);
 });
 
 it('rejoins the current audio turn without accepting delayed clips from a missed turn', () => {

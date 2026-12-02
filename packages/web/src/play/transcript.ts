@@ -148,7 +148,8 @@ export function isHeldBack(items: Item[], animating: readonly string[], key: str
     const hold = holdIndex(items, animating);
     if (hold === -1) return false;
     const at = key === null ? -1 : items.findIndex(i => i.key === key);
-    return at === -1 || at > hold;
+    // The tool's own outcome is hidden too until its animation finishes.
+    return at === -1 || at >= hold;
 }
 
 /**

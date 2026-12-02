@@ -93,9 +93,11 @@ describe('isHeldBack', () => {
         const after = segmentKey(items, 1);
         expect(holdIndex(items, ['t1'])).toBe(2);
         expect(isHeldBack(items, ['t1'], before)).toBe(false);
+        expect(isHeldBack(items, ['t1'], 't1')).toBe(true); // the tool's spoken outcome also waits
         expect(isHeldBack(items, ['t1'], after)).toBe(true);
         expect(isHeldBack(items, ['t1'], null)).toBe(true); // can't place it: wait
         expect(isHeldBack(items, [], after)).toBe(false); // the dice are done
+        expect(isHeldBack(items, [], 't1')).toBe(false);
         expect(isHeldBack(items, [], null)).toBe(false);
     });
 });

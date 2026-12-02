@@ -364,7 +364,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 }
                 liveNarration.accept(liveTurnId, {
                     index: msg.index, url: useSettings.getState().voice ? msg.url : null,
-                    key: segmentKey(state.items, msg.segment), speed: msg.speed,
+                    key: msg.toolCallId ?? segmentKey(state.items, msg.segment), speed: msg.speed,
                 });
                 return;
             case 'error':

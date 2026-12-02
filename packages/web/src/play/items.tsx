@@ -5,10 +5,10 @@
 import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CombatLog, hasCombatEvents } from '../components/combat/CombatEvents';
+import { combatOutcomes, combatOutcomeText } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard } from '../dice/DiceRollCard';
 import { skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop } from '../components/icons';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import type { StartLocation } from '../lib/types';
@@ -454,14 +454,24 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
 }
 
 export const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
-    // The log is the outcome in words: keep it hidden until the dice have rolled.
+    // Outcomes wait for their battlefield animation, just like the following DM text.
     const animating = useAnimations(s => s.queue.includes(item.key));
-    if (item.result !== null && hasCombatEvents(item.events)) {
+    if (!item.isError && item.result !== null && item.events.some(e => e.type !== 'text')) {
+        const outcomes = combatOutcomes(item.events);
         return (
-            <div className="rounded-xl border border-line overflow-hidden">
+            <div>
                 <CombatArtwork toolCallId={item.key} animating={animating} opening />
-                {animating ? <p className="px-3 py-2 text-xs text-dim">Playing on the battlefield…</p>
-                    : <CombatLog events={item.events} expanded label={item.events.some(e => e.type === 'combat_start') ? 'Combat begins' : item.events.some(e => e.type === 'combat_end') ? 'Battle complete' : 'Combat resolved'} />}
+                {animating ? <p className="py-2 text-xs text-dim">Playing on the battlefield…</p>
+                    : outcomes.length > 0 && <div className="group/dialogue flex items-start gap-2 border-l-2 border-gold/30 pl-3 py-1">
+                        <ol aria-label="Combat outcomes" className="min-w-0 flex-1 space-y-1.5">
+                            {outcomes.map(line => <li key={line.key} className={cx('flex items-start gap-2 text-[15px] leading-relaxed break-words',
+                                line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : 'text-ink')}>
+                                <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />
+                                <span>{line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}</span>
+                            </li>)}
+                        </ol>
+                        <VoiceButton itemKey={item.key} text={combatOutcomeText(outcomes)} streaming={false} subtle idleLabel="Read combat outcomes aloud" />
+                    </div>}
                 <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
             </div>
         );

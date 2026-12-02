@@ -8,6 +8,8 @@
     ".": "./src/index.ts",
     "./character-options": "./src/character-options.ts",
     "./class-features": "./src/class-features.ts",
+    "./combat-actions": "./src/combat-actions.ts",
+    "./combat-outcomes": "./src/combat-outcomes.ts",
     "./progression": "./src/progression.ts"
   },
   "files": [
