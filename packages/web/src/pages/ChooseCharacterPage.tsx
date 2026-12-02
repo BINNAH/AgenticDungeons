@@ -75,6 +75,7 @@ export function ChooseCharacterPage() {
 
     return (
         <div className="flex-1">
+            <div className="max-w-5xl mx-auto flex justify-end px-3 pt-3"><RestartServerButton /></div>
             <main className="max-w-xl mx-auto px-4 pt-10 pb-8 safe-top">
                 <div className="text-center mb-8">
                     <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-red-500/25 to-violet-500/25 flex items-center justify-center text-red-300"><IconLayers size={28} /></div>
@@ -83,8 +84,6 @@ export function ChooseCharacterPage() {
                         {gate ? "Pick who you play, then you're on your way." : 'Who you play at the table. Everyone sees their name, not yours.'}
                     </p>
                 </div>
-
-                <RestartServerButton labelClassName="inline" className="w-full min-h-11 mb-6 border-line! bg-surface! text-ink! hover:bg-surface2!" />
 
                 {error && <p className="mb-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</p>}
 
