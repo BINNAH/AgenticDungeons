@@ -39,13 +39,17 @@ export function useBattlePresentation() {
 /** Story plays the shared dice tray; watching battle adds movement and impact effects. */
 export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean }) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
+    // Keep the chosen view when a new action remounts its animation player.
+    const [logOpen, setLogOpen] = useState(false);
     return (
         <div className="battle-panel">
             <div className="battle-panel-inner">
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
+                    logOpen={false} onLogOpenChange={setLogOpen}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} events={selected?.item.events ?? []} previous={selected?.before}
                     backgroundUrl={backgroundUrl}
+                    logOpen={logOpen} onLogOpenChange={setLogOpen}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}
@@ -59,9 +63,11 @@ export function BattlePanel({ battle, watching }: { battle: NonNullable<ReturnTy
 export function BattleReplay({ encounter }: { encounter: Encounter }) {
     const cast = useCast();
     const backgrounds = usePlay(s => s.arenaBackgrounds);
+    const [logOpen, setLogOpen] = useState(false);
     // Closing narration can keep streaming, but the recorded rolls are complete.
     const [events] = useState(encounter.events);
     return <div className="battle-panel"><div className="battle-panel-inner">
-        <CombatEvents events={events} cast={cast} animate backgroundUrl={encounterBackground(encounter.items, backgrounds)} />
+        <CombatEvents events={events} cast={cast} animate backgroundUrl={encounterBackground(encounter.items, backgrounds)}
+            logOpen={logOpen} onLogOpenChange={setLogOpen} />
     </div></div>;
 }

@@ -1,5 +1,5 @@
 /** A fixed battle formation. The event cursor moves; the combatants do not. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { playSfx, type SoundName } from '../../audio/sfx';
 import { presentDice } from '../../dice/presentation';
 import { eventRoll } from '../../dice/rolls';
@@ -7,7 +7,7 @@ import { diceBackgrounds } from '../../dice/themes';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { CombatEvent } from '../../lib/types';
 import { useSettings } from '../../store/settings';
-import { IconPlay, IconSword } from '../icons';
+import { IconBook, IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
 import { InlineDie } from './DiceAnimation';
 import { combatLogRows } from './combat-log';
@@ -23,12 +23,14 @@ export interface CombatCast {
 }
 export const hasCombatEvents = (events: CombatEvent[]) => events.some(e => e.type !== 'text');
 
-export function CombatLog({ events, label = 'Combat log', expanded = false }: { events: CombatEvent[]; label?: string; expanded?: boolean }) {
+export function CombatLog({ events }: { events: CombatEvent[] }) {
     const rows = useMemo(() => combatLogRows(events), [events]);
     return (
-        <details className="battle-log" open={expanded}>
-            <summary>{label}<span className="battle-log-hint">Actions & outcomes</span></summary>
-            <ol className={expanded ? undefined : 'max-h-56 overflow-y-auto'}>
+        <div className="battle-log">
+            <h2>Combat log</h2>
+            <p className="battle-log-hint">Actions & outcomes · Select an action for roll details</p>
+            {!rows.length && <p className="battle-log-empty">The first action will appear here once it resolves.</p>}
+            <ol>
                 {rows.map(row => <li key={row.key} className={row.kind === 'round' ? 'battle-log-round' : 'battle-log-row'}>
                     {row.kind === 'round' ? <span>{row.action}</span> : <details className="battle-log-action">
                         <summary>
@@ -41,7 +43,7 @@ export function CombatLog({ events, label = 'Combat log', expanded = false }: { 
                     </details>}
                 </li>)}
             </ol>
-        </details>
+        </div>
     );
 }
 
@@ -105,8 +107,9 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
     }
 }
 
-function Combatant({ fighter: f, cast, active, effect, rolling, beat, acting, lunging, target, impact, anchor, initiative }: {
+function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, beat, acting, lunging, target, impact, anchor, initiative }: {
     fighter: Fighter; cast: CombatCast; active: boolean; effect?: Feedback; rolling: boolean; beat: string;
+    turnLabel?: string;
     acting: boolean; lunging: boolean; target: boolean; impact: boolean; anchor: (node: HTMLDivElement | null) => void;
     initiative?: ReactNode;
 }) {
@@ -121,7 +124,7 @@ function Combatant({ fighter: f, cast, active, effect, rolling, beat, acting, lu
                         {!rolling && effect.total !== undefined && <span className="text-[10px]">= {effect.total}</span>}
                     </span>}
                     {effect.value && <strong className="battle-number">{effect.value}</strong>}
-                </div>)}
+                </div>) ?? (turnLabel && <span className="battle-turn-label">{turnLabel}</span>)}
             </div>
             <div className="battle-anchor" ref={anchor}>
                 <div className="battle-piece">
@@ -159,12 +162,13 @@ function beatFeedback(beat: BattleBeat | undefined, name: string, phase: BattleP
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
     backgroundUrl?: string | null;
     diceOnly?: boolean;
+    logOpen: boolean; onLogOpenChange: (open: boolean) => void;
 }) {
     const dice = useSettings(s => s.dice);
     const diceEnabled = dice !== 'off';
@@ -187,6 +191,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     callbacks.current = { onFinished, onHp, cast };
     const rollMs = dice === 'quick' ? 360 : 1200;
     const field = useRef<HTMLDivElement>(null);
+    const orderStrip = useRef<HTMLOListElement>(null);
+    const viewId = useId();
     const anchors = useRef(new Map<string, HTMLDivElement>());
     const [trajectory, setTrajectory] = useState<CSSProperties>({});
     // Measure stationary slots, never the portrait that is currently lunging.
@@ -197,7 +203,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         const target = anchors.current.get(motion.target);
         if (!source || !target) return;
         const measure = () => {
-            const area = field.current!.getBoundingClientRect();
+            if (!field.current?.getClientRects().length) return;
+            const area = field.current.getBoundingClientRect();
             const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
             const dx = b.x + b.width / 2 - a.x - a.width / 2;
             const dy = b.y + b.height / 2 - a.y - a.height / 2;
@@ -267,27 +274,44 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const actor = motion?.source ?? state.turn;
     const turnText = state.turn ? `${cast.isMine(state.turn) ? 'Your turn' : 'Up next'} · ${state.turn}` : 'Ready for battle';
     const consequence = landed ? beat?.events.find(e => e.type === 'damage' || e.type === 'heal') : undefined;
-    const status = actionText(consequence ?? current, landed) ?? (state.outcome ? state.outcome === 'victory' ? 'Victory' : 'The party has fallen' : turnText);
+    const status = current?.type === 'turn_prompt' ? undefined : actionText(consequence ?? current, landed)
+        ?? (state.outcome ? state.outcome === 'victory' ? 'Victory' : 'The party has fallen' : undefined);
     const rankSize = Math.max(state.fighters.filter(f => f.side === 'npc').length, state.fighters.filter(f => f.side !== 'npc').length);
     const waiting = initiative?.prompt.entries.filter(e => !e.result) ?? [];
     const myRollPending = waiting.some(e => e.playerId === initiative?.playerId && !!e.playerId);
     const readyStatus = !waiting.length ? 'Initiative set. Let the battle begin.' : myRollPending
         ? 'Roll initiative when you’re ready. Everyone can roll together.'
         : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
+    const showLog = logOpen && !initiative;
+    // Keep the current turn visible without scrolling the battlefield or the page.
+    useEffect(() => {
+        const strip = orderStrip.current;
+        const entry = strip?.querySelector<HTMLElement>('[aria-current="step"]');
+        if (!strip || !entry) return;
+        const list = strip.getBoundingClientRect(), item = entry.getBoundingClientRect();
+        if (item.left < list.left) strip.scrollLeft -= list.left - item.left;
+        else if (item.right > list.right) strip.scrollLeft += item.right - list.right;
+    }, [actor, showLog, order.length]);
     return (
-        <section className={cx('battle-stage', !!initiative && 'is-initiative')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
-            <header className="battle-header">
-                <span className="inline-flex items-center gap-2"><IconSword size={14} /><strong>{initiative ? 'Roll initiative' : state.outcome ? 'Battle complete' : 'Battle'}</strong><span className="battle-round">ROUND {state.round}</span></span>
+        <section className={cx('battle-stage', !!initiative && 'is-initiative', showLog && 'is-log')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
+            <div className="battle-hud">
+                {!showLog && (initiative ? <span className="battle-roll-wait">Roll initiative · {waiting.length ? `${waiting.length} still to roll` : 'Everyone is ready'}</span> :
+                    <ol ref={orderStrip} className="battle-order" aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
+                        {order.map((f, index) => <li key={f.name} aria-current={!state.outcome && f.name === actor ? 'step' : undefined}
+                            title={`${index + 1}. ${f.name} · Initiative ${f.initiative}`}
+                            className={cx('battle-order-entry', !state.outcome && f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'is-down')}>
+                            <span className="battle-order-number">{index + 1}</span><span className={f.side === 'npc' ? 'text-red-300' : 'text-sky-200'}>{f.name}</span>
+                        </li>)}
+                    </ol>)}
+                <div className="battle-controls">
                 {!initiative && (playing ? <button type="button" onClick={finish}>Skip animation</button> : events.length > 0 && dice !== 'off' && !reducedMotion ?
-                    <button type="button" onClick={() => { completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}><IconPlay size={11} /> Replay</button> : null)}
-            </header>
-            <div className="battle-order" aria-label="Initiative order">
-                <span className="battle-order-label">TURN ORDER</span>
-                {initiative ? <span className="battle-roll-wait">{waiting.length ? `${waiting.length} ${waiting.length === 1 ? 'player' : 'players'} still to roll` : 'Everyone is ready'}</span> : order.length ? order.map(f => <span key={f.name} className={cx('battle-order-entry', f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'opacity-40')}>
-                    <span className={f.side === 'npc' ? 'text-red-300' : 'text-sky-200'}>{f.name}</span><span className="opacity-50">{f.initiative}</span>
-                </span>) : <span className="text-dim text-[10px]">{playing ? 'Rolling together…' : 'Awaiting initiative'}</span>}
+                    <button type="button" onClick={() => { onLogOpenChange(false); completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}><IconPlay size={12} /> Replay</button> : null)}
+                {!initiative && <button type="button" aria-pressed={showLog} aria-controls={viewId} onClick={() => onLogOpenChange(!showLog)}>
+                    {showLog ? <IconSword size={13} /> : <IconBook size={13} />}{showLog ? 'Battle animation' : 'Combat log'}
+                </button>}
+                </div>
             </div>
-            <div className="battle-scroll" tabIndex={0} role="region" aria-label="Battle formation, scroll horizontally for larger groups">
+            <div className="battle-scroll" hidden={showLog} tabIndex={0} role="region" aria-label="Battle formation, scroll horizontally for larger groups">
             <div className="battle-field" ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
                 {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
                 {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
@@ -295,6 +319,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     <div className="battle-formation">
                         {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
                             <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
+                                turnLabel={!state.outcome && !initiative && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
                                 effect={beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} beat={`${run}-${cursor}-${phase}`}
                                 acting={motion?.source === f.name} lunging={motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
                                 target={motion?.target === f.name} impact={playing && landed}
@@ -307,12 +332,17 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                                 anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
                     </div>
                 </div>)}
-                <span className="battle-divider" aria-hidden="true"><span>◆</span></span>
+                <div className="battle-center">
+                    <div role="status" aria-live="polite" aria-atomic="true" className={cx(initiative || status ? 'battle-status' : 'sr-only', state.outcome === 'victory' && 'is-victory')}>
+                        {initiative ? readyStatus : status ?? turnText}
+                    </div>
+                </div>
                 {motion && phase === 'travel' && motion.kind !== 'melee' && <span key={`${run}-${cursor}`} className={`battle-projectile is-${motion.kind}`} aria-hidden="true" />}
                 {motion && landed && <span key={`${run}-${cursor}`} className={cx('battle-burst', `is-${motion.kind}`, !motion.hit && 'is-miss')} aria-hidden="true" />}
             </div></div>
-            <div role="status" aria-live="polite" aria-atomic="true" className={cx('battle-status', state.outcome === 'victory' && 'is-victory', !playing && state.turn && cast.isMine(state.turn) && 'is-your-turn')}>{initiative ? readyStatus : status}</div>
-            {!initiative && <CombatLog events={[...previous, ...revealed]} />}
+            <div id={viewId} className="battle-log-view" hidden={!showLog} role="region" aria-label="Combat log" tabIndex={0}>
+                {showLog && <CombatLog events={[...previous, ...revealed]} />}
+            </div>
         </section>
     );
 }
