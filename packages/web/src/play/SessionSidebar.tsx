@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } f
 import { IconDoor, IconSettings, IconSidebar, IconX } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
 import { cx } from '../components/ui';
-import { Link, navigate } from '../router';
+import { Link } from '../router';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
@@ -56,7 +56,6 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
 }) {
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
-    const campaignId = usePlay(s => s.campaignId);
     const sidebarPanels = panelItems?.filter(item => !characterNavigation || item.id !== 'character');
     const { sidebarCollapsed, set } = useSettings();
     const id = useId();
@@ -108,7 +107,6 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
                 <Link to="/" className="session-sidebar-exit" title="Exit to characters" aria-label="Exit to characters"><IconDoor size={16} /></Link>
             </div>
             <SidebarParty navigation={characterNavigation} onSelect={() => setMenuOpen(false)} />
-            <SidebarButton label="Manage campaign" icon={<IconSettings size={17} />} onClick={() => navigate(campaignId ? `/campaigns/${campaignId}?manage=1` : '/campaigns')} />
             {sidebarPanels && sidebarPanels.length > 0 && (
                 <nav className="session-sidebar-panels" aria-label="Session views">
                     {sidebarPanels.map(item => (

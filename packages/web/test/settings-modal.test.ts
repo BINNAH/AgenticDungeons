@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.hoisted(() => {
+const playState = vi.hoisted(() => {
     if (typeof globalThis.window === 'undefined') {
         Object.assign(globalThis, {
             window: {
@@ -13,7 +13,33 @@ vi.hoisted(() => {
             },
         });
     }
+    return {
+        sessionId: null as string | null,
+        sessionTitle: '',
+        campaignId: null as string | null,
+        campaignName: '',
+        ttsEnabled: false,
+        seated: false,
+        context: null,
+        party: [],
+        players: [],
+        gameState: null,
+        refreshParty: vi.fn(),
+        stopNarration: vi.fn(),
+    };
 });
+
+vi.mock('../src/store/play', () => ({
+    browserPlayer: { unlock: vi.fn(), play: vi.fn(), stop: vi.fn() },
+    myCharacterIds: () => [],
+    usePlay: Object.assign(
+        (selector: (value: typeof playState) => unknown) => selector(playState),
+        {
+            getState: () => playState,
+            setState: (patch: Partial<typeof playState>) => Object.assign(playState, patch),
+        },
+    ),
+}));
 
 import { SettingsModalContent } from '../src/components/SettingsModal';
 import { DiceAppearanceSettings } from '../src/dice/DiceAppearanceSettings';
@@ -47,8 +73,13 @@ const sampleCharacter: CharacterView = {
     portraitsGenerating: false,
 };
 
+afterEach(() => {
+    playState.campaignId = null;
+    playState.campaignName = '';
+});
+
 describe('SettingsModal sections', () => {
-    it('renders the Audio section with DM voice, player voices, and sound effects', () => {
+    it('renders Audio, Dice, and General without a Campaign tab outside a campaign', () => {
         const html = renderToStaticMarkup(createElement(SettingsModalContent, {
             section: 'audio',
             onSection: () => {},
@@ -57,10 +88,35 @@ describe('SettingsModal sections', () => {
         expect(html).toContain('Audio');
         expect(html).toContain('Dice');
         expect(html).toContain('General');
+        expect(html).not.toContain('Campaign');
         expect(html).toContain('DM and NPC voices');
         expect(html).toContain('Player voices');
         expect(html).toContain('Hear my character');
         expect(html).toContain('Sound effects');
+    });
+
+    it('falls back to Audio when section is campaign outside a campaign', () => {
+        const html = renderToStaticMarkup(createElement(SettingsModalContent, {
+            section: 'campaign',
+            onSection: () => {},
+            onClose: () => {},
+        }));
+        expect(html).toContain('DM and NPC voices');
+        expect(html).not.toContain('Loading campaign');
+    });
+
+    it('shows the Campaign tab and section when inside a campaign', () => {
+        playState.campaignId = 'camp-1';
+        playState.campaignName = 'The Goblin Cave';
+        const html = renderToStaticMarkup(createElement(SettingsModalContent, {
+            section: 'campaign',
+            onSection: () => {},
+            onClose: () => {},
+        }));
+        expect(html).toContain('Campaign');
+        expect(html).toContain('The Goblin Cave');
+        expect(html).toContain('Manage this campaign');
+        expect(html).toContain('Loading campaign');
     });
 
     it('renders the Dice section with animations and dice playground link', () => {
@@ -73,13 +129,16 @@ describe('SettingsModal sections', () => {
         expect(html).toContain('Open dice playground');
     });
 
-    it('renders the General section with battle roll pacing', () => {
+    it('renders the General section with battle roll pacing and without a duplicate campaign shortcut', () => {
+        playState.campaignId = 'camp-1';
+        playState.campaignName = 'The Goblin Cave';
         const html = renderToStaticMarkup(createElement(SettingsModalContent, {
             section: 'general',
             onSection: () => {},
             onClose: () => {},
         }));
         expect(html).toContain('After battle rolls');
+        expect(html).not.toContain('Campaign settings');
     });
 });
 
@@ -105,12 +164,15 @@ describe('DiceAppearanceSettings studio layout', () => {
 });
 
 describe('SessionSidebar cleanup', () => {
-    it('keeps Settings in the sidebar footer without duplicating DM voice, Sound effects, or Restart server', () => {
+    it('keeps Settings in the sidebar footer without Manage campaign, DM voice, Sound effects, or Restart server', () => {
+        playState.campaignId = 'camp-1';
+        playState.campaignName = 'The Goblin Cave';
         const html = renderToStaticMarkup(createElement(SessionSidebar, {
             menuOpen: false,
             setMenuOpen: () => {},
         }));
         expect(html).toContain('Settings');
+        expect(html).not.toContain('Manage campaign');
         expect(html).not.toContain('DM voice');
         expect(html).not.toContain('Sound effects');
         expect(html).not.toContain('Restart server');

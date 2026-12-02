@@ -2,26 +2,35 @@
  * Unified, sectioned Settings modal accessible from every screen.
  * Desktop uses a left section rail; mobile uses top tabs.
  */
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { DiceAppearanceSettings } from '../dice/DiceAppearanceSettings';
+import { api } from '../lib/api';
+import type { CampaignDetail, PartyMember } from '../lib/types';
 import { navigate } from '../router';
-import { useApp } from '../store/app';
+import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type BattleRollAdvance, type DiceMode, type PlayerVoiceMode } from '../store/settings';
-import { IconDice, IconRefresh, IconSettings, IconVolume, IconX } from './icons';
+import { CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
+import { IconDice, IconEdit, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
-import { Button, cx, IconButton, Toggle } from './ui';
+import { Button, confirmDialog, cx, formatDate, IconButton, SectionTitle, Spinner, Toggle } from './ui';
 import './settings-modal.css';
 
-export type SettingsSection = 'audio' | 'dice' | 'general';
+export type SettingsSection = 'audio' | 'dice' | 'general' | 'campaign';
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
+const BASE_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
     { id: 'audio', label: 'Audio', icon: <IconVolume size={16} /> },
     { id: 'dice', label: 'Dice', icon: <IconDice size={16} /> },
     { id: 'general', label: 'General', icon: <IconSettings size={16} /> },
 ];
+
+const CAMPAIGN_SECTION: { id: SettingsSection; label: string; icon: ReactNode } = {
+    id: 'campaign',
+    label: 'Campaign',
+    icon: <IconMap size={16} />,
+};
 
 const useSettingsModal = create<{ open: boolean; section: SettingsSection }>(() => ({
     open: false,
@@ -29,7 +38,13 @@ const useSettingsModal = create<{ open: boolean; section: SettingsSection }>(() 
 }));
 
 export function openSettings(section?: SettingsSection): void {
-    useSettingsModal.setState(prev => ({ open: true, section: section ?? prev.section }));
+    useSettingsModal.setState(prev => {
+        const next = section ?? prev.section;
+        return {
+            open: true,
+            section: next === 'campaign' && !usePlay.getState().campaignId ? 'audio' : next,
+        };
+    });
 }
 
 export function closeSettings(): void {
@@ -57,7 +72,7 @@ function AudioSection() {
     const dmVoiceHint = !status?.tts.enabled
         ? 'Voice is off on the server (TTS_PROVIDER).'
         : sessionId && !ttsEnabled
-            ? 'Voice is off for this campaign (campaign settings).'
+            ? 'Voice is off for this campaign (see the Campaign tab).'
             : 'Hear narration and NPC dialogue on this device.';
 
     return (
@@ -187,14 +202,13 @@ function DiceSection() {
 
 function GeneralSection() {
     const s = useSettings();
-    const campaignId = usePlay(st => st.campaignId);
     const serverInfo = useServerControlInfo();
 
     return (
         <div className="settings-section">
             <div className="settings-section-header">
                 <h3>General</h3>
-                <p>Table pacing, campaign shortcuts, and server controls.</p>
+                <p>Table pacing and server controls.</p>
             </div>
             <div>
                 <SettingRow
@@ -212,17 +226,6 @@ function GeneralSection() {
                         </select>
                     }
                 />
-                {campaignId && (
-                    <SettingRow
-                        label="Campaign settings"
-                        hint="Manage the party, narrator voice, and campaign details."
-                        control={
-                            <Button size="sm" tone="neutral" onClick={() => { closeSettings(); navigate(`/campaigns/${campaignId}`); }}>
-                                Open →
-                            </Button>
-                        }
-                    />
-                )}
             </div>
 
             {serverInfo && (
@@ -251,16 +254,163 @@ function GeneralSection() {
     );
 }
 
-export function SettingsModalContent({ section, onSection, onClose }: {
+function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose: () => void }) {
+    const campaignName = usePlay(st => st.campaignName);
+    const refreshParty = usePlay(st => st.refreshParty);
+    const loadCampaigns = useApp(st => st.loadCampaigns);
+
+    const [detail, setDetail] = useState<CampaignDetail | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [editing, setEditing] = useState(false);
+
+    const load = useCallback(() => {
+        let cancelled = false;
+        api.campaign(campaignId).then(d => {
+            if (cancelled) return;
+            setDetail(d);
+            setError(null);
+        }).catch(err => {
+            if (!cancelled) setError((err as Error).message);
+        });
+        return () => { cancelled = true; };
+    }, [campaignId]);
+
+    useEffect(load, [load]);
+
+    const handlePartyChange = (characters: PartyMember[]) => {
+        setDetail(d => d && { ...d, characters });
+        if (usePlay.getState().campaignId === campaignId) usePlay.setState({ party: characters });
+        void loadCampaigns();
+    };
+
+    const handleTtsChange = (tts: CampaignDetail['tts']) => {
+        setDetail(d => d && { ...d, tts });
+        if (usePlay.getState().campaignId === campaignId) usePlay.setState({ ttsEnabled: tts.enabled });
+    };
+
+    const handleDelete = async () => {
+        if (!detail) return;
+        const { campaign } = detail;
+        if (!await confirmDialog(<>Delete <b>{campaign.name}</b> and its conversation history? Characters stay in your library.</>, { confirmLabel: 'Delete campaign', danger: true })) return;
+        if (await attempt(() => api.deleteCampaign(campaign.id))) {
+            onClose();
+            void loadCampaigns();
+            navigate('/campaigns');
+        }
+    };
+
+    return (
+        <div className="settings-section space-y-6">
+            <div className="settings-section-header flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <h3>{detail?.campaign.name || campaignName || 'Campaign'}</h3>
+                    <p>Manage this campaign’s details, party, and narrator voice.</p>
+                </div>
+                {detail && (
+                    <Button size="sm" tone="neutral" className="shrink-0" onClick={() => setEditing(true)}>
+                        <IconEdit size={13} /> Edit details
+                    </Button>
+                )}
+            </div>
+
+            {error ? (
+                <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-center gap-3">
+                    <span className="flex-1">Couldn’t load campaign settings. {error}</span>
+                    <Button size="sm" onClick={() => { setError(null); load(); }}>Retry</Button>
+                </div>
+            ) : !detail ? (
+                <div role="status" className="py-10 flex items-center justify-center gap-2 text-xs text-dim">
+                    <Spinner size={18} /> Loading campaign…
+                </div>
+            ) : (
+                <>
+                    {(detail.scene || detail.campaign.setting) && (
+                        <div className="rounded-xl bg-bg/50 border border-line px-4 py-3 space-y-1.5">
+                            {detail.scene && (
+                                <div className="text-xs text-gold inline-flex items-center gap-1">
+                                    <IconPin size={12} />
+                                    {detail.scene.adventure !== detail.campaign.name && `${detail.scene.adventure} · `}
+                                    {detail.scene.location.name}
+                                </div>
+                            )}
+                            {detail.campaign.setting && (
+                                <p className="text-xs text-dim leading-relaxed whitespace-pre-wrap line-clamp-4">{detail.campaign.setting}</p>
+                            )}
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5 text-[11px] text-dim/80">
+                                <span>{detail.characters.length} in the party</span>
+                                <span>Started {formatDate(detail.campaign.created_at)}</span>
+                            </div>
+                        </div>
+                    )}
+
+                    <section>
+                        <SectionTitle>Party</SectionTitle>
+                        <CampaignPartyManager
+                            campaignId={detail.campaign.id}
+                            party={detail.characters}
+                            onPartyChange={handlePartyChange}
+                            onNavigate={onClose}
+                        />
+                    </section>
+
+                    <section>
+                        <SectionTitle>Voice</SectionTitle>
+                        <CampaignVoiceSettings detail={detail} onChange={handleTtsChange} />
+                    </section>
+
+                    <div className="pt-4 border-t border-line">
+                        <div className="rounded-xl border border-red-500/25 bg-red-500/[0.06] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                            <div className="flex-1 min-w-0">
+                                <div className="text-[11px] font-semibold uppercase tracking-wider text-red-300/80 mb-1">Danger zone</div>
+                                <div className="text-sm font-medium text-ink">Delete campaign</div>
+                                <p className="text-[11px] text-dim mt-0.5">
+                                    Remove this campaign and its conversation history. Characters stay in your library.
+                                </p>
+                            </div>
+                            <Button
+                                tone="red"
+                                size="sm"
+                                className="shrink-0 self-start sm:self-center"
+                                onClick={handleDelete}
+                            >
+                                <IconTrash size={14} />
+                                Delete campaign
+                            </Button>
+                        </div>
+                    </div>
+
+                    {editing && (
+                        <EditCampaignModal
+                            detail={detail}
+                            onClose={() => setEditing(false)}
+                            onSaved={() => {
+                                load();
+                                void refreshParty();
+                                void loadCampaigns();
+                            }}
+                        />
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+export function SettingsModalContent({ section, onSection, onClose, dialogRef }: {
     section: SettingsSection;
     onSection: (section: SettingsSection) => void;
     onClose: () => void;
+    dialogRef?: RefObject<HTMLDivElement | null>;
 }) {
     const titleId = useId();
     const panelId = useId();
+    const campaignId = usePlay(st => st.campaignId);
+    const sections = campaignId ? [...BASE_SECTIONS, CAMPAIGN_SECTION] : BASE_SECTIONS;
+    const activeSection: SettingsSection = section === 'campaign' && !campaignId ? 'audio' : section;
 
     return (
         <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -272,13 +422,13 @@ export function SettingsModalContent({ section, onSection, onClose }: {
             </div>
             <div className="settings-body">
                 <div className="settings-nav" role="tablist" aria-label="Settings sections">
-                    {SECTIONS.map(item => (
+                    {sections.map(item => (
                         <button
                             key={item.id}
                             type="button"
                             role="tab"
                             id={`${panelId}-tab-${item.id}`}
-                            aria-selected={section === item.id}
+                            aria-selected={activeSection === item.id}
                             aria-controls={`${panelId}-panel`}
                             className="settings-nav-item"
                             onClick={() => onSection(item.id)}
@@ -291,12 +441,13 @@ export function SettingsModalContent({ section, onSection, onClose }: {
                 <div
                     id={`${panelId}-panel`}
                     role="tabpanel"
-                    aria-labelledby={`${panelId}-tab-${section}`}
+                    aria-labelledby={`${panelId}-tab-${activeSection}`}
                     className="settings-pane"
                 >
-                    {section === 'audio' && <AudioSection />}
-                    {section === 'dice' && <DiceSection />}
-                    {section === 'general' && <GeneralSection />}
+                    {activeSection === 'audio' && <AudioSection />}
+                    {activeSection === 'dice' && <DiceSection />}
+                    {activeSection === 'general' && <GeneralSection />}
+                    {activeSection === 'campaign' && campaignId && <CampaignSection campaignId={campaignId} onClose={onClose} />}
                 </div>
             </div>
         </div>
@@ -308,8 +459,15 @@ function SettingsModalDialog({ section, onSection, onClose }: {
     onSection: (section: SettingsSection) => void;
     onClose: () => void;
 }) {
+    const dialogRef = useRef<HTMLDivElement>(null);
+
     useEffect(() => {
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            const dialogs = document.querySelectorAll('[role="dialog"]');
+            if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== dialogRef.current) return;
+            onClose();
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [onClose]);
@@ -323,7 +481,7 @@ function SettingsModalDialog({ section, onSection, onClose }: {
     return createPortal(
         <div className="settings-overlay">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] anim-fade-in" onClick={onClose} />
-            <SettingsModalContent section={section} onSection={onSection} onClose={onClose} />
+            <SettingsModalContent section={section} onSection={onSection} onClose={onClose} dialogRef={dialogRef} />
         </div>,
         document.body,
     );

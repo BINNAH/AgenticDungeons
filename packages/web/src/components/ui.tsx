@@ -124,12 +124,19 @@ export function HpBar({ hp, max, from, height = 'h-1.5', className }: { hp: numb
 
 // ── Overlays ─────────────────────────────────────────────────────────
 
-function useEscape(onClose: () => void) {
+function useEscape(onClose: () => void, dialogRef?: React.RefObject<HTMLElement | null>) {
     useEffect(() => {
-        const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        const h = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (dialogRef?.current) {
+                const dialogs = document.querySelectorAll('[role="dialog"]');
+                if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== dialogRef.current) return;
+            }
+            onClose();
+        };
         window.addEventListener('keydown', h);
         return () => window.removeEventListener('keydown', h);
-    }, [onClose]);
+    }, [onClose, dialogRef]);
 }
 
 function useLockScroll() {
@@ -141,15 +148,16 @@ function useLockScroll() {
 }
 
 /** Centered dialog on wide screens, bottom sheet on phones. */
-export function Modal({ title, onClose, children, footer, wide }:
-    { title?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
-    useEscape(onClose);
+export function Modal({ title, onClose, children, footer, wide, zClass = 'z-[60]' }:
+    { title?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; zClass?: string }) {
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useEscape(onClose, dialogRef);
     useLockScroll();
     const id = useId();
     return createPortal(
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+        <div className={cx('fixed inset-0 flex items-end sm:items-center justify-center', zClass)}>
             <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] anim-fade-in" onClick={onClose} />
-            <div role="dialog" aria-modal="true" aria-labelledby={title ? id : undefined}
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={title ? id : undefined}
                 className={cx(
                     'relative w-full bg-surface border border-line shadow-2xl flex flex-col max-h-[92dvh]',
                     'rounded-t-2xl sm:rounded-2xl anim-sheet-up sm:anim-pop-in',
@@ -208,7 +216,7 @@ export function ConfirmHost() {
         request.resolve(ok);
     };
     return (
-        <Modal onClose={() => done(false)}
+        <Modal onClose={() => done(false)} zClass="z-[70]"
             footer={<>
                 <Button tone="ghost" onClick={() => done(false)}>Cancel</Button>
                 <Button tone={request.danger ? 'red' : 'blue'} onClick={() => done(true)} autoFocus>{request.confirmLabel}</Button>

@@ -480,7 +480,9 @@ export const usePlay = create<PlayState>((set, get) => {
             const id = get().campaignId;
             if (!id) return;
             const detail = await api.campaign(id).catch(() => null);
-            if (detail && get().campaignId === id) set({ party: detail.characters, ttsEnabled: detail.tts.enabled });
+            if (detail && get().campaignId === id) {
+                set({ party: detail.characters, ttsEnabled: detail.tts.enabled, campaignName: detail.campaign.name });
+            }
         },
     };
 });
