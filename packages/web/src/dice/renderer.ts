@@ -2,55 +2,41 @@ import * as THREE from 'three';
 import { DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
 import { diceThemes, type DiceTheme } from './themes';
 import type { ThrowGesture } from './gesture';
+import { faceAtlas, faceUvs } from './face-atlas';
 
 /** No remote assets: the numbered faces and subtle stone grain are drawn locally. */
-function faceTexture(value: number, theme: DiceTheme): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 256;
-    const ctx = canvas.getContext('2d')!;
-    const colors = diceThemes[theme];
-    ctx.fillStyle = colors.body;
-    ctx.fillRect(0, 0, 256, 256);
-    const light = ctx.createLinearGradient(0, 0, 256, 256);
-    light.addColorStop(0, '#ffffff28'); light.addColorStop(.5, '#ffffff00'); light.addColorStop(1, '#00000035');
-    ctx.fillStyle = light; ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1400; i++) {
-        ctx.fillStyle = i % 2 ? '#ffffff08' : '#0000000c';
-        ctx.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
-    }
-    ctx.strokeStyle = `${colors.ink}65`; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(128, 22); ctx.lineTo(233, 225); ctx.lineTo(23, 225); ctx.closePath(); ctx.stroke();
-    ctx.fillStyle = colors.ink;
-    ctx.font = 'bold 83px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(String(value), 128, 153);
-    if (value === 6 || value === 9) { ctx.fillRect(110, 194, 36, 3); }
-    const texture = new THREE.CanvasTexture(canvas);
+function faceTexture(theme: DiceTheme): THREE.CanvasTexture {
+    const texture = new THREE.CanvasTexture(faceAtlas(theme));
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
     return texture;
 }
 
-function makeDie(theme: DiceTheme): THREE.Group {
+function makeDie(theme: DiceTheme, texture: THREE.Texture): THREE.Group {
     const group = new THREE.Group();
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(DIE_RADIUS, 0),
         new THREE.MeshStandardMaterial({ color: diceThemes[theme].ink, metalness: .55, roughness: .35 }));
     core.castShadow = true; group.add(core);
+    const points: number[] = [], uvs: number[] = [];
     faces.forEach((face, i) => {
         const center = face.reduce((v, index) => v.add(vertices[index]), new THREE.Vector3()).divideScalar(3);
-        const points = face.flatMap(index => vertices[index].clone().lerp(center, .045).addScaledVector(normals[i], .004).toArray());
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-        geometry.setAttribute('uv', new THREE.Float32BufferAttribute([.5, 1, 0, 0, 1, 0], 2));
-        geometry.computeVertexNormals();
-        const material = new THREE.MeshStandardMaterial({ map: faceTexture(numbers[i], theme), metalness: .18, roughness: .33 });
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.castShadow = true; mesh.receiveShadow = true;
-        group.add(mesh);
+        points.push(...face.flatMap(index => vertices[index].clone().lerp(center, .035).addScaledVector(normals[i], .004).toArray()));
+        uvs.push(...faceUvs(numbers[i]));
     });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshStandardMaterial({ map: texture, metalness: .1, roughness: .48 });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
     return group;
 }
 
+let feltCanvas: HTMLCanvasElement | undefined;
 function feltTexture(): THREE.CanvasTexture {
+    if (feltCanvas) return makeFeltTexture(feltCanvas);
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#bbbbbb'; ctx.fillRect(0, 0, 128, 128);
@@ -58,10 +44,41 @@ function feltTexture(): THREE.CanvasTexture {
         ctx.fillStyle = i % 2 ? '#ffffff12' : '#00000018';
         ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 2);
     }
+    feltCanvas = canvas;
+    return makeFeltTexture(canvas);
+}
+
+function makeFeltTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
     const texture = new THREE.CanvasTexture(canvas);
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(8, 3); texture.colorSpace = THREE.SRGBColorSpace;
     return texture;
+}
+
+const newRenderer = () => new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+let activeRenderers = 0;
+let spare: { renderer: THREE.WebGLRenderer; release: () => void; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function clearSpare(): void {
+    if (!spare) return;
+    const old = spare; spare = undefined;
+    clearTimeout(old.timer); old.release(); old.renderer.dispose(); old.renderer.forceContextLoss();
+}
+
+/** Reuse one context and its shader programs between rolls; retire it when idle. */
+function keepRenderer(renderer: THREE.WebGLRenderer, release: () => void): void {
+    renderer.domElement.remove();
+    if (renderer.getContext().isContextLost()) { release(); renderer.dispose(); return; }
+    clearSpare();
+    spare = { renderer, release, timer: setTimeout(clearSpare, 30_000) };
+}
+
+/** Load artwork and open the graphics context before the first flick, while idle. */
+export function prepareDiceAssets(theme: DiceTheme): void {
+    faceAtlas(theme);
+    if (!spare && !activeRenderers) {
+        try { keepRenderer(newRenderer(), () => {}); } catch { /* The roll itself handles unavailable WebGL. */ }
+    }
 }
 
 interface RendererOptions {
@@ -73,16 +90,27 @@ interface RendererOptions {
 export interface DiceRenderer { dispose(): void; finish(): void }
 
 export function createDiceRenderer(container: HTMLElement, options: RendererOptions): DiceRenderer {
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-    try { return initializeRenderer(renderer, container, options); }
+    if (spare?.renderer.getContext().isContextLost()) clearSpare();
+    const cached = spare; spare = undefined;
+    if (cached) clearTimeout(cached.timer);
+    const renderer = cached?.renderer ?? newRenderer();
+    activeRenderers++;
+    try {
+        const result = initializeRenderer(renderer, container, options);
+        // The new materials have acquired their shared shader programs by now.
+        cached?.release();
+        return result;
+    }
     catch (error) {
+        activeRenderers--; cached?.release();
         renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
         throw error;
     }
 }
 
 function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElement, options: RendererOptions): DiceRenderer {
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    const compact = container.clientWidth <= 480;
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, compact ? 1.5 : 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(0x000000, 0);
@@ -90,7 +118,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const camera = new THREE.OrthographicCamera();
     camera.position.set(0, 12, 6); camera.lookAt(0, .3, 0);
     const aspect = Math.max(1, container.clientWidth / Math.max(1, container.clientHeight));
-    const width = Math.max(6, Math.min(18, aspect * 6 - 1));
+    const width = Math.max(6, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
     const recording = simulateThrow(options.values, width, Math.random, options.gesture);
     const { depth } = recording;
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
@@ -104,12 +132,13 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     scene.add(new THREE.HemisphereLight('#e0edff', '#36434b', 2.6));
     const light = new THREE.DirectionalLight('#fff1d5', 3.2);
     light.position.set(-3, 8, 3); light.castShadow = true;
-    light.shadow.mapSize.set(1024, 1024);
+    light.shadow.mapSize.set(compact ? 512 : 1024, compact ? 512 : 1024);
     Object.assign(light.shadow.camera, { left: -11, right: 11, top: 6, bottom: -6 });
     light.shadow.bias = -.001; light.shadow.normalBias = .025; scene.add(light);
     const fill = new THREE.DirectionalLight('#84bbf6', 1.8); fill.position.set(5, 3, -4); scene.add(fill);
+    const texture = faceTexture(options.theme);
     const dice = options.values.map((_, i) => {
-        const die = makeDie(options.theme);
+        const die = makeDie(options.theme, texture);
         die.position.copy(recording.frames[0].positions[i]);
         die.quaternion.copy(recording.frames[0].rotations[i]).multiply(recording.orientations[i]);
         scene.add(die); return die;
@@ -148,8 +177,8 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
                 landed = true;
                 dice.forEach((die, i) => {
                     if (i === options.kept) {
-                        const top = die.children[numbers.indexOf(options.values[i]) + 1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-                        top.material.emissive.set(diceThemes[options.theme].ink).multiplyScalar(.12);
+                        const numbered = die.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+                        numbered.material.emissive.set(diceThemes[options.theme].ink).multiplyScalar(.025);
                         return;
                     }
                     die.traverse(obj => { if (obj instanceof THREE.Mesh) obj.material.color.multiplyScalar(.4); });
@@ -162,16 +191,26 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const lost = (event: Event) => { event.preventDefault(); options.onError(); };
     renderer.domElement.addEventListener('webglcontextlost', lost);
     animation = requestAnimationFrame(animate);
-    const dispose = () => {
-        disposed = true; cancelAnimationFrame(animation); observer.disconnect();
-        renderer.domElement.removeEventListener('webglcontextlost', lost);
+    const release = () => {
+        const textures = new Set<THREE.Texture>();
         scene.traverse(object => {
             if (!(object instanceof THREE.Mesh)) return;
             object.geometry.dispose();
             const materials = Array.isArray(object.material) ? object.material : [object.material];
-            for (const material of materials) { if ('map' in material) (material.map as THREE.Texture | null)?.dispose(); material.dispose(); }
+            for (const material of materials) {
+                if ('map' in material && material.map) textures.add(material.map as THREE.Texture);
+                material.dispose();
+            }
         });
-        light.shadow.dispose(); renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
+        textures.forEach(texture => texture.dispose());
+        light.shadow.dispose();
+    };
+    const dispose = () => {
+        if (disposed) return;
+        disposed = true; cancelAnimationFrame(animation); observer.disconnect();
+        renderer.domElement.removeEventListener('webglcontextlost', lost);
+        activeRenderers--;
+        keepRenderer(renderer, release);
     };
     return { dispose, finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + options.duration); } } };
 }

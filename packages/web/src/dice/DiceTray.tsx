@@ -33,6 +33,15 @@ export function DiceTray({ playback = true, onThrow }: { playback?: boolean; onT
     const job = useDiceTray(s => s.queue[0] ?? s.last);
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
+    const theme = useSettings(s => s.diceTheme);
+    useEffect(() => {
+        if (mode === 'off' || reducedDiceMotion()) return;
+        let active = true;
+        const warm = () => { void import('./renderer').then(module => { if (active) module.prepareDiceAssets(theme); }).catch(() => {}); };
+        const idle = typeof requestIdleCallback === 'function';
+        const token = idle ? requestIdleCallback(warm, { timeout: 1000 }) : window.setTimeout(warm, 150);
+        return () => { active = false; if (idle) cancelIdleCallback(token); else clearTimeout(token); };
+    }, [mode, theme]);
     // Gameplay floats briefly; the interactive playground keeps its table ready.
     useEffect(() => {
         if (!playback || pending || !job) return;

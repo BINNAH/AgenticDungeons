@@ -37,7 +37,7 @@ export function DiceRollPage() {
         if (useDiceTray.getState().queue.length) return;
         unlockSfx();
         const bounds = tray.current?.getBoundingClientRect();
-        if (bounds && (bounds.top < 0 || bounds.bottom > innerHeight)) {
+        if (!gesture && bounds && (bounds.top < 0 || bounds.bottom > innerHeight)) {
             tray.current?.scrollIntoView({ block: 'center', behavior: reducedDiceMotion() ? 'auto' : 'smooth' });
         }
         const ticket = ++generation.current;
@@ -62,7 +62,7 @@ export function DiceRollPage() {
         <header className="dice-lab-heading">
             <div><Link to="/campaigns" className="text-xs text-dim hover:text-ink">← Back to campaigns</Link>
                 <p className="dice-lab-eyebrow">Component playground</p><h1>Dice rolls</h1>
-                <p>Drag or swipe across the tray to throw. Your direction and speed control the toss. These rolls stay here and never affect a campaign.</p></div>
+                <p>Flick across the tray and let go. Your direction and speed control the toss. These rolls stay here and never affect a campaign.</p></div>
             <span className="dice-lab-tag">LOCAL TEST</span>
         </header>
         <div className="dice-lab-layout">

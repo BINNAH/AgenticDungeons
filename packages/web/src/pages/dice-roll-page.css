@@ -1,4 +1,4 @@
-.dice-lab { width: min(1240px, 100%); margin: 0 auto; padding: 32px 24px 48px; }
+.dice-lab { width: min(1240px, 100%); margin: 0 auto; padding: 32px 24px 48px; overflow-anchor: none; }
 .dice-lab-heading { display: flex; gap: 20px; align-items: center; justify-content: space-between; margin-bottom: 28px; }
 .dice-lab-eyebrow { margin: 28px 0 5px; color: var(--color-gold); text-transform: uppercase; letter-spacing: .17em; font-size: 10px; }
 .dice-lab h1 { font-family: var(--font-display); font-size: 38px; color: var(--color-ink); line-height: 1.2; }
@@ -32,4 +32,4 @@
 .dice-lab-history li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--color-line); padding: 12px 2px; color: var(--color-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .dice-lab-history li > span:first-child { text-transform: capitalize; }
 .dice-lab-history strong { color: var(--color-ink); }
-@media (max-width: 760px) { .dice-lab { padding: 20px 14px 36px; } .dice-lab-layout { display: flex; flex-direction: column; gap: 24px; } .dice-lab-controls, .dice-lab-preview { width: 100%; } .dice-lab-preview { order: -1; } .dice-lab-tag { display: none; } .dice-lab-table .dice-tray-stage { height: 180px; } .dice-lab-table { min-height: 260px; } .dice-lab-empty { min-height: 250px; } }
+@media (max-width: 760px) { .dice-lab { padding: 20px 14px 36px; } .dice-lab-layout { display: flex; flex-direction: column; gap: 24px; } .dice-lab-controls, .dice-lab-preview { width: 100%; } .dice-lab-preview { order: -1; } .dice-lab-tag { display: none; } .dice-lab-table .dice-tray-stage { height: 220px; } .dice-lab-table { min-height: 300px; } .dice-lab-empty { min-height: 250px; } }
