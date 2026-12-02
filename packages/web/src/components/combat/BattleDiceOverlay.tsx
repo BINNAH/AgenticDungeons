@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
-import { playDiceImpact, playSfx } from '../../audio/sfx';
-import { NaturalTwentyBurst } from '../../dice/NaturalTwentyBurst';
+import { playDiceImpact } from '../../audio/sfx';
+import { DiceLandingEffects } from '../../dice/DiceLandingEffects';
 import type { ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
 import type { DiceRoll } from '../../dice/rolls';
@@ -227,7 +227,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
     const [initialGesture] = useState(gesture);
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
-    const [celebrating, setCelebrating] = useState(false);
+    const [skipped, setSkipped] = useState(false);
     const canvasRef = useRef<HTMLDivElement>(null);
     const skipRef = useRef<() => void>(() => {});
     const completedRef = useRef(false);
@@ -243,7 +243,6 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
     useEffect(() => {
         let disposed = false;
         let landed = false;
-        let skipping = false;
         let renderer: DiceRenderer | undefined;
         const timers: ReturnType<typeof setTimeout>[] = [];
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
@@ -251,13 +250,6 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
             if (disposed || landed) return;
             landed = true;
             setPhase('die');
-            if (natural === 20 && !skipping) {
-                playSfx('diceTwenty');
-                setCelebrating(true);
-                later(() => setCelebrating(false), timing.burstMs);
-            } else if (natural === 1) {
-                playSfx('diceOne');
-            }
             later(() => setPhase('total'), timing.totalDelayMs);
             later(() => setPhase('outcome'), timing.outcomeDelayMs);
         };
@@ -271,8 +263,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
         };
         skipRef.current = () => {
             if (disposed || completedRef.current) return;
-            skipping = true;
-            setCelebrating(false);
+            setSkipped(true);
             renderer?.finish();
             if (!renderer) setFallback(true);
             landed = true;
@@ -302,7 +293,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
             timers.forEach(clearTimeout);
             renderer?.dispose();
         };
-    }, [roll, theme, background, natural, timing, initialGesture]);
+    }, [roll, theme, background, timing, initialGesture]);
 
     // Auto-continue mode advances after the ~2s hold; confirm mode waits for the Continue button.
     useEffect(() => {
@@ -373,7 +364,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = true, 
                                 ))}
                             </div>
                         )}
-                        {celebrating && <NaturalTwentyBurst duration={timing.burstMs} />}
+                        <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={timing.burstMs} />
                         <div className="battle-dice-result-slot">
                             <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
                                 {summary && (

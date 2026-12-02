@@ -8,6 +8,7 @@ import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
 import { ThrowSurface } from './ThrowSurface';
 import { diceAppearanceStyle } from './themes';
+import { DiceLandingEffects } from './DiceLandingEffects';
 import './dice.css';
 
 /** Local test rolls never enter the gameplay presentation queue or send actions. */
@@ -76,6 +77,7 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
         <div className="dice-tray-stage">
             <div className="dice-tray-canvas" ref={canvas} />
             {fallback && !rolling && <div className="dice-tray-fallback" aria-hidden="true"><span className="is-kept">{roll.values[0]}</span></div>}
+            <DiceLandingEffects value={roll.values[0]} landed={!!attempt && !rolling} duration={mode === 'quick' ? 600 : 1100} />
             {!rolling && <ThrowSurface onThrow={throwDice} showHint={false} />}
         </div>
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">

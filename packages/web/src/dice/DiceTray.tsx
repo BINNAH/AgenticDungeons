@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { playDiceImpact, playSfx } from '../audio/sfx';
+import { playDiceImpact } from '../audio/sfx';
 import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
@@ -7,7 +7,7 @@ import { useSettings } from '../store/settings';
 import { clearThrow, dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
-import { NaturalTwentyBurst } from './NaturalTwentyBurst';
+import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
 import { skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
@@ -82,24 +82,18 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
     const stageId = useId();
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
-    const [celebrating, setCelebrating] = useState(false);
+    const [skipped, setSkipped] = useState(false);
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
     const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
     useEffect(() => {
-        let disposed = false, landed = false, skipping = false;
+        let disposed = false, landed = false;
         let renderer: DiceRenderer | undefined;
         const timers: ReturnType<typeof setTimeout>[] = [];
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
         const land = () => {
             if (disposed || landed) return;
             landed = true; setPhase('die');
-            if (natural === 20 && !skipping) {
-                playSfx('diceTwenty');
-                setCelebrating(true);
-                later(() => setCelebrating(false), burstMs);
-            }
-            else if (natural === 1) playSfx('diceOne');
             const quick = mode === 'quick';
             later(() => setPhase('total'), quick ? 120 : 280);
             later(() => setPhase('outcome'), quick ? 250 : 550);
@@ -113,8 +107,7 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
         };
         skip.current = () => {
             if (disposed) return;
-            skipping = true;
-            setCelebrating(false);
+            setSkipped(true);
             renderer?.finish();
             if (!renderer) setFallback(true);
             landed = true;
@@ -132,7 +125,7 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
                 gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
-    }, [job, mode, theme, background, natural, burstMs]);
+    }, [job, mode, theme, background]);
     const revealed = phase !== 'rolling';
     return (
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
@@ -153,7 +146,7 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
                 {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
                 {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
                     <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
-                {celebrating && <NaturalTwentyBurst duration={burstMs} />}
+                <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={burstMs} />
                 {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
             </div>
             <DiceResult roll={roll} phase={phase} />

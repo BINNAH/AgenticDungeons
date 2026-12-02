@@ -1,4 +1,6 @@
-.dice-twenty-burst { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dice-twenty-burst { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.dice-twenty-burst.is-compact { inset: 50% auto auto 50%; width: 180px; height: 100px; transform: translate(-50%, -50%); overflow: visible; }
+.dice-twenty-burst.is-compact .dice-twenty-banner { display: none; }
 .dice-tray-stage.has-throw > .dice-twenty-burst { bottom: 44px; }
 .dice-twenty-aura { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #ffd78100 12%, #ffc75c38 36%, #f7ae2414 56%, transparent 72%); opacity: 0; animation: dice-twenty-aura var(--burst-duration) ease-out both; }
 .dice-twenty-rays { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 4px #ffb92c99); }
