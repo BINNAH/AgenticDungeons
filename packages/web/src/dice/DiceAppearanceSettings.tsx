@@ -3,7 +3,7 @@ import { DEFAULT_DICE_APPEARANCE, DICE_BACKGROUNDS, DICE_COLORS, type DiceAppear
 import { Button } from '../components/ui';
 import { api } from '../lib/api';
 import type { CharacterView } from '../lib/types';
-import { DiceRollCard } from './DiceRollCard';
+import { DiceAppearancePreview } from './DiceAppearancePreview';
 import { diceBackgrounds, diceThemes } from './themes';
 import './dice-appearance.css';
 
@@ -54,7 +54,7 @@ export function DiceAppearanceSettings({ character, editable = true, onChanged }
     return <section className="dice-appearance-settings" aria-label={`${character.name}'s dice settings`}>
         <div><h3 className="text-sm font-semibold text-ink">{character.name}’s dice</h3>
             <p className="text-xs text-dim mt-1">Saved with this character. Everyone at the table sees these dice and this background when they roll.</p></div>
-        <DiceRollCard roll={{ who: character.name, label: 'Style preview', values: [20], kept: 0, appearance: value }} />
+        <DiceAppearancePreview key={character.id} who={character.name} appearance={value} />
         {editable ? <>
             <DiceAppearancePicker value={value} disabled={busy} onChange={next => { setValue(next); setStatus(''); setError(''); }} />
             <div className="flex gap-3 items-center"><Button tone="violet" busy={busy} disabled={!dirty} onClick={save}>Save dice style</Button>

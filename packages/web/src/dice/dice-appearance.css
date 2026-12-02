@@ -1,4 +1,8 @@
 .dice-appearance-settings, .dice-appearance-picker { display: grid; gap: 18px; }
+.dice-tray.dice-appearance-preview { width: 100%; margin: 0; border-radius: 12px; box-shadow: inset 0 1px #e1c28814; animation: none; }
+.dice-appearance-preview .dice-tray-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.dice-appearance-preview .dice-tray-stage { height: 150px; }
+.dice-appearance-preview-note { padding: 0 12px 12px; color: #99a5b4; font-size: 11px; text-align: center; }
 .dice-appearance-picker fieldset { min-width: 0; }
 .dice-appearance-picker legend { margin-bottom: 8px; color: #d5dce8; font-size: 12px; font-weight: 600; }
 .dice-style-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
