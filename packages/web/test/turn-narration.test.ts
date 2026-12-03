@@ -96,3 +96,25 @@ it('canceling a player does not cancel the queued DM, and a discarded clip canno
     s.completions[1]();
     expect(s.played).toEqual(['player', 'dm', 'dm2']);
 });
+
+it('queues a proactive ally suffix right after DM clips finish without interrupting them', async () => {
+    const s = setup();
+    s.live.start('turn');
+    s.live.accept('turn', { index: 0, url: 'dm-1', key: 'dm' });
+    s.live.accept('turn', { index: 1, url: 'dm-2', key: 'dm' });
+    expect(s.played).toEqual(['dm-1']);
+
+    s.live.append('turn', 2, {
+        key: 'ally-1',
+        read: async onClip => {
+            onClip({ index: 0, text: 'Whoa!', url: 'ally-clip' });
+        },
+    });
+    await Promise.resolve();
+    // DM clip 1 is still playing; ally clip waits behind dm-2.
+    expect(s.played).toEqual(['dm-1']);
+    s.completions[0]();
+    expect(s.played).toEqual(['dm-1', 'dm-2']);
+    s.completions[1]();
+    expect(s.played).toEqual(['dm-1', 'dm-2', 'ally-clip']);
+});

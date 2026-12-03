@@ -1,8 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    ALLY_CHATTINESS_MODES,
+    DEFAULT_ALLY_CHATTINESS,
+    allyAddressedChatAllowed,
+    allyCombatSpeechAllowed,
+    allyProactiveChatAllowed,
+    buildAllyProactivePrompt,
+    dmPromptsSpecificHuman,
+    effectiveAllyChattiness,
     findAddressedAlly,
+    isAllyChattiness,
+    isProactiveCooldownReady,
     parseAllyChatReply,
     parseNpcDecision,
+    pickProactiveAlly,
+    proactiveCooldownTurns,
     spawnEnemies,
     startCombat,
     type CombatEvent,
@@ -167,5 +179,139 @@ describe('Combat ally_speech events', () => {
         );
         const events = result.details.events as CombatEvent[];
         expect(events.some(e => e.type === 'ally_speech')).toBe(false);
+    });
+
+    it('silences combat ally_speech when campaign allyChattiness is off', async () => {
+        const { db, campaignId, ctx } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 8 } });
+        const bram = addCharacter(db, campaignId, { ...WIZARD, stats: { ...WIZARD.stats!, dex: 20 } });
+        db.setAutoCombat(campaignId, bram.id, true);
+        const state = db.loadGameState(campaignId);
+        state.allyChattiness = 'off';
+        db.saveGameState(campaignId, state);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+
+        const decideAllyAction = vi.fn(async () => ({
+            action: 'cast' as const,
+            spell: 'Magic Missile',
+            speech: 'Magic Missile incoming!',
+            tone: 'excited',
+        }));
+        const brain: NpcBrain = {
+            decideEnemyAction: vi.fn(async () => null),
+            decideAllyAction,
+        };
+        restore = maxRolls();
+        const { result } = await run(startCombat, { ...ctx, npcBrain: brain }, { enemy_names: ['goblin'] });
+        const events = result.details.events as CombatEvent[];
+        expect(decideAllyAction).toHaveBeenCalledOnce();
+        expect(events.some(e => e.type === 'damage' && e.attacker === 'Bram')).toBe(true);
+        expect(events.some(e => e.type === 'ally_speech')).toBe(false);
+    });
+});
+
+describe('Proactive ally chattiness, cooldown, rotation, and spotlight heuristics', () => {
+    it('enforces chattiness permissions and cooldowns across all 5 modes', () => {
+        expect(ALLY_CHATTINESS_MODES).toEqual(['off', 'combat_only', 'addressed', 'balanced', 'lively']);
+        expect(DEFAULT_ALLY_CHATTINESS).toBe('balanced');
+        expect(isAllyChattiness('balanced')).toBe(true);
+        expect(isAllyChattiness('bogus')).toBe(false);
+        expect(effectiveAllyChattiness(null)).toBe('balanced');
+        expect(effectiveAllyChattiness({ allyChattiness: 'addressed' })).toBe('addressed');
+
+        expect(allyCombatSpeechAllowed('off')).toBe(false);
+        expect(allyCombatSpeechAllowed('combat_only')).toBe(true);
+        expect(allyAddressedChatAllowed('off')).toBe(false);
+        expect(allyAddressedChatAllowed('combat_only')).toBe(false);
+        expect(allyAddressedChatAllowed('addressed')).toBe(true);
+        expect(allyProactiveChatAllowed('addressed')).toBe(false);
+        expect(allyProactiveChatAllowed('balanced')).toBe(true);
+        expect(allyProactiveChatAllowed('lively')).toBe(true);
+
+        expect(proactiveCooldownTurns('lively')).toBe(2);
+        expect(proactiveCooldownTurns('balanced')).toBe(3);
+        expect(isProactiveCooldownReady('lively', 1)).toBe(false);
+        expect(isProactiveCooldownReady('lively', 2)).toBe(true);
+        expect(isProactiveCooldownReady('balanced', 2)).toBe(false);
+        expect(isProactiveCooldownReady('balanced', 3)).toBe(true);
+        expect(isProactiveCooldownReady('addressed', 99)).toBe(false);
+    });
+
+    it('rotates proactive selection across living auto_combat allies and never picks human PCs', () => {
+        const { db, campaignId } = setup();
+        addCharacter(db, campaignId, FIGHTER); // human PC (auto_combat = false)
+        const mira = addCharacter(db, campaignId, { ...WIZARD, name: 'Mira Stone' });
+        const bram = addCharacter(db, campaignId, { ...WIZARD, name: 'Bram Oak' });
+        db.setAutoCombat(campaignId, mira.id, true);
+        db.setAutoCombat(campaignId, bram.id, true);
+        const party = db.getCampaignCharacters(campaignId);
+
+        const spoken = new Map<string, number>();
+        const first = pickProactiveAlly(party, spoken);
+        expect(first?.id).toBe(mira.id);
+
+        spoken.set(mira.id, 1);
+        expect(pickProactiveAlly(party, spoken)?.id).toBe(bram.id);
+
+        spoken.set(bram.id, 2);
+        expect(pickProactiveAlly(party, spoken)?.id).toBe(mira.id);
+
+        // Downed allies are skipped.
+        db.setHpCurrent(mira.id, 0);
+        expect(pickProactiveAlly(db.getCampaignCharacters(campaignId), spoken)?.id).toBe(bram.id);
+
+        // If all auto_combat allies are down, human PCs are still never selected.
+        db.setHpCurrent(bram.id, 0);
+        expect(pickProactiveAlly(db.getCampaignCharacters(campaignId), spoken)).toBeNull();
+    });
+
+    it('detects when the DM directly asks a specific human PC a question or roll', () => {
+        const { db, campaignId } = setup();
+        addCharacter(db, campaignId, { ...FIGHTER, name: 'Aria Vance' });
+        const mira = addCharacter(db, campaignId, { ...WIZARD, name: 'Mira Stone' });
+        db.setAutoCombat(campaignId, mira.id, true);
+        const party = db.getCampaignCharacters(campaignId);
+
+        expect(dmPromptsSpecificHuman('The innkeeper eyes you suspiciously. Aria, what do you say to him?', party)).toBe(true);
+        expect(dmPromptsSpecificHuman('The captain turns to Aria. "Well, are you taking the job?"', party)).toBe(true);
+        expect(dmPromptsSpecificHuman('The floor tiles shift underfoot. Roll a Dexterity saving throw.', party)).toBe(true);
+        expect(dmPromptsSpecificHuman('Give me a Perception check to spot the hidden latch.', party)).toBe(true);
+
+        // General scene beats and party-wide prompts stay eligible.
+        expect(dmPromptsSpecificHuman('Aria steps into the misty crypt. Cold air rushes out. What do you do?', party)).toBe(false);
+        expect(dmPromptsSpecificHuman('The heavy iron doors groan open, revealing a vaulted hall lit by blue flames.', party)).toBe(false);
+        expect(dmPromptsSpecificHuman('Mira, make an Arcana check if you want to study the runes.', party)).toBe(false);
+    });
+
+    it('builds a proactive prompt with player-visible context, highlights, and vibe guidance', () => {
+        const { db, campaignId } = setup();
+        const mira = addCharacter(db, campaignId, { ...WIZARD, name: 'Mira', backstory: 'Fascinated by ancient ruins.' });
+        db.setAutoCombat(campaignId, mira.id, true);
+        const [ally] = db.getCampaignCharacters(campaignId);
+
+        const balancedPrompt = buildAllyProactivePrompt({
+            character: ally,
+            dmMessage: 'The ancient vault door swings wide to reveal a glowing obsidian altar.',
+            recentTranscript: ['[Aria]: I pull the lever.'],
+            chattiness: 'balanced',
+            locationName: 'Sunken Crypt',
+            npcsHere: ['Ghostly Scribe'],
+            partyMembers: ['Aria (Fighter)', 'Mira (Wizard)'],
+            recentHighlights: ['Party arrived at Sunken Crypt.'],
+        });
+        expect(balancedPrompt).toContain('YOUR CHARACTER: Mira');
+        expect(balancedPrompt).toContain('LOCATION: Sunken Crypt');
+        expect(balancedPrompt).toContain('NOTABLE MOMENTS THIS TURN:');
+        expect(balancedPrompt).toContain('Party arrived at Sunken Crypt.');
+        expect(balancedPrompt).toContain('DM JUST NARRATED:');
+        expect(balancedPrompt).toContain('TABLE VIBE: Balanced');
+
+        const livelyPrompt = buildAllyProactivePrompt({
+            character: ally,
+            dmMessage: 'The goblin trips over his own boot.',
+            recentTranscript: [],
+            chattiness: 'lively',
+        });
+        expect(livelyPrompt).toContain('TABLE VIBE: Lively');
     });
 });

@@ -12,7 +12,7 @@ import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode } from '../store/settings';
-import { CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
+import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
 import { IconDice, IconEdit, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
 import { Button, confirmDialog, cx, formatDate, IconButton, SectionTitle, Spinner, Toggle } from './ui';
@@ -293,6 +293,11 @@ function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose:
         if (usePlay.getState().campaignId === campaignId) usePlay.setState({ ttsEnabled: tts.enabled });
     };
 
+    const handleGameStateChange = (gameState: CampaignDetail['gameState']) => {
+        setDetail(d => d && { ...d, gameState });
+        if (usePlay.getState().campaignId === campaignId) usePlay.setState({ gameState });
+    };
+
     const handleDelete = async () => {
         if (!detail) return;
         const { campaign } = detail;
@@ -356,6 +361,11 @@ function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose:
                             onPartyChange={handlePartyChange}
                             onNavigate={onClose}
                         />
+                    </section>
+
+                    <section>
+                        <SectionTitle>AI allies</SectionTitle>
+                        <CampaignAllySettings detail={detail} onChange={handleGameStateChange} />
                     </section>
 
                     <section>

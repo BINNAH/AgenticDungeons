@@ -6,10 +6,10 @@
 import type { AssistantMessage, Message, Tool } from '@mariozechner/pi-ai';
 import {
     ALLY_CHAT_RETRY_NUDGE, ALLY_CHAT_SYSTEM_PROMPT, ALLY_CHAT_TOOLS,
-    ALLY_SYSTEM_PROMPT, ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
-    buildAllyChatPrompt, buildAllyPrompt, buildEnemyPrompt,
+    ALLY_PROACTIVE_SYSTEM_PROMPT, ALLY_SYSTEM_PROMPT, ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
+    buildAllyChatPrompt, buildAllyProactivePrompt, buildAllyPrompt, buildEnemyPrompt,
     parseAllyChatReply, parseNpcDecision,
-    type AllyChatInput, type AllyChatReply, type NpcBrain, type NpcDecision,
+    type AllyChatInput, type AllyChatReply, type AllyProactiveInput, type NpcBrain, type NpcDecision,
 } from '@agentic-dungeons/engine';
 import { completeWith, type LlmBinding } from './llm';
 
@@ -85,9 +85,25 @@ export function createLlmNpcBrain(llm: LlmBinding, opts: NpcBrainOptions = {}): 
         );
     }
 
+    function respondProactivelyAsAlly(input: AllyProactiveInput): Promise<AllyChatReply | null> {
+        return callTool(
+            `${input.character.name} (proactive ally)`,
+            ALLY_PROACTIVE_SYSTEM_PROMPT,
+            buildAllyProactivePrompt(input),
+            ALLY_CHAT_TOOLS,
+            ALLY_CHAT_RETRY_NUDGE,
+            (name, args) => {
+                if (name === 'stay_quiet') return { ok: true, value: null };
+                const reply = parseAllyChatReply(name, args);
+                return reply ? { ok: true, value: reply } : null;
+            },
+        );
+    }
+
     return {
         decideEnemyAction: input => decide(input.enemy.name, ENEMY_SYSTEM_PROMPT, buildEnemyPrompt(input)),
         decideAllyAction: input => decide(`${input.character.name} (ally)`, ALLY_SYSTEM_PROMPT, buildAllyPrompt(input)),
         respondAsAlly,
+        respondProactivelyAsAlly,
     };
 }

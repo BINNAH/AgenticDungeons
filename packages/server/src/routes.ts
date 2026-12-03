@@ -6,7 +6,7 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import {
-    applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass, isDiceAppearance,
+    ALLY_CHATTINESS_MODES, applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass, isAllyChattiness, isDiceAppearance,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
     PartyMembershipError, resolveCampaignAsset, startCampaignFromTemplate,
     type Ability, type Character, type CharacterStats, type GameDB,
@@ -225,6 +225,23 @@ export function createRoutes(deps: RouteDeps): Router {
     router.put('/campaigns/:id/characters/:characterId/ally', (req, res) => {
         db.setAutoCombat(req.params.id, req.params.characterId, !!req.body?.enabled);
         res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
+    });
+
+    /** Persist how chatty AI-controlled allies are for this campaign. */
+    router.put('/campaigns/:id/ally-chattiness', (req, res) => {
+        const campaign = campaignOr404(req.params.id);
+        const chattiness = req.body?.chattiness;
+        if (!isAllyChattiness(chattiness)) {
+            throw new HttpError(400, `chattiness must be one of: ${ALLY_CHATTINESS_MODES.join(', ')}.`);
+        }
+        const state = db.loadGameState(campaign.id);
+        state.allyChattiness = chattiness;
+        db.saveGameState(campaign.id, state);
+        const scene = describeScene(state, deps.pictureUrl, deps.campaignAssetUrl);
+        for (const s of store.listSessions(campaign.id)) {
+            hub.activeTable(s.id)?.broadcast({ type: 'game_state', state, scene });
+        }
+        res.json({ chattiness, gameState: state });
     });
 
     router.put('/campaigns/:id/tts', (req, res) => {

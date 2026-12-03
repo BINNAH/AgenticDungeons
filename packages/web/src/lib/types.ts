@@ -4,14 +4,14 @@
  * so the client can't drift from what the server sends.
  */
 import type {
-    Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
+    AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
     LevelUpSummary, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
 import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
 
 export type {
-    ArenaBackground,
+    AllyChattiness, ArenaBackground,
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
     GameState, InitiativePrompt, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
 };

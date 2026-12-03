@@ -18,7 +18,7 @@ import {
     findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
     type SrdMonsterAction,
 } from '../srd';
-import type { NpcBrain, NpcDecision } from '../npc/brain';
+import { allyCombatSpeechAllowed, effectiveAllyChattiness, type NpcBrain, type NpcDecision } from '../npc/brain';
 import {
     isProficientInSave, rageDamageBonus, sneakAttackDice,
 } from '../class-features';
@@ -571,8 +571,9 @@ async function resolveAllyTurn(
     }
     debug(`[npc] ${char.name} (ally) decision: ${decision ? JSON.stringify(decision) : 'fallback'}`);
 
+    const speechEnabled = allyCombatSpeechAllowed(effectiveAllyChattiness(state));
     const emitSpeech = (text: string | undefined, tone?: string) => {
-        if (!char.auto_combat || !text) return;
+        if (!speechEnabled || !char.auto_combat || !text) return;
         collector.add({ type: 'ally_speech', characterId: char.id, name: char.name, text, ...(tone ? { tone } : {}) });
         collector.text(`${char.name} says: "${text}"`);
     };

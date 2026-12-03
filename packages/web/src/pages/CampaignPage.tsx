@@ -3,7 +3,7 @@
  * AI allies), the narrator voice, and the campaign itself.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from '../components/CampaignManagement';
+import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from '../components/CampaignManagement';
 import { IconBack, IconEdit, IconPin, IconPlay, IconTrash } from '../components/icons';
 import { StatusBanner } from '../components/shell';
 import {
@@ -102,6 +102,11 @@ export function CampaignPage({ id }: { id: string }) {
             <section>
                 <SectionTitle>Party</SectionTitle>
                 <CampaignPartyManager campaignId={campaign.id} party={party} onPartyChange={setParty} />
+            </section>
+
+            <section>
+                <SectionTitle>AI allies</SectionTitle>
+                <CampaignAllySettings detail={detail} onChange={gameState => setDetail(d => d && { ...d, gameState })} />
             </section>
 
             <section>

@@ -11,9 +11,57 @@
  * `NPC_DECISION_TOOLS`, then pass the tool call to `parseNpcDecision`.
  */
 import { Type } from '@sinclair/typebox';
-import type { CampaignCharacter, Enemy } from '../types';
+import type { AllyChattiness, CampaignCharacter, Enemy, GameState } from '../types';
 import type { SrdMonster } from '../srd';
 import { getSpell } from '../srd';
+
+export const ALLY_CHATTINESS_MODES: readonly AllyChattiness[] = [
+    'off',
+    'combat_only',
+    'addressed',
+    'balanced',
+    'lively',
+];
+
+export const DEFAULT_ALLY_CHATTINESS: AllyChattiness = 'balanced';
+
+export function isAllyChattiness(value: unknown): value is AllyChattiness {
+    return typeof value === 'string' && (ALLY_CHATTINESS_MODES as readonly string[]).includes(value);
+}
+
+export function effectiveAllyChattiness(state?: Pick<GameState, 'allyChattiness'> | null): AllyChattiness {
+    return isAllyChattiness(state?.allyChattiness) ? state.allyChattiness : DEFAULT_ALLY_CHATTINESS;
+}
+
+/** Whether AI allies emit spoken combat callouts (Milestone 1). */
+export function allyCombatSpeechAllowed(mode: AllyChattiness): boolean {
+    return mode !== 'off';
+}
+
+/** Whether AI allies respond out of combat when addressed by name (Milestone 2). */
+export function allyAddressedChatAllowed(mode: AllyChattiness): boolean {
+    return mode === 'addressed' || mode === 'balanced' || mode === 'lively';
+}
+
+/** Whether AI allies may chime in unprompted after a DM turn (Milestone 3). */
+export function allyProactiveChatAllowed(mode: AllyChattiness): boolean {
+    return mode === 'balanced' || mode === 'lively';
+}
+
+/**
+ * Minimum completed human DM turns required since the last unprompted chime-in.
+ * - `balanced`: 3 (at least 2 quiet human turns between chime-ins)
+ * - `lively`: 2 (at least 1 quiet human turn between chime-ins)
+ */
+export function proactiveCooldownTurns(mode: AllyChattiness): number {
+    if (mode === 'lively') return 2;
+    if (mode === 'balanced') return 3;
+    return Number.POSITIVE_INFINITY;
+}
+
+export function isProactiveCooldownReady(mode: AllyChattiness, turnsSinceLastChimeIn: number): boolean {
+    return allyProactiveChatAllowed(mode) && turnsSinceLastChimeIn >= proactiveCooldownTurns(mode);
+}
 
 export interface NpcDecision {
     action: 'attack' | 'cast' | 'dodge' | 'dash' | 'disengage' | 'skip';
@@ -52,6 +100,20 @@ export interface AllyChatInput {
     partyMembers?: string[];
 }
 
+export interface AllyProactiveInput {
+    character: CampaignCharacter;
+    /** The DM narration that just finished. */
+    dmMessage: string;
+    /** Recent player-visible transcript lines (never DM secrets or hidden notes). */
+    recentTranscript: string[];
+    chattiness: Extract<AllyChattiness, 'balanced' | 'lively'>;
+    locationName?: string;
+    npcsHere?: string[];
+    partyMembers?: string[];
+    /** Player-visible notable beats from this turn (crits, fumbles, new location, close calls). */
+    recentHighlights?: string[];
+}
+
 export interface AllyChatReply {
     /** `reply_to_party`: casual table-talk only (no DM turn needed). `reply_and_act`: also hand off to the DM. */
     mode: 'reply_to_party' | 'reply_and_act';
@@ -66,6 +128,8 @@ export interface NpcBrain {
     decideAllyAction(input: AllyTurnInput): Promise<NpcDecision | null>;
     /** Respond out-of-combat when a player directly addresses an AI ally. Return null to stay quiet. */
     respondAsAlly?(input: AllyChatInput): Promise<AllyChatReply | null>;
+    /** Optionally chime in after a human-initiated DM turn finishes. Return null to stay quiet. */
+    respondProactivelyAsAlly?(input: AllyProactiveInput): Promise<AllyChatReply | null>;
 }
 
 // ── Tool schemas for structured decisions ────────────────────────────
@@ -156,6 +220,25 @@ Rules:
   - Call \`stay_quiet\` if the player only mentioned you in passing while talking to the DM/world (e.g. "I stand next to Mira and open the door").
   - Call \`reply_to_party\` ONLY if the player was just chatting with you or asking your opinion and NOTHING in either message needs the DM to roll dice, resolve an action, or advance the scene.
   - Call \`reply_and_act\` if you want to ask the DM for a check/spell/action (like Insight, Perception, Cure Wounds, Help) OR if the player's message ALSO included an action/question for the DM or an NPC.
+- You MUST call one of the tools — do not output plain text.`;
+
+export const ALLY_PROACTIVE_SYSTEM_PROMPT = `You are a friendly tabletop RPG player playing an AI ally character alongside your friends.
+The DM just finished narrating a turn. Nobody directly addressed you. Decide whether to stay quiet or drop a brief, fun tabletop-friend reaction.
+
+Rules:
+- DEFAULT HEAVILY TO \`stay_quiet\`. Most routine turns do NOT need a comment from you.
+- Only speak up if there is a genuinely fun, memorable, or natural moment to react to:
+  - A dramatic critical hit, embarrassing fumble, or narrow close call
+  - Arriving in a spooky, eerie, or notable new place
+  - An NPC saying something provocative, shady, threatening, or funny
+  - A major discovery or natural party-planning beat where a quick suggestion helps
+- Keep any chime-in super short and punchy: 1 natural sentence (never a monologue).
+- You ONLY know what is in the recent player-visible transcript, the scene summary, and your own character sheet. Never invent hidden world facts, secret plots, or dice outcomes.
+- Defer big decisions and the spotlight to your human friends; never boss them around.
+- Choose the right tool:
+  - Call \`stay_quiet\` by default whenever nothing strongly calls for a reaction, or if the moment belongs to a human player.
+  - Call \`reply_to_party\` (strongly preferred when speaking) for a quick tabletop reaction, joke, warning, or suggestion to the party — NO extra DM turn will run afterwards.
+  - Call \`reply_and_act\` ONLY rarely, when your character naturally offers to take a concrete helpful action right now (like checking a suspicious lock, rolling Insight on a shady NPC, or healing a badly hurt ally) and clearly tells the DM what you want to do.
 - You MUST call one of the tools — do not output plain text.`;
 
 // ── Prompt builders ──────────────────────────────────────────────────
@@ -282,8 +365,14 @@ export function buildAllyPrompt({ character: char, livingEnemies, allyPCs, round
     return lines.join('\n');
 }
 
-export function buildAllyChatPrompt(input: AllyChatInput): string {
-    const { character: char, speaker, message, recentTranscript, locationName, npcsHere, partyMembers } = input;
+function buildAllyContextLines(input: {
+    character: CampaignCharacter;
+    recentTranscript: string[];
+    locationName?: string;
+    npcsHere?: string[];
+    partyMembers?: string[];
+}): string[] {
+    const { character: char, recentTranscript, locationName, npcsHere, partyMembers } = input;
     const lines: string[] = [];
     const identity = [char.race, char.class].filter(Boolean).join(' ') || 'adventurer';
     lines.push(`YOUR CHARACTER: ${char.name} (level ${char.level || 1} ${identity}, HP ${formatHpPct(char.hp_current ?? char.hp_max ?? 1, char.hp_max ?? 1)})`);
@@ -320,12 +409,35 @@ export function buildAllyChatPrompt(input: AllyChatInput): string {
         lines.push('RECENT TABLE CONVERSATION:');
         lines.push(...recentTranscript);
     }
+    return lines;
+}
 
+export function buildAllyChatPrompt(input: AllyChatInput): string {
+    const lines = buildAllyContextLines(input);
     lines.push('');
-    lines.push(`LATEST MESSAGE FROM ${speaker}:`);
-    lines.push(message);
+    lines.push(`LATEST MESSAGE FROM ${input.speaker}:`);
+    lines.push(input.message);
     lines.push('');
     lines.push('Call reply_to_party, reply_and_act, or stay_quiet now.');
+
+    return lines.join('\n');
+}
+
+export function buildAllyProactivePrompt(input: AllyProactiveInput): string {
+    const lines = buildAllyContextLines(input);
+    if (input.recentHighlights?.length) {
+        lines.push('');
+        lines.push('NOTABLE MOMENTS THIS TURN:');
+        for (const h of input.recentHighlights) lines.push(`- ${h}`);
+    }
+    lines.push('');
+    lines.push('DM JUST NARRATED:');
+    lines.push(input.dmMessage.trim());
+    lines.push('');
+    lines.push(input.chattiness === 'lively'
+        ? 'TABLE VIBE: Lively — feel free to drop a quick 1-sentence reaction if this beat is fun, eerie, dramatic, or invites banter, but still call stay_quiet on plain routine turns.'
+        : 'TABLE VIBE: Balanced — be selective and call stay_quiet unless this turn has a genuinely standout moment worth a quick 1-sentence reaction.');
+    lines.push('Call stay_quiet, reply_to_party, or (rarely) reply_and_act now.');
 
     return lines.join('\n');
 }
@@ -370,6 +482,28 @@ function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function uniqueNamePatterns(target: CampaignCharacter, party: readonly CampaignCharacter[]): RegExp[] {
+    const full = target.name.trim();
+    if (!full) return [];
+    const firstCounts = new Map<string, number>();
+    for (const c of party) {
+        if (!c.is_active) continue;
+        const first = c.name.trim().split(/\s+/)[0]?.toLowerCase();
+        if (first) firstCounts.set(first, (firstCounts.get(first) ?? 0) + 1);
+    }
+    const candidates = [full];
+    const first = full.split(/\s+/)[0];
+    if (first && first.toLowerCase() !== full.toLowerCase() && first.length >= 3 && (firstCounts.get(first.toLowerCase()) ?? 0) === 1) {
+        candidates.push(first);
+    }
+    return candidates.map(name => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'iu'));
+}
+
+/** Living, active AI-controlled (`auto_combat`) allies eligible for table speech (never AFK human PCs). */
+export function livingAutoAllies(party: readonly CampaignCharacter[]): CampaignCharacter[] {
+    return party.filter(c => c.is_active && c.auto_combat && c.died_at == null && (c.hp_current ?? c.hp_max ?? 1) > 0);
+}
+
 /**
  * Find the living, active AI-controlled ally (`auto_combat`) addressed or
  * mentioned earliest by name in a player's message. Matches full name or first
@@ -378,28 +512,12 @@ function escapeRegExp(s: string): string {
 export function findAddressedAlly(message: string, party: readonly CampaignCharacter[]): CampaignCharacter | null {
     const trimmed = message.trim();
     if (!trimmed) return null;
-    const allies = party.filter(c => c.is_active && c.auto_combat && c.died_at == null && (c.hp_current ?? c.hp_max ?? 1) > 0);
+    const allies = livingAutoAllies(party);
     if (allies.length === 0) return null;
-
-    // Count first-name collisions across the whole active party so ambiguous first names require the full name.
-    const firstCounts = new Map<string, number>();
-    for (const c of party) {
-        if (!c.is_active) continue;
-        const first = c.name.trim().split(/\s+/)[0]?.toLowerCase();
-        if (first) firstCounts.set(first, (firstCounts.get(first) ?? 0) + 1);
-    }
 
     let best: { ally: CampaignCharacter; index: number } | null = null;
     for (const ally of allies) {
-        const full = ally.name.trim();
-        if (!full) continue;
-        const candidates = [full];
-        const first = full.split(/\s+/)[0];
-        if (first && first.toLowerCase() !== full.toLowerCase() && first.length >= 3 && (firstCounts.get(first.toLowerCase()) ?? 0) === 1) {
-            candidates.push(first);
-        }
-        for (const name of candidates) {
-            const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'iu');
+        for (const re of uniqueNamePatterns(ally, party)) {
             const m = re.exec(trimmed);
             if (m && (best === null || m.index < best.index)) {
                 best = { ally, index: m.index };
@@ -407,4 +525,87 @@ export function findAddressedAlly(message: string, party: readonly CampaignChara
         }
     }
     return best?.ally ?? null;
+}
+
+/**
+ * Pick at most one living, active `auto_combat` ally for a proactive chime-in,
+ * rotating to the least-recently-spoken ally so nobody hogs the mic.
+ */
+export function pickProactiveAlly(
+    party: readonly CampaignCharacter[],
+    lastSpokenAt?: ReadonlyMap<string, number> | Readonly<Record<string, number>>,
+): CampaignCharacter | null {
+    const allies = livingAutoAllies(party);
+    if (allies.length === 0) return null;
+    const spokenOrder = (id: string): number => {
+        if (!lastSpokenAt) return -1;
+        if (lastSpokenAt instanceof Map) return lastSpokenAt.get(id) ?? -1;
+        return (lastSpokenAt as Readonly<Record<string, number>>)[id] ?? -1;
+    };
+    let chosen = allies[0];
+    let bestScore = spokenOrder(chosen.id);
+    for (let i = 1; i < allies.length; i++) {
+        const candidate = allies[i];
+        const score = spokenOrder(candidate.id);
+        if (score < bestScore) {
+            chosen = candidate;
+            bestScore = score;
+        }
+    }
+    return chosen;
+}
+
+const ROLL_PROMPT_RE =
+    /\b(?:roll|make|give\s+me)\s+(?:a|an|me\s+a|your)\s+[a-z][a-z\s-]{0,28}?(?:check|saving\s+throw|save|roll)\b|\broll\s+(?:for\s+)?(?:initiative|d20|perception|insight|investigation|stealth|persuasion|deception|intimidation|athletics|acrobatics|arcana|history|nature|religion|medicine|survival|performance|sleight\s+of\s+hand|animal\s+handling|strength|dexterity|constitution|intelligence|wisdom|charisma)\b|\b(?:make|roll)\s+(?:a|an)\s+(?:strength|dexterity|constitution|intelligence|wisdom|charisma|str|dex|con|int|wis|cha)\s+(?:saving\s+throw|save|check)\b/i;
+
+function mentionsCharacter(text: string, character: CampaignCharacter, party: readonly CampaignCharacter[]): boolean {
+    return uniqueNamePatterns(character, party).some(re => re.test(text));
+}
+
+function closingParagraph(text: string): string {
+    const paragraphs = text.split(/\r?\n+/).map(p => p.trim()).filter(Boolean);
+    return paragraphs.at(-1) ?? '';
+}
+
+function closingSentence(paragraph: string): string {
+    const trimmed = paragraph.trim();
+    if (!trimmed) return '';
+    // Split on terminal punctuation followed by whitespace (ignoring the final punctuation itself).
+    const parts = trimmed.split(/(?<=[.!?]["'”’*_]*)\s+/);
+    return parts.at(-1) ?? trimmed;
+}
+
+/**
+ * True when the DM's closing line directly asks a human player for a roll or
+ * directs a question to a specific human PC — moments where AI allies should
+ * stay quiet so the human keeps the spotlight.
+ */
+export function dmPromptsSpecificHuman(dmText: string, party: readonly CampaignCharacter[]): boolean {
+    const para = closingParagraph(dmText);
+    if (!para) return false;
+    const sentence = closingSentence(para);
+
+    const humans = party.filter(c => c.is_active && !c.auto_combat && c.died_at == null);
+    const allies = livingAutoAllies(party);
+
+    // Asking for a check/save/roll at the end of narration (unless exclusively naming an AI ally).
+    if (ROLL_PROMPT_RE.test(sentence) || ROLL_PROMPT_RE.test(para.slice(-220))) {
+        const mentionsHuman = humans.some(h => mentionsCharacter(para, h, party));
+        const mentionsAlly = allies.some(a => mentionsCharacter(para, a, party));
+        if (mentionsHuman || !mentionsAlly) return true;
+    }
+
+    // Closing question directed at a specific human PC by name.
+    if (/\?["'”’*_\s]*$/.test(sentence)) {
+        if (humans.some(h => mentionsCharacter(sentence, h, party))) return true;
+        // Also catch "<NPC> turns to <Human>. \"What do you say?\"" within the closing paragraph.
+        for (const h of humans) {
+            for (const name of [h.name.trim(), h.name.trim().split(/\s+/)[0]].filter((n): n is string => !!n && n.length >= 3)) {
+                const directed = new RegExp(`\\b(?:turns\\s+to|looks\\s+(?:at|to)|asks|addresses|eyes|stares\\s+at|faces)\\s+${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'iu');
+                if (directed.test(para)) return true;
+            }
+        }
+    }
+
+    return false;
 }

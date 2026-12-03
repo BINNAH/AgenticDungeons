@@ -175,6 +175,16 @@ export interface VoiceProfile {
     style?: string;
 }
 
+/**
+ * Controls how chatty AI-controlled (`auto_combat`) party allies are:
+ * - `off`: no combat callouts, no addressed replies, no proactive chime-ins
+ * - `combat_only`: combat callouts only
+ * - `addressed`: combat callouts + replies when directly addressed
+ * - `balanced`: occasional proactive reactions after DM turns (default)
+ * - `lively`: more frequent proactive tabletop banter
+ */
+export type AllyChattiness = 'off' | 'combat_only' | 'addressed' | 'balanced' | 'lively';
+
 export interface GameState {
     combat: CombatState | null;
     /** Enemies present in the current scene (not yet in combat) */
@@ -219,6 +229,8 @@ export interface GameState {
     featureUses?: Record<string, Record<string, number>>;
     /** Character IDs currently in a Barbarian Rage (cleared on combat end, 0 HP/death, or rest). */
     raging?: string[];
+    /** How talkative AI-controlled (`auto_combat`) allies are. Defaults to `'balanced'`. */
+    allyChattiness?: AllyChattiness;
 }
 
 /** An item (or pile of gold) lying somewhere in the world rather than in someone's inventory. */

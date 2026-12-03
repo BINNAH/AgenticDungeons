@@ -338,11 +338,23 @@ export const usePlay = create<PlayState>((set, get) => {
                 set({ items: applyLive(state.items, msg) });
                 if (msg.autoPlay && state.ttsEnabled && useSettings.getState().playerVoice && state.campaignId) {
                     const campaignId = state.campaignId;
-                    liveTurnId = msg.speech.id;
-                    liveNarration.start(msg.speech.id, {
+                    const reader = {
                         key: msg.speech.id,
-                        read: (onClip, signal) => api.narratePlayer(campaignId, msg.speech.id, onClip, signal),
-                    });
+                        read: (onClip: Parameters<typeof api.narratePlayer>[2], signal: AbortSignal) => api.narratePlayer(campaignId, msg.speech.id, onClip, signal),
+                    };
+                    if (
+                        msg.afterTurnId
+                        && msg.afterClips
+                        && msg.afterClips > 0
+                        && useSettings.getState().voice
+                        && liveTurnId === msg.afterTurnId
+                        && liveNarration.turnId === msg.afterTurnId
+                    ) {
+                        liveNarration.append(msg.afterTurnId, msg.afterClips, reader);
+                    } else {
+                        liveTurnId = msg.speech.id;
+                        liveNarration.start(msg.speech.id, reader);
+                    }
                 }
                 return;
             }

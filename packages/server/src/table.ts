@@ -17,7 +17,9 @@
 import { Agent, type AgentEvent, type AgentMessage } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, findAddressedAlly, getCampaignTemplate, npcsAtLocation, PartyMembershipError, samePlayer,
+    allyAddressedChatAllowed, allyProactiveChatAllowed, createPlayerTurn, dmActions, dmPromptsSpecificHuman, DM_SYSTEM_PROMPT,
+    effectiveAllyChattiness, findAddressedAlly, getCampaignTemplate, isProactiveCooldownReady, npcsAtLocation, PartyMembershipError,
+    pickProactiveAlly, samePlayer,
     type ActionContext, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
@@ -91,6 +93,13 @@ export class Table {
     private playerRoll: PlayerRollGate | null = null;
     private turnAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
+    /** Completed human-initiated non-combat DM turns since the last proactive ally chime-in. */
+    private turnsSinceProactiveChimeIn = Number.POSITIVE_INFINITY;
+    /** Monotonic counter for fair rotation across multiple AI allies. */
+    private allySpeakSeq = 0;
+    private readonly allyLastSpokeAt = new Map<string, number>();
+    /** Player-visible notable beats collected during the active DM turn. */
+    private turnHighlights: string[] = [];
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -543,21 +552,13 @@ export class Table {
         return character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
     }
 
-    private async maybeRespondAsAddressedAlly(
-        agent: Agent,
-        speaker: string,
-        text: string,
-    ): Promise<{ ally: CampaignCharacter; reply: AllyChatReply } | null> {
-        const respondAsAlly = this.deps.npcBrain?.respondAsAlly;
-        if (!respondAsAlly) return null;
-        const { db } = this.deps;
-        const state = db.loadGameState(this.campaignId);
-        // Combat turns are governed by initiative (combat table-talk runs in resolveAllyTurn).
-        if (state.combat?.active) return null;
-        const party = db.getCampaignCharacters(this.campaignId);
-        const ally = findAddressedAlly(text, party);
-        if (!ally) return null;
-
+    /** Player-visible table context for AI allies (never DM secrets or dm_notes). */
+    private allySceneContext(agent: Agent, state: GameState, party: readonly CampaignCharacter[]): {
+        recentTranscript: string[];
+        locationName?: string;
+        npcsHere?: string[];
+        partyMembers: string[];
+    } {
         const recentTranscript = toTranscript(agent.state.messages)
             .flatMap(e => {
                 if (e.kind === 'player') return [`[${e.speaker}]: ${e.text}`];
@@ -577,21 +578,138 @@ export class Table {
             .filter(c => c.is_active && c.died_at == null)
             .map(c => `${c.name}${c.class ? ` (${c.class})` : ''}`);
 
+        return { recentTranscript, locationName: location?.name, npcsHere, partyMembers };
+    }
+
+    private async maybeRespondAsAddressedAlly(
+        agent: Agent,
+        speaker: string,
+        text: string,
+    ): Promise<{ ally: CampaignCharacter; reply: AllyChatReply } | null> {
+        const respondAsAlly = this.deps.npcBrain?.respondAsAlly;
+        if (!respondAsAlly) return null;
+        const { db } = this.deps;
+        const state = db.loadGameState(this.campaignId);
+        if (!allyAddressedChatAllowed(effectiveAllyChattiness(state))) return null;
+        // Combat turns are governed by initiative (combat table-talk runs in resolveAllyTurn).
+        if (state.combat?.active) return null;
+        const party = db.getCampaignCharacters(this.campaignId);
+        const ally = findAddressedAlly(text, party);
+        if (!ally) return null;
+
+        const sceneCtx = this.allySceneContext(agent, state, party);
         try {
             const reply = await respondAsAlly({
                 character: ally,
                 speaker,
                 message: text,
-                recentTranscript,
-                locationName: location?.name,
-                npcsHere,
-                partyMembers,
+                ...sceneCtx,
             });
+            if (reply) this.allyLastSpokeAt.set(ally.id, ++this.allySpeakSeq);
             return reply ? { ally, reply } : null;
         } catch (err) {
             console.warn(`[npc] ally chat failed for ${ally.name}: ${(err as Error).message}`);
             return null;
         }
+    }
+
+    /**
+     * Milestone 3: after a human-initiated DM turn finishes out of combat,
+     * occasionally let one living `auto_combat` ally chime in like a tabletop
+     * friend. Enforces chattiness, per-table cooldown, human spotlight checks,
+     * least-recently-spoken rotation, and hard anti-loop guarantees (never
+     * runs after an ally's own turn, and any `reply_and_act` follow-up cannot
+     * trigger another chime-in).
+     */
+    private async maybeChimeInProactively(
+        agent: Agent,
+        afterTurnId: string,
+        dmResult: { dmText: string; dmClips: number; highlights: string[] },
+        signal: AbortSignal,
+    ): Promise<void> {
+        const { db, store } = this.deps;
+        const state = db.loadGameState(this.campaignId);
+        if (state.combat?.active) return;
+        this.turnsSinceProactiveChimeIn++;
+
+        const chattiness = effectiveAllyChattiness(state);
+        if (chattiness !== 'balanced' && chattiness !== 'lively') return;
+        if (!allyProactiveChatAllowed(chattiness)) return;
+        if (!isProactiveCooldownReady(chattiness, this.turnsSinceProactiveChimeIn)) return;
+
+        const respondProactively = this.deps.npcBrain?.respondProactivelyAsAlly;
+        if (!respondProactively) return;
+        if (!dmResult.dmText.trim()) return;
+
+        const party = db.getCampaignCharacters(this.campaignId);
+        if (dmPromptsSpecificHuman(dmResult.dmText, party)) return;
+
+        const ally = pickProactiveAlly(party, this.allyLastSpokeAt);
+        if (!ally) return;
+
+        const sceneCtx = this.allySceneContext(agent, state, party);
+        let reply: AllyChatReply | null = null;
+        try {
+            reply = await respondProactively({
+                character: ally,
+                dmMessage: dmResult.dmText,
+                chattiness,
+                ...sceneCtx,
+                ...(dmResult.highlights.length > 0 ? { recentHighlights: dmResult.highlights } : {}),
+            });
+        } catch (err) {
+            console.warn(`[npc] proactive ally chime-in failed for ${ally.name}: ${(err as Error).message}`);
+            return;
+        }
+        if (signal.aborted || !reply) return;
+
+        this.turnsSinceProactiveChimeIn = 0;
+        this.allyLastSpokeAt.set(ally.id, ++this.allySpeakSeq);
+
+        const allyMessageId = randomUUID();
+        const allyTimestamp = Date.now();
+        this.broadcast({
+            type: 'player_message',
+            messageId: allyMessageId,
+            playerId: `ally:${ally.id}`,
+            speaker: ally.name,
+            text: reply.text,
+            portraitUrl: this.portraitFor(ally.id, reply.text),
+            timestamp: allyTimestamp,
+        });
+        const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
+        store.savePlayerSpeech({
+            ...allySpeech,
+            sessionId: this.sessionId,
+            messageIndex: agent.state.messages.length,
+            text: reply.text,
+        });
+
+        if (reply.mode === 'reply_to_party') {
+            agent.state.messages = [
+                ...agent.state.messages,
+                { role: 'user', content: [{ type: 'text', text: `[${ally.name}]: ${reply.text}` }], timestamp: allyTimestamp },
+            ];
+            store.saveMessages(this.sessionId, agent.state.messages);
+            this.broadcast({
+                type: 'player_speech',
+                speech: allySpeech,
+                autoPlay: true,
+                ...(dmResult.dmClips > 0 ? { afterTurnId, afterClips: dmResult.dmClips } : {}),
+            });
+            return;
+        }
+
+        // Rare proactive `reply_and_act`: allow ONE DM follow-up for this ally only
+        // (cannot commit human PCs, and never triggers another proactive chime-in).
+        this.broadcast({ type: 'player_speech', speech: allySpeech });
+        this.narrationTurnId = allyMessageId;
+        await this.executeDmTurn(agent, {
+            turnId: allyMessageId,
+            promptSpeaker: ally.name,
+            promptText: reply.text,
+            playerTurn: createPlayerTurn(ally.name, [ally.id]),
+        });
     }
 
     private warmAllyCombatSpeech(events: CombatEvent[] | undefined): void {
@@ -617,6 +735,69 @@ export class Table {
                 }
             }
         })().catch(err => console.warn(`[tts] ally combat speech warm-up failed: ${(err as Error).message}`));
+    }
+
+    private async executeDmTurn(
+        agent: Agent,
+        opts: {
+            turnId: string;
+            promptSpeaker: string;
+            promptText: string;
+            playerTurn: PlayerTurn;
+        },
+    ): Promise<{ ok: boolean; dmText: string; dmClips: number; highlights: string[] }> {
+        const { db, store } = this.deps;
+        const prevMsgCount = agent.state.messages.length;
+        const narration = this.startNarration(opts.turnId);
+        this.turn = opts.playerTurn;
+        this.illustratedThisTurn = false;
+        this.turnHighlights = [];
+        this.broadcast({ type: 'dm_start', turnId: opts.turnId });
+
+        let threw = false;
+        let highlights: string[] = [];
+        const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
+        try {
+            const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
+            await agent.prompt(playerMessageForModel(opts.promptSpeaker, opts.promptText, stateNote));
+        } catch (err) {
+            threw = true;
+            this.broadcast({ type: 'dm_error', error: (err as Error).message });
+        } finally {
+            unsubscribe();
+            this.turn = undefined;
+            this.illustratedThisTurn = false;
+            highlights = this.turnHighlights;
+            this.turnHighlights = [];
+            narration?.flush();
+            store.saveMessages(this.sessionId, agent.state.messages);
+        }
+
+        const addedAssistants = agent.state.messages
+            .slice(prevMsgCount)
+            .filter((m): m is AssistantMessage => (m as Message).role === 'assistant');
+        const lastAssistant = addedAssistants.at(-1)
+            ?? [...agent.state.messages].reverse().find((m): m is AssistantMessage => (m as Message).role === 'assistant');
+        if (lastAssistant?.stopReason === 'error') {
+            this.broadcast({ type: 'dm_error', error: lastAssistant.errorMessage ?? 'The model returned an error.' });
+        }
+        // Full prompt size = fresh input + tokens served from the provider's cache.
+        const usage = lastAssistant?.usage;
+        this.broadcast({
+            type: 'dm_done',
+            contextTokens: usage ? usage.input + usage.cacheRead + usage.output : null,
+            contextWindow: agent.state.model.contextWindow,
+        });
+        // Narration audio keeps arriving after dm_done; the next turn doesn't wait for it.
+
+        const dmText = addedAssistants
+            .flatMap(m => m.content)
+            .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
+            .map(c => c.text.replace(/<think>[\s\S]*?<\/think>/g, '').trim())
+            .filter(Boolean)
+            .join('\n\n');
+        const ok = !threw && lastAssistant?.stopReason !== 'error' && lastAssistant?.stopReason !== 'aborted';
+        return { ok, dmText, dmClips: narration?.clipCount() ?? 0, highlights };
     }
 
     private async runTurn(playerId: string, text: string): Promise<void> {
@@ -655,102 +836,82 @@ export class Table {
             this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(id)! });
         }
         this.turnAbort = turnAbort;
-        // Multi-character seats don't guess a single character voice.
-        const speech: PlayerSpeech | null = characterIds.length === 1
-            ? { id: messageId, characterId: characterIds[0] }
-            : null;
-        if (speech) {
-            store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
-            this.broadcast({ type: 'player_speech', speech });
-        }
-
-        let promptSpeaker = speaker;
-        let promptText = text;
-        let activeTurnId = messageId;
-
-        const addressed = await this.maybeRespondAsAddressedAlly(agent, speaker, text);
-        if (turnAbort.signal.aborted) {
-            this.turnAbort = null;
-            return;
-        }
-        if (addressed) {
-            const { ally, reply } = addressed;
-            // Persist the human's message in transcript history so reload & context keep both bubbles.
-            agent.state.messages = [
-                ...agent.state.messages,
-                { role: 'user', content: [{ type: 'text', text: `[${speaker}]: ${text}` }], timestamp },
-            ];
-            const allyMessageId = randomUUID();
-            const allyTimestamp = Date.now();
-            this.broadcast({
-                type: 'player_message',
-                messageId: allyMessageId,
-                playerId: `ally:${ally.id}`,
-                speaker: ally.name,
-                text: reply.text,
-                portraitUrl: this.portraitFor(ally.id, reply.text),
-                timestamp: allyTimestamp,
-            });
-            const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
-            store.savePlayerSpeech({
-                ...allySpeech,
-                sessionId: this.sessionId,
-                messageIndex: agent.state.messages.length,
-                text: reply.text,
-            });
-
-            if (reply.mode === 'reply_to_party') {
-                agent.state.messages = [
-                    ...agent.state.messages,
-                    { role: 'user', content: [{ type: 'text', text: `[${ally.name}]: ${reply.text}` }], timestamp: allyTimestamp },
-                ];
-                store.saveMessages(this.sessionId, agent.state.messages);
-                this.narrationTurnId = allyMessageId;
-                this.broadcast({ type: 'player_speech', speech: allySpeech, autoPlay: true });
-                this.turnAbort = null;
-                return;
+        try {
+            // Multi-character seats don't guess a single character voice.
+            const speech: PlayerSpeech | null = characterIds.length === 1
+                ? { id: messageId, characterId: characterIds[0] }
+                : null;
+            if (speech) {
+                store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
+                this.broadcast({ type: 'player_speech', speech });
             }
 
-            // reply_and_act: ally also addressed the DM (or the player's message still needs the DM).
-            this.broadcast({ type: 'player_speech', speech: allySpeech });
-            promptSpeaker = ally.name;
-            promptText = reply.text;
-            activeTurnId = allyMessageId;
-            this.narrationTurnId = allyMessageId;
-        }
+            let promptSpeaker = speaker;
+            let promptText = text;
+            let activeTurnId = messageId;
+            let fromAlly = false;
 
-        const narration = this.startNarration(activeTurnId);
-        this.turn = createPlayerTurn(speaker, characterIds);
-        this.illustratedThisTurn = false;
-        this.broadcast({ type: 'dm_start', turnId: activeTurnId });
+            const addressed = await this.maybeRespondAsAddressedAlly(agent, speaker, text);
+            if (turnAbort.signal.aborted) return;
+            if (addressed) {
+                const { ally, reply } = addressed;
+                // Persist the human's message in transcript history so reload & context keep both bubbles.
+                agent.state.messages = [
+                    ...agent.state.messages,
+                    { role: 'user', content: [{ type: 'text', text: `[${speaker}]: ${text}` }], timestamp },
+                ];
+                const allyMessageId = randomUUID();
+                const allyTimestamp = Date.now();
+                this.broadcast({
+                    type: 'player_message',
+                    messageId: allyMessageId,
+                    playerId: `ally:${ally.id}`,
+                    speaker: ally.name,
+                    text: reply.text,
+                    portraitUrl: this.portraitFor(ally.id, reply.text),
+                    timestamp: allyTimestamp,
+                });
+                const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
+                store.savePlayerSpeech({
+                    ...allySpeech,
+                    sessionId: this.sessionId,
+                    messageIndex: agent.state.messages.length,
+                    text: reply.text,
+                });
 
-        const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
-        try {
-            const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
-            await agent.prompt(playerMessageForModel(promptSpeaker, promptText, stateNote));
-        } catch (err) {
-            this.broadcast({ type: 'dm_error', error: (err as Error).message });
+                if (reply.mode === 'reply_to_party') {
+                    agent.state.messages = [
+                        ...agent.state.messages,
+                        { role: 'user', content: [{ type: 'text', text: `[${ally.name}]: ${reply.text}` }], timestamp: allyTimestamp },
+                    ];
+                    store.saveMessages(this.sessionId, agent.state.messages);
+                    this.narrationTurnId = allyMessageId;
+                    this.broadcast({ type: 'player_speech', speech: allySpeech, autoPlay: true });
+                    return;
+                }
+
+                // reply_and_act: ally also addressed the DM (or the player's message still needs the DM).
+                // Marks fromAlly=true so Milestone 3 cannot pile a second ally follow-up on this human turn.
+                this.broadcast({ type: 'player_speech', speech: allySpeech });
+                promptSpeaker = ally.name;
+                promptText = reply.text;
+                activeTurnId = allyMessageId;
+                this.narrationTurnId = allyMessageId;
+                fromAlly = true;
+            }
+
+            const dmResult = await this.executeDmTurn(agent, {
+                turnId: activeTurnId,
+                promptSpeaker,
+                promptText,
+                playerTurn: createPlayerTurn(speaker, characterIds),
+            });
+            if (!fromAlly && dmResult.ok && !turnAbort.signal.aborted) {
+                await this.maybeChimeInProactively(agent, activeTurnId, dmResult, turnAbort.signal);
+            }
         } finally {
-            unsubscribe();
-            this.turn = undefined;
-            this.turnAbort = null;
-            this.illustratedThisTurn = false;
-            narration?.flush();
-            store.saveMessages(this.sessionId, agent.state.messages);
+            if (this.turnAbort === turnAbort) this.turnAbort = null;
         }
-
-        const lastAssistant = [...agent.state.messages].reverse().find((m): m is AssistantMessage => (m as Message).role === 'assistant');
-        if (lastAssistant?.stopReason === 'error') {
-            this.broadcast({ type: 'dm_error', error: lastAssistant.errorMessage ?? 'The model returned an error.' });
-        }
-        // Full prompt size = fresh input + tokens served from the provider's cache.
-        const usage = lastAssistant?.usage;
-        this.broadcast({
-            type: 'dm_done',
-            contextTokens: usage ? usage.input + usage.cacheRead + usage.output : null,
-            contextWindow: agent.state.model.contextWindow,
-        });
-        // Narration audio keeps arriving after dm_done; the next turn doesn't wait for it.
     }
 
     private onAgentEvent(event: AgentEvent, narration: TurnNarration | null): void {
@@ -787,7 +948,10 @@ export class Table {
                     diceAppearance: result?.details?.diceAppearance,
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
-                if (!event.isError) this.warmAllyCombatSpeech(result?.details?.events);
+                if (!event.isError) {
+                    this.recordTurnHighlights(event.toolName, text, result?.details?.events, state);
+                    this.warmAllyCombatSpeech(result?.details?.events);
+                }
                 if (!event.isError && result?.details?.events?.some(e => e.type === 'combat_start')) {
                     try { this.deps.arenaBackgrounds?.capture(this.sessionId, event.toolCallId, state); }
                     catch (err) { console.warn(`[images] couldn't queue arena background: ${(err as Error).message}`); }
@@ -808,6 +972,28 @@ export class Table {
                 // Checkpoint after each model step so a crash mid-turn loses little.
                 if (this.agent) this.deps.store.saveMessages(this.sessionId, this.agent.state.messages);
                 break;
+        }
+    }
+
+    private recordTurnHighlights(toolName: string, text: string, events: CombatEvent[] | undefined, state: GameState): void {
+        const push = (note: string) => {
+            if (this.turnHighlights.length < 4 && !this.turnHighlights.includes(note)) {
+                this.turnHighlights.push(note);
+            }
+        };
+        if (events?.length) {
+            for (const e of events) {
+                if (e.type === 'attack' && e.crit) push(`Critical hit: ${e.attacker} landed a natural 20 on ${e.target}!`);
+                else if (e.type === 'attack' && e.fumble) push(`Fumble: ${e.attacker} rolled a natural 1 against ${e.target}!`);
+                else if (e.type === 'dying_start') push(`Close call: ${e.name} dropped to 0 HP!`);
+                else if (e.type === 'character_died') push(`${e.name} died.`);
+                else if (e.type === 'combat_end' && e.reason === 'victory') push('The party won the fight!');
+            }
+        }
+        if (toolName === 'move_to' && !text.startsWith("Can't")) {
+            const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
+            const loc = template?.locations.find(l => l.id === state.currentLocationId);
+            push(loc ? `Party arrived at ${loc.name}.` : 'Party arrived at a new location.');
         }
     }
 
@@ -852,6 +1038,7 @@ export class Table {
                 segment++;
             },
             flush: () => chunker.flush(),
+            clipCount: () => index,
         };
     }
 }
@@ -863,6 +1050,8 @@ interface TurnNarration {
     toolCall(): void;
     /** End of the turn: speak what's left. */
     flush(): void;
+    /** Total DM clips queued for this turn (exact once `flush()` has been called). */
+    clipCount(): number;
 }
 
 function userMessageText(m: Message): string {

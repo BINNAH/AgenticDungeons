@@ -1,7 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+    if (typeof globalThis.window === 'undefined') {
+        Object.assign(globalThis, {
+            window: {
+                addEventListener: () => {},
+                removeEventListener: () => {},
+                location: { pathname: '/', search: '', protocol: 'http:', host: 'localhost:3500' },
+                history: { pushState: () => {}, replaceState: () => {} },
+            },
+        });
+    }
+});
+
+import { CampaignAllySettings } from '../src/components/CampaignManagement';
 import { applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle } from '../src/components/combat/battle';
 import { combatLogRows } from '../src/components/combat/combat-log';
-import type { CombatEvent } from '../src/lib/types';
+import type { CampaignDetail, CombatEvent } from '../src/lib/types';
 
 describe('ally_speech in battlefield and combat log', () => {
     const events: CombatEvent[] = [
@@ -42,5 +59,31 @@ describe('ally_speech in battlefield and combat log', () => {
             actor: 'Mira',
             target: 'Wolf 1',
         });
+    });
+});
+
+describe('CampaignAllySettings chattiness selector', () => {
+    const baseDetail: CampaignDetail = {
+        campaign: { id: 'camp-1', name: 'Test', setting: null, dm_notes: null, created_at: 1, updated_at: 1 },
+        characters: [],
+        sessions: [],
+        conversation: null,
+        gameState: { combat: null, enemies: [], allyChattiness: 'lively' },
+        scene: null,
+        tts: { enabled: true, dmVoice: null },
+    };
+
+    it('renders all 5 chattiness modes and shows the selected mode hint', () => {
+        const html = renderToStaticMarkup(createElement(CampaignAllySettings, {
+            detail: baseDetail,
+            onChange: () => {},
+        }));
+        expect(html).toContain('AI ally chattiness');
+        expect(html).toContain('Off');
+        expect(html).toContain('Combat only');
+        expect(html).toContain('When addressed');
+        expect(html).toContain('Balanced');
+        expect(html).toContain('Lively');
+        expect(html).toContain('chime in more often after DM turns');
     });
 });

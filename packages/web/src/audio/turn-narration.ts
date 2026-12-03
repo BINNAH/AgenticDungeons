@@ -9,6 +9,7 @@ interface Run {
     pending: boolean;
     offset: number;
     dm: DmClip[];
+    suffix?: { afterDmClips: number; read: PlayerPreface };
     finishPrefix: () => void;
 }
 export interface PlayerPreface {
@@ -37,7 +38,14 @@ export class TurnNarration {
             clearTimeout(timer);
             if (!run.pending) return;
             run.pending = false;
-            if (!request.signal.aborted) for (const clip of run.dm) this.push(run, clip);
+            if (!request.signal.aborted) {
+                for (const clip of run.dm) this.push(run, clip);
+                if (run.suffix) {
+                    const { afterDmClips, read } = run.suffix;
+                    run.suffix = undefined;
+                    this.startSuffix(run, afterDmClips, read);
+                }
+            }
             run.dm = [];
         };
         run.finishPrefix = finish;
@@ -51,6 +59,25 @@ export class TurnNarration {
             this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed, clip);
         }, request.signal)).catch(() => {}).finally(finish);
         request.signal.addEventListener('abort', finish, { once: true });
+    }
+
+    /** Queue a post-DM follow-up voice (e.g. proactive AI ally chime-in) right after `afterDmClips` DM clips finish. */
+    append(id: string, afterDmClips: number, suffix: PlayerPreface): void {
+        const run = this.run;
+        if (!run || run.id !== id || run.request.signal.aborted) return;
+        if (run.pending) {
+            run.suffix = { afterDmClips, read: suffix };
+            return;
+        }
+        this.startSuffix(run, afterDmClips, suffix);
+    }
+
+    private startSuffix(run: Run, afterDmClips: number, suffix: PlayerPreface): void {
+        let index = 0;
+        void Promise.resolve().then(() => suffix.read(clip => {
+            if (run.request.signal.aborted || this.run !== run) return;
+            this.narration.push(run.ticket, run.offset + afterDmClips + index++, clip.url, suffix.key, clip.speed, clip);
+        }, run.request.signal)).catch(() => {});
     }
 
     accept(id: string, clip: DmClip): void {

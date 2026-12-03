@@ -8,7 +8,7 @@ import {
     Avatar, Badge, Button, confirmDialog, cx, Field, HpBar, IconButton, inputClass, Modal, SectionTitle, Spinner, Toggle,
 } from './ui';
 import { api } from '../lib/api';
-import type { CampaignDetail, CampaignListItem, CharacterView, PartyMember, TtsVoice } from '../lib/types';
+import type { AllyChattiness, CampaignDetail, CampaignListItem, CharacterView, GameState, PartyMember, TtsVoice } from '../lib/types';
 import { VoiceEditorModal } from '../play/VoiceEditor';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
@@ -200,6 +200,53 @@ export function CampaignPartyManager({ campaignId, party, onPartyChange, onNavig
             )}
             <AvailableCompanions key={campaignId} campaignId={campaignId} party={party} onAdded={onPartyChange} onNavigate={onNavigate} />
         </>
+    );
+}
+
+const ALLY_CHATTINESS_OPTIONS: { value: AllyChattiness; label: string; hint: string }[] = [
+    { value: 'off', label: 'Off', hint: 'AI allies stay quiet both in and out of combat.' },
+    { value: 'combat_only', label: 'Combat only', hint: 'AI allies call out their combat moves, but stay quiet out of combat.' },
+    { value: 'addressed', label: 'When addressed', hint: 'AI allies call out combat moves and reply when you talk to them directly.' },
+    { value: 'balanced', label: 'Balanced', hint: 'AI allies reply when addressed and occasionally react after DM turns on standout moments.' },
+    { value: 'lively', label: 'Lively', hint: 'AI allies chime in more often after DM turns with short tabletop banter.' },
+];
+
+export function CampaignAllySettings({ detail, onChange }: {
+    detail: CampaignDetail;
+    onChange: (gameState: GameState) => void;
+}) {
+    const [saving, setSaving] = useState(false);
+    const current: AllyChattiness = detail.gameState.allyChattiness ?? 'balanced';
+    const currentOption = ALLY_CHATTINESS_OPTIONS.find(o => o.value === current) ?? ALLY_CHATTINESS_OPTIONS[3];
+
+    const update = async (next: AllyChattiness) => {
+        if (saving || next === current) return;
+        setSaving(true);
+        const res = await attempt(() => api.setAllyChattiness(detail.campaign.id, next));
+        setSaving(false);
+        if (res) onChange(res.gameState);
+    };
+
+    return (
+        <div className="rounded-2xl bg-surface border border-line">
+            <div className="flex items-center gap-3 px-4 py-3">
+                <div className="flex-1 min-w-0">
+                    <div className="text-sm text-ink">AI ally chattiness</div>
+                    <div className="text-[11px] text-dim mt-0.5">{currentOption.hint}</div>
+                </div>
+                <select
+                    aria-label="AI ally chattiness"
+                    disabled={saving}
+                    value={current}
+                    onChange={e => void update(e.target.value as AllyChattiness)}
+                    className="bg-bg border border-line rounded-lg px-2.5 py-1.5 text-sm text-ink shrink-0"
+                >
+                    {ALLY_CHATTINESS_OPTIONS.map(o => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                </select>
+            </div>
+        </div>
     );
 }
 

@@ -111,7 +111,15 @@ export type ServerMessage =
         portraitUrl: string | null;
         timestamp: number;
     }
-    | { type: 'player_speech'; speech: PlayerSpeech; /** Play immediately without waiting for dm_start (e.g. ally table-talk). */ autoPlay?: boolean }
+    | {
+        type: 'player_speech';
+        speech: PlayerSpeech;
+        /** Play immediately without waiting for dm_start (e.g. ally table-talk). */
+        autoPlay?: boolean;
+        /** When set with `autoPlay`, queue right after that DM turn's `afterClips` audio clips finish. */
+        afterTurnId?: string;
+        afterClips?: number;
+    }
     | { type: 'dm_start'; turnId?: string }
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }

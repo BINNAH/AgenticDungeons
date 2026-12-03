@@ -3,7 +3,7 @@
  * Errors carry the server's message, which already says how to fix things.
  */
 import type {
-    ArenaBackground, CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture,
+    AllyChattiness, ArenaBackground, CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture, GameState,
     LevelUpSummary, NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
@@ -99,6 +99,8 @@ export const api = {
         request<{ characters: PartyMember[] }>('DELETE', `/campaigns/${campaignId}/characters/${characterId}`).then(r => r.characters),
     setCampaignTts: (id: string, input: { enabled?: boolean; dmVoice?: string | null }) =>
         request<{ enabled: boolean; dmVoice: string | null }>('PUT', `/campaigns/${id}/tts`, input),
+    setAllyChattiness: (id: string, chattiness: AllyChattiness) =>
+        request<{ chattiness: AllyChattiness; gameState: GameState }>('PUT', `/campaigns/${id}/ally-chattiness`, { chattiness }),
     voiceSettings: (campaignId: string, speaker?: string | null) => {
         const qs = speaker?.trim() ? `?speaker=${encodeURIComponent(speaker.trim())}` : '';
         return request<VoiceSettings>('GET', `/campaigns/${campaignId}/voice-settings${qs}`);
