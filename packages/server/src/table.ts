@@ -14,11 +14,11 @@
  * character nobody here is playing runs on autopilot in combat (the engine
  * plays their turns), so one absent player doesn't stall the fight.
  */
-import { Agent, type AgentEvent } from '@mariozechner/pi-agent-core';
+import { Agent, type AgentEvent, type AgentMessage } from '@mariozechner/pi-agent-core';
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
-    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, getCampaignTemplate, PartyMembershipError, samePlayer,
-    type ActionContext, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
+    createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, findAddressedAlly, getCampaignTemplate, npcsAtLocation, PartyMembershipError, samePlayer,
+    type ActionContext, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
@@ -35,7 +35,7 @@ import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript 
 import type { PlayerInfo, ServerMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
-import { NarrationChunker, type AudioCache, type TtsProvider } from './tts';
+import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
@@ -498,6 +498,13 @@ export class Table {
 
         const rules = scenePictures ? `${DM_SYSTEM_PROMPT}\n\n${GENERATE_IMAGE_RULES}` : DM_SYSTEM_PROMPT;
 
+        const compact = createCompactor({
+            llm,
+            getModel: () => this.agent?.state.model ?? llm.getModel(),
+            loadSummary: () => store.loadSummary(this.sessionId),
+            saveSummary: s => store.saveSummary(this.sessionId, s),
+        });
+
         this.agent = new Agent({
             initialState: {
                 systemPrompt: buildSystemPrompt(db, campaign, db.getCampaignCharacters(this.campaignId), rules),
@@ -509,12 +516,7 @@ export class Table {
             toolExecution: 'sequential',
             getApiKey,
             streamFn: llm.streamFn,
-            transformContext: createCompactor({
-                llm,
-                getModel: () => this.agent?.state.model ?? llm.getModel(),
-                loadSummary: () => store.loadSummary(this.sessionId),
-                saveSummary: s => store.saveSummary(this.sessionId, s),
-            }),
+            transformContext: async messages => mergeConsecutiveUsers(await compact(messages)),
         });
         return this.agent;
     }
@@ -541,10 +543,87 @@ export class Table {
         return character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
     }
 
+    private async maybeRespondAsAddressedAlly(
+        agent: Agent,
+        speaker: string,
+        text: string,
+    ): Promise<{ ally: CampaignCharacter; reply: AllyChatReply } | null> {
+        const respondAsAlly = this.deps.npcBrain?.respondAsAlly;
+        if (!respondAsAlly) return null;
+        const { db } = this.deps;
+        const state = db.loadGameState(this.campaignId);
+        // Combat turns are governed by initiative (combat table-talk runs in resolveAllyTurn).
+        if (state.combat?.active) return null;
+        const party = db.getCampaignCharacters(this.campaignId);
+        const ally = findAddressedAlly(text, party);
+        if (!ally) return null;
+
+        const recentTranscript = toTranscript(agent.state.messages)
+            .flatMap(e => {
+                if (e.kind === 'player') return [`[${e.speaker}]: ${e.text}`];
+                if (e.kind === 'dm' && e.text.trim()) return [`DM: ${e.text.trim()}`];
+                return [];
+            })
+            .slice(-12);
+
+        const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
+        const location = template?.locations.find(l => l.id === state.currentLocationId);
+        const npcsHere = template && location
+            ? npcsAtLocation(state, template, location.id)
+                .filter(r => r.state.status === 'alive')
+                .map(r => r.npc.name)
+            : undefined;
+        const partyMembers = party
+            .filter(c => c.is_active && c.died_at == null)
+            .map(c => `${c.name}${c.class ? ` (${c.class})` : ''}`);
+
+        try {
+            const reply = await respondAsAlly({
+                character: ally,
+                speaker,
+                message: text,
+                recentTranscript,
+                locationName: location?.name,
+                npcsHere,
+                partyMembers,
+            });
+            return reply ? { ally, reply } : null;
+        } catch (err) {
+            console.warn(`[npc] ally chat failed for ${ally.name}: ${(err as Error).message}`);
+            return null;
+        }
+    }
+
+    private warmAllyCombatSpeech(events: CombatEvent[] | undefined): void {
+        const { tts, audio, db } = this.deps;
+        if (!tts || !events?.length || !db.isTtsEnabled(this.campaignId)) return;
+        const speeches = events.filter((e): e is Extract<CombatEvent, { type: 'ally_speech' }> => e.type === 'ally_speech');
+        if (!speeches.length) return;
+        const caster = createVoiceCaster(db, this.campaignId, tts);
+        void (async () => {
+            for (const s of speeches) {
+                const lines: string[] = [];
+                const chunker = new SentenceChunker(chunk => lines.push(chunk));
+                chunker.push(s.text);
+                chunker.flush();
+                const resolved = await caster.resolve(s.name, s.tone, s.characterId);
+                for (const line of lines) {
+                    await audio.narrate(
+                        tts,
+                        line,
+                        resolved.voice,
+                        resolved.instructions ? { instructions: resolved.instructions } : undefined,
+                    );
+                }
+            }
+        })().catch(err => console.warn(`[tts] ally combat speech warm-up failed: ${(err as Error).message}`));
+    }
+
     private async runTurn(playerId: string, text: string): Promise<void> {
         const { db, store, llm } = this.deps;
         const { speaker, characterIds } = this.speakerFor(playerId);
         const messageId = randomUUID();
+        const timestamp = Date.now();
         this.narrationTurnId = messageId;
 
         this.broadcast({
@@ -554,7 +633,7 @@ export class Table {
             speaker,
             text,
             portraitUrl: this.portraitFor(characterIds[0], text),
-            timestamp: Date.now(),
+            timestamp,
         });
 
         if (!llm) {
@@ -584,15 +663,71 @@ export class Table {
             store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
             this.broadcast({ type: 'player_speech', speech });
         }
-        const narration = this.startNarration(messageId);
+
+        let promptSpeaker = speaker;
+        let promptText = text;
+        let activeTurnId = messageId;
+
+        const addressed = await this.maybeRespondAsAddressedAlly(agent, speaker, text);
+        if (turnAbort.signal.aborted) {
+            this.turnAbort = null;
+            return;
+        }
+        if (addressed) {
+            const { ally, reply } = addressed;
+            // Persist the human's message in transcript history so reload & context keep both bubbles.
+            agent.state.messages = [
+                ...agent.state.messages,
+                { role: 'user', content: [{ type: 'text', text: `[${speaker}]: ${text}` }], timestamp },
+            ];
+            const allyMessageId = randomUUID();
+            const allyTimestamp = Date.now();
+            this.broadcast({
+                type: 'player_message',
+                messageId: allyMessageId,
+                playerId: `ally:${ally.id}`,
+                speaker: ally.name,
+                text: reply.text,
+                portraitUrl: this.portraitFor(ally.id, reply.text),
+                timestamp: allyTimestamp,
+            });
+            const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
+            store.savePlayerSpeech({
+                ...allySpeech,
+                sessionId: this.sessionId,
+                messageIndex: agent.state.messages.length,
+                text: reply.text,
+            });
+
+            if (reply.mode === 'reply_to_party') {
+                agent.state.messages = [
+                    ...agent.state.messages,
+                    { role: 'user', content: [{ type: 'text', text: `[${ally.name}]: ${reply.text}` }], timestamp: allyTimestamp },
+                ];
+                store.saveMessages(this.sessionId, agent.state.messages);
+                this.narrationTurnId = allyMessageId;
+                this.broadcast({ type: 'player_speech', speech: allySpeech, autoPlay: true });
+                this.turnAbort = null;
+                return;
+            }
+
+            // reply_and_act: ally also addressed the DM (or the player's message still needs the DM).
+            this.broadcast({ type: 'player_speech', speech: allySpeech });
+            promptSpeaker = ally.name;
+            promptText = reply.text;
+            activeTurnId = allyMessageId;
+            this.narrationTurnId = allyMessageId;
+        }
+
+        const narration = this.startNarration(activeTurnId);
         this.turn = createPlayerTurn(speaker, characterIds);
         this.illustratedThisTurn = false;
-        this.broadcast({ type: 'dm_start', turnId: messageId });
+        this.broadcast({ type: 'dm_start', turnId: activeTurnId });
 
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
             const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
-            await agent.prompt(playerMessageForModel(speaker, text, stateNote));
+            await agent.prompt(playerMessageForModel(promptSpeaker, promptText, stateNote));
         } catch (err) {
             this.broadcast({ type: 'dm_error', error: (err as Error).message });
         } finally {
@@ -652,6 +787,7 @@ export class Table {
                     diceAppearance: result?.details?.diceAppearance,
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
+                if (!event.isError) this.warmAllyCombatSpeech(result?.details?.events);
                 if (!event.isError && result?.details?.events?.some(e => e.type === 'combat_start')) {
                     try { this.deps.arenaBackgrounds?.capture(this.sessionId, event.toolCallId, state); }
                     catch (err) { console.warn(`[images] couldn't queue arena background: ${(err as Error).message}`); }
@@ -727,4 +863,30 @@ interface TurnNarration {
     toolCall(): void;
     /** End of the turn: speak what's left. */
     flush(): void;
+}
+
+function userMessageText(m: Message): string {
+    if (typeof m.content === 'string') return m.content;
+    return m.content
+        .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
+        .map(c => c.text)
+        .join('\n');
+}
+
+/** Merge adjacent user messages in the LLM context only (transcript keeps each speaker separate). */
+export function mergeConsecutiveUsers(messages: AgentMessage[]): AgentMessage[] {
+    const out: AgentMessage[] = [];
+    for (const msg of messages) {
+        const m = msg as Message;
+        const prev = out.at(-1) as Message | undefined;
+        if (m.role === 'user' && prev?.role === 'user') {
+            out[out.length - 1] = {
+                ...m,
+                content: [{ type: 'text', text: `${userMessageText(prev)}\n\n${userMessageText(m)}` }],
+            };
+        } else {
+            out.push(msg);
+        }
+    }
+    return out;
 }

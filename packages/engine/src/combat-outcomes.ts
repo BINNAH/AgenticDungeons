@@ -5,10 +5,12 @@ export interface CombatOutcome {
     key: number;
     actor?: string;
     text: string;
-    tone: 'hit' | 'miss' | 'heal' | 'danger' | 'milestone';
+    tone: 'hit' | 'miss' | 'heal' | 'danger' | 'milestone' | 'speech';
 }
 
 function outcome(group: Group): CombatOutcome | null {
+    const allySpeech = find(group, 'ally_speech');
+    if (allySpeech) return { key: group.key, actor: allySpeech.name, text: `"${allySpeech.text}"`, tone: 'speech' };
     const attack = find(group, 'attack');
     const damage = find(group, 'damage');
     const miss = find(group, 'miss');

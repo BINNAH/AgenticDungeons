@@ -571,36 +571,62 @@ async function resolveAllyTurn(
     }
     debug(`[npc] ${char.name} (ally) decision: ${decision ? JSON.stringify(decision) : 'fallback'}`);
 
+    const emitSpeech = (text: string | undefined, tone?: string) => {
+        if (!char.auto_combat || !text) return;
+        collector.add({ type: 'ally_speech', characterId: char.id, name: char.name, text, ...(tone ? { tone } : {}) });
+        collector.text(`${char.name} says: "${text}"`);
+    };
+    const fallbackSpeech = (line: string) => (deps.npcBrain ? line : undefined);
+
     // A spell that can't go off (no slot, no such target) falls through to an attack.
+    let fellThroughFromCast = false;
     if (decision?.action === 'cast' && decision.spell) {
         const spell = findSpellByName(decision.spell);
         const spellTarget = decision.target?.trim()
             || (spell?.damage && !spell.area_of_effect ? pickAllyTarget(livingEnemies).name : undefined);
-        if (await resolveCast(char, decision.spell, spellTarget, state, characters, deps, collector)) return;
+        const sub = new CombatEventCollector();
+        if (await resolveCast(char, decision.spell, spellTarget, state, characters, deps, sub)) {
+            const spellName = spell?.name ?? decision.spell;
+            const defaultLine = spellTarget
+                ? `I'm casting ${spellName} on ${spellTarget}!`
+                : `I'm casting ${spellName}!`;
+            emitSpeech(decision.speech ?? fallbackSpeech(defaultLine), decision.tone);
+            collector.append(sub);
+            return;
+        }
+        fellThroughFromCast = true;
     }
     if (decision?.action === 'dodge') {
+        emitSpeech(decision.speech ?? fallbackSpeech("I'm taking the Dodge action!"), decision.tone);
         markDodging(state, char.id);
         collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
         return;
     }
     if (decision?.action === 'disengage') {
+        emitSpeech(decision.speech ?? fallbackSpeech("I'm disengaging and falling back!"), decision.tone);
         collector.text(`${char.name} disengages and retreats.`);
         return;
     }
     if (decision?.action === 'skip') {
+        emitSpeech(decision.speech, decision.tone);
         collector.text(`${char.name} holds their action.`);
         return;
     }
 
     // Attack (default / fallback)
     let target = pickAllyTarget(livingEnemies);
-    if (decision?.target) {
+    if (decision?.target && !fellThroughFromCast) {
         const q = decision.target.toLowerCase();
         const found = livingEnemies.find(e => e.name.toLowerCase().includes(q));
         if (found) target = found;
     }
 
     const atk = getAttackDetails(char);
+    const attackSpeech = !fellThroughFromCast ? decision?.speech : undefined;
+    const defaultAttackLine = atk.weaponName && atk.weaponName !== 'Unarmed Strike'
+        ? `I attack ${target.name} with my ${atk.weaponName}!`
+        : `I'll take a swing at ${target.name}!`;
+    emitSpeech(attackSpeech ?? fallbackSpeech(defaultAttackLine), !fellThroughFromCast ? decision?.tone : undefined);
     const meleeStr = isMeleeStrAttack(char, atk.ability);
     const atkRoll = rollD20(consumeAttackMode(state.combat, char.id, target.id, { recklessAttacker: meleeStr }));
     const atkTotal = atkRoll.natural + atk.attackBonus;

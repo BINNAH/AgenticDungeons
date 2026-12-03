@@ -70,7 +70,7 @@ At 0 HP a character falls unconscious; the tools roll their death saves on their
 - Never invent dice results, HP changes, or items. If a tool didn't do it, it didn't happen.
 - Never narrate a refused transfer as successful or retry it through equivalent tools to bypass the refusal. Describe only changes the tools confirmed.
 - Anything you narrate that should still be true next turn goes through a tool: the one that covers it, otherwise scene_note.
-- Never decide what a player character says, does, or feels. Describe the world and ask.`;
+- Never decide what a human player character says, does, or feels. Describe the world and ask. AI-controlled party allies declare their own combat actions and may speak in chat like other players — react naturally to what they say or ask (and run any checks or spells they request), without repeating their spoken line word-for-word.`;
 
 /** The DM rules, with a host-specific section on how players talk to the DM. */
 export function dmRules(playersSection: string = DM_PLAYERS_CHAT): string {
@@ -113,7 +113,7 @@ export function buildSystemPrompt(
     if (party.length > 0) {
         const lines = party.map(c => {
             const identity = [c.gender, c.race, c.class].filter(Boolean).join(' ');
-            const ally = c.auto_combat ? ' (AI-controlled ally: their combat turns run automatically)' : '';
+            const ally = c.auto_combat ? ' (AI-controlled ally: declares and runs their own combat turns, and may speak in chat like a fellow player)' : '';
             return `- ${c.name}: level ${c.level}${identity ? ` ${identity}` : ''}${ally}`;
         });
         parts.push(`## Party\n${lines.join('\n')}\nUse read_character for stats, gear, spells, and backstory.`);

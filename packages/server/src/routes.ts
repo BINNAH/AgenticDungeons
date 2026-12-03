@@ -327,6 +327,17 @@ export function createRoutes(deps: RouteDeps): Router {
             const chunker = new SentenceChunker(text => chunks.push({ text, speaker: character.name }));
             chunker.push(saved.text);
             chunker.flush();
+        } else if (req.body?.speaker !== undefined) {
+            if (!db.isTtsEnabled(campaign.id)) throw new HttpError(400, 'Enable voice in campaign settings to hear character voices.');
+            const speaker = requireText(req.body.speaker, 'speaker', 100).trim();
+            const spoken = requireText(req.body.text, 'text', 2000).trim();
+            const direction = optionalText(req.body.direction, 120)?.trim() || undefined;
+            const charId = optionalText(req.body.characterId, 100)?.trim() || undefined;
+            if (charId) characterId = db.getCharacter(charId)?.id;
+            chunks = [];
+            const chunker = new SentenceChunker(text => chunks.push({ text, speaker, ...(direction ? { direction } : {}) }));
+            chunker.push(spoken);
+            chunker.flush();
         } else {
             chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
         }

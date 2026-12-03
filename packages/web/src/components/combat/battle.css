@@ -63,6 +63,17 @@
 .battle-die-badge.is-flying .battle-die-total { animation: battle-die-total-fade var(--dock-ms, 540ms) ease-out both; }
 .battle-dice-layer { position: absolute; inset: 0; z-index: 15; pointer-events: none; }
 .battle-dice-layer.is-hidden { visibility: hidden; }
+.battle-speech-layer { position: absolute; inset: 0; z-index: 14; pointer-events: none; }
+.battle-speech-layer.is-hidden { visibility: hidden; }
+.battle-speech-anchor { position: sticky; top: 0; left: 0; width: 100cqw; max-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 12px; pointer-events: none; }
+.battle-speech-card { display: flex; align-items: center; gap: 12px; max-width: min(440px, calc(100% - 24px)); padding: 12px 16px; border-radius: 15px; border: 1px solid #7cc0fa66; background: #101928eb; backdrop-filter: blur(10px); box-shadow: 0 12px 32px #0009, 0 0 24px #4da3ff22, inset 0 1px #e2f1ff1c; animation: battle-dice-enter .22s cubic-bezier(.22, 1, .36, 1) backwards; }
+.battle-speech-avatar { flex-shrink: 0; border-radius: 50%; box-shadow: 0 0 0 2px #86c7ff78, 0 3px 10px #0007; }
+.battle-speech-avatar > img, .battle-speech-avatar > div { width: 44px; height: 44px; border-width: 2px; }
+.battle-speech-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.battle-speech-header { display: flex; align-items: center; gap: 6px; }
+.battle-speech-name { font-size: 12px; font-weight: 700; color: #dceeff; letter-spacing: .02em; }
+.battle-speech-badge { font-size: 8.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #9ecdf5; background: #1a3752; border: 1px solid #4c7ba366; border-radius: 999px; padding: 1px 6px; line-height: 1.3; }
+.battle-speech-text { margin: 0; font-size: 14px; line-height: 1.35; color: #f2f6fb; overflow-wrap: break-word; }
 .battle-dice-anchor { position: sticky; top: 0; left: 0; width: 100cqw; max-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 86%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: box-shadow .25s ease, border-color .25s ease; }
 .battle-dice-card.has-matchup.is-other { width: min(432px, calc(100% - 24px)); }
@@ -322,6 +333,6 @@
 @media (prefers-reduced-motion: reduce) {
     .battle-piece { transform: none !important; transition: none; }
     .battle-projectile, .battle-burst { display: none; }
-    .battle-dice-card, .battle-dice-progress-bar, .battle-die-badge { animation: none !important; transition: none !important; }
+    .battle-dice-card, .battle-dice-progress-bar, .battle-die-badge, .battle-speech-card { animation: none !important; transition: none !important; }
     .battle-hud-button, .battle-hud-button[data-tooltip]::after { transition: none; }
 }

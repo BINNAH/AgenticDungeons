@@ -111,7 +111,7 @@ export type ServerMessage =
         portraitUrl: string | null;
         timestamp: number;
     }
-    | { type: 'player_speech'; speech: PlayerSpeech }
+    | { type: 'player_speech'; speech: PlayerSpeech; /** Play immediately without waiting for dm_start (e.g. ally table-talk). */ autoPlay?: boolean }
     | { type: 'dm_start'; turnId?: string }
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }

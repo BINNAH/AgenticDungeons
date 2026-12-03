@@ -114,6 +114,12 @@ export const api = {
     narrate,
     narratePlayer: (campaignId: string, playerSpeechId: string, onClip: (clip: NarrationClip) => void, signal?: AbortSignal) =>
         readNarration(campaignId, { playerSpeechId }, onClip, signal),
+    narrateCharacter: (
+        campaignId: string,
+        input: { characterId?: string; speaker: string; text: string; direction?: string },
+        onClip: (clip: NarrationClip) => void,
+        signal?: AbortSignal,
+    ) => readNarration(campaignId, input, onClip, signal),
 
     openConversation: (campaignId: string, title?: string) =>
         request<{ session: SessionSummary }>('POST', `/campaigns/${campaignId}/sessions`, { title }).then(r => r.session),

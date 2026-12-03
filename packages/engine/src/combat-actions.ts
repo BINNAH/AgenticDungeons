@@ -28,6 +28,7 @@ function describes(text: string, e: CombatEvent): boolean {
         case 'combat_end': return text.startsWith('All enemies defeated!') || text.startsWith('Total Party Kill!');
         case 'round': return text === `--- Round ${e.number} ---`;
         case 'turn_prompt': return text === `${e.name}'s turn. What do you do?`;
+        case 'ally_speech': return text === `${e.name} says: "${e.text}"`;
         default: return false;
     }
 }

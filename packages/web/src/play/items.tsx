@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard } from '../dice/DiceRollCard';
 import { skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
+import { IconAlert, IconBrain, IconChat, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import type { StartLocation } from '../lib/types';
@@ -597,8 +597,10 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
                     <div className="border-l-2 border-gold/30 pl-3 py-1">
                         <ol aria-label="Combat outcomes" className="min-w-0 space-y-1.5">
                             {outcomes.map(line => <li key={line.key} className={cx('chat-combat-outcome flex items-start gap-2 text-[15px] leading-relaxed break-words',
-                                line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : 'text-ink')}>
-                                <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />
+                                line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : line.tone === 'speech' ? 'text-sky-200' : 'text-ink')}>
+                                {line.tone === 'speech'
+                                    ? <IconChat size={13} className="shrink-0 mt-1.5 opacity-70" />
+                                    : <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />}
                                 <span>{line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}</span>
                             </li>)}
                         </ol>

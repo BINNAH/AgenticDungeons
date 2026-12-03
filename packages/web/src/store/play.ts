@@ -334,8 +334,19 @@ export const usePlay = create<PlayState>((set, get) => {
                 set({ items: applyLive(get().items, msg), initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative });
                 releaseHeld();
                 return;
+            case 'player_speech': {
+                set({ items: applyLive(state.items, msg) });
+                if (msg.autoPlay && state.ttsEnabled && useSettings.getState().playerVoice && state.campaignId) {
+                    const campaignId = state.campaignId;
+                    liveTurnId = msg.speech.id;
+                    liveNarration.start(msg.speech.id, {
+                        key: msg.speech.id,
+                        read: (onClip, signal) => api.narratePlayer(campaignId, msg.speech.id, onClip, signal),
+                    });
+                }
+                return;
+            }
             case 'player_message':
-            case 'player_speech':
             case 'text_delta':
             case 'thinking_delta':
                 set({ items: applyLive(state.items, msg) });

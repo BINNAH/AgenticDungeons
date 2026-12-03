@@ -4,7 +4,9 @@ import { playSfx, type SoundName } from '../../audio/sfx';
 import { clearThrow, dismissDice, presentDice, throwForTool, useDiceTray } from '../../dice/presentation';
 import { eventRoll } from '../../dice/rolls';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
-import type { CombatEvent } from '../../lib/types';
+import { api } from '../../lib/api';
+import type { CombatEvent, NarrationClip } from '../../lib/types';
+import { browserPlayer, usePlay } from '../../store/play';
 import { useSettings } from '../../store/settings';
 import { IconArrowLeft, IconBook, IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
@@ -90,6 +92,7 @@ function feedback(e: CombatEvent | undefined, name: string, landed: boolean): Fe
         case 'dying_stable': if (e.name === name) return { label: 'Stabilized', tone: 'good' }; break;
         case 'dying_end': if (e.name === name) return { label: 'Back up!', tone: 'good' }; break;
         case 'character_died': if (e.name === name) return { label: 'Fallen', tone: 'bad' }; break;
+        case 'ally_speech': if (e.name === name) return { label: 'Calling out…' }; break;
     }
 }
 function actionText(e: CombatEvent | undefined, landed: boolean): string | undefined {
@@ -100,6 +103,7 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
         case 'damage': return landed ? `${e.target} takes ${e.amount} damage${e.killed ? ' · Slain' : ''}` : `${e.attacker} → ${e.target} · ${e.spell ?? 'Attack'}`;
         case 'heal': return `${e.caster} heals ${e.target}${landed ? ` · +${e.amount} HP` : ''}`;
         case 'save': return `${e.target} · ${e.ability.toUpperCase()} save${landed ? ` · ${e.saved ? 'Saved' : 'Failed'}` : ''}`;
+        case 'ally_speech': return `${e.name}: “${e.text}”`;
         case 'party_status': case 'enemy_status': case 'text': return;
         case 'death_save': return landed ? eventText(e) : `${e.name} rolls a death save…`;
         default: return eventText(e);
@@ -221,7 +225,10 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     onBack?: () => void; backControlsId?: string;
 }) {
     const dice = useSettings(s => s.dice);
+    const playerVoice = useSettings(s => s.playerVoice);
     const battleRollAdvance = useSettings(s => s.battleRollAdvance);
+    const campaignId = usePlay(s => s.campaignId);
+    const ttsEnabled = usePlay(s => s.ttsEnabled);
     const diceEnabled = dice !== 'off';
     const [reducedMotion, setReducedMotion] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
     const [playing, setPlaying] = useState(animate && dice !== 'off' && !reducedMotion);
@@ -285,11 +292,75 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         return () => media.removeEventListener('change', update);
     }, []);
     const canAnimate = playing && diceEnabled && !reducedMotion && (completed.current || animate);
+    const allySpeech = canAnimate && current?.type === 'ally_speech' ? current : undefined;
+    const voiceAllySpeech = !!allySpeech && ttsEnabled && playerVoice && !!campaignId;
     const inBattleRoll = canAnimate && !diceOnly && phase === 'windup' && !!activeRoll;
     const finishRoll = useCallback(() => {
         if (toolCallId) clearThrow(toolCallId);
         setPhase(motion ? 'travel' : 'impact');
     }, [motion, toolCallId]);
+    // Voice an AI ally's combat declaration before stepping into their dice roll.
+    useEffect(() => {
+        if (!allySpeech || !voiceAllySpeech || !campaignId) return;
+        let cancelled = false;
+        const abort = new AbortController();
+        const clips: NarrationClip[] = [];
+        let fetchDone = false;
+        let playingClip = false;
+        let startedAny = false;
+        const advance = () => {
+            if (cancelled) return;
+            cancelled = true;
+            clearTimeout(safety);
+            abort.abort();
+            setCursor(c => c + 1);
+            setPhase('windup');
+        };
+        const safety = setTimeout(advance, 12_000);
+        const pump = () => {
+            if (cancelled || playingClip) return;
+            const next = clips.shift();
+            if (!next) {
+                if (fetchDone) advance();
+                return;
+            }
+            playingClip = true;
+            startedAny = true;
+            browserPlayer.play(next.url, () => {
+                playingClip = false;
+                pump();
+            }, next.speed);
+        };
+        void api.narrateCharacter(
+            campaignId,
+            {
+                characterId: allySpeech.characterId,
+                speaker: allySpeech.name,
+                text: allySpeech.text,
+                ...(allySpeech.tone ? { direction: allySpeech.tone } : {}),
+            },
+            clip => {
+                if (cancelled) return;
+                clips.push(clip);
+                pump();
+            },
+            abort.signal,
+        ).catch(() => {
+            // Fall back to a brief readable display if TTS fails.
+        }).finally(() => {
+            fetchDone = true;
+            if (!cancelled && !playingClip && clips.length === 0) {
+                if (startedAny) advance();
+                else setTimeout(advance, dice === 'quick' ? 900 : 1600);
+            }
+        });
+        return () => {
+            cancelled = true;
+            clearTimeout(safety);
+            abort.abort();
+            browserPlayer.stop();
+        };
+    }, [allySpeech, voiceAllySpeech, campaignId, dice, run, cursor]);
     // Clear any lingering retained story tray once the user is watching the battlefield.
     useEffect(() => {
         if (diceOnly) return;
@@ -313,6 +384,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         if (!playing || dice === 'off' || reducedMotion || (completed.current === false && !animate)) { finish(); return; }
         if (!beat) { finish(); return; }
         if (phase === 'windup' && activeRoll) return;
+        if (allySpeech && voiceAllySpeech) return;
         if (phase !== 'impact') {
             const t = setTimeout(() => setPhase(phase === 'windup' && motion ? 'travel' : 'impact'), phase === 'windup' ? timing.windup : timing.travel);
             return () => clearTimeout(t);
@@ -330,14 +402,14 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         }
         const t = setTimeout(() => { setCursor(c => c + 1); setPhase('windup'); }, timing.recovery);
         return () => clearTimeout(t);
-    }, [playing, cursor, run, beat, phase, motion, dice, reducedMotion, animate, timing.windup, timing.travel, timing.recovery, finish]);
+    }, [playing, cursor, run, beat, phase, motion, dice, reducedMotion, animate, timing.windup, timing.travel, timing.recovery, finish, allySpeech, voiceAllySpeech]);
 
     const revealed = revealedBattleEvents(events, beat, phase, playing);
     const shown = applyBattleEvents(baseline, revealed);
     const state = !playing && settled ? settleBattle(shown, settled) : shown;
     const order = state.fighters.filter(f => f.initiative !== undefined).sort((a, b) =>
         b.initiative! - a.initiative! || ({ pc: 0, ally: 1, npc: 2 }[a.side] - { pc: 0, ally: 1, npc: 2 }[b.side]));
-    const actor = motion?.source ?? state.turn;
+    const actor = allySpeech?.name ?? motion?.source ?? state.turn;
     const turnText = state.turn ? `${cast.isMine(state.turn) ? 'Your turn' : 'Up next'} · ${state.turn}` : 'Ready for battle';
     const consequence = landed ? beat?.events.find(e => e.type === 'damage' || e.type === 'heal') : undefined;
     const status = current?.type === 'turn_prompt' ? undefined : actionText(consequence ?? current, landed)
@@ -414,6 +486,24 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         {initiative ? readyStatus : status ?? turnText}
                     </div>
                 </div>
+                {allySpeech && !diceOnly && (
+                    <div className={cx('battle-speech-layer', showLog && 'is-hidden')} role="status" aria-live="polite">
+                        <div className="battle-speech-anchor">
+                            <div key={`${run}-${cursor}`} className="battle-speech-card">
+                                <div className="battle-speech-avatar">
+                                    <Avatar name={allySpeech.name} url={cast.portrait(allySpeech.name)} size="md" tone="pc" />
+                                </div>
+                                <div className="battle-speech-body">
+                                    <div className="battle-speech-header">
+                                        <span className="battle-speech-name">{allySpeech.name}</span>
+                                        <span className="battle-speech-badge">AI ally</span>
+                                    </div>
+                                    <p className="battle-speech-text">“{allySpeech.text}”</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
                 {inBattleRoll && activeRoll && rollMatchup && (
                     <BattleDiceOverlay
                         key={`${run}-${cursor}`}

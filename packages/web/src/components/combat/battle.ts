@@ -80,6 +80,7 @@ export function applyBattleEvents(initial: BattleState, events: CombatEvent[]): 
                 if (e.result === 'nat_20_revive') { const f = partyFighter(e.name); f.hp = 1; f.condition = undefined; }
                 break;
             case 'round': state.round = e.number; break;
+            case 'ally_speech': state.turn = e.name; fighter(e.name, 'ally'); break;
             case 'turn_prompt': state.turn = e.name; fighter(e.name, e.characterType); break;
             case 'combat_end': state.outcome = e.reason; state.turn = undefined; break;
         }
@@ -122,6 +123,7 @@ export function prepareBattle(initial: BattleState, events: CombatEvent[], sideO
                 break;
             }
             case 'save': add(e.target); break;
+            case 'ally_speech': add(e.name, 'ally'); break;
             case 'turn_prompt': add(e.name, e.characterType); break;
             case 'death_save': case 'dying_start': case 'dying_end': case 'dying_stable': case 'character_died': add(e.name, 'pc'); break;
         }
@@ -187,6 +189,7 @@ export function battleTiming(beat: BattleBeat, quick: boolean) {
         windup: beat.roll ? quick ? 360 : 1200 : beat.motion ? quick ? 160 : 320 : 0,
         travel: beat.motion ? quick ? 400 : 800 : 0,
         recovery: beat.event.type === 'party_status' || beat.event.type === 'enemy_status' ? 0
+            : beat.event.type === 'ally_speech' ? quick ? 1100 : 2200
             : beat.event.type === 'attack' && beat.events.some(e => e.type === 'damage') ? quick ? 1200 : 2400 : quick ? 800 : 1600,
     };
 }
@@ -239,6 +242,7 @@ export function eventText(e: CombatEvent): string {
         case 'combat_end': return e.reason === 'victory' ? `Victory${e.xp_total !== undefined ? ` · ${e.xp_total} XP${e.xp_each !== undefined ? ` · ${e.xp_each} each` : ''}` : ''}` : 'The party has fallen';
         case 'party_status': return `Party: ${e.members.map(m => `${m.name} ${m.hp}/${m.hp_max} HP · AC ${m.ac}`).join('; ')}`;
         case 'enemy_status': return `Enemies: ${e.enemies.map(m => `${m.name} ${m.hp}/${m.hp_max} HP · AC ${m.ac}`).join('; ')}`;
+        case 'ally_speech': return `${e.name}: "${e.text}"`;
         case 'text': return e.content;
     }
 }

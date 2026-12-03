@@ -28,6 +28,7 @@ export type CombatEvent = (
     | { type: 'dying_end'; characterId: string; name: string; reason: 'healed' | 'nat_20' }
     | { type: 'dying_stable'; characterId: string; name: string }
     | { type: 'character_died'; characterId: string; name: string; reason?: 'massive_damage' }
+    | { type: 'ally_speech'; characterId: string; name: string; text: string; tone?: string }
     | { type: 'text'; content: string }
 ) & { /** Host-supplied cosmetics captured with the roll, never a rules input. */ diceAppearance?: DiceAppearance };
 

@@ -21,8 +21,13 @@ function toRow(group: Group): CombatLogRow {
     const heal = find(group, 'heal');
     const save = find(group, 'save');
     const death = find(group, 'death_save');
+    const allySpeech = find(group, 'ally_speech');
     const row: CombatLogRow = { key: group.key, kind: 'action', action: eventText(first), details: [...new Set(group.events.map(eventText))] };
-    if (attack || damage) {
+    if (allySpeech) {
+        row.kind = 'note';
+        row.actor = allySpeech.name;
+        row.action = `says "${allySpeech.text}"`;
+    } else if (attack || damage) {
         const source = attack ?? damage!;
         row.actor = source.attacker;
         row.target = source.target;
