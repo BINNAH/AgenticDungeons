@@ -8,6 +8,8 @@ import { diceThemes, type DiceTheme } from '../dice/themes';
 export type DiceMode = 'full' | 'quick' | 'off';
 /** confirm: pause after each battle roll with a Continue button; auto: advance after a brief hold. */
 export type BattleRollAdvance = 'confirm' | 'auto';
+/** hidden: omit DM thinking; collapsed: show Thought toggle in footer; expanded: open by default. */
+export type DmThinkingMode = 'hidden' | 'collapsed' | 'expanded';
 
 interface Settings {
     /** Play the DM's narration on this device. */
@@ -19,13 +21,14 @@ interface Settings {
     sfx: boolean;
     dice: DiceMode;
     battleRollAdvance: BattleRollAdvance;
+    dmThinking: DmThinkingMode;
     diceTheme: DiceTheme;
     sidebarCollapsed: boolean;
     set(patch: Partial<Omit<Settings, 'set'>>): void;
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, playerVoice: true, hearSelf: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
+const defaults = { voice: true, playerVoice: true, hearSelf: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, dmThinking: 'hidden' as DmThinkingMode, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
 
 function load(): typeof defaults {
     try {
@@ -33,6 +36,7 @@ function load(): typeof defaults {
         return { ...defaults, ...saved,
             diceTheme: Object.hasOwn(diceThemes, saved.diceTheme) ? saved.diceTheme : 'obsidian',
             battleRollAdvance: ['confirm', 'auto'].includes(saved.battleRollAdvance) ? saved.battleRollAdvance : 'confirm',
+            dmThinking: ['hidden', 'collapsed', 'expanded'].includes(saved.dmThinking) ? saved.dmThinking : 'hidden',
             playerVoice: typeof saved.playerVoice === 'boolean' ? saved.playerVoice : saved.playerVoice !== 'off',
             hearSelf: typeof saved.hearSelf === 'boolean' ? saved.hearSelf : true };
     } catch {
@@ -44,7 +48,7 @@ export const useSettings = create<Settings>((set, get) => ({
     ...load(),
     set(patch) {
         set(patch);
-        const { voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, diceTheme, sidebarCollapsed } = get();
-        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
+        const { voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed } = get();
+        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
     },
 }));

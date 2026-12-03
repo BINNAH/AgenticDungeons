@@ -15,6 +15,7 @@ import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { useNarration, usePlay } from '../store/play';
+import { useSettings, type DmThinkingMode } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
 import type { Encounter } from './encounters';
@@ -129,8 +130,8 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
 
 function ThinkingToggle({ live, open, onToggle }: { live: boolean; open: boolean; onToggle: () => void }) {
     return (
-        <button type="button" onClick={onToggle}
-            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 -my-0.5 rounded-md text-[11px] text-dim hover:text-ink hover:bg-surface2/70 transition-colors">
+        <button type="button" onClick={onToggle} aria-expanded={open}
+            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 -ml-1.5 rounded-md text-[11px] text-dim hover:text-ink hover:bg-surface2/70 transition-colors">
             <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
             <span>{live ? 'Thinking…' : 'Thought'}</span>
             {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
@@ -139,11 +140,12 @@ function ThinkingToggle({ live, open, onToggle }: { live: boolean; open: boolean
 }
 
 /** Read this message (or character line) aloud, or stop. Shown when the campaign's narration is on. */
-function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud', className }: {
+function VoiceButton({ itemKey, text, streaming, subtle, compact, idleLabel = 'Read aloud', className }: {
     itemKey: string;
     text: string;
     streaming: boolean;
     subtle?: boolean;
+    compact?: boolean;
     idleLabel?: string;
     className?: string;
 }) {
@@ -156,17 +158,19 @@ function VoiceButton({ itemKey, text, streaming, subtle, idleLabel = 'Read aloud
     // The live narration can start before the message has finished streaming: it can be stopped, not replayed yet.
     if (state === 'idle' && streaming) return null;
     const label = state === 'idle' ? idleLabel : 'Stop reading';
+    const iconSize = compact ? 13 : 14;
     return (
         <button type="button" aria-label={label} title={label}
             onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
             className={cx(
-                'inline-flex items-center justify-center w-7 h-7 rounded-lg transition-[opacity,color,background-color]',
+                'inline-flex items-center justify-center transition-[opacity,color,background-color]',
+                compact ? 'w-6 h-6 rounded-full' : 'w-7 h-7 rounded-lg',
                 state === 'idle'
                     ? cx('text-dim hover:text-ink hover:bg-surface2', subtle && 'sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-visible:opacity-100')
                     : 'text-gold bg-surface2/70 hover:bg-surface2',
                 className,
             )}>
-            {state === 'idle' ? <IconPlay size={14} /> : state === 'loading' ? <Spinner size={14} /> : <IconStop size={14} />}
+            {state === 'idle' ? <IconPlay size={iconSize} /> : state === 'loading' ? <Spinner size={iconSize} /> : <IconStop size={iconSize} />}
         </button>
     );
 }
@@ -234,7 +238,13 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
     item: Extract<Item, { kind: 'dm' }>;
     portrait?: (name: string) => string | null;
 }) {
-    const [thinkingOpen, setThinkingOpen] = useState(false);
+    const dmThinking = useSettings(s => s.dmThinking);
+    const serverVoice = useApp(s => !!s.status?.tts.enabled);
+    const campaignId = usePlay(s => s.campaignId);
+    const campaignVoice = usePlay(s => s.ttsEnabled);
+    const voiceActive = useNarration(s => s.key === item.key);
+    const [thinkingToggle, setThinkingToggle] = useState<{ mode: DmThinkingMode; open: boolean } | null>(null);
+
     const inline = splitThink(item.text);
     const thinking = [item.thinking, inline.thinking].filter(Boolean).join('\n\n');
     const text = inline.text;
@@ -242,33 +252,30 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
     const blocks = splitDialogueBlocks(text);
     const { speech, block: replayBlock } = useSpeaking(item.key);
     const passage = spokenPassage(blocks, speech, replayBlock);
+
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
-    const showDmLabel = !singleDialogue;
-    const showHeader = showDmLabel || !!thinking;
     const startsWithDialogue = blocks[0]?.kind === 'dialogue';
+    const showDmHeader = blocks.length > 0 && !startsWithDialogue;
+    const narrationSpeaking = !!passage && blocks[passage.block]?.kind === 'narration';
+
+    const showThinking = dmThinking !== 'hidden' && !!thinking;
+    const thinkingOpen = showThinking && (thinkingToggle?.mode === dmThinking ? thinkingToggle.open : dmThinking === 'expanded');
+    const toggleThinking = () => setThinkingToggle({ mode: dmThinking, open: !thinkingOpen });
+
+    const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && (!item.streaming || voiceActive);
+    const hasTurnVoiceSettings = !singleDialogue && blocks.length > 0 && serverVoice && !!campaignId;
+    const hasFooterSpeaking = !showDmHeader && narrationSpeaking;
+    const showFooter = showThinking || hasTurnVoicePlay || hasTurnVoiceSettings || hasFooterSpeaking;
+    const footerActive = stillThinking || thinkingOpen || voiceActive || hasFooterSpeaking;
+
+    if (!blocks.length && !showThinking && !item.streaming) return null;
 
     return (
-        <div className={cx(showHeader && 'pt-1')}>
-            {showHeader && (
-                <div className={cx('flex items-center gap-2.5 px-1', thinkingOpen ? 'mb-1.5' : startsWithDialogue ? 'mb-2' : 'mb-1.5')}>
-                    {showDmLabel && (
-                        <span className="chat-message-heading font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
-                    )}
-                    {passage && blocks[passage.block].kind === 'narration' && <SpeakingIndicator />}
-                    {thinking && (
-                        <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={() => setThinkingOpen(o => !o)} />
-                    )}
-                    {showDmLabel && (
-                        <>
-                            <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} className="ml-auto -my-1 -mr-1" />
-                            <VoiceSettingsButton speaker={null} className="-my-1" />
-                        </>
-                    )}
-                </div>
-            )}
-            {thinking && thinkingOpen && (
-                <div className="mb-2.5 mx-1 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
-                    {thinking}
+        <div className={cx('group/dm', showDmHeader && 'pt-1')}>
+            {showDmHeader && (
+                <div className="flex items-center gap-2 px-1 mb-1">
+                    <span className="chat-message-heading font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
+                    {narrationSpeaking && <SpeakingIndicator />}
                 </div>
             )}
             {blocks.length > 0 ? (
@@ -302,7 +309,37 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                     })}
                 </div>
             ) : (
-                item.streaming && !thinking && <span className="px-1 stream-caret text-dim text-sm" />
+                item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
+            )}
+            {showFooter && (
+                <div className={cx('dm-turn-footer px-1', blocks.length > 0 && 'mt-1.5')}>
+                    <div className={cx(
+                        'flex items-center gap-1.5 transition-opacity',
+                        footerActive ? 'opacity-100' : 'opacity-55 hover:opacity-100 group-hover/dm:opacity-100 focus-within:opacity-100',
+                    )}>
+                        {showThinking && (
+                            <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} />
+                        )}
+                        {hasTurnVoicePlay && (
+                            <VoiceButton
+                                itemKey={item.key}
+                                text={text}
+                                streaming={item.streaming}
+                                compact
+                                className={!showThinking ? '-ml-1' : undefined}
+                            />
+                        )}
+                        {hasTurnVoiceSettings && (
+                            <VoiceSettingsButton speaker={null} className={!showThinking && !hasTurnVoicePlay ? '-ml-1' : undefined} />
+                        )}
+                        {hasFooterSpeaking && <SpeakingIndicator />}
+                    </div>
+                    {thinkingOpen && (
+                        <div className="dm-thinking-body mt-2 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                            {thinking}
+                        </div>
+                    )}
+                </div>
             )}
         </div>
     );

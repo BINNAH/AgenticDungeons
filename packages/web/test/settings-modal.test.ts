@@ -129,7 +129,7 @@ describe('SettingsModal sections', () => {
         expect(html).toContain('Open dice playground');
     });
 
-    it('renders the General section with battle roll pacing and without a duplicate campaign shortcut', () => {
+    it('renders the General section with DM thinking, battle roll pacing, and without a duplicate campaign shortcut', () => {
         playState.campaignId = 'camp-1';
         playState.campaignName = 'The Goblin Cave';
         const html = renderToStaticMarkup(createElement(SettingsModalContent, {
@@ -137,6 +137,10 @@ describe('SettingsModal sections', () => {
             onSection: () => {},
             onClose: () => {},
         }));
+        expect(html).toContain('DM thinking');
+        expect(html).toContain('Hidden');
+        expect(html).toContain('Collapsed');
+        expect(html).toContain('Expanded');
         expect(html).toContain('After battle rolls');
         expect(html).not.toContain('Campaign settings');
     });

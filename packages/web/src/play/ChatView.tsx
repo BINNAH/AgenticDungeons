@@ -11,10 +11,11 @@ import { socket } from '../lib/socket';
 import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
+import { useSettings } from '../store/settings';
 import { useCast } from './cast';
 import { activeCombatToolKey, completedEncounters, type Encounter } from './encounters';
 import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard, type CombatBattleAction } from './items';
-import { holdIndex, type Item } from './transcript';
+import { holdIndex, splitThink, type Item } from './transcript';
 import './session-intro.css';
 
 interface ListContext {
@@ -66,6 +67,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     const scene = usePlay(s => s.scene);
     const pictures = usePlay(s => s.pictures);
     const queue = useAnimations(s => s.queue);
+    const dmThinking = useSettings(s => s.dmThinking);
     const cast = useCast();
     const list = useRef<VirtuosoHandle>(null);
     // Follow new output (including a streaming message or combat card growing)
@@ -93,7 +95,13 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
 
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
-    const revealed = useMemo(() => holdAt === -1 ? items : items.slice(0, holdAt + 1), [items, holdAt]);
+    const revealed = useMemo(() => {
+        const slice = holdAt === -1 ? items : items.slice(0, holdAt + 1);
+        if (dmThinking !== 'hidden') return slice;
+        // Thinking-only DM segments (e.g. before a tool call or before visible reply text arrives)
+        // are omitted when thinking is hidden so they don't leave empty rows in the transcript.
+        return slice.filter(item => item.kind !== 'dm' || splitThink(item.text).text.trim().length > 0);
+    }, [items, holdAt, dmThinking]);
     const encounterByTool = useMemo(
         () => new Map(completedEncounters(revealed, queue).map(encounter => [encounter.endToolKey, encounter])),
         [revealed, queue],

@@ -11,7 +11,7 @@ import type { CampaignDetail, PartyMember } from '../lib/types';
 import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
-import { useSettings, type BattleRollAdvance, type DiceMode } from '../store/settings';
+import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode } from '../store/settings';
 import { CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
 import { IconDice, IconEdit, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
@@ -197,9 +197,25 @@ function GeneralSection() {
         <div className="settings-section">
             <div className="settings-section-header">
                 <h3>General</h3>
-                <p>Table pacing and server controls.</p>
+                <p>Table pacing, chat display, and server controls.</p>
             </div>
             <div>
+                <SettingRow
+                    label="DM thinking"
+                    hint="Show the DM’s behind-the-scenes reasoning below each turn."
+                    control={
+                        <select
+                            aria-label="DM thinking"
+                            value={s.dmThinking}
+                            onChange={e => s.set({ dmThinking: e.target.value as DmThinkingMode })}
+                            className="bg-bg border border-line rounded-lg px-2.5 py-1.5 text-sm text-ink"
+                        >
+                            <option value="hidden">Hidden</option>
+                            <option value="collapsed">Collapsed</option>
+                            <option value="expanded">Expanded</option>
+                        </select>
+                    }
+                />
                 <SettingRow
                     label="After battle rolls"
                     hint="Pause with a Continue button after each combat roll, or advance automatically."
