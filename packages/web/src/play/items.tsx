@@ -80,18 +80,31 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     portraitUrl: string | null;
 }) {
     const [open, setOpen] = useState(false);
+    const serverVoice = useApp(s => !!s.status?.tts.enabled);
+    const campaignId = usePlay(s => s.campaignId);
+    const campaignVoice = usePlay(s => s.ttsEnabled);
+    const voiceActive = useNarration(s => s.key === item.key);
     const url = item.portraitUrl ?? portraitUrl;
     const { speech } = useSpeaking(item.key);
     const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, beats: [{ text: item.text }] }], speech);
+    const hasVoicePlay = serverVoice && campaignVoice && !!item.speech;
+    const hasVoiceSettings = serverVoice && !!campaignId;
     return (
         <>
-            <div className={cx('flex flex-col', mine ? 'items-end' : 'items-start', speech && 'speech-active')}>
-                <div className={cx('flex flex-wrap items-center gap-1.5 mb-1.5 px-1', mine && 'flex-row-reverse')}>
+            <div className={cx('group/player flex flex-col', mine ? 'items-end' : 'items-start', speech && 'speech-active')}>
+                <div className={cx('flex flex-wrap items-center gap-1 mb-1.5 px-1', mine && 'flex-row-reverse')}>
                     <span className={cx('chat-message-heading font-display text-[13.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-dim')}>
                         {item.speaker}
                     </span>
-                    <PlayerVoiceButton item={item} />
-                    <VoiceSettingsButton speaker={item.speaker} className="-my-1.5" />
+                    {(hasVoicePlay || hasVoiceSettings) && (
+                        <span className={cx(
+                            'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
+                            voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/player:opacity-100 focus-within:opacity-100',
+                        )}>
+                            <PlayerVoiceButton item={item} />
+                            <VoiceSettingsButton speaker={item.speaker} />
+                        </span>
+                    )}
                     {speech && <SpeakingIndicator />}
                 </div>
                 <div className={cx('chat-player flex w-full gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
@@ -121,17 +134,20 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
     if (!serverVoice || !campaignVoice || !speech) return null;
     const label = active ? 'Stop reading' : `Read ${item.speaker}’s message aloud`;
     return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech)}
-        className="-my-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg text-dim hover:text-ink hover:bg-surface2">
+        className={cx(
+            'inline-flex items-center justify-center w-6 h-6 rounded-full transition-colors',
+            active ? 'text-gold bg-surface2/70 hover:bg-surface2' : 'text-dim/80 hover:text-ink hover:bg-surface2/80',
+        )}>
         {active ? <IconStop size={13} /> : <IconPlay size={13} />}
     </button>;
 }
 
 // ── DM ───────────────────────────────────────────────────────────────
 
-function ThinkingToggle({ live, open, onToggle }: { live: boolean; open: boolean; onToggle: () => void }) {
+function ThinkingToggle({ live, open, onToggle, className }: { live: boolean; open: boolean; onToggle: () => void; className?: string }) {
     return (
         <button type="button" onClick={onToggle} aria-expanded={open}
-            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 -ml-1.5 rounded-md text-[11px] text-dim hover:text-ink hover:bg-surface2/70 transition-colors">
+            className={cx('inline-flex items-center gap-1.5 px-1.5 py-0.5 -my-0.5 rounded-md text-[11px] text-dim hover:text-ink hover:bg-surface2/70 transition-colors', className)}>
             <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
             <span>{live ? 'Thinking…' : 'Thought'}</span>
             {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
@@ -140,12 +156,10 @@ function ThinkingToggle({ live, open, onToggle }: { live: boolean; open: boolean
 }
 
 /** Read this message (or character line) aloud, or stop. Shown when the campaign's narration is on. */
-function VoiceButton({ itemKey, text, streaming, subtle, compact, idleLabel = 'Read aloud', className }: {
+function VoiceButton({ itemKey, text, streaming, idleLabel = 'Read aloud', className }: {
     itemKey: string;
     text: string;
     streaming: boolean;
-    subtle?: boolean;
-    compact?: boolean;
     idleLabel?: string;
     className?: string;
 }) {
@@ -158,51 +172,59 @@ function VoiceButton({ itemKey, text, streaming, subtle, compact, idleLabel = 'R
     // The live narration can start before the message has finished streaming: it can be stopped, not replayed yet.
     if (state === 'idle' && streaming) return null;
     const label = state === 'idle' ? idleLabel : 'Stop reading';
-    const iconSize = compact ? 13 : 14;
     return (
         <button type="button" aria-label={label} title={label}
             onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
             className={cx(
-                'inline-flex items-center justify-center transition-[opacity,color,background-color]',
-                compact ? 'w-6 h-6 rounded-full' : 'w-7 h-7 rounded-lg',
+                'inline-flex items-center justify-center w-6 h-6 rounded-full transition-colors',
                 state === 'idle'
-                    ? cx('text-dim hover:text-ink hover:bg-surface2', subtle && 'sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-visible:opacity-100')
+                    ? 'text-dim/80 hover:text-ink hover:bg-surface2/80'
                     : 'text-gold bg-surface2/70 hover:bg-surface2',
                 className,
             )}>
-            {state === 'idle' ? <IconPlay size={iconSize} /> : state === 'loading' ? <Spinner size={iconSize} /> : <IconStop size={iconSize} />}
+            {state === 'idle' ? <IconPlay size={13} /> : state === 'loading' ? <Spinner size={13} /> : <IconStop size={13} />}
         </button>
     );
 }
 
-function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, subtleVoice, activeBeat, highlight }: {
+function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, activeBeat, highlight }: {
     speaker: string;
     beats: DialogueBeat[];
     portraitUrl: string | null;
     streaming: boolean;
     voiceKey: string;
     voiceText: string;
-    subtleVoice: boolean;
     activeBeat?: number;
     highlight?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
+    const serverVoice = useApp(s => !!s.status?.tts.enabled);
+    const campaignId = usePlay(s => s.campaignId);
+    const campaignVoice = usePlay(s => s.ttsEnabled);
+    const voiceActive = useNarration(s => s.key === voiceKey);
+    const hasVoicePlay = serverVoice && campaignVoice && !!voiceText.trim() && (!streaming || voiceActive);
+    const hasVoiceSettings = serverVoice && !!campaignId;
     return (
         <>
             <div className={cx('group/dialogue flex flex-col items-start', highlight && 'speech-active')}>
-                <div className="flex items-center gap-1.5 mb-1.5 px-1 flex-wrap">
+                <div className="flex items-center gap-1 mb-1.5 px-1 flex-wrap">
                     <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
                         {speaker}
                     </div>
-                    <VoiceButton
-                        itemKey={voiceKey}
-                        text={voiceText}
-                        streaming={streaming}
-                        subtle={subtleVoice}
-                        idleLabel={`Read ${speaker}'s line aloud`}
-                        className="-my-1.5"
-                    />
-                    <VoiceSettingsButton speaker={speaker} subtle={subtleVoice} className="-my-1.5" />
+                    {(hasVoicePlay || hasVoiceSettings) && (
+                        <span className={cx(
+                            'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
+                            voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-within:opacity-100',
+                        )}>
+                            <VoiceButton
+                                itemKey={voiceKey}
+                                text={voiceText}
+                                streaming={streaming}
+                                idleLabel={`Read ${speaker}'s line aloud`}
+                            />
+                            <VoiceSettingsButton speaker={speaker} />
+                        </span>
+                    )}
                     {highlight && <SpeakingIndicator />}
                 </div>
                 <div className="chat-dialogue flex w-full items-start gap-3 sm:gap-3.5">
@@ -254,8 +276,8 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
     const passage = spokenPassage(blocks, speech, replayBlock);
 
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
-    const startsWithDialogue = blocks[0]?.kind === 'dialogue';
-    const showDmHeader = blocks.length > 0 && !startsWithDialogue;
+    const firstNarrationIdx = blocks.findIndex(block => block.kind === 'narration');
+    const startsWithNarration = firstNarrationIdx === 0;
     const narrationSpeaking = !!passage && blocks[passage.block]?.kind === 'narration';
 
     const showThinking = dmThinking !== 'hidden' && !!thinking;
@@ -264,19 +286,55 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
 
     const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && (!item.streaming || voiceActive);
     const hasTurnVoiceSettings = !singleDialogue && blocks.length > 0 && serverVoice && !!campaignId;
-    const hasFooterSpeaking = !showDmHeader && narrationSpeaking;
-    const showFooter = showThinking || hasTurnVoicePlay || hasTurnVoiceSettings || hasFooterSpeaking;
-    const footerActive = stillThinking || thinkingOpen || voiceActive || hasFooterSpeaking;
+    const hasTurnActions = hasTurnVoicePlay || hasTurnVoiceSettings;
 
     if (!blocks.length && !showThinking && !item.streaming) return null;
 
+    const renderDmHeader = (inlineThinking: boolean) => (
+        <div className="dm-header flex items-center gap-1 mb-1.5 px-1 flex-wrap">
+            <span className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold/80 leading-tight">
+                Dungeon Master
+            </span>
+            {inlineThinking && showThinking && (
+                <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} />
+            )}
+            {hasTurnActions && (
+                <span className={cx(
+                    'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
+                    voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100',
+                )}>
+                    {hasTurnVoicePlay && (
+                        <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />
+                    )}
+                    {hasTurnVoiceSettings && (
+                        <VoiceSettingsButton speaker={null} />
+                    )}
+                </span>
+            )}
+            {narrationSpeaking && <SpeakingIndicator />}
+        </div>
+    );
+
+    const thinkingBody = thinkingOpen && (
+        <div className="dm-thinking-body mb-2.5 mx-1 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+            {thinking}
+        </div>
+    );
+
     return (
-        <div className={cx('group/dm', showDmHeader && 'pt-1')}>
-            {showDmHeader && (
-                <div className="flex items-center gap-2 px-1 mb-1">
-                    <span className="chat-message-heading font-display text-[12.5px] tracking-wide text-gold/80">Dungeon Master</span>
-                    {narrationSpeaking && <SpeakingIndicator />}
-                </div>
+        <div className={cx('group/dm', (startsWithNarration || showThinking) && 'pt-1')}>
+            {startsWithNarration ? (
+                <>
+                    {renderDmHeader(true)}
+                    {thinkingBody}
+                </>
+            ) : showThinking && (
+                <>
+                    <div className={cx('px-1', thinkingOpen ? 'mb-1.5' : blocks.length > 0 ? 'mb-2' : '')}>
+                        <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} className="-ml-1.5" />
+                    </div>
+                    {thinkingBody}
+                </>
             )}
             {blocks.length > 0 ? (
                 <div className="space-y-3">
@@ -292,54 +350,31 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                                     streaming={isLastStreaming}
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
                                     voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.beats)}
-                                    subtleVoice={!singleDialogue}
                                     activeBeat={passage?.block === idx ? passage.beat : undefined}
                                     highlight={passage?.block === idx ? passage.highlight : undefined}
                                 />
                             );
                         }
-                        return (
+                        const prose = (
                             <MarkdownText
-                                key={idx}
                                 text={block.text}
                                 highlight={passage?.block === idx ? passage.highlight : undefined}
                                 className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
                             />
                         );
+                        if (idx === firstNarrationIdx && !startsWithNarration) {
+                            return (
+                                <div key={idx}>
+                                    {renderDmHeader(false)}
+                                    {prose}
+                                </div>
+                            );
+                        }
+                        return <div key={idx}>{prose}</div>;
                     })}
                 </div>
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
-            )}
-            {showFooter && (
-                <div className={cx('dm-turn-footer px-1', blocks.length > 0 && 'mt-1.5')}>
-                    <div className={cx(
-                        'flex items-center gap-1.5 transition-opacity',
-                        footerActive ? 'opacity-100' : 'opacity-55 hover:opacity-100 group-hover/dm:opacity-100 focus-within:opacity-100',
-                    )}>
-                        {showThinking && (
-                            <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} />
-                        )}
-                        {hasTurnVoicePlay && (
-                            <VoiceButton
-                                itemKey={item.key}
-                                text={text}
-                                streaming={item.streaming}
-                                compact
-                                className={!showThinking ? '-ml-1' : undefined}
-                            />
-                        )}
-                        {hasTurnVoiceSettings && (
-                            <VoiceSettingsButton speaker={null} className={!showThinking && !hasTurnVoicePlay ? '-ml-1' : undefined} />
-                        )}
-                        {hasFooterSpeaking && <SpeakingIndicator />}
-                    </div>
-                    {thinkingOpen && (
-                        <div className="dm-thinking-body mt-2 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
-                            {thinking}
-                        </div>
-                    )}
-                </div>
             )}
         </div>
     );

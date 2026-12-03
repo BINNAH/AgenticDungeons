@@ -202,7 +202,7 @@ function GeneralSection() {
             <div>
                 <SettingRow
                     label="DM thinking"
-                    hint="Show the DM’s behind-the-scenes reasoning below each turn."
+                    hint="Show the DM’s behind-the-scenes reasoning on each turn."
                     control={
                         <select
                             aria-label="DM thinking"

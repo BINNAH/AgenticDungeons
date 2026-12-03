@@ -30,7 +30,7 @@ vi.mock('../src/store/play', () => ({
         selector({ key: null, playing: false, speech: null }),
 }));
 
-import { DmMessage } from '../src/play/items';
+import { DmMessage, PlayerLine } from '../src/play/items';
 import type { Item } from '../src/play/transcript';
 
 afterEach(() => {
@@ -40,7 +40,7 @@ afterEach(() => {
     state.ttsEnabled = true;
 });
 
-describe('DmMessage header, subtle footer, and DM thinking setting', () => {
+describe('DmMessage header, inline hover actions, and DM thinking setting', () => {
     const dialogueFirstItem: Extract<Item, { kind: 'dm' }> = {
         kind: 'dm',
         key: 'dm-dialogue-first',
@@ -54,24 +54,36 @@ describe('DmMessage header, subtle footer, and DM thinking setting', () => {
         timestamp: 4,
     };
 
-    it('omits the top Dungeon Master header when a turn starts with NPC dialogue and puts turn controls in the footer', () => {
+    it('avoids a double header when a turn starts with NPC dialogue and places DM actions next to the DM label above trailing narration', () => {
         const html = renderToStaticMarkup(
             createElement(DmMessage, {
                 item: dialogueFirstItem,
                 portrait: name => (name === 'Elder Maren' ? '/portraits/maren.png' : null),
             }),
         );
-        expect(html).not.toContain('>Dungeon Master<');
         expect(html).not.toContain('Thought');
         expect(html).not.toContain('dm-thinking-body');
         expect(html).toContain('Elder Maren');
-        expect(html).toContain('dm-turn-footer');
+        expect(html).toContain('>Dungeon Master<');
         expect(html).toContain('aria-label="Read aloud"');
         expect(html).toContain('aria-label="Edit Dungeon Master voice"');
-        expect(html.indexOf('You four look like you can handle it')).toBeLessThan(html.indexOf('dm-turn-footer'));
+        expect(html).toContain('sm:group-hover/dm:opacity-100');
+        expect(html).toContain('sm:group-hover/dialogue:opacity-100');
+        // Elder Maren opens the turn; Dungeon Master sits above the trailing narration, not stacked on top of Elder Maren.
+        const marenIdx = html.indexOf('Elder Maren');
+        const dairyCowIdx = html.indexOf('best dairy cow');
+        const dmHeaderIdx = html.indexOf('>Dungeon Master<');
+        const dmPlayIdx = html.indexOf('aria-label="Read aloud"');
+        const dmVoiceIdx = html.indexOf('aria-label="Edit Dungeon Master voice"');
+        const trailingIdx = html.indexOf('You four look like you can handle it');
+        expect(marenIdx).toBeLessThan(dairyCowIdx);
+        expect(dairyCowIdx).toBeLessThan(dmHeaderIdx);
+        expect(dmHeaderIdx).toBeLessThan(dmPlayIdx);
+        expect(dmPlayIdx).toBeLessThan(dmVoiceIdx);
+        expect(dmVoiceIdx).toBeLessThan(trailingIdx);
     });
 
-    it('keeps the top Dungeon Master header when a turn starts with narration and moves controls to the footer', () => {
+    it('keeps Dungeon Master and its hover actions beside the name on narration-first turns', () => {
         const item: Extract<Item, { kind: 'dm' }> = {
             kind: 'dm',
             key: 'dm-narration-first',
@@ -82,26 +94,26 @@ describe('DmMessage header, subtle footer, and DM thinking setting', () => {
         };
         const html = renderToStaticMarkup(createElement(DmMessage, { item }));
         expect(html).toContain('>Dungeon Master<');
-        expect(html).toContain('dm-turn-footer');
-        expect(html.indexOf('>Dungeon Master<')).toBeLessThan(html.indexOf('Rain drums on the tavern roof.'));
-        expect(html.indexOf('Rain drums on the tavern roof.')).toBeLessThan(html.indexOf('dm-turn-footer'));
+        expect(html).toContain('chat-header-actions');
+        expect(html).toContain('sm:group-hover/dm:opacity-100');
+        expect(html.indexOf('>Dungeon Master<')).toBeLessThan(html.indexOf('aria-label="Read aloud"'));
+        expect(html.indexOf('aria-label="Read aloud"')).toBeLessThan(html.indexOf('Rain drums on the tavern roof.'));
     });
 
     it('renders the Thought toggle in collapsed mode and opens the thinking block in expanded mode', () => {
         state.dmThinking = 'collapsed';
         const collapsedHtml = renderToStaticMarkup(createElement(DmMessage, { item: dialogueFirstItem }));
-        expect(collapsedHtml).not.toContain('>Dungeon Master<');
         expect(collapsedHtml).toContain('Thought');
         expect(collapsedHtml).toContain('aria-expanded="false"');
         expect(collapsedHtml).not.toContain('dm-thinking-body');
-        expect(collapsedHtml.indexOf('You four look like you can handle it')).toBeLessThan(collapsedHtml.indexOf('Thought'));
+        expect(collapsedHtml.indexOf('Thought')).toBeLessThan(collapsedHtml.indexOf('Elder Maren'));
 
         state.dmThinking = 'expanded';
         const expandedHtml = renderToStaticMarkup(createElement(DmMessage, { item: dialogueFirstItem }));
-        expect(expandedHtml).not.toContain('>Dungeon Master<');
         expect(expandedHtml).toContain('aria-expanded="true"');
         expect(expandedHtml).toContain('dm-thinking-body');
         expect(expandedHtml).toContain('Maren should offer 50 gold for the cave.');
+        expect(expandedHtml.indexOf('Maren should offer 50 gold for the cave.')).toBeLessThan(expandedHtml.indexOf('Elder Maren'));
     });
 
     it('omits thinking-only DM segments when hidden and shows Thought without a DM header when enabled', () => {
@@ -122,7 +134,7 @@ describe('DmMessage header, subtle footer, and DM thinking setting', () => {
         expect(collapsedHtml).not.toContain('>Dungeon Master<');
     });
 
-    it('omits the footer when a single-dialogue turn has no visible thinking', () => {
+    it('omits the Dungeon Master header on single-dialogue turns and reveals player actions on message hover', () => {
         const singleDialogue: Extract<Item, { kind: 'dm' }> = {
             kind: 'dm',
             key: 'dm-single-dialogue',
@@ -131,8 +143,25 @@ describe('DmMessage header, subtle footer, and DM thinking setting', () => {
             streaming: false,
             timestamp: 7,
         };
-        const html = renderToStaticMarkup(createElement(DmMessage, { item: singleDialogue }));
-        expect(html).not.toContain('>Dungeon Master<');
-        expect(html).not.toContain('dm-turn-footer');
+        const dmHtml = renderToStaticMarkup(createElement(DmMessage, { item: singleDialogue }));
+        expect(dmHtml).not.toContain('>Dungeon Master<');
+        expect(dmHtml).toContain('sm:group-hover/dialogue:opacity-100');
+
+        const playerItem: Extract<Item, { kind: 'player' }> = {
+            kind: 'player',
+            key: 'p-1',
+            speaker: 'Aria',
+            text: 'I check the lock.',
+            portraitUrl: null,
+            playerId: 'alice',
+            timestamp: 8,
+            speech: { id: 'p-1', characterId: 'aria' },
+        };
+        const playerHtml = renderToStaticMarkup(createElement(PlayerLine, { item: playerItem, mine: true, portraitUrl: null }));
+        expect(playerHtml).toContain('group/player');
+        expect(playerHtml).toContain('chat-header-actions');
+        expect(playerHtml).toContain('sm:group-hover/player:opacity-100');
+        expect(playerHtml).toContain('aria-label="Read Aria’s message aloud"');
+        expect(playerHtml).toContain('aria-label="Edit Aria&#x27;s voice"');
     });
 });
