@@ -13,6 +13,7 @@ import {
 import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
 import { advancePlayerTurn, healPC } from '../rules/combat';
 import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, removeNpcItem } from '../rules/npc';
+import { syncQuests } from '../rules/quests';
 import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
 import type { Ability, CampaignCharacter, CharacterInventory, GameState, InventoryItem } from '../types';
@@ -455,11 +456,13 @@ export const giveItem = defineAction({
             else receiverInv.items.push({ index: sourceItem.index, name: sourceItem.name, quantity: qty, type: sourceItem.type });
 
             db.updateCharacter(receiverPc.id, { inventory: receiverInv });
+            const questSync = syncQuests(db, campaignId, state);
             db.saveGameState(campaignId, state);
             onCharacterUpdated?.(receiverPc.id);
 
             const qtyLabel = qty === 1 ? sourceItem.name : `${qty}× ${sourceItem.name}`;
-            return textResult(`${giverNpc.npc.name} gives ${qtyLabel} to ${receiverPc.name}.`);
+            const questNote = questSync.updates.length ? `\n${questSync.updates.join('\n')}` : '';
+            return textResult(`${giverNpc.npc.name} gives ${qtyLabel} to ${receiverPc.name}.${questNote}`);
         }
 
         // ── PC → PC ──

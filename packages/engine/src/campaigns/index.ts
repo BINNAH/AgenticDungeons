@@ -65,10 +65,28 @@ export interface CampaignNpc {
     inventory?: NpcStockEntry[];
 }
 
+export interface QuestObjectiveTrigger {
+    /** Satisfied once the party visits (or is currently at) this location ID. */
+    visitLocation?: string;
+    /** Satisfied once this location has been visited and has no living enemies left. */
+    clearLocation?: string;
+    /** Satisfied once any living active party member carries an item matching this slug or name. */
+    hasItem?: string;
+}
+
 export interface QuestObjective {
     id: string;
     description: string;
     type: 'kill' | 'explore' | 'talk' | 'fetch';
+    /** Optional declarative rule evaluated automatically from live GameState. */
+    trigger?: QuestObjectiveTrigger;
+}
+
+export interface QuestRewardItem {
+    /** SRD item slug or custom item slug/name carried by the quest giver. */
+    item: string;
+    /** Quantity to transfer (default 1). */
+    quantity?: number;
 }
 
 export interface CampaignQuest {
@@ -77,7 +95,7 @@ export interface CampaignQuest {
     description: string;
     giver: string;
     objectives: QuestObjective[];
-    rewards: { gold: number; xp_bonus: number; description: string };
+    rewards: { gold: number; xp_bonus: number; items?: QuestRewardItem[]; description: string };
 }
 
 export interface LocationEncounter {
@@ -117,6 +135,8 @@ export interface CampaignTemplate {
     setting: string;
     npcs: CampaignNpc[];
     quest: CampaignQuest;
+    /** Optional additional quests offered in this campaign template. */
+    quests?: CampaignQuest[];
     locations: CampaignLocation[];
     dm_guidance: string;
 }

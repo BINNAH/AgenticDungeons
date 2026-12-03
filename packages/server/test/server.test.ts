@@ -272,7 +272,7 @@ describe('playing at the table', () => {
         expect(userText).toMatch(/^\[Aria\]: I head down the forest trail\./);
         expect(userText).toMatch(/<game-state>[\s\S]*Location: Millhaven \(town\)[\s\S]*Party: Aria 12\/12 HP, Bram 7\/7 HP/);
         expect(firstCall.tools?.map(t => t.name)).toEqual(dmActions.map(a => a.name));
-        expect(firstCall.systemPrompt).toMatch(/## Quest:/);
+        expect(firstCall.systemPrompt).toMatch(/## Quests\b/);
 
         // Voice: the narration arrives as audio the client can fetch (first sentence starts right away).
         const voiced0 = await bob.waitFor('tts', m => m.index === 0, since);

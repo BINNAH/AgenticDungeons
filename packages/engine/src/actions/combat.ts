@@ -14,6 +14,7 @@ import {
     promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
 } from '../rules/combat';
 import { findNpcHere } from '../rules/npc';
+import { syncQuests } from '../rules/quests';
 import { findSpellByName } from '../srd';
 import { findByName, findCharacter } from '../util';
 import { executeFeatureForCharacter, matchFeatureKey } from './features';
@@ -111,6 +112,8 @@ export const startCombat = defineAction({
             collector.text(`${current.name}'s turn. What do you do?`);
         }
 
+        const questSync = syncQuests(db, campaignId, state);
+        for (const line of questSync.updates) collector.text(line);
         db.saveGameState(campaignId, state);
         return collectorResult(collector);
     },
@@ -143,6 +146,8 @@ export const unitAction = defineAction({
             && char.died_at == null && (char.hp_current ?? char.hp_max ?? 1) <= 0) {
             const collector = new CombatEventCollector();
             await runAutopilotTurns(state, characters, ctx, collector);
+            const questSync = syncQuests(db, campaignId, state);
+            for (const line of questSync.updates) collector.text(line);
             db.saveGameState(campaignId, state);
             return collectorResult(collector);
         }
@@ -193,6 +198,8 @@ export const unitAction = defineAction({
                 const current = combat.initiative[combat.currentTurn];
                 collector.text(`It's ${current.name}'s turn — ask their player what they do.`);
             }
+            const questSync = syncQuests(db, campaignId, state);
+            for (const line of questSync.updates) collector.text(line);
             db.saveGameState(campaignId, state);
             return collectorResult(collector);
         }
@@ -206,6 +213,8 @@ export const unitAction = defineAction({
         // A refused action (wrong target, no slot) spends nothing: same turn, action still available.
         const outcome = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
         if (outcome === 'advanced' && inCombat) useAction(ctx);
+        const questSync = syncQuests(db, campaignId, state);
+        for (const line of questSync.updates) collector.text(line);
         db.saveGameState(campaignId, state);
         return collectorResult(collector);
     },

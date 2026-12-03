@@ -2,11 +2,12 @@
  * The party lives in the sidebar; character sheets and scene details open on demand.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { IconBack, IconUser, IconUsers } from '../components/icons';
+import { IconBack, IconScroll, IconUser, IconUsers } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
 import { AppShell } from '../components/shell';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { Button, IconButton } from '../components/ui';
+import { QuestPanel } from '../play/QuestPanel';
 import { SessionPanel } from '../play/SessionPanel';
 import { TablePanel } from '../play/TablePanel';
 import { PlaySurface, type SessionPanelItem } from '../play/PlaySurface';
@@ -14,7 +15,7 @@ import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { myCharacterIds, usePlay } from '../store/play';
 
-type Panel = { kind: 'table' } | { kind: 'character'; characterId: string };
+type Panel = { kind: 'table' } | { kind: 'quests' } | { kind: 'character'; characterId: string };
 
 export function PlayPage({ sessionId }: { sessionId: string }) {
     const open = usePlay(s => s.open);
@@ -53,7 +54,9 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const myIds = myCharacterIds(players);
     const mine = party.find(c => myIds.includes(c.id));
     const openCharacter = (id: string) => setPanel({ kind: 'character', characterId: id });
-    const showingTable = !!panel && !character;
+    const showingTable = panel?.kind === 'table';
+    const showingQuests = panel?.kind === 'quests';
+    const activeQuestCount = (gameState?.quests ?? []).filter(q => q.status === 'active').length;
     const panelItems: SessionPanelItem[] = [
         {
             id: 'table',
@@ -65,6 +68,21 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
             onSelect: button => {
                 launcher.current = button;
                 if (showingTable) closePanel(); else setPanel({ kind: 'table' });
+            },
+        },
+        {
+            id: 'quests',
+            label: 'Quests',
+            icon: <IconScroll size={17} />,
+            badge: activeQuestCount,
+            active: showingQuests,
+            controlsId: panelId,
+            ariaLabel: showingQuests
+                ? 'Close quest log'
+                : activeQuestCount > 0 ? `Open quest log (${activeQuestCount} active)` : 'Open quest log',
+            onSelect: button => {
+                launcher.current = button;
+                if (showingQuests) closePanel(); else setPanel({ kind: 'quests' });
             },
         },
         ...((mine || character) ? [{
@@ -99,13 +117,14 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                     launcher.current = button;
                     if (character?.id === id) closePanel(); else openCharacter(id);
                 } }}
-                panel={panel && <SessionPanel id={panelId} title={character?.name ?? 'Your table'} onClose={closePanel}
+                panel={panel && <SessionPanel id={panelId} title={character?.name ?? (showingQuests ? 'Quests' : 'Your table')} onClose={closePanel}
                     actions={character && <>
                         <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>
                         <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
                     </>}>
                     {character ? <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
-                        : <div className="p-3"><TablePanel onOpenCharacter={openCharacter} /></div>}
+                        : showingQuests ? <div className="p-3"><QuestPanel /></div>
+                            : <div className="p-3"><TablePanel onOpenCharacter={openCharacter} /></div>}
                 </SessionPanel>} />
         </div>
     );

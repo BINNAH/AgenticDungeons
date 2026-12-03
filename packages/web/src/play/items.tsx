@@ -387,7 +387,7 @@ const TOOL_ICONS: Record<string, string> = {
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     award_xp: '✨', level_up: '⬆️',
     trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
-    drop_item: '⬇️', scene_note: '📝', roll_dice: '🎲', generate_image: '🎨',
+    drop_item: '⬇️', scene_note: '📝', update_quest: '📜', roll_dice: '🎲', generate_image: '🎨',
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -396,7 +396,7 @@ const TOOL_LABELS: Record<string, string> = {
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest',
     award_xp: 'Award XP', level_up: 'Level up',
     trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
-    drop_item: 'Drop item', scene_note: 'Note', roll_dice: 'Roll', generate_image: 'Image',
+    drop_item: 'Drop item', scene_note: 'Note', update_quest: 'Quest', roll_dice: 'Roll', generate_image: 'Image',
 };
 
 const MARKER = '<!--COMBAT_EVENTS-->';
@@ -428,6 +428,7 @@ function argSummary(name: string, args: unknown): string {
         case 'award_xp': return [typeof a.amount === 'number' ? `+${a.amount} XP` : '', who || 'party', typeof a.reason === 'string' ? a.reason : ''].filter(Boolean).join(' · ');
         case 'level_up': return who ? `Leveling up ${who}` : 'Leveling up';
         case 'trade_with_npc': return [who, a.action, a.item, a.npc ? `(${a.npc})` : ''].filter(Boolean).join(' ');
+        case 'update_quest': return [typeof a.action === 'string' ? a.action : '', typeof a.quest === 'string' ? a.quest : ''].filter(Boolean).join(' · ');
         case 'generate_image': return typeof a.caption === 'string' ? a.caption : 'Painting image…';
         default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');
     }

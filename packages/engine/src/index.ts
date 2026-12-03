@@ -30,6 +30,10 @@ export {
     getNpcState, npcsAtLocation, findNpcHere, npcToEnemy, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
     type NpcRecord,
 } from './rules/npc';
+export {
+    templateQuests, findTemplateQuest, findTrackedQuest, findQuestObjective, syncQuests, availableTemplateQuestsHere,
+    type QuestSyncResult,
+} from './rules/quests';
 export * from './npc/brain';
 export * from './actions';
 export * from './dm';

@@ -126,7 +126,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                 aria-controls={item.active ? item.controlsId : undefined}
                                 onClick={event => { if (!item.active) item.onSelect(event.currentTarget); }}>
                                 {item.icon}
-                                <span>{item.label}</span>
+                                <span>{item.label}{item.badge != null && item.badge > 0 ? ` (${item.badge})` : ''}</span>
                             </button>
                         ))}
                     </nav>

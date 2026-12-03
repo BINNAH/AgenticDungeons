@@ -34,7 +34,7 @@ describe('action definitions', () => {
         expect(dmActions.map(a => a.name)).toEqual([
             'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'use_feature', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
-            'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'scene_note',
+            'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'scene_note', 'update_quest',
         ]);
     });
 });

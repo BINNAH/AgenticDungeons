@@ -7,6 +7,7 @@ import {
     addNpcItem, ensureNpcState, findNpcHere, findNpcItem, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
     npcsAtLocation, removeNpcItem,
 } from '../rules/npc';
+import { syncQuests } from '../rules/quests';
 import { findCharacter } from '../util';
 import { cloneInv, findInventoryItem, recalcAc, removeFromInventory } from './character';
 import { checkActor, checkCanAct } from './gates';
@@ -99,10 +100,12 @@ export const tradeWithNpc = defineAction({
             else charInv.items.push({ index: stockItem.index, name: stockItem.name, type: stockItem.type, quantity: qty });
 
             db.updateCharacter(char.id, { inventory: charInv });
+            const questSync = syncQuests(db, campaignId, state);
             db.saveGameState(campaignId, state);
             onCharacterUpdated?.(char.id);
 
-            return textResult(`${char.name} buys ${qtyLabel} from ${npc.name} for ${totalCost}gp. (${char.name}: ${charInv.gold}gp left)`);
+            const questNote = questSync.updates.length ? `\n${questSync.updates.join('\n')}` : '';
+            return textResult(`${char.name} buys ${qtyLabel} from ${npc.name} for ${totalCost}gp. (${char.name}: ${charInv.gold}gp left)${questNote}`);
         }
 
         // ── Sell ──

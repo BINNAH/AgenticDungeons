@@ -60,10 +60,10 @@
     "description": "Eliminate or drive out the goblins from the cave system northeast of Millhaven.",
     "giver": "elder_maren",
     "objectives": [
-      { "id": "reach_cave", "description": "Find the goblin cave northeast of Millhaven", "type": "explore" },
-      { "id": "clear_entrance", "description": "Deal with the goblin lookout at the cave entrance", "type": "kill" },
-      { "id": "clear_chamber", "description": "Clear the main goblin camp inside the cave", "type": "kill" },
-      { "id": "clear_den", "description": "Handle the wolves in the back den", "type": "kill" },
+      { "id": "reach_cave", "description": "Find the goblin cave northeast of Millhaven", "type": "explore", "trigger": { "visitLocation": "cave_entrance" } },
+      { "id": "clear_entrance", "description": "Deal with the goblin lookout at the cave entrance", "type": "kill", "trigger": { "clearLocation": "cave_entrance" } },
+      { "id": "clear_chamber", "description": "Clear the main goblin camp inside the cave", "type": "kill", "trigger": { "clearLocation": "main_chamber" } },
+      { "id": "clear_den", "description": "Handle the wolves in the back den", "type": "kill", "trigger": { "clearLocation": "wolf_den" } },
       { "id": "return_to_maren", "description": "Return to Elder Maren to collect the reward", "type": "talk" }
     ],
     "rewards": {

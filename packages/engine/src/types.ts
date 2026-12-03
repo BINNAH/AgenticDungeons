@@ -231,6 +231,51 @@ export interface GameState {
     raging?: string[];
     /** How talkative AI-controlled (`auto_combat`) allies are. Defaults to `'balanced'`. */
     allyChattiness?: AllyChattiness;
+    /** Accepted quests tracked in the party's quest log (active, completed, or failed). */
+    quests?: QuestEntry[];
+}
+
+export type QuestStatus = 'active' | 'completed' | 'failed';
+
+/** One tracked step in a quest. */
+export interface QuestObjectiveState {
+    id: string;
+    description: string;
+    done: boolean;
+    /** Optional short note on how it was resolved (e.g. "Calmed the wolves"). */
+    note?: string;
+}
+
+/** Advertised / promised rewards shown on the quest card. */
+export interface QuestRewardSummary {
+    gold?: number;
+    xp?: number;
+    items?: string[];
+    description?: string;
+}
+
+/** A quest the party has accepted (from a campaign template or improvised by the DM). */
+export interface QuestEntry {
+    id: string;
+    name: string;
+    description: string;
+    status: QuestStatus;
+    /** Campaign template quest id, when accepted from a template. */
+    templateQuestId?: string;
+    /** Campaign template NPC id of the quest giver (used for real inventory/gold payouts and auto-fail on death). */
+    giverNpcId?: string;
+    /** Display name of whoever offered the quest (e.g. "Elder Maren"). */
+    giver?: string;
+    objectives: QuestObjectiveState[];
+    /** Advertised rewards shown in the quest log. */
+    rewards?: QuestRewardSummary;
+    /** Guards against double-paying template XP/rewards if status is touched again. */
+    rewardsPaid?: boolean;
+    /** Optional short closing summary when completed or failed. */
+    outcome?: string;
+    acceptedAt: number;
+    updatedAt: number;
+    completedAt?: number;
 }
 
 /** An item (or pile of gold) lying somewhere in the world rather than in someone's inventory. */

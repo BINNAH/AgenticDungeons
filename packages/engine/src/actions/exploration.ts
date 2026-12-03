@@ -11,6 +11,7 @@ import { getCampaignTemplate } from '../campaigns';
 import { CombatEventCollector } from '../events';
 import { autoStartCombat } from '../rules/combat';
 import { classifyItem, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
+import { syncQuests } from '../rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, removeGroundItem, sceneKey } from '../rules/scene';
 import { getMonster } from '../srd';
 import type { CharacterInventory, Enemy, GroundItem, InventoryItem } from '../types';
@@ -188,6 +189,11 @@ export const moveTo = defineAction({
             .map(l => `${l.name} (${l.type})`);
         lines.push('', `**Exits:** ${exits.join(', ')}`);
 
+        const questSync = syncQuests(db, campaignId, state);
+        if (questSync.updates.length > 0) {
+            lines.push('', ...questSync.updates);
+        }
+
         db.saveGameState(campaignId, state);
         // Only a successful move uses up the message's move; failed lookups let the DM retry.
         if (turn) turn.moved = true;
@@ -293,12 +299,14 @@ export const takeItem = defineAction({
 
         db.updateCharacter(char.id, { inventory: inv });
         ctx.onCharacterUpdated?.(char.id);
+        const questSync = syncQuests(db, campaignId, state);
         db.saveGameState(campaignId, state);
 
         const remaining = available - 1;
         const remainingLine = remaining > 0
             ? `\n${remaining} item${remaining === 1 ? '' : 's'} of loot remain${remaining === 1 ? 's' : ''} here.`
             : '\nNothing else to take here.';
-        return textResult(`${char.name} takes ${taken}.${remainingLine}`);
+        const questLine = questSync.updates.length > 0 ? `\n${questSync.updates.join('\n')}` : '';
+        return textResult(`${char.name} takes ${taken}.${remainingLine}${questLine}`);
     },
 });

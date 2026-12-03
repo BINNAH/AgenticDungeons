@@ -53,3 +53,5 @@ export const IconAlert = make(<><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16
 export const IconBook = make(<><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></>);
 export const IconDoor = make(<><path d="M3 21h18" /><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17" /><circle cx="15" cy="12" r="1" fill="currentColor" /></>);
 export const IconMusic = make(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>);
+export const IconScroll = make(<><path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4" /><path d="M19 17V5a2 2 0 0 0-2-2H4" /><line x1="10" y1="8" x2="15" y2="8" /><line x1="10" y1="12" x2="15" y2="12" /></>);
+export const IconCheck = make(<polyline points="20 6 9 17 4 12" />);

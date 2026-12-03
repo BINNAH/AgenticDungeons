@@ -11,6 +11,7 @@ import { getCampaignTemplate } from './campaigns';
 import { canLevelUp } from './progression';
 import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
 import { npcsAtLocation } from './rules/npc';
+import { formatQuestsForStateNote, templateQuests } from './rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
 import type { GameDB } from './db';
 import type { Campaign, CampaignCharacter } from './types';
@@ -49,10 +50,11 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **use_consumable**: potions and other consumables. Never narrate healing from a potion without it.
 - **stabilize**: help a dying ally at 0 HP.
 - **rest**: short (one character spends hit dice) or long (whole party recovers). Not during combat.
-- **award_xp**: grant quest, milestone, or non-combat XP (combat victory already awards monster XP automatically).
+- **award_xp**: grant milestone or non-combat XP (combat victory XP and template quest completion XP are already awarded automatically — don't double-award).
 - **level_up**: advance a character who has enough XP to the next level (out of combat). Ask the player if they want average or rolled HP (and ability increases on ASI levels like 4, 8, 12, 16, 19).
 - **trade_with_npc**: browse, buy from, or sell items to a merchant NPC here.
 - **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
+- **update_quest**: manage the party's quest log. Call with \`accept\` only once the party agrees to take a quest (never pre-add). Mechanical objectives on template quests (visiting places, clearing encounters, taking items) update automatically; use \`update\` only for roleplay solutions or improvised steps, and \`complete\` / \`fail\` when finished (completing a template quest automatically awards its XP and transfers promised gold/items the quest giver actually carries here).
 
 Tools only act for the player who is speaking, and in combat only on that character's turn, once per message. If a tool refuses, do what it says: narrate and let the right player decide. Players have full agency — if they attack, rob, or provoke an NPC, resolve it with the tools and let the world react with natural consequences.
 
@@ -96,7 +98,14 @@ export function buildSystemPrompt(
     if (template) {
         parts.push(`## Adventure: ${template.name}\n${template.description}`);
         if (template.dm_guidance) parts.push(`## DM Guidance\n${template.dm_guidance}`);
-        parts.push(`## Quest: ${template.quest.name}\n${template.quest.description}\nReward: ${template.quest.rewards.description}`);
+        const quests = templateQuests(template);
+        if (quests.length > 0) {
+            const questBlocks = quests.map(q => {
+                const giverName = template.npcs.find(n => n.id === q.giver)?.name ?? q.giver;
+                return `- **${q.name}** (id: \`${q.id}\`, from ${giverName}): ${q.description} Reward: ${q.rewards.description}`;
+            });
+            parts.push(`## Quests\nQuests stay out of the party's quest log until they accept them — call \`update_quest\` with \`action: "accept"\` once they agree.\n${questBlocks.join('\n')}`);
+        }
         if (template.npcs.length > 0) {
             const npcLines = template.npcs.map(n => {
                 const head = `- **${n.name}** (${n.role.replace(/_/g, ' ')}): ${n.description}`;
@@ -163,6 +172,8 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
     const notes = notesAt(state, sceneKey(state));
     if (notes.here.length) lines.push(`Notes here: ${formatNotes(notes.here)}`);
     if (notes.everywhere.length) lines.push(`Notes: ${formatNotes(notes.everywhere)}`);
+
+    lines.push(...formatQuestsForStateNote(state, template));
 
     if (state.combat?.active) {
         const c = state.combat;

@@ -10,9 +10,15 @@ import { SidebarParty, type SessionCharacterNavigation } from './SidebarParty';
 
 export type { SessionCharacterNavigation };
 
-function SidebarButton({ label, icon, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: ReactNode }) {
+function SidebarButton({ label, icon, badge, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: ReactNode; badge?: number }) {
     return <button type="button" className="session-sidebar-button" title={label} aria-label={label} {...props}>
-        {icon}<span className="session-sidebar-label">{children ?? label}</span>
+        {icon}
+        <span className="session-sidebar-label flex-1 truncate">{children ?? label}</span>
+        {badge != null && badge > 0 && (
+            <span className="session-sidebar-label px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-semibold leading-none shrink-0">
+                {badge}
+            </span>
+        )}
     </button>;
 }
 
@@ -42,6 +48,7 @@ export interface SessionPanelItem {
     id: string;
     label: string;
     icon: ReactNode;
+    badge?: number;
     active: boolean;
     controlsId?: string;
     ariaLabel: string;
@@ -110,7 +117,7 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
             {sidebarPanels && sidebarPanels.length > 0 && (
                 <nav className="session-sidebar-panels" aria-label="Session views">
                     {sidebarPanels.map(item => (
-                        <SidebarButton key={item.id} label={item.ariaLabel} icon={item.icon}
+                        <SidebarButton key={item.id} label={item.ariaLabel} icon={item.icon} badge={item.badge}
                             aria-controls={item.active ? item.controlsId : undefined} aria-expanded={item.active}
                             onClick={event => item.onSelect(event.currentTarget)}>
                             {item.label}
