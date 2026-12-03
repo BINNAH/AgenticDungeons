@@ -20,12 +20,23 @@ export * from './rules/character';
 export * from './rules/leveling';
 export {
     type CombatDeps,
-    damagePC, healPC, rollPcSave, getAttackDetails,
-    getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
+    CR_TO_XP,
+    damagePC, healPC, rollPcSave, checkConcentration, getAttackDetails,
+    getEffectiveAc, getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
+    scaleDiceFormula, scaleCantripDice, canUseReaction, markReactionUsed,
     beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, joinActiveCombat, promoteNpcToEnemy,
     resolveAttack, resolveCast,
     markDodging, markHelped,
 } from './rules/combat';
+export {
+    VALID_CONDITIONS, normalizeConditionName, getConditionDescription,
+    getConditions, hasCondition, isIncapacitated, addCondition, removeCondition,
+    clearAllConditions, clearConditionsOnDamage, getConditionAttackModifiers,
+    getConditionSaveEffect, getConditionAbilityCheckDisadvantage,
+    getActiveEffects, addActiveEffect, removeActiveEffect, getConcentration,
+    startConcentration, dropConcentration, computeEffectiveAc, getAttackSaveBonusDice,
+    consumeGuidanceBonus, consumeGuidingBoltAdvantage, dispelMagicOnTarget,
+} from './rules/effects';
 export {
     getNpcState, npcsAtLocation, findNpcHere, npcToEnemy, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
     type NpcRecord,

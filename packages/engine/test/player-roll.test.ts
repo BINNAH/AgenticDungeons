@@ -95,7 +95,7 @@ it.each(['short rest', 'potion', 'second wind', 'medicine'] as const)('lets the 
             : kind === 'second wind' ? run(useFeature, context, { character_name: char.name, feature: 'second_wind' })
                 : run(stabilize, context, { healer: char.name, target: ally.name });
     expect(gate.requests[0]?.characterId).toBe(char.id);
-    if (kind === 'medicine') expect(gate.requests[0].check).toEqual({ dc: 10, modifier: 2 });
+    if (kind === 'medicine') expect(gate.requests[0].check).toEqual({ dc: 10, modifier: 0 });
     else expect(gate.requests[0].check).toBeUndefined();
     expect(gate.random).not.toHaveBeenCalled();
     expect(db.getCharacter(char.id)?.hp_current).toBe(1);

@@ -5,7 +5,7 @@
  * Shared by the engine and the web UI (via `@agentic-dungeons/engine/class-features`)
  * with zero Node/SQLite dependencies so both sides stay in sync.
  */
-import type { Ability, CharacterStats } from './types';
+import type { Ability, CharacterStats, FightingStyle } from './types';
 
 // ── Skills ───────────────────────────────────────────────────────────
 
@@ -129,6 +129,46 @@ export function saveModifier(
     return { total: base + (proficient ? proficiencyBonus(level) : 0), proficient };
 }
 
+/** Passive Perception: 10 + Perception skill modifier (includes proficiency/expertise). */
+export function passivePerception(
+    charClass: string | null | undefined,
+    level: number,
+    stats: CharacterStats | null | undefined,
+): number {
+    if (!stats) return 10;
+    const perc = SKILLS.find(s => s.key === 'perception')!;
+    return 10 + skillModifier(charClass, level, stats, perc).total;
+}
+
+// ── Fighting Styles ──────────────────────────────────────────────────
+
+export interface FightingStyleDef {
+    id: FightingStyle;
+    name: string;
+    summary: string;
+}
+
+export const FIGHTING_STYLES: readonly FightingStyleDef[] = [
+    { id: 'dueling', name: 'Dueling', summary: '+2 bonus to damage rolls with a melee weapon wielded in one hand (shields allowed).' },
+    { id: 'defense', name: 'Defense', summary: '+1 bonus to AC while wearing armor.' },
+    { id: 'archery', name: 'Archery', summary: '+2 bonus to attack rolls with ranged weapons.' },
+    { id: 'great_weapon_fighting', name: 'Great Weapon Fighting', summary: 'Reroll 1s and 2s on damage dice with two-handed or versatile two-handed melee weapons.' },
+] as const;
+
+export function getFightingStyleDef(style: FightingStyle | null | undefined): FightingStyleDef | undefined {
+    if (!style) return undefined;
+    return FIGHTING_STYLES.find(s => s.id === style);
+}
+
+/** Default Fighting Style for Fighters if none was explicitly chosen. */
+export function effectiveFightingStyle(
+    charClass: string | null | undefined,
+    chosen?: FightingStyle | null,
+): FightingStyle | null {
+    if (chosen) return chosen;
+    return normClass(charClass) === 'fighter' ? 'dueling' : null;
+}
+
 // ── Unarmored Defense ────────────────────────────────────────────────
 
 /**
@@ -162,15 +202,25 @@ export type FeatureId =
     | 'unarmored_defense'
     | 'reckless_attack'
     | 'danger_sense'
+    | 'fighting_style'
     | 'second_wind'
     | 'action_surge'
+    | 'improved_critical'
+    | 'extra_attack'
     | 'sneak_attack'
     | 'expertise'
     | 'cunning_action'
+    | 'fast_hands'
+    | 'uncanny_dodge'
     | 'arcane_recovery'
-    | 'preserve_life';
+    | 'sculpt_spells'
+    | 'disciple_of_life'
+    | 'channel_divinity'
+    | 'preserve_life'
+    | 'turn_undead'
+    | 'destroy_undead';
 
-export type FeatureActionCost = 'action' | 'bonus' | 'free' | 'out_of_combat';
+export type FeatureActionCost = 'action' | 'bonus' | 'reaction' | 'free' | 'out_of_combat';
 
 export interface ClassFeatureDef {
     id: FeatureId;
@@ -180,6 +230,8 @@ export interface ClassFeatureDef {
     kind: 'active' | 'passive';
     actionCost?: FeatureActionCost;
     recharge?: 'short' | 'long';
+    /** Shared resource pool key when multiple features spend from the same pool (e.g. Channel Divinity). */
+    poolId?: FeatureId;
     /** Maximum uses per rest at `level`, or null if unlimited / passive. */
     maxUses?: (level: number) => number | null;
     summary: string;
@@ -210,6 +262,92 @@ export function sneakAttackDice(level: number): number {
 /** 5e SRD Wizard Arcane Recovery total slot levels. */
 export function arcaneRecoveryBudget(level: number): number {
     return Math.ceil(Math.max(1, level) / 2);
+}
+
+/** 5e SRD Champion Fighter Improved Critical threshold (19 at L3+, else 20). */
+export function critThreshold(charClass: string | null | undefined, level: number): number {
+    if (normClass(charClass) === 'fighter' && level >= 3) return 19;
+    return 20;
+}
+
+/** 5e SRD Extra Attack weapon attacks per Attack action. */
+export function extraAttacksCount(charClass: string | null | undefined, level: number): number {
+    const cls = normClass(charClass);
+    if (cls === 'fighter') {
+        if (level >= 20) return 4;
+        if (level >= 11) return 3;
+        if (level >= 5) return 2;
+    }
+    if ((cls === 'barbarian' || cls === 'paladin' || cls === 'ranger' || cls === 'monk') && level >= 5) {
+        return 2;
+    }
+    return 1;
+}
+
+/** 5e SRD damage cantrip die multiplier by character level (1 at L1–4, 2 at L5–10, 3 at L11–16, 4 at L17+). */
+export function cantripDiceCount(level: number): number {
+    if (level >= 17) return 4;
+    if (level >= 11) return 3;
+    if (level >= 5) return 2;
+    return 1;
+}
+
+/** 5e SRD Life Domain Cleric Disciple of Life bonus healing (+2 + spell slot level on leveled healing spells). */
+export function discipleOfLifeBonus(charClass: string | null | undefined, slotLevel: number): number {
+    if (normClass(charClass) !== 'cleric' || slotLevel < 1) return 0;
+    return 2 + slotLevel;
+}
+
+/** 5e SRD Cleric Channel Divinity uses per short or long rest. */
+export function channelDivinityMaxUses(level: number): number {
+    if (level >= 18) return 3;
+    if (level >= 6) return 2;
+    return 1;
+}
+
+/** 5e SRD Cleric Destroy Undead CR threshold (0 below L5, 1/2 at L5). */
+export function destroyUndeadMaxCr(level: number): number {
+    if (level >= 17) return 4;
+    if (level >= 14) return 3;
+    if (level >= 11) return 2;
+    if (level >= 8) return 1;
+    if (level >= 5) return 0.5;
+    return 0;
+}
+
+/** True for classes that prepare a daily list of spells (Wizard, Cleric, Druid, Paladin). */
+export function isPreparedCaster(charClass: string | null | undefined): boolean {
+    const cls = normClass(charClass);
+    return cls === 'wizard' || cls === 'cleric' || cls === 'druid' || cls === 'paladin';
+}
+
+/** Life Domain Cleric always-prepared domain spells unlocked by character level. */
+export function lifeDomainAlwaysPrepared(charClass: string | null | undefined, level: number): string[] {
+    if (normClass(charClass) !== 'cleric') return [];
+    const spells = ['bless', 'cure-wounds'];
+    if (level >= 3) spells.push('lesser-restoration', 'spiritual-weapon');
+    if (level >= 5) spells.push('beacon-of-hope', 'revivify');
+    return spells;
+}
+
+/** Max number of prepared spells (not counting always-prepared domain spells) for prepared casters. */
+export function maxPreparedSpells(
+    charClass: string | null | undefined,
+    level: number,
+    stats: CharacterStats | null | undefined,
+): number | null {
+    const cls = normClass(charClass);
+    const lvl = Math.max(1, level || 1);
+    const mod = (ab: Ability) => (stats ? Math.floor((stats[ab] - 10) / 2) : 2);
+    if (cls === 'wizard') return Math.max(1, lvl + mod('int'));
+    if (cls === 'cleric' || cls === 'druid') return Math.max(1, lvl + mod('wis'));
+    if (cls === 'paladin') return lvl >= 2 ? Math.max(1, Math.floor(lvl / 2) + mod('cha')) : null;
+    return null;
+}
+
+/** Canonical storage key for a feature's rest-tracked use counter. */
+export function featurePoolId(id: FeatureId): FeatureId {
+    return getFeatureDef(id)?.poolId ?? id;
 }
 
 export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
@@ -251,7 +389,15 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         summary: 'Advantage on Dexterity saving throws against effects you can see.',
     },
 
-    // Fighter
+    // Fighter (Champion)
+    {
+        id: 'fighting_style',
+        name: 'Fighting Style',
+        className: 'fighter',
+        minLevel: 1,
+        kind: 'passive',
+        summary: 'Specialized martial training: Dueling (+2 one-handed melee damage), Defense (+1 AC in armor), Archery (+2 ranged attacks), or Great Weapon Fighting (reroll 1–2 on two-handed damage).',
+    },
     {
         id: 'second_wind',
         name: 'Second Wind',
@@ -274,8 +420,24 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         maxUses: level => (level >= 17 ? 2 : 1),
         summary: 'Take one additional action on your turn in combat (1/short or long rest).',
     },
+    {
+        id: 'improved_critical',
+        name: 'Improved Critical',
+        className: 'fighter',
+        minLevel: 3,
+        kind: 'passive',
+        summary: 'Champion: weapon attacks score a critical hit on a natural roll of 19 or 20.',
+    },
+    {
+        id: 'extra_attack',
+        name: 'Extra Attack',
+        className: 'fighter',
+        minLevel: 5,
+        kind: 'passive',
+        summary: 'Attack twice, instead of once, whenever you take the Attack action on your turn.',
+    },
 
-    // Rogue
+    // Rogue (Thief)
     {
         id: 'sneak_attack',
         name: 'Sneak Attack',
@@ -299,10 +461,27 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         minLevel: 2,
         kind: 'active',
         actionCost: 'bonus',
-        summary: 'Dash or Disengage as a bonus action in combat without spending your main action.',
+        summary: 'Dash, Disengage, or Hide as a bonus action in combat without spending your main action.',
+    },
+    {
+        id: 'fast_hands',
+        name: 'Fast Hands',
+        className: 'rogue',
+        minLevel: 3,
+        kind: 'passive',
+        summary: 'Thief: use a potion or consumable as a bonus action in combat instead of spending your Action.',
+    },
+    {
+        id: 'uncanny_dodge',
+        name: 'Uncanny Dodge',
+        className: 'rogue',
+        minLevel: 5,
+        kind: 'active',
+        actionCost: 'reaction',
+        summary: 'Use your reaction once per round to halve the damage of an attack that hits you from an attacker you can see.',
     },
 
-    // Wizard
+    // Wizard (School of Evocation)
     {
         id: 'arcane_recovery',
         name: 'Arcane Recovery',
@@ -314,8 +493,24 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         maxUses: () => 1,
         summary: 'Out of combat, recover expended spell slots with combined levels up to half your Wizard level (rounded up), once per long rest.',
     },
+    {
+        id: 'sculpt_spells',
+        name: 'Sculpt Spells',
+        className: 'wizard',
+        minLevel: 2,
+        kind: 'passive',
+        summary: 'Evocation: allies caught in your Evocation area spells automatically succeed on their saving throw and take no damage.',
+    },
 
-    // Cleric
+    // Cleric (Life Domain)
+    {
+        id: 'disciple_of_life',
+        name: 'Disciple of Life',
+        className: 'cleric',
+        minLevel: 1,
+        kind: 'passive',
+        summary: 'Life Domain: leveled healing spells restore an extra 2 + spell slot level HP to each target.',
+    },
     {
         id: 'preserve_life',
         name: 'Channel Divinity: Preserve Life',
@@ -324,8 +519,29 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         kind: 'active',
         actionCost: 'action',
         recharge: 'short',
-        maxUses: level => (level >= 18 ? 3 : level >= 6 ? 2 : 1),
-        summary: 'Restore up to 5 × Cleric level HP to a wounded ally, up to half their max HP (1/short or long rest).',
+        poolId: 'channel_divinity',
+        maxUses: channelDivinityMaxUses,
+        summary: 'Restore up to 5 × Cleric level HP to a wounded ally, up to half their max HP (shares Channel Divinity pool).',
+    },
+    {
+        id: 'turn_undead',
+        name: 'Channel Divinity: Turn Undead',
+        className: 'cleric',
+        minLevel: 2,
+        kind: 'active',
+        actionCost: 'action',
+        recharge: 'short',
+        poolId: 'channel_divinity',
+        maxUses: channelDivinityMaxUses,
+        summary: 'Each undead within 30 ft must pass a WIS save or be turned (flees, cannot attack; destroyed if CR ≤ 1/2 at Lv 5+). Shares Channel Divinity pool.',
+    },
+    {
+        id: 'destroy_undead',
+        name: 'Destroy Undead',
+        className: 'cleric',
+        minLevel: 5,
+        kind: 'passive',
+        summary: 'Undead of CR 1/2 or lower that fail their save against Turn Undead are instantly destroyed.',
     },
 ];
 

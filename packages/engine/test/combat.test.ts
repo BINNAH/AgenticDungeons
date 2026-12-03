@@ -64,7 +64,7 @@ describe('unit_action', () => {
         const attack = result.details.events!.find(e => e.type === 'attack');
         expect(attack).toMatchObject({ attacker: 'Aria', target: 'Goblin', crit: true, hit: true, ranged: false });
         const damage = result.details.events!.find(e => e.type === 'damage');
-        expect(damage).toMatchObject({ amount: 19, killed: true }); // 1d8 max ×2 + STR 3
+        expect(damage).toMatchObject({ amount: 21, killed: true }); // 1d8 max ×2 + STR 3 + 2 Dueling
         expect(result.details.events!.find(e => e.type === 'combat_end')).toMatchObject({ reason: 'victory', xp_total: 50 });
 
         const after = db.loadGameState(campaignId);
@@ -788,21 +788,21 @@ describe('campaign NPC combat and consequences', () => {
         db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave' });
         await run(moveTo, ctx, { location: 'millhaven' });
 
-        // Hit Brin (26 HP) with Aria's longsword (maxRolls: crit 19 dmg → Brin 7/26 HP), then flee to Forest Trail
+        // Hit Brin (26 HP) with Aria's longsword (maxRolls: crit 21 dmg w/ Dueling → Brin 5/26 HP), then flee to Forest Trail
         restore = maxRolls();
         await run(unitAction, ctx, { character_name: 'Aria', action_type: 'attack', target: 'Brin' });
-        expect(db.loadGameState(campaignId).npcs?.brin_the_smith).toMatchObject({ status: 'alive', hp: 7, hp_max: 26, hostile: true });
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith).toMatchObject({ status: 'alive', hp: 5, hp_max: 26, hostile: true });
 
         await run(moveTo, ctx, { location: 'forest_trail' });
         const back = await run(moveTo, ctx, { location: 'millhaven' });
-        expect(back.text).toContain('**Brin the Smith** (merchant, HOSTILE, HP 7/26)');
+        expect(back.text).toContain('**Brin the Smith** (merchant, HOSTILE, HP 5/26)');
 
-        // Healing Brin out of combat does NOT start combat and restores his HP
+        // Healing Brin out of combat does NOT start combat and restores his HP (8 + 3 WIS + 3 Disciple of Life = 14)
         const heal = await run(unitAction, ctx, { character_name: 'Cleric', action_type: 'cast', target: 'Brin', detail: 'Cure Wounds' });
         expect(heal.text).toContain('Cleric casts Cure Wounds on Brin the Smith');
-        expect(heal.text).toContain('Brin the Smith HP: 18/26'); // 8 + 3 WIS = 11 healed
+        expect(heal.text).toContain('Brin the Smith HP: 19/26');
         expect(db.loadGameState(campaignId).combat?.active ?? false).toBe(false);
-        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.hp).toBe(18);
+        expect(db.loadGameState(campaignId).npcs?.brin_the_smith?.hp).toBe(19);
     });
 });
 

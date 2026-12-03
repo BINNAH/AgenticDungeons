@@ -5,7 +5,7 @@
  * Used by both the DM `level_up` action and the REST `POST /api/characters/:id/level-up`
  * endpoint so chat-driven and UI-driven leveling follow the exact same rules.
  */
-import { proficiencyBonus } from '../class-features';
+import { lifeDomainAlwaysPrepared, maxPreparedSpells, proficiencyBonus } from '../class-features';
 import type { GameDB } from '../db';
 import { roll } from '../dice';
 import {
@@ -128,6 +128,7 @@ function upgradeSpellState(
     char: Character,
     fromLevel: number,
     toLevel: number,
+    stats: CharacterStats | null,
     newSpellsInput?: string[],
     newCantripsInput?: string[],
 ): { ok: true; spellState: SpellSlotState | undefined; spellsLearned: string[]; cantripsLearned: string[] } | { ok: false; error: string } {
@@ -149,7 +150,7 @@ function upgradeSpellState(
     let state: SpellSlotState;
     if (!char.spell_state) {
         // Newly unlocked spellcasting (e.g. Paladin/Ranger reaching level 2).
-        const initial = getDefaultSpellState(cls, toLevel);
+        const initial = getDefaultSpellState(cls, toLevel, stats);
         state = initial
             ? {
                 slots: { ...initial.slots },
@@ -183,6 +184,28 @@ function upgradeSpellState(
         };
     }
 
+    const prepCap = maxPreparedSpells(cls, toLevel, stats);
+    const alwaysPrep = new Set(lifeDomainAlwaysPrepared(cls, toLevel));
+    for (const domainSpell of alwaysPrep) {
+        if (!state.knownSpells.includes(domainSpell)) {
+            state.knownSpells.push(domainSpell);
+            spellsLearned.push(domainSpell);
+        }
+        if (!state.preparedSpells.includes(domainSpell)) state.preparedSpells.push(domainSpell);
+    }
+
+    const tryAutoPrepare = (spellIdx: string) => {
+        if (state.preparedSpells.includes(spellIdx)) return;
+        if (prepCap == null) {
+            state.preparedSpells.push(spellIdx);
+            return;
+        }
+        const nonDomainCount = state.preparedSpells.filter(s => !alwaysPrep.has(s)).length;
+        if (alwaysPrep.has(spellIdx) || nonDomainCount < prepCap) {
+            state.preparedSpells.push(spellIdx);
+        }
+    };
+
     // Apply explicitly requested spells
     if (newSpellsInput?.length) {
         for (const raw of newSpellsInput) {
@@ -197,9 +220,19 @@ function upgradeSpellState(
             }
             if (!state.knownSpells.includes(spell.index)) {
                 state.knownSpells.push(spell.index);
-                if (!state.preparedSpells.includes(spell.index)) state.preparedSpells.push(spell.index);
+                tryAutoPrepare(spell.index);
                 spellsLearned.push(spell.index);
             }
+        }
+    } else if (char.spell_state && cls === 'wizard') {
+        // 5e SRD Wizard: add 2 wizard spells to your spellbook on every level-up (highest unlocked level first).
+        const candidates = listSpells({ className: 'wizard' })
+            .filter(s => s.level >= 1 && s.level <= maxSpellLvl && !state.knownSpells.includes(s.index))
+            .sort((a, b) => b.level - a.level);
+        for (const spell of candidates.slice(0, 2)) {
+            state.knownSpells.push(spell.index);
+            tryAutoPrepare(spell.index);
+            spellsLearned.push(spell.index);
         }
     } else if (char.spell_state && maxSpellLvl > oldMaxSpellLvl) {
         // Unlocked a new spell level and no explicit choices were given: grant newly available SRD spells.
@@ -208,7 +241,7 @@ function upgradeSpellState(
         const toGrant = PREPARED_CASTERS.has(cls) ? unlocked : unlocked.slice(0, 2);
         for (const spell of toGrant) {
             state.knownSpells.push(spell.index);
-            if (!state.preparedSpells.includes(spell.index)) state.preparedSpells.push(spell.index);
+            tryAutoPrepare(spell.index);
             spellsLearned.push(spell.index);
         }
     }
@@ -227,9 +260,18 @@ function upgradeSpellState(
                 cantripsLearned.push(spell.index);
             }
         }
-    } else if (char.spell_state && cls === 'cleric' && toLevel === 4 && !state.cantrips.includes('spare-the-dying')) {
-        state.cantrips.push('spare-the-dying');
-        cantripsLearned.push('spare-the-dying');
+    } else if (char.spell_state && toLevel === 4) {
+        if (cls === 'cleric' && !state.cantrips.includes('spare-the-dying')) {
+            state.cantrips.push('spare-the-dying');
+            cantripsLearned.push('spare-the-dying');
+        } else if (cls === 'wizard') {
+            const nextCantrip = listSpells({ className: 'wizard', level: 0 })
+                .find(s => !state.cantrips.includes(s.index));
+            if (nextCantrip) {
+                state.cantrips.push(nextCantrip.index);
+                cantripsLearned.push(nextCantrip.index);
+            }
+        }
     }
 
     return { ok: true, spellState: state, spellsLearned, cantripsLearned };
@@ -366,7 +408,7 @@ export function applyLevelUp(
     }
 
     // Spell upgrades (validate before rolling dice or writing to DB)
-    const spellUpgrade = upgradeSpellState(char, fromLevel, toLevel, options.newSpells, options.newCantrips);
+    const spellUpgrade = upgradeSpellState(char, fromLevel, toLevel, newStats, options.newSpells, options.newCantrips);
     if (!spellUpgrade.ok) return spellUpgrade;
 
     // HP calculation

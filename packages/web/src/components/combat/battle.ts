@@ -10,6 +10,8 @@ export interface Fighter {
     max?: number;
     initiative?: number;
     condition?: 'down' | 'stable' | 'dead';
+    statuses?: string[];
+    concentrating?: string;
 }
 export interface BattleState {
     fighters: Fighter[];
@@ -141,10 +143,14 @@ export function battleFromTable(game: GameState | null, party: PartyMember[]): B
             const pc = party.find(p => p.id === e.id);
             const enemy = combat.enemies.find(n => n.id === e.id);
             const dying = game?.dyingPCs?.[e.id];
+            const statuses = (game?.conditions?.[e.id] ?? []).map(c => c.condition);
+            const concentrating = game?.concentration?.[e.id]?.spellName;
             return {
                 name: e.name, side: e.type, initiative: e.initiative,
                 hp: pc?.hp_current ?? enemy?.hp, max: pc?.hp_max ?? enemy?.hp_max,
                 condition: pc?.died_at || (e.type === 'npc' && enemy?.hp === 0) ? 'dead' : dying ? dying.stable ? 'stable' : 'down' : undefined,
+                ...(statuses.length ? { statuses } : {}),
+                ...(concentrating ? { concentrating } : {}),
             };
         }),
     };

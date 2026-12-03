@@ -4,7 +4,8 @@
  */
 import { useEffect, useState } from 'react';
 import {
-    getClassFeatures, getFeatureMaxUses, rageDamageBonus, saveModifier, SKILLS, skillModifier, sneakAttackDice,
+    effectiveFightingStyle, featurePoolId, getClassFeatures, getFeatureMaxUses, getFightingStyleDef,
+    isPreparedCaster, passivePerception, rageDamageBonus, saveModifier, SKILLS, skillModifier, sneakAttackDice,
     type ClassFeatureDef,
 } from '@agentic-dungeons/engine/class-features';
 import { xpProgress } from '@agentic-dungeons/engine/progression';
@@ -92,6 +93,7 @@ function featureCostLabel(f: ClassFeatureDef): string {
     switch (f.actionCost) {
         case 'bonus': return 'Bonus action';
         case 'action': return 'Action';
+        case 'reaction': return 'Reaction';
         case 'out_of_combat': return 'Out of combat';
         default: return 'Free';
     }
@@ -116,6 +118,30 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
     const usedMap = gameState?.featureUses?.[c.id] ?? {};
     const skills = c.stats ? SKILLS.map(sk => ({ sk, ...skillModifier(c.class, level, c.stats!, sk) })) : [];
     const profCount = skills.filter(s => s.proficient).length;
+    const pp = c.stats ? passivePerception(c.class, level, c.stats) : null;
+    const conditions = gameState?.conditions?.[c.id] ?? [];
+    const concentration = gameState?.concentration?.[c.id];
+    const activeEffects = gameState?.activeEffects?.[c.id] ?? [];
+    const fightingStyle = getFightingStyleDef(effectiveFightingStyle(c.class, c.fighting_style));
+
+    // Compute live effective AC if active effects modify AC
+    const baseAc = c.ac ?? null;
+    let effectiveAc = baseAc;
+    if (baseAc != null && activeEffects.length > 0) {
+        let ac = baseAc;
+        const hasArmor = !!c.inventory?.equipped?.armor;
+        const hasShield = !!c.inventory?.equipped?.shield;
+        if (!hasArmor && c.stats) {
+            const dexMod = modifier(c.stats.dex);
+            for (const eff of activeEffects) {
+                if (eff.acBase != null) ac = Math.max(ac, eff.acBase + dexMod + (hasShield ? 2 : 0));
+            }
+        }
+        for (const eff of activeEffects) {
+            if (eff.acBonus) ac += eff.acBonus;
+        }
+        effectiveAc = ac;
+    }
 
     return (
         <div className="space-y-4">
@@ -130,6 +156,15 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
                         {dead && <Badge tone="red"><IconSkull size={10} /> Dead</Badge>}
                         {dying && !dead && <Badge tone="red">{dying.stable ? 'Unconscious, stable' : `Dying: ${dying.successes}✓ ${dying.failures}✗`}</Badge>}
                         {raging && !dead && <Badge tone="red">🔥 Raging</Badge>}
+                        {concentration && !dead && <Badge tone="violet">✦ Conc: {concentration.spellName}</Badge>}
+                        {conditions.map(cond => (
+                            <Badge key={cond.condition} tone={cond.condition === 'invisible' || cond.condition === 'hidden' ? 'blue' : 'amber'}>
+                                {cond.condition}
+                            </Badge>
+                        ))}
+                        {activeEffects.filter(e => e.spell !== concentration?.spell).map(eff => (
+                            <Badge key={eff.id} tone="blue">{eff.spellName}</Badge>
+                        ))}
                         {xp.canLevelUp && !dead && <Badge tone="amber">★ Level {level + 1} Ready</Badge>}
                     </div>
                 </div>
@@ -143,7 +178,11 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
                     </div>
                     <HpBar hp={hp} max={max} height="h-2.5" />
                 </div>
-                <Stat label="AC" value={<span className="inline-flex items-center gap-1"><IconShield size={14} className="text-dim" />{c.ac ?? '—'}</span>} />
+                <Stat
+                    label="AC"
+                    value={<span className="inline-flex items-center gap-1"><IconShield size={14} className="text-dim" />{effectiveAc ?? '—'}</span>}
+                    sub={effectiveAc != null && baseAc != null && effectiveAc !== baseAc ? <span className="text-[9px] text-sky-300">base {baseAc}</span> : undefined}
+                />
                 <Stat label="Prof" value={signed(proficiency(c.level))} />
             </div>
 
@@ -212,9 +251,13 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
                             <div className="space-y-2">
                                 {features.map(f => {
                                     const maxUses = getFeatureMaxUses(f, level);
-                                    const used = usedMap[f.id] ?? 0;
+                                    const pool = featurePoolId(f.id);
+                                    const used = usedMap[pool] ?? usedMap[f.id] ?? 0;
                                     const left = maxUses != null ? Math.max(0, maxUses - used) : null;
                                     const active = f.id === 'rage' && raging;
+                                    const desc = f.id === 'fighting_style' && fightingStyle
+                                        ? `${fightingStyle.name}: ${fightingStyle.summary}`
+                                        : featureSummary(f, level);
                                     return (
                                         <div key={f.id} className={cx(
                                             'rounded-xl border px-3 py-2.5 space-y-1',
@@ -240,7 +283,7 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
                                                     </span>
                                                 )}
                                             </div>
-                                            <p className="text-xs text-dim leading-snug">{featureSummary(f, level)}</p>
+                                            <p className="text-xs text-dim leading-snug">{desc}</p>
                                             {f.recharge && (
                                                 <div className="text-[10px] text-dim/75">
                                                     Recharges on {f.recharge === 'short' ? 'short or long rest' : 'long rest'}
@@ -277,7 +320,11 @@ function StatsTab({ c, dying, gameState, campaignId, onChanged }: {
                     </div>
 
                     <div>
-                        <SectionTitle action={profCount > 0 ? <span className="text-[10px] font-normal normal-case text-dim">{profCount} proficient</span> : undefined}>
+                        <SectionTitle action={
+                            <span className="text-[10px] font-normal normal-case text-dim">
+                                {[pp != null && `Passive Perception ${pp}`, profCount > 0 && `${profCount} proficient`].filter(Boolean).join(' · ')}
+                            </span>
+                        }>
                             Skills
                         </SectionTitle>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
@@ -381,7 +428,12 @@ function SpellsTab({ c }: { c: CharacterView }) {
     const ss = c.spell_state;
     if (!ss) return <p className="text-sm text-dim italic">{c.name} doesn't cast spells{c.class && /paladin|ranger/i.test(c.class) && c.level < 2 ? ' yet (from level 2)' : ''}.</p>;
     const tip = (index: string) => { const s = srd?.spells.get(index); return s ? spellTip(s) : null; };
-    const leveled = ss.preparedSpells.length ? ss.preparedSpells : ss.knownSpells;
+    const preparedCaster = isPreparedCaster(c.class);
+    const prepared = ss.preparedSpells.length ? ss.preparedSpells : ss.knownSpells;
+    const preparedSet = new Set(prepared);
+    const unprepared = preparedCaster ? ss.knownSpells.filter(idx => !preparedSet.has(idx)) : [];
+    const preparedHeading = preparedCaster ? 'Prepared spells' : 'Known spells';
+    const unpreparedHeading = (c.class ?? '').toLowerCase() === 'wizard' ? 'Spellbook (unprepared)' : 'Available (unprepared)';
     return (
         <div className="space-y-4">
             {Object.keys(ss.slots).length > 0 && (
@@ -417,15 +469,30 @@ function SpellsTab({ c }: { c: CharacterView }) {
                     </div>
                 </div>
             )}
-            {leveled.length > 0 && (
+            {prepared.length > 0 && (
                 <div>
-                    <SectionTitle>Spells</SectionTitle>
+                    <SectionTitle>{preparedHeading}</SectionTitle>
                     <div className="space-y-1">
-                        {leveled.map(idx => (
+                        {prepared.map(idx => (
                             <Tooltip key={idx} content={tip(idx)}>
                                 <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/20 hover:border-sky-400/40 text-sm text-sky-200 font-medium">
                                     <span>{spellName(idx, srd)}</span>
                                     {srd?.spells.get(idx) && <span className="text-[10px] text-dim">Lv {srd.spells.get(idx)!.level}</span>}
+                                </div>
+                            </Tooltip>
+                        ))}
+                    </div>
+                </div>
+            )}
+            {unprepared.length > 0 && (
+                <div>
+                    <SectionTitle>{unpreparedHeading}</SectionTitle>
+                    <div className="space-y-1">
+                        {unprepared.map(idx => (
+                            <Tooltip key={idx} content={tip(idx)}>
+                                <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-surface2/70 border border-line/70 hover:border-dim/50 text-sm text-dim">
+                                    <span>{spellName(idx, srd)}</span>
+                                    {srd?.spells.get(idx) && <span className="text-[10px] text-dim/70">Lv {srd.spells.get(idx)!.level}</span>}
                                 </div>
                             </Tooltip>
                         ))}

@@ -9,6 +9,7 @@ import { tradeWithNpc } from './npc';
 import { awardXp, levelUp } from './progression';
 import { updateQuest } from './quests';
 import { rollDice } from './roll';
+import { prepareSpells, savingThrow, setCondition } from './saves';
 
 export * from './types';
 export { MAX_NOTES } from './notes';
@@ -16,7 +17,8 @@ export { MAX_ACTIVE_QUESTS } from './quests';
 export {
     startCombat, unitAction, useFeature,
     moveTo, takeItem,
-    readCharacter, skillCheck, equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
+    readCharacter, skillCheck, savingThrow, setCondition, prepareSpells,
+    equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
     awardXp, levelUp,
     spawnEnemies, loadEncounter, sceneNote, updateQuest, rollDice, tradeWithNpc,
 };
@@ -30,10 +32,13 @@ export {
 export const dmActions: GameAction<any>[] = [
     readCharacter,
     skillCheck,
+    savingThrow,
     rollDice,
     moveTo,
     unitAction,
     useFeature,
+    setCondition,
+    prepareSpells,
     startCombat,
     loadEncounter,
     spawnEnemies,

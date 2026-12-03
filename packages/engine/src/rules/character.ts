@@ -1,6 +1,7 @@
 /**
  * Character creation rules: hit points, starting equipment, default spells.
  */
+import { lifeDomainAlwaysPrepared, maxPreparedSpells } from '../class-features';
 import { hitDieSize, LEVEL_XP_THRESHOLDS, spellSlotsForLevel, xpForNextLevel } from '../progression';
 import type { Ability, CharacterInventory, CharacterStats, SpellSlotLevel, SpellSlotState } from '../types';
 
@@ -143,51 +144,91 @@ export function getStartingEquipment(charClass: string): CharacterInventory {
 // ── Default Spell State ─────────────────────────────────────────────
 
 /** Get default spell state for a spellcasting class at a given level. */
-export function getDefaultSpellState(charClass: string, level: number): SpellSlotState | null {
+export function getDefaultSpellState(
+    charClass: string,
+    level: number,
+    stats?: CharacterStats | null,
+): SpellSlotState | null {
     const slotTable = spellSlotsForLevel(charClass, level);
     if (!slotTable) return null;
 
     let cantrips: string[] = [];
     let knownSpells: string[] = [];
+    let preparedSpells: string[] | null = null;
+    const cls = (charClass || '').toLowerCase();
 
-    switch ((charClass || '').toLowerCase()) {
-        case 'wizard':
+    switch (cls) {
+        case 'wizard': {
             cantrips = ['fire-bolt', 'ray-of-frost', 'mage-hand'];
-            knownSpells = ['magic-missile', 'burning-hands', 'shield', 'sleep', 'mage-armor'];
-            if (level >= 3) knownSpells.push('hold-person');
-            if (level >= 5) knownSpells.push('dispel-magic', 'bestow-curse');
+            if (level >= 4) cantrips.push('light');
+            knownSpells = ['magic-missile', 'burning-hands', 'shield', 'sleep', 'mage-armor', 'thunderwave'];
+            if (level >= 3) knownSpells.push('misty-step', 'scorching-ray', 'web', 'hold-person', 'invisibility');
+            if (level >= 5) knownSpells.push('fireball', 'lightning-bolt', 'counterspell', 'haste', 'fly', 'dispel-magic');
+            const cap = maxPreparedSpells(cls, level, stats);
+            if (cap != null) {
+                // Keep core combat/utility staples prepared up to the Wizard's daily cap (level + INT mod).
+                const priority = [
+                    ...(level >= 5 ? ['fireball', 'counterspell', 'haste', 'fly'] : []),
+                    ...(level >= 3 ? ['misty-step', 'scorching-ray', 'web', 'hold-person'] : []),
+                    'magic-missile', 'burning-hands', 'shield', 'sleep', 'mage-armor', 'thunderwave',
+                ];
+                preparedSpells = [];
+                for (const s of priority) {
+                    if (knownSpells.includes(s) && !preparedSpells.includes(s) && preparedSpells.length < cap) {
+                        preparedSpells.push(s);
+                    }
+                }
+            }
             break;
+        }
         case 'sorcerer':
             cantrips = ['fire-bolt', 'ray-of-frost', 'light', 'prestidigitation'];
             knownSpells = ['magic-missile', 'burning-hands', 'shield'];
-            if (level >= 3) knownSpells.push('hold-person');
-            if (level >= 5) knownSpells.push('dispel-magic');
+            if (level >= 3) knownSpells.push('misty-step', 'scorching-ray', 'hold-person');
+            if (level >= 5) knownSpells.push('fireball', 'counterspell', 'dispel-magic');
             break;
         case 'bard':
             cantrips = ['light', 'prestidigitation', 'mage-hand'];
-            knownSpells = ['sleep', 'healing-word', 'cure-wounds'];
-            if (level >= 3) knownSpells.push('hold-person', 'lesser-restoration');
+            knownSpells = ['sleep', 'healing-word', 'cure-wounds', 'thunderwave'];
+            if (level >= 3) knownSpells.push('hold-person', 'lesser-restoration', 'invisibility');
             if (level >= 5) knownSpells.push('dispel-magic');
             break;
-        case 'cleric':
+        case 'cleric': {
             cantrips = ['sacred-flame', 'guidance', 'light'];
             if (level >= 4) cantrips.push('spare-the-dying');
-            // Clerics are prepared casters — WIS mod + level spells, but we pre-populate a good default set
-            knownSpells = ['cure-wounds', 'healing-word', 'guiding-bolt', 'bless', 'shield-of-faith'];
-            if (level >= 3) knownSpells.push('spiritual-weapon', 'hold-person', 'lesser-restoration', 'prayer-of-healing');
-            if (level >= 5) knownSpells.push('spirit-guardians', 'revivify', 'mass-healing-word', 'dispel-magic');
+            // Clerics know their full class list for unlocked levels and prepare WIS mod + level (plus Life Domain spells).
+            knownSpells = ['cure-wounds', 'healing-word', 'guiding-bolt', 'bless', 'shield-of-faith', 'command', 'inflict-wounds', 'sanctuary'];
+            if (level >= 3) knownSpells.push('spiritual-weapon', 'aid', 'hold-person', 'lesser-restoration', 'prayer-of-healing', 'silence', 'warding-bond');
+            if (level >= 5) knownSpells.push('spirit-guardians', 'revivify', 'mass-healing-word', 'dispel-magic', 'beacon-of-hope', 'bestow-curse');
+            const always = lifeDomainAlwaysPrepared(cls, level);
+            const cap = maxPreparedSpells(cls, level, stats);
+            if (cap != null) {
+                const priority = [
+                    ...(level >= 5 ? ['spirit-guardians', 'mass-healing-word', 'dispel-magic'] : []),
+                    ...(level >= 3 ? ['aid', 'hold-person', 'prayer-of-healing'] : []),
+                    'healing-word', 'guiding-bolt', 'shield-of-faith', 'command', 'inflict-wounds',
+                ];
+                const chosen: string[] = [];
+                for (const s of priority) {
+                    if (knownSpells.includes(s) && !always.includes(s) && !chosen.includes(s) && chosen.length < cap) {
+                        chosen.push(s);
+                    }
+                }
+                preparedSpells = [...new Set([...always, ...chosen])];
+            }
             break;
+        }
         case 'druid':
             cantrips = ['guidance', 'resistance', 'mending'];
-            knownSpells = ['cure-wounds', 'healing-word', 'detect-magic'];
+            knownSpells = ['cure-wounds', 'healing-word', 'detect-magic', 'thunderwave'];
             if (level >= 3) knownSpells.push('hold-person', 'lesser-restoration');
             if (level >= 5) knownSpells.push('dispel-magic');
             break;
         case 'warlock':
             cantrips = ['fire-bolt', 'prestidigitation'];
             knownSpells = ['burning-hands', 'protection-from-evil-and-good'];
-            if (level >= 3) knownSpells.push('hold-person');
-            if (level >= 5) knownSpells.push('dispel-magic');
+            if (level >= 3) knownSpells.push('misty-step', 'hold-person', 'invisibility');
+            if (level >= 5) knownSpells.push('counterspell', 'fly', 'dispel-magic');
             break;
         case 'paladin':
             knownSpells = ['bless', 'cure-wounds', 'shield-of-faith', 'command'];
@@ -206,7 +247,7 @@ export function getDefaultSpellState(charClass: string, level: number): SpellSlo
         slots[Number(lvl)] = { max, used: 0 };
     }
 
-    return { slots, knownSpells, preparedSpells: [...knownSpells], cantrips };
+    return { slots, knownSpells, preparedSpells: preparedSpells ?? [...knownSpells], cantrips };
 }
 
 // ── Suggested ability scores ─────────────────────────────────────────

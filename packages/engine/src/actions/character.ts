@@ -7,11 +7,16 @@ import { roll } from '../dice';
 import { requestPlayerRoll } from '../player-roll';
 import { CombatEventCollector } from '../events';
 import {
-    getClassFeatures, getFeatureDef, getFeatureMaxUses, hasSkillExpertise, SAVE_PROFICIENCIES,
+    effectiveFightingStyle, featurePoolId, getClassFeatures, getFeatureDef, getFeatureMaxUses,
+    getFightingStyleDef, hasSkillExpertise, passivePerception, SAVE_PROFICIENCIES,
     SKILLS, skillModifier, unarmoredAc, type FeatureId,
 } from '../class-features';
 import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
-import { advancePlayerTurn, healPC } from '../rules/combat';
+import { advancePlayerTurn, getEffectiveAc, healPC } from '../rules/combat';
+import {
+    clearEffectsOnLongRest, consumeGuidanceBonus, getActiveEffects, getConditionAbilityCheckDisadvantage,
+    getConditions, getConcentration,
+} from '../rules/effects';
 import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, removeNpcItem } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
 import { addGroundItem, sceneKey } from '../rules/scene';
@@ -21,10 +26,14 @@ import { characterNames, findCharacter } from '../util';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
 import { collectorResult, defineAction, NO_CAMPAIGN, textResult } from './types';
 
-/** AC from equipped armor and shield, or class Unarmored Defense / 10 + DEX when unarmored. */
+/** AC from equipped armor and shield (plus Defense Fighting Style), or class Unarmored Defense / 10 + DEX when unarmored. */
 export function recalcAc(char: CampaignCharacter, inv: CharacterInventory): number {
     const dexMod = getMod(char.stats, 'dex');
-    if (inv.equipped.armor) return calculateArmorAC(getArmor(inv.equipped.armor), !!inv.equipped.shield, dexMod);
+    const style = effectiveFightingStyle(char.class, char.fighting_style);
+    if (inv.equipped.armor) {
+        const base = calculateArmorAC(getArmor(inv.equipped.armor), !!inv.equipped.shield, dexMod);
+        return style === 'defense' ? base + 1 : base;
+    }
     if (char.stats) return unarmoredAc(char.class, char.stats, !!inv.equipped.shield);
     return 10 + dexMod + (inv.equipped.shield ? 2 : 0);
 }
@@ -79,13 +88,30 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
 
     const combat: string[] = [];
     if (c.hp_max != null) combat.push(`HP: ${c.hp_current ?? c.hp_max}/${c.hp_max}`);
-    if (c.ac != null) combat.push(`AC: ${c.ac}`);
+    if (c.ac != null) {
+        const effAc = getEffectiveAc(c, state);
+        combat.push(effAc !== c.ac ? `AC: ${effAc} (base ${c.ac})` : `AC: ${c.ac}`);
+    }
+    if (c.stats) {
+        combat.push(`Passive Perception: ${passivePerception(c.class, c.level || 1, c.stats)}`);
+    }
     if (c.xp > 0) {
         const next = xpForNextLevel(c.level || 1);
         const ready = next != null && c.xp >= next ? ` (ready for level ${(c.level || 1) + 1}!)` : '';
         combat.push(next != null ? `XP: ${c.xp}/${next}${ready}` : `XP: ${c.xp}`);
     }
     if (combat.length) lines.push(combat.join(' | '));
+
+    const conds = getConditions(state, c.id);
+    if (conds.length) lines.push(`Conditions: ${conds.map(x => x.condition).join(', ')}`);
+    const conc = getConcentration(state, c.id);
+    if (conc) lines.push(`Concentrating on: ${conc.spellName}`);
+    const effects = getActiveEffects(state, c.id);
+    if (effects.length) lines.push(`Active Effects: ${effects.map(e => e.spellName).join(', ')}`);
+
+    const style = effectiveFightingStyle(c.class, c.fighting_style);
+    const styleDef = getFightingStyleDef(style);
+    if (styleDef) lines.push(`Fighting Style: ${styleDef.name} (${styleDef.summary})`);
 
     if (c.stats) {
         const s = c.stats;
@@ -107,7 +133,8 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
         const usedMap = state?.featureUses?.[c.id] ?? {};
         const list = features.map(f => {
             const max = getFeatureMaxUses(f, c.level || 1);
-            const used = usedMap[f.id] ?? 0;
+            const pool = featurePoolId(f.id);
+            const used = usedMap[pool] ?? usedMap[f.id] ?? 0;
             const uses = max != null ? ` (${Math.max(0, max - used)}/${max})` : '';
             const active = f.id === 'rage' && state?.raging?.includes(c.id) ? ' [ACTIVE]' : '';
             return `${f.name}${uses}${active}`;
@@ -139,6 +166,8 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
         const slots = Object.entries(ss.slots).map(([lvl, slot]) => `Lv${lvl}: ${slot.max - slot.used}/${slot.max}`);
         if (slots.length) lines.push(`Spell Slots: ${slots.join(', ')}`);
         if (ss.preparedSpells.length) lines.push(`Prepared: ${ss.preparedSpells.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
+        const unprepared = ss.knownSpells.filter(idx => !ss.preparedSpells.includes(idx));
+        if (unprepared.length) lines.push(`Spellbook / Unprepared: ${unprepared.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
     }
 
     if (c.backstory) lines.push(`\nBackstory: ${c.backstory}`);
@@ -217,20 +246,53 @@ export const skillCheck = defineAction({
         const mod = abilityModifier(char.stats[ability]) + profBonus;
 
         const state = db.loadGameState(campaignId);
-        const rageAdvantage = ability === 'str' && (state.raging?.includes(char.id) ?? false);
-        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, `${rageAdvantage ? '2d20 (advantage)' : '1d20'} ${signed(mod)}`, { dc: params.dc, modifier: mod });
-        const rolled = rageAdvantage ? roll('2d20kh1') : roll('1d20');
+        const advReasons: string[] = [];
+        const disReasons: string[] = [];
+        if (ability === 'str' && (state.raging?.includes(char.id) ?? false)) advReasons.push('Rage');
+        if (skillKey === 'stealth' && char.inventory?.equipped?.armor) {
+            const armor = getArmor(char.inventory.equipped.armor);
+            if (armor?.stealth_disadvantage) disReasons.push(armor.name);
+        }
+        for (const cond of getConditionAbilityCheckDisadvantage(state, char.id)) {
+            disReasons.push(cond);
+        }
+
+        const rollMode: 'normal' | 'advantage' | 'disadvantage' =
+            advReasons.length > 0 && disReasons.length > 0 ? 'normal'
+            : advReasons.length > 0 ? 'advantage'
+            : disReasons.length > 0 ? 'disadvantage'
+            : 'normal';
+
+        const diceLabel = rollMode === 'advantage' ? `2d20 (advantage) ${signed(mod)}`
+            : rollMode === 'disadvantage' ? `2d20 (disadvantage) ${signed(mod)}`
+            : `1d20 ${signed(mod)}`;
+        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, diceLabel, { dc: params.dc, modifier: mod });
+        const rolled = rollMode === 'advantage' ? roll('2d20kh1')
+            : rollMode === 'disadvantage' ? roll('2d20kl1')
+            : roll('1d20');
         const natural = rolled.total;
-        const total = natural + mod;
+
+        // Consume one-shot Guidance (+1d4) if active on this character
+        const guidanceDice = consumeGuidanceBonus(state, char.id);
+        let guidanceBonus = 0;
+        if (guidanceDice) {
+            guidanceBonus = roll(guidanceDice).total;
+            db.saveGameState(campaignId, state);
+        }
+
+        const total = natural + mod + guidanceBonus;
         const dc = params.dc;
         const passed = total >= dc;
 
-        const d20Text = rageAdvantage
-            ? `d20 advantage (Rage): [${rolled.groups[0].rolls.join(', ')}] → ${natural}`
-            : `d20: ${natural}`;
+        const d20Text = rollMode === 'advantage'
+            ? `d20 advantage (${advReasons.join(', ')}): [${rolled.groups[0].rolls.join(', ')}] → ${natural}`
+            : rollMode === 'disadvantage'
+                ? `d20 disadvantage (${disReasons.join(', ')}): [${rolled.groups[0].rolls.join(', ')}] → ${natural}`
+                : `d20: ${natural}`;
+        const guidanceStr = guidanceBonus > 0 ? ` +${guidanceBonus} (Guidance)` : '';
         const lines = [
             `**${char.name}** — ${params.skill} check (DC ${dc})`,
-            `${d20Text} ${signed(mod)} = **${total}** vs DC ${dc}`,
+            `${d20Text} ${signed(mod)}${guidanceStr} = **${total}** vs DC ${dc}`,
             passed ? `**PASS** (by ${total - dc})` : `**FAIL** (by ${dc - total})`,
         ];
         if (expertise) lines.push(`Expertise (+${profBonus} double proficiency bonus included).`);
@@ -604,6 +666,9 @@ export const rest = defineAction({
         if (params.rest_type === 'long') {
             const lines: string[] = ['The party takes a long rest. 8 hours pass.'];
             const dyingPCs = { ...(state.dyingPCs || {}) };
+            const partyIds = new Set(characters.map(c => c.id));
+            const aidReductions = clearEffectsOnLongRest(state, partyIds);
+
             for (const c of characters) {
                 if (c.died_at != null) {
                     lines.push(`- ${c.name}: dead — rest can't help (needs revivify)`);
@@ -611,7 +676,13 @@ export const rest = defineAction({
                 }
                 // Back to full HP, so any dying/stable state ends
                 delete dyingPCs[c.id];
-                if (c.hp_max != null) db.setHpCurrent(c.id, c.hp_max);
+                let effectiveMax = c.hp_max;
+                if (effectiveMax != null && aidReductions[c.id]) {
+                    effectiveMax = Math.max(1, effectiveMax - aidReductions[c.id]);
+                    db.updateCharacter(c.id, { hp_max: effectiveMax, hp_current: effectiveMax });
+                } else if (effectiveMax != null) {
+                    db.setHpCurrent(c.id, effectiveMax);
+                }
                 if (c.spell_state) db.restoreSpellSlots(c.id);
                 const used = hitDiceUsed[c.id] || 0;
                 const recovered = Math.min(used, Math.max(1, Math.ceil(c.level / 2)));
@@ -620,7 +691,7 @@ export const rest = defineAction({
                 const hadFeatureUses = Object.values(featureUses[c.id] ?? {}).some(n => n > 0);
                 delete featureUses[c.id];
 
-                const hpLine = c.hp_max != null ? `HP ${c.hp_max}/${c.hp_max}` : 'HP —';
+                const hpLine = effectiveMax != null ? `HP ${effectiveMax}/${effectiveMax}` : 'HP —';
                 const slotLine = c.spell_state ? ', spell slots restored' : '';
                 const featLine = hadFeatureUses ? ', class features restored' : '';
                 const diceLine = recovered > 0 ? `, +${recovered} hit die${recovered === 1 ? '' : 's'}` : '';
@@ -632,7 +703,7 @@ export const rest = defineAction({
             return textResult(lines.join('\n'));
         }
 
-        // ── Short rest: one character spends hit dice and recovers short-rest features ──
+        // ── Short rest: one character spends hit dice (0 allowed) and recovers short-rest features ──
         if (!params.character_name) return textResult('Short rest requires character_name.');
         const char = findCharacter(characters, params.character_name);
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
@@ -644,8 +715,44 @@ export const rest = defineAction({
         const used = hitDiceUsed[char.id] || 0;
         const available = Math.max(0, char.level - used);
         const requested = params.hit_dice ?? 1;
-        if (requested <= 0) return textResult('hit_dice must be positive.');
-        if (available === 0) return textResult(`${char.name} has no hit dice left (${used}/${char.level} used). Take a long rest.`);
+        if (requested < 0) return textResult('hit_dice cannot be negative.');
+        if (requested > 0 && available === 0) return textResult(`${char.name} has no hit dice left (${used}/${char.level} used). Pass hit_dice: 0 to recover short-rest features, or take a long rest.`);
+
+        // Helper: recharge short-rest features (including shared Channel Divinity pool) and end Rage.
+        const recoverShortRestFeatures = (): string[] => {
+            const recovered: string[] = [];
+            const charUses = featureUses[char.id];
+            if (charUses) {
+                for (const fid of Object.keys(charUses)) {
+                    if (charUses[fid] <= 0) continue;
+                    if (fid === 'channel_divinity') {
+                        delete charUses[fid];
+                        recovered.push('Channel Divinity');
+                        continue;
+                    }
+                    const def = getFeatureDef(fid as FeatureId);
+                    if (def?.recharge === 'short') {
+                        delete charUses[fid];
+                        recovered.push(def.name);
+                    }
+                }
+                if (Object.keys(charUses).length === 0) delete featureUses[char.id];
+            }
+            return recovered;
+        };
+
+        if (requested === 0) {
+            const recoveredFeatures = recoverShortRestFeatures();
+            const raging = state.raging?.filter(id => id !== char.id);
+            db.saveGameState(campaignId, {
+                ...state,
+                hitDiceUsed,
+                featureUses,
+                ...(raging?.length ? { raging } : { raging: undefined }),
+            });
+            const featNote = recoveredFeatures.length ? ` Restored: ${recoveredFeatures.join(', ')}.` : '';
+            return textResult(`${char.name} takes a short rest without spending hit dice. HP: ${char.hp_current ?? char.hp_max}/${char.hp_max}. Hit dice: ${available}/${char.level} remaining.${featNote}`);
+        }
 
         const toSpend = Math.min(requested, available);
         const die = hitDieSize(char.class);
@@ -660,19 +767,7 @@ export const rest = defineAction({
         const result = healPC(char, healing, state, ctx, collector);
         hitDiceUsed[char.id] = used + toSpend;
 
-        // Recover short-rest features (e.g. Second Wind, Action Surge, Preserve Life) and end Rage.
-        const recoveredFeatures: string[] = [];
-        const charUses = featureUses[char.id];
-        if (charUses) {
-            for (const fid of Object.keys(charUses)) {
-                const def = getFeatureDef(fid as FeatureId);
-                if (def?.recharge === 'short' && charUses[fid] > 0) {
-                    delete charUses[fid];
-                    recoveredFeatures.push(def.name);
-                }
-            }
-            if (Object.keys(charUses).length === 0) delete featureUses[char.id];
-        }
+        const recoveredFeatures = recoverShortRestFeatures();
         const raging = state.raging?.filter(id => id !== char.id);
         db.saveGameState(campaignId, {
             ...state,
@@ -700,10 +795,11 @@ const CONSUMABLE_EFFECTS: Record<string, { kind: 'heal'; formula: string } | { k
 export const useConsumable = defineAction({
     name: 'use_consumable',
     label: 'Use Consumable',
-    description: 'A character drinks a potion, reads a scroll, or uses a consumable from their inventory. Server rolls the effect. In combat, this consumes the character\'s turn (drinking a potion is an Action in 5e). The item is removed from inventory on use.',
+    description: 'A character drinks a potion or administers one to an ally (with optional target), reads a scroll, or uses a consumable from their inventory. Server rolls the effect. In combat, this takes an Action (or a bonus action for a Level 3+ Thief Rogue with Fast Hands). The item is removed from inventory on use.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character using the consumable' }),
         item: Type.String({ description: 'Name or slug of the consumable to use (must be in the character\'s inventory)' }),
+        target: Type.Optional(Type.String({ description: 'Optional party member receiving the consumable (defaults to self)' })),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
@@ -714,8 +810,14 @@ export const useConsumable = defineAction({
         if (!char) return textResult(`Character "${params.character_name}" not found.`);
         const notTheirs = checkActor(ctx, char);
         if (notTheirs) return notTheirs;
-        // Unconscious is allowed: out of combat, that's an ally giving them the potion.
+        // Unconscious is allowed when using on self out of combat (ally feeding them a potion).
         if (char.died_at != null) return textResult(`${char.name} is dead. A potion can't help; only a revivify spell brings them back.`);
+
+        const recipient = params.target ? findCharacter(characters, params.target) : char;
+        if (!recipient) return textResult(`Target "${params.target}" not found in the party.`);
+        if (recipient.died_at != null) {
+            return textResult(`${recipient.name} is dead. A potion can't help; only a revivify spell brings them back.`);
+        }
 
         const inv = char.inventory;
         if (!inv || inv.items.length === 0) return textResult(`${char.name} has no items to use.`);
@@ -729,10 +831,14 @@ export const useConsumable = defineAction({
         const effect = CONSUMABLE_EFFECTS[item.index];
         if (!effect) return textResult(`${item.name} isn't a known consumable. The server doesn't have an effect defined for it.`);
 
-        // Drinking a potion is an Action in 5e: in combat it needs the character's turn.
+        // Drinking/administering a potion is an Action in 5e (or bonus action for Level 3+ Rogue Fast Hands).
         const state = db.loadGameState(campaignId);
         const collector = new CombatEventCollector();
         const inCombat = state.combat?.active ?? false;
+        const fastHands = inCombat
+            && (char.class ?? '').toLowerCase() === 'rogue'
+            && (char.level || 1) >= 3
+            && !state.combat!.bonusActionUsed;
         if (inCombat) {
             const refused = await readyCombatAction(ctx, state, characters, char, collector);
             if (refused) return refused;
@@ -743,12 +849,24 @@ export const useConsumable = defineAction({
             await requestPlayerRoll(ctx, char, `${item.name} healing`, effect.formula);
             const r = roll(effect.formula);
             // Route through healPC so dying state clears
-            const hpResult = healPC(char, r.total, state, ctx, collector);
+            const hpResult = healPC(recipient, r.total, state, ctx, collector);
             if (!hpResult) {
-                resultText = `${char.name} drinks ${item.name} but the effect fizzles.`;
+                resultText = `${char.name} uses ${item.name} on ${recipient.name} but the effect fizzles.`;
             } else {
                 const rolls = r.groups.map(g => `[${g.rolls.join(', ')}]`).join(' ');
-                resultText = `${char.name} drinks ${item.name}. Rolled ${r.formula} = ${rolls}${r.modifier ? ` +${r.modifier}` : ''} = ${r.total} HP recovered. HP: ${hpResult.hp}/${hpResult.hp_max}.`;
+                const verb = recipient.id === char.id
+                    ? `${char.name} drinks ${item.name}.`
+                    : `${char.name} administers ${item.name} to ${recipient.name}.`;
+                resultText = `${verb} Rolled ${r.formula} = ${rolls}${r.modifier ? ` +${r.modifier}` : ''} = ${r.total} HP recovered. HP: ${hpResult.hp}/${hpResult.hp_max}.`;
+                collector.add({
+                    type: 'heal',
+                    caster: char.name,
+                    target: recipient.name,
+                    amount: r.total,
+                    formula: effect.formula,
+                    hp: hpResult.hp,
+                    hp_max: hpResult.hp_max,
+                });
             }
         } else {
             resultText = `${char.name} uses ${item.name}. ${effect.text}`;
@@ -759,9 +877,13 @@ export const useConsumable = defineAction({
         db.updateCharacter(char.id, { inventory: { ...inv, items: newItems, equipped: { ...inv.equipped } } });
         ctx.onCharacterUpdated?.(char.id);
 
+        if (fastHands) {
+            state.combat!.bonusActionUsed = true;
+            resultText += ` (Fast Hands: bonus action used — ${char.name} still has their Action this turn.)`;
+        }
         collector.text(resultText);
 
-        if (inCombat) {
+        if (inCombat && !fastHands) {
             const outcome = await advancePlayerTurn(state, characters, ctx, collector);
             if (outcome === 'advanced') useAction(ctx);
         }
@@ -821,13 +943,16 @@ export const stabilize = defineAction({
             success = true;
             collector.text(`${healer.name} casts Spare the Dying on ${target.name}.`);
         } else {
-            // Medicine check. Proficiency is assumed (simplification).
-            const modifier = getMod(healer.stats, 'wis') + getProficiencyBonus(healer.level || 1);
+            const proficient = isProficientInSkill(healer.class, 'medicine');
+            const modifier = getMod(healer.stats, 'wis') + (proficient ? getProficiencyBonus(healer.level || 1) : 0);
             await requestPlayerRoll(ctx, healer, `Medicine check to stabilize ${target.name}`, `1d20 ${signed(modifier)}`, { dc: 10, modifier });
             const r = roll('1d20');
-            const total = r.total + modifier;
+            const guidanceDice = consumeGuidanceBonus(state, healer.id);
+            const guidanceBonus = guidanceDice ? roll(guidanceDice).total : 0;
+            const total = r.total + modifier + guidanceBonus;
             success = total >= 10;
-            collector.text(`${healer.name} attempts Medicine (DC 10): rolled ${r.total} + ${modifier} = ${total}. ${success ? 'SUCCESS' : 'FAIL'}.`);
+            const guidanceNote = guidanceBonus > 0 ? ` +${guidanceBonus} (Guidance)` : '';
+            collector.text(`${healer.name} attempts Medicine (DC 10${proficient ? ', proficient' : ''}): rolled ${r.total} ${signed(modifier)}${guidanceNote} = ${total}. ${success ? 'SUCCESS' : 'FAIL'}.`);
         }
 
         if (success) {

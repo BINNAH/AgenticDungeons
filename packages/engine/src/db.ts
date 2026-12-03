@@ -10,13 +10,13 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { assignedDiceAppearance, isDiceAppearance, type DiceAppearance } from './dice-appearance';
 import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
-import { unarmoredAc } from './class-features';
+import { effectiveFightingStyle, unarmoredAc } from './class-features';
 import { xpForLevel } from './progression';
 import { getArmor, calculateArmorAC } from './srd';
 import {
     emptyGameState,
     type Campaign, type CampaignCharacter, type Character, type CharacterInventory,
-    type CharacterStats, type GameState, type SpellSlotState, type VoiceProfile,
+    type CharacterStats, type FightingStyle, type GameState, type SpellSlotState, type VoiceProfile,
 } from './types';
 
 export interface CreateCharacterInput {
@@ -32,6 +32,7 @@ export interface CreateCharacterInput {
     ac?: number;
     inventory?: CharacterInventory;
     xp?: number;
+    fighting_style?: FightingStyle | null;
 }
 
 export interface UpdateCharacterInput {
@@ -51,6 +52,7 @@ export interface UpdateCharacterInput {
     inventory?: CharacterInventory;
     spell_state?: SpellSlotState;
     xp?: number;
+    fighting_style?: FightingStyle | null;
 }
 
 /** A party change the player needs to resolve before trying again. */
@@ -61,10 +63,13 @@ export function deriveAc(
     stats: CharacterStats,
     inventory: CharacterInventory | null | undefined,
     charClass?: string | null,
+    fightingStyle?: FightingStyle | null,
 ): number {
     const dexMod = abilityModifier(stats.dex);
+    const style = effectiveFightingStyle(charClass, fightingStyle);
     if (inventory?.equipped?.armor) {
-        return calculateArmorAC(getArmor(inventory.equipped.armor), !!inventory.equipped.shield, dexMod);
+        const base = calculateArmorAC(getArmor(inventory.equipped.armor), !!inventory.equipped.shield, dexMod);
+        return style === 'defense' ? base + 1 : base;
     }
     return unarmoredAc(charClass, stats, !!inventory?.equipped?.shield);
 }
@@ -154,6 +159,7 @@ export class GameDB {
         addColumn('characters', charCols, 'dice_appearance', 'TEXT');
         addColumn('characters', charCols, 'died_at', 'INTEGER');
         addColumn('characters', charCols, 'xp', 'INTEGER NOT NULL DEFAULT 0');
+        addColumn('characters', charCols, 'fighting_style', 'TEXT');
 
         const campCols = columnNames('campaigns');
         addColumn('campaigns', campCols, 'game_state', 'TEXT');
@@ -360,18 +366,22 @@ export class GameDB {
         // Starting equipment when a class is set and no inventory was given.
         const inventory = data.inventory ?? (data.class ? getStartingEquipment(data.class) : null);
 
+        const fighting_style = data.fighting_style !== undefined
+            ? data.fighting_style
+            : effectiveFightingStyle(data.class);
+
         // AC from equipped armor (or Unarmored Defense / 10 + DEX when unarmored).
         let ac = data.ac ?? null;
-        if (ac == null && data.stats) ac = deriveAc(data.stats, inventory, data.class);
+        if (ac == null && data.stats) ac = deriveAc(data.stats, inventory, data.class, fighting_style);
 
-        const spell_state = data.class ? getDefaultSpellState(data.class, level) : null;
+        const spell_state = data.class ? getDefaultSpellState(data.class, level, data.stats ?? null) : null;
 
         const gender = data.gender?.trim() || null;
         const xp = Math.max(0, Math.floor(data.xp ?? xpForLevel(level)));
 
         this.db.prepare(`
-            INSERT INTO characters (id, name, gender, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, xp, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO characters (id, name, gender, race, class, level, backstory, appearance, appearance_expanded, stats, hp_max, hp_current, ac, inventory, spell_state, xp, fighting_style, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             id, data.name, gender, data.race || null, data.class || null, level,
             data.backstory || null, data.appearance || null, null,
@@ -380,6 +390,7 @@ export class GameDB {
             inventory ? JSON.stringify(inventory) : null,
             spell_state ? JSON.stringify(spell_state) : null,
             xp,
+            fighting_style ?? null,
             now, now,
         );
 
@@ -389,7 +400,7 @@ export class GameDB {
             level, backstory: data.backstory || null,
             appearance: data.appearance || null, appearance_expanded: null, portrait: null,
             stats: data.stats || null, hp_max, hp_current, ac,
-            inventory, spell_state, voice_id: null, dice_appearance: null, xp, died_at: null,
+            inventory, spell_state, voice_id: null, dice_appearance: null, xp, fighting_style: fighting_style ?? null, died_at: null,
             created_at: now, updated_at: now,
         };
     }
@@ -401,6 +412,7 @@ export class GameDB {
             gender: row.gender ?? null,
             dice_appearance: this.parseDiceAppearance(row.dice_appearance),
             xp: row.xp ?? 0,
+            fighting_style: row.fighting_style ?? null,
             stats: row.stats ? JSON.parse(row.stats) : null,
             inventory: row.inventory ? JSON.parse(row.inventory) : null,
             spell_state: row.spell_state ? JSON.parse(row.spell_state) : null,
@@ -467,13 +479,14 @@ export class GameDB {
         }
 
         const inventory = data.inventory !== undefined ? data.inventory : existing.inventory;
+        const fighting_style = data.fighting_style !== undefined ? data.fighting_style : (existing.fighting_style ?? null);
 
         let ac = data.ac !== undefined ? data.ac : existing.ac;
         if (ac == null && stats) {
-            ac = deriveAc(stats, inventory, charClass);
-        } else if (data.ac === undefined && stats && existing.stats && (data.stats !== undefined || data.class !== undefined)) {
-            const oldDerived = deriveAc(existing.stats, existing.inventory, existing.class);
-            if (existing.ac === oldDerived) ac = deriveAc(stats, inventory, charClass);
+            ac = deriveAc(stats, inventory, charClass, fighting_style);
+        } else if (data.ac === undefined && stats && existing.stats && (data.stats !== undefined || data.class !== undefined || data.fighting_style !== undefined)) {
+            const oldDerived = deriveAc(existing.stats, existing.inventory, existing.class, existing.fighting_style);
+            if (existing.ac === oldDerived) ac = deriveAc(stats, inventory, charClass, fighting_style);
         }
 
         const spell_state = data.spell_state !== undefined ? data.spell_state : existing.spell_state;
@@ -496,12 +509,13 @@ export class GameDB {
             inventory,
             spell_state,
             xp,
+            fighting_style,
         };
 
         this.db.prepare(`
             UPDATE characters SET name = ?, gender = ?, race = ?, class = ?, level = ?, backstory = ?,
                 appearance = ?, appearance_expanded = ?, portrait = ?, stats = ?, hp_max = ?, hp_current = ?, ac = ?,
-                inventory = ?, spell_state = ?, xp = ?, updated_at = ?
+                inventory = ?, spell_state = ?, xp = ?, fighting_style = ?, updated_at = ?
             WHERE id = ?
         `).run(
             updated.name, updated.gender, updated.race, updated.class, updated.level, updated.backstory,
@@ -511,6 +525,7 @@ export class GameDB {
             updated.inventory ? JSON.stringify(updated.inventory) : null,
             updated.spell_state ? JSON.stringify(updated.spell_state) : null,
             updated.xp,
+            updated.fighting_style ?? null,
             now, id,
         );
 
@@ -743,6 +758,15 @@ export class GameDB {
             }
         }
         return null;
+    }
+
+    /** Update a character's prepared spell list. */
+    setPreparedSpells(characterId: string, preparedSpells: string[]): SpellSlotState | null {
+        const state = this.getSpellState(characterId);
+        if (!state) return null;
+        state.preparedSpells = [...preparedSpells];
+        this.saveSpellState(characterId, state);
+        return state;
     }
 
     /** Restore all spell slots (long rest). */

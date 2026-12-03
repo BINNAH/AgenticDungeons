@@ -143,7 +143,15 @@ function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, inBat
                 <HpBar hp={f.hp ?? 0} max={f.max ?? 0} height="h-1" />
                 <span>{f.hp ?? '—'}<span className="opacity-50"> / {f.max ?? '—'}</span></span>
             </div>
-            <span className="battle-condition">{f.condition === 'dead' ? 'Fallen' : f.condition === 'stable' ? 'Stable' : down ? 'Down' : f.side === 'ally' ? 'AI ally' : '\u00a0'}</span>
+            <span className="battle-condition">
+                {f.condition === 'dead' ? 'Fallen'
+                    : f.condition === 'stable' ? 'Stable'
+                    : down ? 'Down'
+                    : f.statuses?.length ? f.statuses.join(' · ')
+                    : f.concentrating ? `✦ ${f.concentrating}`
+                    : f.side === 'ally' ? 'AI ally'
+                    : '\u00a0'}
+            </span>
         </div>
     );
 }
@@ -439,13 +447,18 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     <IconArrowLeft size={15} />
                 </button>}
                 {!showLog && (initiative ? <span className="battle-roll-wait">Roll initiative · {waiting.length ? `${waiting.length} still to roll` : 'Everyone is ready'}</span> :
-                    <ol ref={orderStrip} className="battle-order" aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
-                        {order.map((f, index) => <li key={f.name} aria-current={!state.outcome && f.name === actor ? 'step' : undefined}
-                            title={`${index + 1}. ${f.name} · Initiative ${f.initiative}`}
-                            className={cx('battle-order-entry', !state.outcome && f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'is-down')}>
-                            <span className="battle-order-number">{index + 1}</span><span className={f.side === 'npc' ? 'text-red-300' : 'text-sky-200'}>{f.name}</span>
-                        </li>)}
-                    </ol>)}
+                    <>
+                        <span className="battle-round-badge text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface2/90 border border-line text-dim shrink-0" aria-label={`Round ${state.round}`}>
+                            R{state.round}
+                        </span>
+                        <ol ref={orderStrip} className="battle-order" aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
+                            {order.map((f, index) => <li key={f.name} aria-current={!state.outcome && f.name === actor ? 'step' : undefined}
+                                title={`${index + 1}. ${f.name} · Initiative ${f.initiative}`}
+                                className={cx('battle-order-entry', !state.outcome && f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'is-down')}>
+                                <span className="battle-order-number">{index + 1}</span><span className={f.side === 'npc' ? 'text-red-300' : 'text-sky-200'}>{f.name}</span>
+                            </li>)}
+                        </ol>
+                    </>)}
                 <div className="battle-controls">
                 {!initiative && (playing ? <button type="button" className="battle-hud-button" onClick={finish}>Skip animation</button> : events.length > 0 && dice !== 'off' && !reducedMotion ?
                     <button type="button" className="battle-hud-button battle-hud-icon" aria-label="Replay" data-tooltip="Replay"

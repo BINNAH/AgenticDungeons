@@ -11,6 +11,7 @@
     "concentration": false,
     "desc": "You hurl a mote of fire at a creature or object within range. Make a ranged spell attack against the target. On a hit, the target takes 1d10 fire damage.",
     "attack_type": "ranged",
+    "cantrip_scales": true,
     "damage": {
       "damage_dice": "1d10",
       "damage_type": "fire"
@@ -29,6 +30,7 @@
     "concentration": false,
     "desc": "A frigid beam of blue-white light streaks toward a creature within range. Make a ranged spell attack against the target. On a hit, it takes 1d8 cold damage, and its speed is reduced by 10 feet until the start of your next turn.",
     "attack_type": "ranged",
+    "cantrip_scales": true,
     "damage": {
       "damage_dice": "1d8",
       "damage_type": "cold"
@@ -87,6 +89,7 @@
     "concentration": false,
     "desc": "Flame-like radiance descends on a creature that you can see within range. The target must succeed on a Dexterity saving throw or take 1d8 radiant damage. The target gains no benefit from cover for this saving throw.",
     "dc": { "type": "dex", "on_success": "none" },
+    "cantrip_scales": true,
     "damage": {
       "damage_dice": "1d8",
       "damage_type": "radiant"
@@ -176,7 +179,8 @@
     "damage": {
       "damage_dice": "1d4+1",
       "damage_type": "force",
-      "dart_count": 3
+      "dart_count": 3,
+      "upcast_darts": 1
     },
     "classes": ["sorcerer", "wizard"]
   },
@@ -195,7 +199,8 @@
     "dc": { "type": "dex", "on_success": "half" },
     "damage": {
       "damage_dice": "3d6",
-      "damage_type": "fire"
+      "damage_type": "fire",
+      "upcast_dice": "1d6"
     },
     "area_of_effect": { "type": "cone", "size": 15 },
     "classes": ["sorcerer", "wizard"]
@@ -228,8 +233,10 @@
     "higher_level": "When you cast this spell using a spell slot of 2nd level or higher, roll an additional 2d8 for each slot above 1st.",
     "damage": {
       "damage_dice": "5d8",
-      "damage_type": "hp_pool"
+      "damage_type": "hp_pool",
+      "upcast_dice": "2d8"
     },
+    "applies_condition": "unconscious",
     "area_of_effect": { "type": "sphere", "size": 20 },
     "classes": ["bard", "sorcerer", "wizard"]
   },
@@ -291,7 +298,8 @@
     "higher_level": "When you cast this spell using a spell slot of 2nd level or higher, the healing increases by 1d8 for each slot level above 1st.",
     "healing": {
       "healing_dice": "1d8",
-      "add_modifier": true
+      "add_modifier": true,
+      "upcast_dice": "1d8"
     },
     "classes": ["bard", "cleric", "druid", "paladin", "ranger"]
   },
@@ -323,7 +331,8 @@
     "attack_type": "ranged",
     "damage": {
       "damage_dice": "4d6",
-      "damage_type": "radiant"
+      "damage_type": "radiant",
+      "upcast_dice": "1d6"
     },
     "classes": ["cleric"]
   },
@@ -341,7 +350,8 @@
     "higher_level": "When you cast this spell using a spell slot of 2nd level or higher, the healing increases by 1d4 for each slot level above 1st.",
     "healing": {
       "healing_dice": "1d4",
-      "add_modifier": true
+      "add_modifier": true,
+      "upcast_dice": "1d4"
     },
     "classes": ["bard", "cleric", "druid"]
   },
@@ -360,7 +370,8 @@
     "attack_type": "melee",
     "damage": {
       "damage_dice": "3d10",
-      "damage_type": "necrotic"
+      "damage_type": "necrotic",
+      "upcast_dice": "1d10"
     },
     "classes": ["cleric"]
   },
@@ -450,6 +461,8 @@
     "desc": "Choose a humanoid that you can see within range. The target must succeed on a Wisdom saving throw or be paralyzed for the duration. At the end of each of its turns, the target can make another Wisdom saving throw. On a success, the spell ends on the target.",
     "higher_level": "When you cast this spell using a spell slot of 3rd level or higher, you can target one additional humanoid for each slot level above 2nd.",
     "dc": { "type": "wis", "on_success": "none" },
+    "applies_condition": "paralyzed",
+    "repeat_save": true,
     "classes": ["bard", "cleric", "druid", "sorcerer", "warlock", "wizard"]
   },
   {
@@ -479,7 +492,9 @@
     "higher_level": "When you cast this spell using a spell slot of 3rd level or higher, the healing increases by 1d8 for each slot level above 2nd.",
     "healing": {
       "healing_dice": "2d8",
-      "add_modifier": true
+      "add_modifier": true,
+      "upcast_dice": "1d8",
+      "max_targets": 6
     },
     "classes": ["cleric"]
   },
@@ -512,7 +527,10 @@
     "attack_type": "melee",
     "damage": {
       "damage_dice": "1d8",
-      "damage_type": "force"
+      "damage_type": "force",
+      "upcast_dice": "1d8",
+      "upcast_step": 2,
+      "add_modifier": true
     },
     "classes": ["cleric"]
   },
@@ -585,7 +603,9 @@
     "higher_level": "When you cast this spell using a spell slot of 4th level or higher, the healing increases by 1d4 for each slot level above 3rd.",
     "healing": {
       "healing_dice": "1d4",
-      "add_modifier": true
+      "add_modifier": true,
+      "upcast_dice": "1d4",
+      "max_targets": 6
     },
     "classes": ["cleric"]
   },
@@ -624,7 +644,8 @@
     "dc": { "type": "wis", "on_success": "half" },
     "damage": {
       "damage_dice": "3d8",
-      "damage_type": "radiant"
+      "damage_type": "radiant",
+      "upcast_dice": "1d8"
     },
     "area_of_effect": { "type": "sphere", "size": 15 },
     "classes": ["cleric"]
@@ -642,5 +663,180 @@
     "concentration": false,
     "desc": "This spell grants the creature you touch the ability to understand any spoken language it hears. Moreover, when the target speaks, any creature that knows at least one language and can hear the target understands what it says.",
     "classes": ["bard", "cleric", "sorcerer", "warlock", "wizard"]
+  },
+  {
+    "index": "thunderwave",
+    "name": "Thunderwave",
+    "level": 1,
+    "school": "evocation",
+    "casting_time": "1 action",
+    "range": "Self (15-foot cube)",
+    "components": ["V", "S"],
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "A wave of thunderous force sweeps out from you. Each creature in a 15-foot cube originating from you must make a Constitution saving throw. On a failed save, a creature takes 2d8 thunder damage and is pushed 10 feet away from you. On a successful save, the creature takes half as much damage and isn't pushed.",
+    "higher_level": "When you cast this spell using a spell slot of 2nd level or higher, the damage increases by 1d8 for each slot level above 1st.",
+    "dc": { "type": "con", "on_success": "half" },
+    "damage": {
+      "damage_dice": "2d8",
+      "damage_type": "thunder",
+      "upcast_dice": "1d8"
+    },
+    "area_of_effect": { "type": "cube", "size": 15 },
+    "classes": ["bard", "druid", "sorcerer", "wizard"]
+  },
+  {
+    "index": "misty-step",
+    "name": "Misty Step",
+    "level": 2,
+    "school": "conjuration",
+    "casting_time": "1 bonus action",
+    "range": "Self",
+    "components": ["V"],
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "Briefly surrounded by silvery mist, you teleport up to 30 feet to an unoccupied space that you can see.",
+    "classes": ["sorcerer", "warlock", "wizard"]
+  },
+  {
+    "index": "scorching-ray",
+    "name": "Scorching Ray",
+    "level": 2,
+    "school": "evocation",
+    "casting_time": "1 action",
+    "range": "120 feet",
+    "components": ["V", "S"],
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "You create three rays of fire and hurl them at targets within range. Make a ranged spell attack for each ray. On a hit, the target takes 2d6 fire damage.",
+    "higher_level": "When you cast this spell using a spell slot of 3rd level or higher, you create one additional ray for each slot level above 2nd.",
+    "attack_type": "ranged",
+    "damage": {
+      "damage_dice": "2d6",
+      "damage_type": "fire",
+      "dart_count": 3,
+      "upcast_darts": 1
+    },
+    "classes": ["sorcerer", "wizard"]
+  },
+  {
+    "index": "web",
+    "name": "Web",
+    "level": 2,
+    "school": "conjuration",
+    "casting_time": "1 action",
+    "range": "60 feet",
+    "components": ["V", "S", "M"],
+    "material": "A bit of spiderweb.",
+    "duration": "Up to 1 hour",
+    "concentration": true,
+    "desc": "You conjure a mass of thick, sticky webbing at a point of your choice within range. Each creature that starts its turn in the webs or enters them must make a Dexterity saving throw. On a failed save, the creature is restrained as long as it remains in the webs or until it breaks free.",
+    "dc": { "type": "dex", "on_success": "none" },
+    "applies_condition": "restrained",
+    "area_of_effect": { "type": "cube", "size": 20 },
+    "classes": ["sorcerer", "wizard"]
+  },
+  {
+    "index": "invisibility",
+    "name": "Invisibility",
+    "level": 2,
+    "school": "illusion",
+    "casting_time": "1 action",
+    "range": "Touch",
+    "components": ["V", "S", "M"],
+    "material": "An eyelash encased in gum arabic.",
+    "duration": "Up to 1 hour",
+    "concentration": true,
+    "desc": "A creature you touch becomes invisible until the spell ends. Anything the target is wearing or carrying is invisible as long as it is on the target's person. The spell ends for a target that attacks or casts a spell.",
+    "higher_level": "When you cast this spell using a spell slot of 3rd level or higher, you can target one additional creature for each slot level above 2nd.",
+    "applies_condition": "invisible",
+    "classes": ["bard", "sorcerer", "warlock", "wizard"]
+  },
+  {
+    "index": "fireball",
+    "name": "Fireball",
+    "level": 3,
+    "school": "evocation",
+    "casting_time": "1 action",
+    "range": "150 feet",
+    "components": ["V", "S", "M"],
+    "material": "A tiny ball of bat guano and sulfur.",
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "A bright streak flashes from your pointing finger to a point you choose within range and then blossoms with a low roar into an explosion of flame. Each creature in a 20-foot-radius sphere centered on that point must make a Dexterity saving throw. A target takes 8d6 fire damage on a failed save, or half as much damage on a successful one.",
+    "higher_level": "When you cast this spell using a spell slot of 4th level or higher, the damage increases by 1d6 for each slot level above 3rd.",
+    "dc": { "type": "dex", "on_success": "half" },
+    "damage": {
+      "damage_dice": "8d6",
+      "damage_type": "fire",
+      "upcast_dice": "1d6"
+    },
+    "area_of_effect": { "type": "sphere", "size": 20 },
+    "classes": ["sorcerer", "wizard"]
+  },
+  {
+    "index": "lightning-bolt",
+    "name": "Lightning Bolt",
+    "level": 3,
+    "school": "evocation",
+    "casting_time": "1 action",
+    "range": "Self (100-foot line)",
+    "components": ["V", "S", "M"],
+    "material": "A bit of fur and a rod of amber, crystal, or glass.",
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "A stroke of lightning forming a line 100 feet long and 5 feet wide blasts out from you in a direction you choose. Each creature in the line must make a Dexterity saving throw. A creature takes 8d6 lightning damage on a failed save, or half as much damage on a successful one.",
+    "higher_level": "When you cast this spell using a spell slot of 4th level or higher, the damage increases by 1d6 for each slot level above 3rd.",
+    "dc": { "type": "dex", "on_success": "half" },
+    "damage": {
+      "damage_dice": "8d6",
+      "damage_type": "lightning",
+      "upcast_dice": "1d6"
+    },
+    "area_of_effect": { "type": "line", "size": 100 },
+    "classes": ["sorcerer", "wizard"]
+  },
+  {
+    "index": "counterspell",
+    "name": "Counterspell",
+    "level": 3,
+    "school": "abjuration",
+    "casting_time": "1 reaction, which you take when you see a creature within 60 feet of you casting a spell",
+    "range": "60 feet",
+    "components": ["S"],
+    "duration": "Instantaneous",
+    "concentration": false,
+    "desc": "You attempt to interrupt a creature in the process of casting a spell. If the creature is casting a spell of 3rd level or lower, its spell fails and has no effect. If it is casting a spell of 4th level or higher, make an ability check using your spellcasting ability (DC = 10 + the spell's level). On a success, the creature's spell fails and has no effect.",
+    "higher_level": "When you cast this spell using a spell slot of 4th level or higher, the interrupted spell has no effect if its level is less than or equal to the level of the spell slot you used.",
+    "classes": ["sorcerer", "warlock", "wizard"]
+  },
+  {
+    "index": "haste",
+    "name": "Haste",
+    "level": 3,
+    "school": "transmutation",
+    "casting_time": "1 action",
+    "range": "30 feet",
+    "components": ["V", "S", "M"],
+    "material": "A shaving of licorice root.",
+    "duration": "Up to 1 minute",
+    "concentration": true,
+    "desc": "Choose a willing creature that you can see within range. Until the spell ends, the target's speed is doubled, it gains a +2 bonus to AC, it has advantage on Dexterity saving throws, and it gains an additional action on each of its turns.",
+    "classes": ["sorcerer", "wizard"]
+  },
+  {
+    "index": "fly",
+    "name": "Fly",
+    "level": 3,
+    "school": "transmutation",
+    "casting_time": "1 action",
+    "range": "Touch",
+    "components": ["V", "S", "M"],
+    "material": "A wing feather from any bird.",
+    "duration": "Up to 10 minutes",
+    "concentration": true,
+    "desc": "You touch a willing creature. The target gains a flying speed of 60 feet for the duration. When the spell ends, the target falls if it is still aloft, unless it can stop the fall.",
+    "higher_level": "When you cast this spell using a spell slot of 4th level or higher, you can target one additional creature for each slot level above 3rd.",
+    "classes": ["sorcerer", "warlock", "wizard"]
   }
 ]

@@ -15,6 +15,80 @@ export interface CharacterStats {
 
 export type Ability = keyof CharacterStats;
 
+export type FightingStyle = 'defense' | 'dueling' | 'archery' | 'great_weapon_fighting';
+
+export type ConditionName =
+    | 'blinded'
+    | 'charmed'
+    | 'deafened'
+    | 'frightened'
+    | 'grappled'
+    | 'incapacitated'
+    | 'invisible'
+    | 'paralyzed'
+    | 'petrified'
+    | 'poisoned'
+    | 'prone'
+    | 'restrained'
+    | 'stunned'
+    | 'unconscious'
+    | 'hidden'
+    | 'turned';
+
+export interface ActiveCondition {
+    condition: ConditionName;
+    /** Combatant/caster ID that applied this condition (for concentration / frightened / turned tracking). */
+    sourceId?: string;
+    /** SRD spell index that caused this condition (e.g. 'hold-person', 'web', 'sleep'). */
+    spell?: string;
+    /** Optional end-of-turn saving throw to end this condition (e.g. Hold Person WIS save). */
+    saveEndOfTurn?: { ability: Ability; dc: number };
+    /** Remaining combat rounds (undefined = until cleared / spell ends / combat ends). */
+    roundsLeft?: number;
+    /** Clears automatically if the creature takes damage (e.g. Sleep, Turn Undead). */
+    clearOnDamage?: boolean;
+}
+
+export interface ConcentrationState {
+    spell: string;
+    spellName: string;
+    targets: string[];
+    slotLevel: number;
+    saveDc?: number;
+}
+
+export interface ActiveEffect {
+    id: string;
+    spell: string;
+    spellName: string;
+    casterId: string;
+    slotLevel: number;
+    /** Flat AC bonus (+5 Shield, +2 Shield of Faith, +2 Haste, +1 Warding Bond). */
+    acBonus?: number;
+    /** Base AC formula when unarmored: acBase + DEX (+2 shield), e.g. 13 for Mage Armor. */
+    acBase?: number;
+    /** Bonus max HP granted (Aid: +5 per slot level from 2nd). */
+    hpMaxBonus?: number;
+    /** Bonus dice on attack rolls and saving throws (Bless: "1d4"). */
+    attackSaveBonusDice?: string;
+    /** One-shot bonus dice on next ability/skill check (Guidance: "1d4"). */
+    skillCheckBonusDice?: string;
+    /** Next attack against this target has advantage (Guiding Bolt). */
+    grantNextAttackAdvantage?: boolean;
+    /** Speed reduction / slowed note (Ray of Frost). */
+    slowedNote?: string;
+    /** Start-of-enemy-turn aura save/damage (Spirit Guardians). */
+    aura?: { dice: string; damageType: string; saveAbility: Ability; dc: number };
+    /** Expires at the start or end of caster's next turn. */
+    expiresOnCasterTurn?: 'start' | 'end';
+    /** Expires at the end of target's next turn (Command). */
+    expiresOnTargetTurn?: 'end';
+    /** True when tied to caster's concentration. */
+    concentration?: boolean;
+    /** Extra effect detail (e.g. Spiritual Weapon damage dice, Command word, Bestow Curse note). */
+    detail?: string;
+}
+
 // ── Equipment & Inventory ───────────────────────────────────────────
 
 export interface EquippedItems {
@@ -84,6 +158,8 @@ export interface Character {
     dice_appearance?: DiceAppearance | null;
     /** Cumulative experience points earned. */
     xp: number;
+    /** Fighter Fighting Style (L1): defense, dueling, archery, or great_weapon_fighting. */
+    fighting_style?: FightingStyle | null;
     /** Timestamp when the character permanently died (3 failed death saves). Null = alive. Record is kept as a tombstone. */
     died_at: number | null;
     created_at: number;
@@ -159,6 +235,12 @@ export interface CombatState {
     bonusActionUsed?: boolean;
     /** Whether the current turn's combatant has used Sneak Attack this turn. */
     sneakAttackUsed?: boolean;
+    /** Combatant IDs that have already used their reaction since the start of their last turn. */
+    reactionUsed?: string[];
+    /** Combatant IDs currently warded by a readied Counterspell (casterId -> slotLevel). */
+    counterspellReady?: Record<string, number>;
+    /** Enemy IDs whose Troll Regeneration is suppressed by fire/acid damage until their next turn. */
+    regenSuppressed?: string[];
 }
 
 export interface DyingState {
@@ -229,6 +311,12 @@ export interface GameState {
     featureUses?: Record<string, Record<string, number>>;
     /** Character IDs currently in a Barbarian Rage (cleared on combat end, 0 HP/death, or rest). */
     raging?: string[];
+    /** Active conditions keyed by combatant ID (character ID or enemy ID). */
+    conditions?: Record<string, ActiveCondition[]>;
+    /** Active spell concentration keyed by caster character ID. */
+    concentration?: Record<string, ConcentrationState>;
+    /** Active spell buffs/debuffs/auras keyed by target ID (character ID or enemy ID). */
+    activeEffects?: Record<string, ActiveEffect[]>;
     /** How talkative AI-controlled (`auto_combat`) allies are. Defaults to `'balanced'`. */
     allyChattiness?: AllyChattiness;
     /** Accepted quests tracked in the party's quest log (active, completed, or failed). */

@@ -32,7 +32,8 @@ describe('action definitions', () => {
             expect(a.description.length).toBeGreaterThan(20);
         }
         expect(dmActions.map(a => a.name)).toEqual([
-            'read_character', 'skill_check', 'roll_dice', 'move_to', 'unit_action', 'use_feature', 'start_combat',
+            'read_character', 'skill_check', 'saving_throw', 'roll_dice', 'move_to', 'unit_action', 'use_feature',
+            'set_condition', 'prepare_spells', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
             'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'scene_note', 'update_quest',
         ]);
@@ -76,9 +77,9 @@ describe('read_character / skill_check', () => {
         expect(ath.text).toContain('**PASS**');
         expect(ath.text).toContain('Proficient (+2 proficiency bonus included).');
 
-        // Fighter is not proficient in Stealth: 1 + 2 = 3
+        // Fighter is not proficient in Stealth and wears Chain Mail (stealth disadvantage): 1 + 2 = 3
         const stealth = await run(skillCheck, ctx, { character_name: 'Aria', skill: 'stealth', dc: 5 });
-        expect(stealth.text).toContain('d20: 1 +2 = **3** vs DC 5');
+        expect(stealth.text).toContain('d20 disadvantage (Chain Mail): [1, 1] → 1 +2 = **3** vs DC 5');
         expect(stealth.text).not.toContain('Proficient');
     });
 });

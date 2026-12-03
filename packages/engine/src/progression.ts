@@ -6,7 +6,8 @@
  * with zero Node/SQLite dependencies so both sides stay in sync.
  */
 import {
-    arcaneRecoveryBudget, getClassFeatures, getFeatureDef, getFeatureMaxUses,
+    arcaneRecoveryBudget, cantripDiceCount, channelDivinityMaxUses, destroyUndeadMaxCr,
+    getClassFeatures, getFeatureDef, getFeatureMaxUses,
     proficiencyBonus, rageDamageBonus, rageMaxUses, sneakAttackDice,
     type ClassFeatureDef,
 } from './class-features';
@@ -283,13 +284,22 @@ export function describeLevelGains(
     }
     if (cls === 'cleric' && fromLevel >= 2) {
         scalingNotes.push(`Preserve Life pool: ${5 * fromLevel} → ${5 * toLevel} HP`);
-        const preserve = getFeatureDef('preserve_life');
-        if (preserve) {
-            const oldUses = getFeatureMaxUses(preserve, fromLevel);
-            const newUses = getFeatureMaxUses(preserve, toLevel);
-            if (oldUses != null && newUses != null && newUses > oldUses) {
-                scalingNotes.push(`Channel Divinity: ${oldUses} → ${newUses} uses per short rest`);
-            }
+        const oldUses = channelDivinityMaxUses(fromLevel);
+        const newUses = channelDivinityMaxUses(toLevel);
+        if (newUses > oldUses) {
+            scalingNotes.push(`Channel Divinity: ${oldUses} → ${newUses} uses per short rest`);
+        }
+        const oldDestroy = destroyUndeadMaxCr(fromLevel);
+        const newDestroy = destroyUndeadMaxCr(toLevel);
+        if (newDestroy > oldDestroy && oldDestroy > 0) {
+            scalingNotes.push(`Destroy Undead: CR ≤ ${oldDestroy} → CR ≤ ${newDestroy}`);
+        }
+    }
+    if (FULL_CASTERS.has(cls) || cls === 'warlock') {
+        const oldCantrip = cantripDiceCount(fromLevel);
+        const newCantrip = cantripDiceCount(toLevel);
+        if (newCantrip > oldCantrip) {
+            scalingNotes.push(`Damage cantrips: ${oldCantrip} → ${newCantrip} dice`);
         }
     }
 

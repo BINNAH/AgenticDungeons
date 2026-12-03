@@ -7,14 +7,18 @@
  */
 import { Type } from '@sinclair/typebox';
 import {
-    arcaneRecoveryBudget, getClassFeatures, getFeatureDef, getFeatureMaxUses, rageDamageBonus,
+    arcaneRecoveryBudget, destroyUndeadMaxCr, featurePoolId, getClassFeatures, getFeatureDef,
+    getFeatureMaxUses, rageDamageBonus, SKILLS, skillModifier,
     type FeatureId,
 } from '../class-features';
 import { roll } from '../dice';
 import { requestPlayerRoll } from '../player-roll';
 import { CombatEventCollector } from '../events';
-import { advancePlayerTurn, getEffectiveHp, getEffectiveHpMax, healPC } from '../rules/combat';
-import { getArmor } from '../srd';
+import { abilityModifier, getMod } from '../rules/character';
+import { advancePlayerTurn, canUseReaction, getEffectiveHp, getEffectiveHpMax, healPC } from '../rules/combat';
+import { addCondition, clearAllConditions, clearAllEffectsForTarget, getConditionAbilityCheckDisadvantage, isIncapacitated } from '../rules/effects';
+import { syncNpcFromEnemy } from '../rules/npc';
+import { getArmor, getMonster, getProficiencyBonus } from '../srd';
 import type { CampaignCharacter, GameState } from '../types';
 import { findCharacter } from '../util';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
@@ -28,10 +32,13 @@ export type ActiveFeatureKey =
     | 'action_surge'
     | 'cunning_dash'
     | 'cunning_disengage'
+    | 'cunning_hide'
+    | 'uncanny_dodge'
     | 'arcane_recovery'
-    | 'preserve_life';
+    | 'preserve_life'
+    | 'turn_undead';
 
-/** Match a feature name or alias (e.g. "rage", "second wind", "cunning dash") to a canonical key. */
+/** Match a feature name or alias (e.g. "rage", "second wind", "cunning hide", "turn undead") to a canonical key. */
 export function matchFeatureKey(raw: string): ActiveFeatureKey | null {
     const q = raw.toLowerCase().trim().replace(/[\s-]+/g, '_');
     if (q === 'rage' || q === 'enter_rage' || q === 'barbarian_rage') return 'rage';
@@ -41,20 +48,25 @@ export function matchFeatureKey(raw: string): ActiveFeatureKey | null {
     if (q === 'action_surge' || q === 'actionsurge') return 'action_surge';
     if (q === 'cunning_dash' || q === 'cunning_action_dash' || q === 'bonus_dash') return 'cunning_dash';
     if (q === 'cunning_disengage' || q === 'cunning_action_disengage' || q === 'bonus_disengage') return 'cunning_disengage';
+    if (q === 'cunning_hide' || q === 'cunning_action_hide' || q === 'bonus_hide') return 'cunning_hide';
+    if (q === 'uncanny_dodge' || q === 'uncannydodge') return 'uncanny_dodge';
     if (q === 'arcane_recovery' || q === 'arcanerecovery') return 'arcane_recovery';
     if (q === 'preserve_life' || q === 'channel_divinity' || q === 'channel_divinity_preserve_life') return 'preserve_life';
+    if (q === 'turn_undead' || q === 'channel_divinity_turn_undead' || q === 'destroy_undead') return 'turn_undead';
     return null;
 }
 
 function getUses(state: GameState, charId: string, featureId: FeatureId): number {
-    return state.featureUses?.[charId]?.[featureId] ?? 0;
+    const pool = featurePoolId(featureId);
+    return state.featureUses?.[charId]?.[pool] ?? state.featureUses?.[charId]?.[featureId] ?? 0;
 }
 
 function spendUse(state: GameState, charId: string, featureId: FeatureId): number {
+    const pool = featurePoolId(featureId);
     if (!state.featureUses) state.featureUses = {};
     if (!state.featureUses[charId]) state.featureUses[charId] = {};
-    const next = (state.featureUses[charId][featureId] ?? 0) + 1;
-    state.featureUses[charId][featureId] = next;
+    const next = (state.featureUses[charId][pool] ?? 0) + 1;
+    state.featureUses[charId][pool] = next;
     return next;
 }
 
@@ -104,7 +116,8 @@ export async function executeFeatureForCharacter(
         const sub = (targetName ?? '').toLowerCase();
         if (sub.includes('disengage')) key = 'cunning_disengage';
         else if (sub.includes('dash')) key = 'cunning_dash';
-        else return textResult('Specify which Cunning Action to use: "cunning_dash" or "cunning_disengage".');
+        else if (sub.includes('hide')) key = 'cunning_hide';
+        else return textResult('Specify which Cunning Action to use: "cunning_dash", "cunning_disengage", or "cunning_hide".');
     }
 
     if (!key) {
@@ -240,8 +253,8 @@ export async function executeFeatureForCharacter(
         return collectorResult(collector);
     }
 
-    // ── Rogue: Cunning Action — Dash / Disengage (Bonus Action, L2) ──
-    if (key === 'cunning_dash' || key === 'cunning_disengage') {
+    // ── Rogue: Cunning Action — Dash / Disengage / Hide (Bonus Action, L2) ──
+    if (key === 'cunning_dash' || key === 'cunning_disengage' || key === 'cunning_hide') {
         const wrong = checkClassLevel(char, 'rogue', 2, 'Cunning Action');
         if (wrong) return textResult(wrong);
         if (!inCombat) return textResult('Cunning Action is a combat bonus action.');
@@ -252,6 +265,32 @@ export async function executeFeatureForCharacter(
             return collectorResult(collector, `${char.name} already used their bonus action this turn.`);
         }
 
+        if (key === 'cunning_hide') {
+            const stealthDef = SKILLS.find(s => s.key === 'stealth')!;
+            const mod = char.stats ? skillModifier(char.class, level, char.stats, stealthDef).total : 0;
+            const armorIdx = char.inventory?.equipped?.armor;
+            const armorDis = !!(armorIdx && getArmor(armorIdx)?.stealth_disadvantage);
+            const condDis = getConditionAbilityCheckDisadvantage(state, char.id).length > 0;
+            const hasDis = armorDis || condDis;
+            const dc = state.combat!.enemies.filter(e => e.hp > 0).reduce((max, e) => {
+                const m = e.srd_index ? getMonster(e.srd_index) : undefined;
+                const pp = 10 + (m ? abilityModifier(m.wis) : 0);
+                return Math.max(max, pp);
+            }, 10);
+            await requestPlayerRoll(ctx, char, 'Cunning Action: Hide (Stealth)', `${hasDis ? '2d20 (disadvantage)' : '1d20'} ${mod >= 0 ? `+${mod}` : mod}`, { dc, modifier: mod });
+            const r = hasDis ? roll('2d20kl1') : roll('1d20');
+            const total = r.total + mod;
+            state.combat!.bonusActionUsed = true;
+            if (total >= dc) {
+                addCondition(state, char.id, { condition: 'hidden' });
+                collector.text(`${char.name} uses Cunning Action to Hide (Stealth ${total} vs Passive Perception ${dc}) — now **hidden** (advantage on next attack)! ${char.name} still has their Action this turn.`);
+            } else {
+                collector.text(`${char.name} uses Cunning Action to Hide (Stealth ${total} vs Passive Perception ${dc}) — spotted! ${char.name} still has their Action this turn.`);
+            }
+            db.saveGameState(campaignId, state);
+            return collectorResult(collector);
+        }
+
         state.combat!.bonusActionUsed = true;
         db.saveGameState(campaignId, state);
         const verb = key === 'cunning_dash'
@@ -259,6 +298,16 @@ export async function executeFeatureForCharacter(
             : 'disengages (can move without provoking opportunity attacks)';
         collector.text(`${char.name} uses Cunning Action and ${verb} as a bonus action! ${char.name} still has their Action this turn.`);
         return collectorResult(collector);
+    }
+
+    // ── Rogue: Uncanny Dodge (Reaction, L5) ──────────────────────────
+    if (key === 'uncanny_dodge') {
+        const wrong = checkClassLevel(char, 'rogue', 5, 'Uncanny Dodge');
+        if (wrong) return textResult(wrong);
+        const ready = canUseReaction(state, char.id);
+        return textResult(ready
+            ? `${char.name} keeps Uncanny Dodge ready (triggers automatically as a reaction to halve the damage of the next attack that hits ${char.name} this round).`
+            : `${char.name} has already used their reaction this round; Uncanny Dodge resets at the start of ${char.name}'s next turn.`);
     }
 
     // ── Wizard: Arcane Recovery (Out of combat, L1) ──────────────────
@@ -281,6 +330,64 @@ export async function executeFeatureForCharacter(
 
         const slotList = recovered.map(l => `Level ${l}`).join(', ');
         return textResult(`${char.name} uses Arcane Recovery, restoring spell slot${recovered.length > 1 ? 's' : ''}: ${slotList}. (0/1 left until long rest.)`);
+    }
+
+    // ── Cleric: Channel Divinity — Turn Undead / Destroy Undead (Action, L2 / L5) ──
+    if (key === 'turn_undead') {
+        const wrong = checkClassLevel(char, 'cleric', 2, 'Channel Divinity: Turn Undead');
+        if (wrong) return textResult(wrong);
+        const uses = checkUses(state, char, 'turn_undead');
+        if (!uses.ok) return textResult(uses.message);
+
+        const enemies = (inCombat ? state.combat!.enemies : state.enemies).filter(e => e.hp > 0);
+        const undead = enemies.filter(e => {
+            const m = e.srd_index ? getMonster(e.srd_index) : undefined;
+            return m?.type.toLowerCase() === 'undead';
+        });
+        if (undead.length === 0) {
+            return textResult(`No undead enemies are present to turn. Nothing happened; ${char.name} can still act.`);
+        }
+
+        if (inCombat) {
+            const refused = await readyCombatAction(ctx, state, characters, char, collector);
+            if (refused) return refused;
+        }
+
+        const wisMod = getMod(char.stats, 'wis');
+        const dc = 8 + getProficiencyBonus(level) + wisMod;
+        const destroyCr = destroyUndeadMaxCr(level);
+        const spent = spendUse(state, char.id, 'turn_undead');
+        const rem = uses.max != null ? ` (${uses.max - spent}/${uses.max} Channel Divinity left until short or long rest)` : '';
+        collector.text(`${char.name} raises their holy symbol and channels Turn Undead (DC ${dc} WIS save)!${rem}`);
+
+        for (const e of undead) {
+            const m = e.srd_index ? getMonster(e.srd_index) : undefined;
+            const saveMod = m ? abilityModifier(m.wis) : 0;
+            const r = roll('1d20');
+            const total = r.total + saveMod;
+            const saved = total >= dc;
+            collector.add({ type: 'save', target: e.name, ability: 'wis', dc, roll: r.total, modifier: saveMod, total, saved });
+            if (saved) {
+                collector.text(`${e.name} SAVES (WIS ${total} vs DC ${dc}) and resists Turn Undead.`);
+            } else if (destroyCr > 0 && e.cr <= destroyCr) {
+                e.hp = 0;
+                clearAllConditions(state, e.id);
+                clearAllEffectsForTarget(state, e.id);
+                collector.add({ type: 'damage', attacker: char.name, target: e.name, spell: 'Destroy Undead', amount: e.hp_max, formula: 'Destroy Undead', hp: 0, hp_max: e.hp_max, killed: true });
+                collector.text(`${e.name} FAILS (WIS ${total} vs DC ${dc}) — **DESTROYED** by Destroy Undead (CR ${e.cr} ≤ ${destroyCr})!`);
+                syncNpcFromEnemy(state, e, collector);
+            } else {
+                addCondition(state, e.id, { condition: 'turned', sourceId: char.id, roundsLeft: 10, clearOnDamage: true });
+                collector.text(`${e.name} FAILS (WIS ${total} vs DC ${dc}) and is **turned** for 1 minute (flees, cannot attack; damage ends it)!`);
+            }
+        }
+
+        if (inCombat) {
+            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            if (outcome === 'advanced') useAction(ctx);
+        }
+        db.saveGameState(campaignId, state);
+        return collectorResult(collector);
     }
 
     // ── Cleric: Channel Divinity — Preserve Life (Action, L2) ────────
@@ -337,10 +444,10 @@ export async function executeFeatureForCharacter(
 export const useFeature = defineAction({
     name: 'use_feature',
     label: 'Use Class Feature',
-    description: 'Activate a character\'s class feature: Barbarian "rage" (bonus action, L1), "end_rage", "reckless_attack" (L2); Fighter "second_wind" (bonus action, L1), "action_surge" (L2); Rogue "cunning_dash" / "cunning_disengage" (bonus action, L2); Wizard "arcane_recovery" (out of combat, L1); Cleric "preserve_life" (action, L2). Bonus-action and free features do NOT end the character\'s turn — they can still take their Action (like attacking) right after.',
+    description: 'Activate a character\'s class feature: Barbarian "rage" (bonus action, L1), "end_rage", "reckless_attack" (L2); Fighter "second_wind" (bonus action, L1), "action_surge" (L2); Rogue "cunning_dash" / "cunning_disengage" / "cunning_hide" (bonus action, L2), "uncanny_dodge" (reaction, L5); Wizard "arcane_recovery" (out of combat, L1); Cleric "preserve_life" / "turn_undead" (action, shared Channel Divinity pool, L2). Bonus-action and free features do NOT end the character\'s turn.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character using the feature' }),
-        feature: Type.String({ description: 'Feature name: "rage", "end_rage", "reckless_attack", "second_wind", "action_surge", "cunning_dash", "cunning_disengage", "arcane_recovery", or "preserve_life"' }),
+        feature: Type.String({ description: 'Feature name: "rage", "end_rage", "reckless_attack", "second_wind", "action_surge", "cunning_dash", "cunning_disengage", "cunning_hide", "uncanny_dodge", "arcane_recovery", "preserve_life", or "turn_undead"' }),
         target: Type.Optional(Type.String({ description: 'Optional target character name (used by preserve_life)' })),
     }),
     async execute(ctx, params) {
@@ -355,6 +462,9 @@ export const useFeature = defineAction({
         if (notTheirs) return notTheirs;
         const cannot = checkCanAct(char);
         if (cannot) return cannot;
+        if (isIncapacitated(db.loadGameState(campaignId), char.id)) {
+            return textResult(`${char.name} is incapacitated and cannot use class features.`);
+        }
 
         return executeFeatureForCharacter(ctx, char, characters, params.feature, params.target);
     },

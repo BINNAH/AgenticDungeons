@@ -45,12 +45,28 @@ export interface SrdArmor {
     weight: number;
 }
 
+export interface SrdMonsterOnHitSave {
+    ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+    dc: number;
+    condition?: string;
+    damage_dice?: string;
+    damage_type?: string;
+    half_on_save?: boolean;
+    on_zero_hp?: 'stable_poisoned_paralyzed';
+}
+
 export interface SrdMonsterAction {
     name: string;
     desc: string;
     attack_bonus: number;
     damage_dice: string;
     damage_type: string;
+    on_hit_save?: SrdMonsterOnHitSave;
+}
+
+export interface SrdMonsterMultiattack {
+    desc: string;
+    attacks: { action: string; count?: number }[];
 }
 
 export interface SrdMonster {
@@ -68,22 +84,30 @@ export interface SrdMonster {
     challenge_rating: number;
     xp: number;
     damage_vulnerabilities?: string[];
+    damage_resistances?: string[];
     damage_immunities?: string[];
     condition_immunities?: string[];
     special_abilities: { name: string; desc: string }[];
+    multiattack?: SrdMonsterMultiattack;
     actions: SrdMonsterAction[];
 }
 
 export interface SrdSpellDamage {
     damage_dice: string;
     damage_type: string;
-    dart_count?: number; // for Magic Missile
+    dart_count?: number; // for Magic Missile / Scorching Ray
+    upcast_dice?: string; // extra dice per slot above base (e.g. "1d6", "2d8")
+    upcast_darts?: number; // extra darts/rays per slot above base
+    upcast_step?: number; // slot levels per upcast_dice increment (default 1; Spiritual Weapon = 2)
+    add_modifier?: boolean; // add spellcasting ability modifier to damage (e.g. Spiritual Weapon)
 }
 
 export interface SrdSpellHealing {
     healing_dice: string;   // e.g. "1d8", "2d8", "0" for flat
     add_modifier: boolean;  // add spellcasting ability modifier?
     set_hp?: number;        // for Revivify: set HP to this value instead of rolling
+    upcast_dice?: string;   // extra healing dice per slot above base
+    max_targets?: number;   // max creatures healed (default 1; 6 for Prayer of Healing / Mass Healing Word)
 }
 
 export interface SrdSpell {
@@ -105,6 +129,9 @@ export interface SrdSpell {
     healing?: SrdSpellHealing;
     dc?: { type: string; on_success: string };
     area_of_effect?: { type: string; size: number };
+    applies_condition?: string;
+    repeat_save?: boolean;
+    cantrip_scales?: boolean;
     classes: string[];
 }
 
@@ -122,8 +149,8 @@ function indexBy<T extends { index: string }>(items: T[]): Map<string, T> {
 
 const weapons = indexBy(weaponsData as SrdWeapon[]);
 const armor = indexBy(armorData as SrdArmor[]);
-const monsters = indexBy(monstersData as SrdMonster[]);
-const spells = indexBy(spellsData as SrdSpell[]);
+const monsters = indexBy(monstersData as unknown as SrdMonster[]);
+const spells = indexBy(spellsData as unknown as SrdSpell[]);
 const conditions = indexBy(conditionsData as SrdCondition[]);
 
 // ── Lookup by index ──────────────────────────────────────────────────
@@ -170,6 +197,7 @@ export function findWeaponByName(name: string): SrdWeapon | undefined { return f
 export function findArmorByName(name: string): SrdArmor | undefined { return fuzzyFind(armor, name); }
 export function findMonsterByName(name: string): SrdMonster | undefined { return fuzzyFind(monsters, name); }
 export function findSpellByName(name: string): SrdSpell | undefined { return fuzzyFind(spells, name); }
+export function findConditionByName(name: string): SrdCondition | undefined { return fuzzyFind(conditions, name); }
 
 // ── Derived helpers ──────────────────────────────────────────────────
 

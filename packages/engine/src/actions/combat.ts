@@ -10,12 +10,17 @@ import { Type } from '@sinclair/typebox';
 import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
-    advancePlayerTurn, autoStartCombat, beginCombat, joinActiveCombat, markDodging, markHelped,
-    promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
+    advancePlayerTurn, autoStartCombat, beginCombat, canUseReaction, joinActiveCombat, markDodging, markHelped,
+    markReactionUsed, promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
 } from '../rules/combat';
+import { addCondition, hasCondition, isIncapacitated, removeCondition } from '../rules/effects';
 import { findNpcHere } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
-import { findSpellByName } from '../srd';
+import { findSpellByName, getArmor, getMonster } from '../srd';
+import { roll } from '../dice';
+import { requestPlayerRoll } from '../player-roll';
+import { SKILLS, skillModifier } from '../class-features';
+import { abilityModifier } from '../rules/character';
 import { findByName, findCharacter } from '../util';
 import { executeFeatureForCharacter, matchFeatureKey } from './features';
 import { checkActor, checkCanAct, readyCombatAction, useAction } from './gates';
@@ -122,12 +127,13 @@ export const startCombat = defineAction({
 export const unitAction = defineAction({
     name: 'unit_action',
     label: 'Unit Action',
-    description: 'A character takes an action: attack, cast a spell, dodge, disengage, dash, help, or use an item. Works in and out of combat. If attacking an enemy outside combat, combat starts automatically. In combat, it advances the turn and auto-resolves NPC turns. The target parameter is optional (e.g. for self-buffs or non-targeted actions).',
+    description: 'A character takes an action: attack, cast a spell (with optional spell_level for upcasting), dodge, disengage, dash, help, hide, or stand_up. Bonus-action spells (e.g. Healing Word, Misty Step, Shield of Faith, Spiritual Weapon) and reaction spells (Shield, Counterspell) do not spend the main Action or end the turn. Attacking an enemy or NPC outside combat starts combat automatically.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character performing the action' }),
-        action_type: Type.String({ description: 'Action type: "attack", "cast", "dodge", "disengage", "dash", "help"' }),
+        action_type: Type.String({ description: 'Action type: "attack", "cast", "dodge", "disengage", "dash", "help", "hide", "stand_up"' }),
         target: Type.Optional(Type.String({ description: 'Target name (enemy or character). Optional for non-targeted actions.' })),
-        detail: Type.Optional(Type.String({ description: 'Extra detail: spell name, item name, etc.' })),
+        detail: Type.Optional(Type.String({ description: 'Extra detail: spell name, etc.' })),
+        spell_level: Type.Optional(Type.Integer({ minimum: 1, maximum: 9, description: 'Optional spell slot level to use when upcasting a spell.' })),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
@@ -153,20 +159,35 @@ export const unitAction = defineAction({
         }
         const cannot = checkCanAct(char);
         if (cannot) return cannot;
+        if (isIncapacitated(state, char.id)) {
+            return textResult(`${char.name} is incapacitated and cannot take actions or reactions.`);
+        }
 
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
 
-        // If the model passes a class feature name (e.g. "rage", "second_wind") to unit_action,
+        // If the model passes a class feature name (e.g. "rage", "second_wind", "turn_undead") to unit_action,
         // route it through use_feature so bonus-action / resource rules apply cleanly.
         if (matchFeatureKey(actionType) || actionType === 'cunning_action' || (actionType === 'feature' && params.detail)) {
             const featName = actionType === 'feature' ? (params.detail ?? '') : actionType;
             return executeFeatureForCharacter(ctx, char, characters, featName, params.target ?? params.detail);
         }
 
+        // Rogue L2+ "hide" in combat uses Cunning Action (bonus action) when bonus action is free.
+        if (actionType === 'hide' && (char.class ?? '').toLowerCase() === 'rogue' && (char.level || 1) >= 2
+            && state.combat?.active && !state.combat.bonusActionUsed) {
+            return executeFeatureForCharacter(ctx, char, characters, 'cunning_hide', params.target);
+        }
+
         const collector = new CombatEventCollector();
 
-        // Attacking a scene enemy or NPC outside combat starts combat
-        const isHostileCast = actionType === 'cast' && (!params.detail || !!findSpellByName(params.detail)?.damage);
+        const castSpell = actionType === 'cast' && params.detail ? findSpellByName(params.detail) : undefined;
+        const isReactionSpell = actionType === 'cast' && !!castSpell && castSpell.casting_time.toLowerCase().startsWith('1 reaction');
+        const isBonusSpell = actionType === 'cast' && !!castSpell && castSpell.casting_time.toLowerCase().startsWith('1 bonus action');
+
+        // Attacking or casting an offensive spell at a scene enemy/NPC outside combat starts combat
+        const isHostileCast = actionType === 'cast' && !!castSpell
+            && (!!castSpell.damage || (!!castSpell.dc && castSpell.index !== 'sanctuary'))
+            && castSpell.index !== 'spirit-guardians';
         const isHostileAction = actionType === 'attack' || isHostileCast;
         let startsCombat = false;
         if (!state.combat?.active && isHostileAction && params.target) {
@@ -193,7 +214,7 @@ export const unitAction = defineAction({
             // AI allies already resolved their initiative-0 turn inside autoStartCombat.
             const combat = state.combat!;
             if (!char.auto_combat && combat.initiative[0]?.id === char.id) {
-                await resolveUnitAction(ctx, char, params, state, characters, true, collector);
+                await resolveUnitAction(ctx, char, params, state, characters, true, collector, { isBonusSpell, isReactionSpell });
             } else if (combat.active) {
                 const current = combat.initiative[combat.currentTurn];
                 collector.text(`It's ${current.name}'s turn — ask their player what they do.`);
@@ -206,12 +227,22 @@ export const unitAction = defineAction({
 
         const inCombat = state.combat?.active ?? false;
         if (inCombat) {
-            const refused = await readyCombatAction(ctx, state, characters, char, collector);
-            if (refused) return refused;
+            if (isReactionSpell) {
+                // Reactions work on ANY turn in combat, once per round until the character's next turn.
+                if (!canUseReaction(state, char.id)) {
+                    return textResult(`${char.name} has already used their reaction this round.`);
+                }
+            } else {
+                const refused = await readyCombatAction(ctx, state, characters, char, collector);
+                if (refused) return refused;
+                if (isBonusSpell && state.combat!.bonusActionUsed) {
+                    return collectorResult(collector, `${char.name} already used their bonus action this turn.`);
+                }
+            }
         }
 
-        // A refused action (wrong target, no slot) spends nothing: same turn, action still available.
-        const outcome = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector);
+        // A refused action (wrong target, no slot, unknown action_type) spends nothing: same turn, action still available.
+        const outcome = await resolveUnitAction(ctx, char, params, state, characters, inCombat, collector, { isBonusSpell, isReactionSpell });
         if (outcome === 'advanced' && inCombat) useAction(ctx);
         const questSync = syncQuests(db, campaignId, state);
         for (const line of questSync.updates) collector.text(line);
@@ -220,19 +251,21 @@ export const unitAction = defineAction({
     },
 });
 
-/** Resolve the action, then advance the turn if in combat. Returns `'none'` if nothing happened, `'surged'` if Action Surge kept the turn, or `'advanced'`. */
+/** Resolve the action, then advance the turn if in combat. Returns `'none'` if nothing happened, `'free'`/`'surged'` if the turn stays open, or `'advanced'`. */
 async function resolveUnitAction(
     ctx: ActionContext,
     char: CampaignCharacter,
-    params: { action_type: string; target?: string; detail?: string },
+    params: { action_type: string; target?: string; detail?: string; spell_level?: number },
     state: GameState,
     characters: CampaignCharacter[],
     inCombat: boolean,
     collector: CombatEventCollector,
-): Promise<'none' | 'surged' | 'advanced'> {
+    spellTiming: { isBonusSpell: boolean; isReactionSpell: boolean } = { isBonusSpell: false, isReactionSpell: false },
+): Promise<'none' | 'surged' | 'free' | 'advanced'> {
     const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
 
     let acted = true;
+    let endsTurn = true;
     switch (actionType) {
         case 'attack':
             acted = await resolveAttack(char, params.target, state, characters, ctx, collector);
@@ -243,7 +276,17 @@ async function resolveUnitAction(
                 acted = false;
                 break;
             }
-            acted = await resolveCast(char, params.detail, params.target, state, characters, ctx, collector);
+            acted = await resolveCast(char, params.detail, params.target, state, characters, ctx, collector, { slotLevel: params.spell_level });
+            if (acted && inCombat && state.combat?.active) {
+                if (spellTiming.isBonusSpell) {
+                    state.combat.bonusActionUsed = true;
+                    endsTurn = false;
+                    collector.text(`Bonus action used — ${char.name} still has their Action this turn.`);
+                } else if (spellTiming.isReactionSpell) {
+                    markReactionUsed(state, char.id);
+                    endsTurn = false;
+                }
+            }
             break;
         case 'dodge':
             markDodging(state, char.id);
@@ -261,12 +304,48 @@ async function resolveUnitAction(
             collector.text(`${char.name} takes the Help action, giving ${ally?.name || params.target || 'an ally'} advantage on their next ability check or attack.`);
             break;
         }
+        case 'stand_up':
+        case 'stand': {
+            if (!hasCondition(state, char.id, 'prone')) {
+                collector.text(`${char.name} isn't prone. Nothing happened; ${char.name} can still act.`);
+                acted = false;
+                break;
+            }
+            removeCondition(state, char.id, 'prone');
+            collector.text(`${char.name} stands up from prone (uses half movement). ${char.name} still has their Action this turn.`);
+            endsTurn = false;
+            break;
+        }
+        case 'hide': {
+            const stealthDef = SKILLS.find(s => s.key === 'stealth')!;
+            const mod = char.stats ? skillModifier(char.class, char.level || 1, char.stats, stealthDef).total : 0;
+            const armorIdx = char.inventory?.equipped?.armor;
+            const armorDis = !!(armorIdx && getArmor(armorIdx)?.stealth_disadvantage);
+            const enemies = (state.combat?.active ? state.combat.enemies : state.enemies).filter(e => e.hp > 0);
+            const dc = enemies.reduce((max, e) => {
+                const m = e.srd_index ? getMonster(e.srd_index) : undefined;
+                const pp = 10 + (m ? abilityModifier(m.wis) : 0);
+                return Math.max(max, pp);
+            }, 10);
+            await requestPlayerRoll(ctx, char, 'Stealth check to Hide', `${armorDis ? '2d20 (disadvantage)' : '1d20'} ${mod >= 0 ? `+${mod}` : mod}`, { dc, modifier: mod });
+            const r = armorDis ? roll('2d20kl1') : roll('1d20');
+            const total = r.total + mod;
+            if (total >= dc) {
+                addCondition(state, char.id, { condition: 'hidden' });
+                collector.text(`${char.name} hides (Stealth ${total} vs Passive Perception ${dc}) — now **hidden** (advantage on next attack)!`);
+            } else {
+                collector.text(`${char.name} tries to hide (Stealth ${total} vs Passive Perception ${dc}) — spotted!`);
+            }
+            break;
+        }
         default:
-            collector.text(`${char.name} attempts: ${params.action_type}${params.detail ? ` (${params.detail})` : ''}.`);
+            collector.text(`Unknown action_type "${params.action_type}". Valid actions: attack, cast, dodge, disengage, dash, help, hide, stand_up (or use use_feature for class features). Nothing happened; ${char.name} can still act.`);
+            acted = false;
             break;
     }
 
     if (!acted) return 'none';
+    if (!endsTurn) return 'free';
     if (inCombat && state.combat?.active) {
         return advancePlayerTurn(state, characters, ctx, collector);
     }

@@ -8,8 +8,10 @@
  * rides along as a compact <game-state> block instead.
  */
 import { getCampaignTemplate } from './campaigns';
+import { passivePerception } from './class-features';
 import { canLevelUp } from './progression';
-import { autopilotIds, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
+import { autopilotIds, getEffectiveAc, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
+import { getActiveEffects, getConditions, getConcentration } from './rules/effects';
 import { npcsAtLocation } from './rules/npc';
 import { formatQuestsForStateNote, templateQuests } from './rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
@@ -40,10 +42,13 @@ const DM_RULES = `## Tools
 You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healing, loot, and movement go through tools.
 - **read_character**: a character's full sheet (stats, gear, spells, backstory).
 - **skill_check**: when a character attempts something uncertain. Pick the skill and DC and call the tool immediately in the same turn; the player's stated attempt is enough to request the check. Hosts with player dice controls show the dice and pause the tool until that character's player clicks Roll; then the engine resolves it. Never end with only "roll a check", ask for permission to roll an already chosen action, ask players to type a result, or narrate an outcome before the tool returns.
+- **saving_throw**: when a character faces a trap, poison, fall, or hazard (optional damage_dice, damage_type, half_on_save, condition_on_fail). Routed through player dice and damage/concentration rules.
 - **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
-- **unit_action**: a character attacks, casts ("detail" = spell name), dodges, dashes, disengages, or helps. Attacking an enemy or NPC here outside combat starts combat.
-- **use_feature**: activate a class feature — Barbarian rage / reckless_attack, Fighter second_wind / action_surge, Rogue cunning_dash / cunning_disengage, Wizard arcane_recovery, Cleric preserve_life. Bonus-action and free features don't end the turn, so the character can still take their Action (like attacking) right after.
+- **unit_action**: a character attacks, casts ("detail" = spell name, optional "spell_level" to upcast), dodges, dashes, disengages, helps, hides, or stands up from prone. Bonus-action and reaction spells don't end the turn. Attacking an enemy or NPC here outside combat starts combat.
+- **use_feature**: activate a class feature — Barbarian rage / reckless_attack, Fighter second_wind / action_surge, Rogue cunning_dash / cunning_disengage / cunning_hide / uncanny_dodge, Wizard arcane_recovery, Cleric preserve_life / turn_undead (shared Channel Divinity). Bonus-action and free features don't end the turn.
+- **set_condition**: apply or clear a 5e condition (prone, poisoned, paralyzed, restrained, blinded, frightened, stunned, unconscious, invisible, hidden, turned) on a character or enemy.
+- **prepare_spells**: update a Wizard's or Cleric's daily prepared spells out of combat.
 - **load_encounter** / **spawn_enemies**: bring enemies or improvised NPCs into the scene (use \`display_name\` with Commoner, Guard, Thug, etc. for unnamed townsfolk). **start_combat** starts a fight with enemies or NPCs here, or pulls bystanders into an active fight.
 - **equip_item**, **take_item**, **give_item**: gear and loot. Only items listed as loot at the location can be taken. **give_item** transfers items or gold between party members and living NPCs here (either direction — e.g. paying a quest reward from an NPC's gold).
 - **drop_item**: a character drops, throws, or leaves an item behind. It stays at the location as loot until someone takes it.
@@ -182,7 +187,17 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
         const autopilot = autopilotIds(c, party, playerAway);
         const order = c.initiative.map(e => (autopilot.has(e.id) ? `${e.name} (player away: autopilot)` : e.name)).join(' → ');
         lines.push(`COMBAT, round ${c.round}. Turn: ${current?.name ?? '?'}. Order: ${order}.`);
-        lines.push(`Enemies: ${c.enemies.map(e => `${e.name} ${e.hp}/${e.hp_max} HP${e.hp <= 0 ? ' (down)' : ''}`).join(', ')}.`);
+        const formatEnemy = (e: typeof c.enemies[number]) => {
+            if (e.hp <= 0) return `${e.name} 0/${e.hp_max} HP (down)`;
+            const tags: string[] = [];
+            for (const cond of getConditions(state, e.id)) tags.push(cond.condition);
+            for (const eff of getActiveEffects(state, e.id)) {
+                tags.push(eff.slowedNote ? `${eff.spellName} (${eff.slowedNote})` : eff.spellName);
+            }
+            const tag = tags.length ? ` (${tags.join('; ')})` : '';
+            return `${e.name} ${e.hp}/${e.hp_max} HP${tag}`;
+        };
+        lines.push(`Enemies: ${c.enemies.map(formatEnemy).join(', ')}.`);
     } else if (state.enemies.length) {
         lines.push(`Enemies present (not fighting yet): ${state.enemies.map(e => `${e.name} ${e.hp}/${e.hp_max} HP`).join(', ')}.`);
     }
@@ -192,14 +207,26 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
             if (c.died_at != null) return `${c.name} DEAD`;
             const dying = state.dyingPCs?.[c.id];
             const flags: string[] = [];
+            const effAc = getEffectiveAc(c, state);
+            if (c.ac != null && effAc !== c.ac) flags.push(`AC ${effAc}`);
             if (dying) flags.push(dying.stable ? 'unconscious, stable' : `dying, ${dying.failures}/3 failed saves`);
             if (state.raging?.includes(c.id)) flags.push('raging');
             if (state.combat?.active && state.combat.reckless?.includes(c.id)) flags.push('reckless');
+            const conds = getConditions(state, c.id);
+            for (const cond of conds) flags.push(cond.condition);
+            const conc = getConcentration(state, c.id);
+            if (conc) flags.push(`conc: ${conc.spellName}`);
+            for (const eff of getActiveEffects(state, c.id)) {
+                if (eff.spell === conc?.spell) continue;
+                flags.push(eff.slowedNote ? `${eff.spellName} (${eff.slowedNote})` : eff.spellName);
+            }
             if (canLevelUp(c.level || 1, c.xp ?? 0)) flags.push(`level ${(c.level || 1) + 1} ready`);
             const tag = flags.length ? ` (${flags.join('; ')})` : '';
             return `${c.name} ${getEffectiveHp(c)}/${getEffectiveHpMax(c)} HP${tag}`;
         });
         lines.push(`Party: ${status.join(', ')}.`);
+        const ppEntries = party.filter(c => c.died_at == null && c.stats).map(c => `${c.name} ${passivePerception(c.class, c.level || 1, c.stats)}`);
+        if (ppEntries.length) lines.push(`Passive Perception: ${ppEntries.join(', ')}.`);
     }
 
     return `<game-state>\n${lines.join('\n')}\n</game-state>`;
