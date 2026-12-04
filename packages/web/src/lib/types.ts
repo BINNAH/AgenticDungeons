@@ -7,7 +7,7 @@ import type {
     AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState, GroundItem,
     LevelUpSummary, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus, SceneNote, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
-import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
+import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, LanStatus, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
 
 export type SceneMapView = NonNullable<SceneView['map']>;
@@ -17,7 +17,7 @@ export type SceneNpcView = SceneView['npcs'][number];
 export type {
     AllyChattiness, ArenaBackground,
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
-    GameState, GroundItem, InitiativePrompt, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
+    GameState, GroundItem, InitiativePrompt, LanStatus, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
     SceneNote, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
 };
 
@@ -63,6 +63,7 @@ export interface ServerStatus {
     dm: { ready: true; model: string } | { ready: false; hint: string };
     tts: { enabled: true; provider: string; defaultVoice: string } | { enabled: false };
     images: { enabled: true; provider: string } | { enabled: false; hint: string };
+    lan?: LanStatus;
 }
 
 export interface VoiceSettings {

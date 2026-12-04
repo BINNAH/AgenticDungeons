@@ -104,6 +104,9 @@ if (settings.images.provider === 'local-gpu') {
     });
 }
 
+let boundHttpPort = settings.port;
+let boundHttpsPort = settings.https?.port;
+
 const game = createGameServer({
     dataDir: settings.dataDir,
     llm,
@@ -117,6 +120,12 @@ const game = createGameServer({
         llm: settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : undefined,
         tts: settings.tts.provider,
         images: imageDescribe,
+    },
+    lan: {
+        host: settings.host,
+        httpPort: () => boundHttpPort,
+        httpsPort: httpsMaterial && settings.https ? () => boundHttpsPort : undefined,
+        isHttpsCovered: httpsMaterial ? ip => Boolean(httpsMaterial.certificate.checkIP(ip)) : undefined,
     },
 });
 
@@ -237,8 +246,14 @@ async function listen(listener: typeof server | NonNullable<typeof secureServer>
 }
 
 try {
-    if (secureServer && settings.https) await listen(secureServer, settings.https.port);
+    if (secureServer && settings.https) {
+        await listen(secureServer, settings.https.port);
+        const httpsAddr = secureServer.address();
+        if (typeof httpsAddr === 'object' && httpsAddr) boundHttpsPort = httpsAddr.port;
+    }
     await listen(server, settings.port);
+    const httpAddr = server.address();
+    if (typeof httpAddr === 'object' && httpAddr) boundHttpPort = httpAddr.port;
     reportReady();
 } catch (error) {
     console.error(`Could not listen for the game: ${(error as Error).message}. Check PORT and HTTPS_PORT, or stop the other app using those ports.`);

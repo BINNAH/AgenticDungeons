@@ -24,6 +24,7 @@ import { ScenePictures } from './images/scene';
 import { ImageQueue } from './images/queue';
 import { PortraitService, type ImageHooks } from './images/service';
 import type { LlmBinding } from './llm';
+import { buildLanStatus, type LanNetworkOptions } from './lan';
 import { createLlmNpcBrain } from './npc-brain';
 import { createRoutes } from './routes';
 import { SessionStore } from './store';
@@ -64,6 +65,8 @@ export interface GameServerOptions {
     mountPath?: string;
     /** Shown by GET /status. */
     describe?: { llm?: string; tts?: string; images?: string };
+    /** Network ports/interfaces advertised in GET /status for LAN invite QR codes. */
+    lan?: LanNetworkOptions;
 }
 
 export interface GameServer {
@@ -163,6 +166,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
             images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set IMAGE_PROVIDER=local-gpu (or COMFYUI_URL) to enable portraits, location pictures, combat art, and DM scene illustrations.' },
+            lan: buildLanStatus(opts.lan),
         }),
     });
 

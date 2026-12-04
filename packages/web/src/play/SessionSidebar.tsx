@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { IconDoor, IconSettings, IconSidebar, IconX } from '../components/icons';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { IconDoor, IconQrCode, IconSettings, IconSidebar, IconX } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
 import { cx } from '../components/ui';
 import { Link } from '../router';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
+import { InviteModal } from './InviteModal';
 import { SidebarParty, type SessionCharacterNavigation } from './SidebarParty';
 
 export type { SessionCharacterNavigation };
@@ -65,6 +66,7 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
     const campaignName = usePlay(s => s.campaignName);
     const sidebarPanels = panelItems?.filter(item => !characterNavigation || item.id !== 'character');
     const { sidebarCollapsed, set } = useSettings();
+    const [inviteOpen, setInviteOpen] = useState(false);
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLButtonElement>(null);
@@ -126,10 +128,13 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
                 </nav>
             )}
             <div className="session-sidebar-footer">
+                <SidebarButton label="Invite" icon={<IconQrCode size={17} />}
+                    onClick={() => { setMenuOpen(false); setInviteOpen(true); }}>Invite</SidebarButton>
                 <SidebarButton label="Settings" icon={<IconSettings size={17} />}
                     onClick={() => { setMenuOpen(false); (onOpenSettings ?? (() => openSettings()))(); }}>Settings</SidebarButton>
                 <SessionStatus />
             </div>
         </aside>
+        {inviteOpen && <InviteModal onClose={() => setInviteOpen(false)} />}
     </>;
 }
