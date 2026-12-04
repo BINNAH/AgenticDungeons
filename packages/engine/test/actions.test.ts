@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-    addCampaignDir, buildStateNote, buildSystemPrompt, createPlayerTurn, dmActions, dropItem, equipItem, getCampaignTemplate,
+    addCampaignDir, buildStateNote, buildSystemPrompt, createPlayerTurn, dmActions, DM_SYSTEM_PROMPT, dropItem, equipItem, getCampaignTemplate,
     giveItem, listCampaignTemplates, loadEncounter, MAX_NOTES, moveTo, parseNpcDecision, readCharacter, rest, rollDice,
     sceneNote, setRandomSource, skillCheck, spawnEnemies, stabilize, takeItem, tradeWithNpc, unitAction,
     useConsumable, useFeature,
@@ -748,5 +748,20 @@ describe('parseNpcDecision', () => {
             .toMatchObject({ action: 'cast', spell: 'Fire Bolt' });
         expect(parseNpcDecision('take_action', { action: 'teleport' })).toBeNull();
         expect(parseNpcDecision('something_else', {})).toBeNull();
+    });
+});
+
+describe('system error guidance', () => {
+    it('instructs the DM to break character and own technical system errors', () => {
+        expect(DM_SYSTEM_PROMPT).toContain('## System Errors');
+        expect(DM_SYSTEM_PROMPT).toContain('[SYSTEM ERROR]');
+        expect(DM_SYSTEM_PROMPT).toContain('Recent system errors:');
+    });
+
+    it('includes recent system errors in buildStateNote only when provided', () => {
+        const { db, campaignId } = inGoblinCave();
+        expect(buildStateNote(db, campaignId)).not.toContain('Recent system errors:');
+        const note = buildStateNote(db, campaignId, undefined, ['Background image "Well" failed: ComfyUI offline']);
+        expect(note).toContain('Recent system errors: Background image "Well" failed: ComfyUI offline');
     });
 });

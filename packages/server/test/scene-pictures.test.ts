@@ -137,8 +137,33 @@ describe('ScenePictures', () => {
         expect(images.release).toHaveBeenCalled();
 
         const second = pictures.request(sessionId, 'call-2', { caption: 'Door', description: 'A heavy iron door.' }, snapshot);
-        expect(second).toMatchObject({ queued: false });
+        expect(second).toMatchObject({ queued: false, systemError: true });
+        expect(second.queued === false && second.reason).toContain('comfy offline');
         expect(images.generate).toHaveBeenCalledOnce();
+    });
+
+    it('waitForQuickFailure surfaces fast failures immediately without blocking slow renders', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        // Immediate failure is returned right away.
+        const failing = setup(async () => { throw new Error('ComfyUI unreachable'); });
+        failing.pictures.request(sessionId, 'fast-fail', { caption: 'Well', description: 'A stone well.' }, snapshot);
+        expect(await failing.pictures.waitForQuickFailure(sessionId, 'fast-fail', 500)).toBe('ComfyUI unreachable');
+
+        // Fast success resolves to null right away.
+        const fastOk = setup(async () => TINY_PNG);
+        fastOk.pictures.request(sessionId, 'fast-ok', { caption: 'Well', description: 'A stone well.' }, snapshot);
+        expect(await fastOk.pictures.waitForQuickFailure(sessionId, 'fast-ok', 500)).toBeNull();
+
+        // Slow render times out quickly and keeps rendering in the background.
+        let finish!: (png: Buffer) => void;
+        const slow = setup(() => new Promise(resolve => { finish = resolve; }));
+        slow.pictures.request(sessionId, 'slow-ok', { caption: 'Keep', description: 'A distant keep.' }, snapshot);
+        expect(await slow.pictures.waitForQuickFailure(sessionId, 'slow-ok', 30)).toBeNull();
+        expect(slow.pictures.list(sessionId).find(p => p.toolCallId === 'slow-ok')?.status).toBe('pending');
+        finish(TINY_PNG);
+        await slow.pictures.idle();
+        expect(slow.pictures.list(sessionId).find(p => p.toolCallId === 'slow-ok')?.status).toBe('ready');
     });
 
     it('bounds queued jobs and marks leftover pending rows failed on store restart', async () => {

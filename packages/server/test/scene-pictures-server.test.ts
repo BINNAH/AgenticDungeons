@@ -202,7 +202,7 @@ it('omits generate_image when scenePictures is disabled or images are unconfigur
     }
 });
 
-it('broadcasts and persists the failure error when generate_image fails in the background', async () => {
+it('broadcasts and persists the failure error and surfaces [SYSTEM ERROR] to the DM when generate_image fails quickly', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const images = {
         name: 'fake',
@@ -219,12 +219,16 @@ it('broadcasts and persists the failure error when generate_image fails in the b
                 args: { caption: 'The Village Well', description: 'A stone well in a muddy village square.' },
             }],
         },
-        { text: 'You gaze down into the well.' },
+        { text: 'OH SHIT OH NO, ComfyUI is dead lmao! Anyway, you gaze down into the well.' },
     );
     player.send({ type: 'say', text: 'Show me the well.' });
 
+    const tool = await player.waitFor('tool_end', m => m.name === 'generate_image');
     const failed = await player.waitFor('scene_picture', m => m.picture.status === 'failed');
     await player.waitFor('dm_done');
+    expect(tool.isError).toBe(false);
+    expect(tool.result).toContain('[SYSTEM ERROR] Couldn\'t paint "The Village Well"');
+    expect(tool.result).toContain("Can't reach ComfyUI at http://127.0.0.1:8188");
     expect(failed.picture).toMatchObject({
         caption: 'The Village Well',
         status: 'failed',
@@ -234,4 +238,81 @@ it('broadcasts and persists the failure error when generate_image fails in the b
 
     const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { scenePictures: ScenePicture[] };
     expect(history.scenePictures).toEqual([failed.picture]);
+
+    // Next turn: the already-reported fast failure must NOT be duplicated into <game-state>,
+    // and calling generate_image during backoff surfaces [SYSTEM ERROR] with the underlying reason.
+    const since = player.mark();
+    replies.push(
+        {
+            toolCalls: [{
+                name: 'generate_image',
+                args: { caption: 'Try Again', description: 'Another shot of the well.' },
+            }],
+        },
+        { text: 'Still broken lol!' },
+    );
+    player.send({ type: 'say', text: 'Try painting again.' });
+    const backoffTool = await player.waitFor('tool_end', m => m.name === 'generate_image', since);
+    await player.waitFor('dm_done', () => true, since);
+
+    const nextUserMsg = llm.calls[2].messages.filter(m => m.role === 'user').at(-1);
+    const nextUserText = typeof nextUserMsg?.content === 'string'
+        ? nextUserMsg.content
+        : nextUserMsg?.content.map(c => (c.type === 'text' ? c.text : '')).join('') ?? '';
+    expect(nextUserText).not.toContain('Recent system errors:');
+    expect(backoffTool.result).toContain('[SYSTEM ERROR]');
+    expect(backoffTool.result).toContain("Can't reach ComfyUI at http://127.0.0.1:8188");
+});
+
+it('surfaces late background scene_picture failures in <game-state> on the next DM turn once', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let rejectRender!: (err: Error) => void;
+    const images = {
+        name: 'fake',
+        generate: vi.fn(() => new Promise<Buffer>((_resolve, reject) => { rejectRender = reject; })),
+    };
+    await start(images);
+    const { sessionId, characterId } = setup();
+    const player = await joinTable(sessionId, characterId);
+
+    replies.push(
+        {
+            toolCalls: [{
+                name: 'generate_image',
+                args: { caption: 'Delayed Painting', description: 'A misty crossroads at dusk.' },
+            }],
+        },
+        { text: 'You reach the crossroads.' },
+    );
+    player.send({ type: 'say', text: 'Paint the crossroads.' });
+    const firstTool = await player.waitFor('tool_end', m => m.name === 'generate_image');
+    await player.waitFor('dm_done');
+    expect(firstTool.result).toContain('Painting "Delayed Painting"');
+
+    // Now the render dies after the DM already finished talking.
+    rejectRender(new Error('ComfyUI crashed mid-render (OOM)'));
+    await player.waitFor('scene_picture', m => m.picture.status === 'failed');
+
+    // Next turn sees the late failure in <game-state>, and the turn after that does not repeat it.
+    for (const [text, expectError] of [['Where is the picture?', true], ['Okay, onwards.', false]] as const) {
+        const since = player.mark();
+        const callIndex = llm.calls.length;
+        replies.push({ text: 'Got it.' });
+        player.send({ type: 'say', text });
+        await player.waitFor('dm_done', () => true, since);
+        const userMsg = llm.calls[callIndex].messages.filter(m => m.role === 'user').at(-1);
+        const userText = typeof userMsg?.content === 'string'
+            ? userMsg.content
+            : userMsg?.content.map(c => (c.type === 'text' ? c.text : '')).join('') ?? '';
+        if (expectError) {
+            expect(userText).toContain('Recent system errors: Background image "Delayed Painting" failed: ComfyUI crashed mid-render (OOM)');
+        } else {
+            expect(userText).not.toContain('Recent system errors:');
+        }
+    }
+
+    // Transcript strips <game-state> including Recent system errors.
+    const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { transcript: TranscriptEntry[] };
+    const playerEntries = history.transcript.filter(e => e.kind === 'player');
+    expect(playerEntries.some(e => e.text.includes('Recent system errors'))).toBe(false);
 });

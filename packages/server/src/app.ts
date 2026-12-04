@@ -137,7 +137,11 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         store, queue: imageQueue, dir: scenePictureDir,
         width: opts.scenePictureSize?.width ?? 1344, height: opts.scenePictureSize?.height ?? 768,
         urlFor: file => `${mountPath}/scene-pictures/${file}`,
-        onUpdate: (sessionId, picture) => hub.activeTable(sessionId)?.broadcast({ type: 'scene_picture', sessionId, picture }),
+        onUpdate: (sessionId, picture) => {
+            const table = hub.activeTable(sessionId);
+            if (picture.status === 'failed') table?.noteSceneFailure(picture);
+            table?.broadcast({ type: 'scene_picture', sessionId, picture });
+        },
     }) : null;
 
     const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures, arenaBackgrounds });

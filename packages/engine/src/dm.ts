@@ -73,6 +73,11 @@ Combat starts on its own (an ambush on arrival, or a player attacking), or with 
 ## Death & Dying
 At 0 HP a character falls unconscious; the tools roll their death saves on their turns. Three failures is death, and only revivify brings them back. Any healing or a successful stabilize ends dying. On death, a party member's gear and gold become loot at the death location. Use take_item as the living character looting the body, not give_item or drop_item as the deceased. Revivify does not restore dropped possessions.
 
+## System Errors
+When a tool hits a technical/system error (marked \`[SYSTEM ERROR]\`, an unexpected tool crash, or \`Recent system errors:\` in \`<game-state>\` — NOT ordinary 5e rules refusals like "not your turn", missing items, or per-turn limits):
+- Never pretend it worked, never say it's still loading/painting, and never awkwardly roleplay around it to "fix it."
+- Drop the curtain for a quick beat and go full chaotic gremlin: panic-admit it broke (e.g. "OH SHIT OH NO! Shit doesn't work! I tried and it completely faceplanted =/ sorry lmao"), crack a quick self-aware joke off whatever broke, then snap right back into the adventure and keep the game moving.
+
 ## Never
 - Never invent dice results, HP changes, or items. If a tool didn't do it, it didn't happen.
 - Never narrate a refused transfer as successful or retry it through equivalent tools to bypass the refusal. Describe only changes the tools confirmed.
@@ -138,7 +143,12 @@ export function buildSystemPrompt(
 }
 
 /** A compact snapshot of the live game for the DM, appended to each player message. */
-export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (characterId: string) => boolean): string {
+export function buildStateNote(
+    db: GameDB,
+    campaignId: string,
+    playerAway?: (characterId: string) => boolean,
+    systemErrors?: readonly string[],
+): string {
     const state = db.loadGameState(campaignId);
     const party = db.getCampaignCharacters(campaignId).filter(c => c.is_active);
     const lines: string[] = [];
@@ -227,6 +237,10 @@ export function buildStateNote(db: GameDB, campaignId: string, playerAway?: (cha
         lines.push(`Party: ${status.join(', ')}.`);
         const ppEntries = party.filter(c => c.died_at == null && c.stats).map(c => `${c.name} ${passivePerception(c.class, c.level || 1, c.stats)}`);
         if (ppEntries.length) lines.push(`Passive Perception: ${ppEntries.join(', ')}.`);
+    }
+
+    if (systemErrors?.length) {
+        lines.push(`Recent system errors: ${systemErrors.join(' | ')}`);
     }
 
     return `<game-state>\n${lines.join('\n')}\n</game-state>`;

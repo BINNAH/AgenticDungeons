@@ -34,7 +34,7 @@ import {
 } from './images/scene';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
-import type { PlayerInfo, ServerMessage } from './protocol';
+import type { PlayerInfo, ScenePicture, ServerMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { SessionStore } from './store';
 import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
@@ -100,6 +100,10 @@ export class Table {
     private readonly allyLastSpokeAt = new Map<string, number>();
     /** Player-visible notable beats collected during the active DM turn. */
     private turnHighlights: string[] = [];
+    /** Late background system errors (e.g. async image failure) to surface on the next DM turn. */
+    private pendingSystemErrors: { toolCallId?: string; message: string }[] = [];
+    /** Scene picture tool calls whose failure was already reported synchronously to the DM. */
+    private readonly reportedSceneFailures = new Set<string>();
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -117,6 +121,18 @@ export class Table {
 
     get isEmpty(): boolean {
         return [...this.seats.values()].every(s => s.sockets.size === 0);
+    }
+
+    /** Record a late background scene-painting failure so the DM sees it on the next turn. */
+    noteSceneFailure(picture: ScenePicture): void {
+        if (picture.status !== 'failed') return;
+        if (this.reportedSceneFailures.has(picture.toolCallId)) return;
+        const detail = picture.error ?? 'Image generation failed.';
+        const message = `Background image "${picture.caption}" failed: ${detail}`;
+        if (!this.pendingSystemErrors.some(e => e.toolCallId === picture.toolCallId)) {
+            this.pendingSystemErrors.push({ toolCallId: picture.toolCallId, message });
+            if (this.pendingSystemErrors.length > 3) this.pendingSystemErrors.shift();
+        }
     }
 
     // ── Seating ──────────────────────────────────────────────────
@@ -455,9 +471,15 @@ export class Table {
             description: action.description,
             parameters: action.parameters,
             execute: async (id: string, params: unknown) => {
-                const result = await action.execute(getContext(id), params);
-                const initiative = this.initiative?.toolCallId === id ? this.initiative.snapshot().entries : undefined;
-                return withDiceAppearance(result, db.getCampaignCharacters(this.campaignId), this.campaignId, action.name, params, initiative);
+                try {
+                    const result = await action.execute(getContext(id), params);
+                    const initiative = this.initiative?.toolCallId === id ? this.initiative.snapshot().entries : undefined;
+                    return withDiceAppearance(result, db.getCampaignCharacters(this.campaignId), this.campaignId, action.name, params, initiative);
+                } catch (err) {
+                    if (this.turnAbort?.signal.aborted) throw err;
+                    const message = err instanceof Error ? err.message : String(err);
+                    throw new Error(`[SYSTEM ERROR] Tool ${action.name} crashed: ${message}`);
+                }
             },
         }));
         if (scenePictures) {
@@ -491,12 +513,24 @@ export class Table {
                         },
                     );
                     if (!outcome.queued) {
+                        const text = outcome.systemError
+                            ? `Can't paint illustration — [SYSTEM ERROR] ${outcome.reason}`
+                            : `Can't paint illustration: ${outcome.reason}`;
                         return {
-                            content: [{ type: 'text' as const, text: `Can't paint illustration: ${outcome.reason}` }],
-                            details: { refused: true },
+                            content: [{ type: 'text' as const, text }],
+                            details: { refused: true, ...(outcome.systemError ? { systemError: true } : {}) },
                         };
                     }
                     this.illustratedThisTurn = true;
+                    const quickError = await scenePictures.waitForQuickFailure(this.sessionId, toolCallId);
+                    if (quickError) {
+                        this.reportedSceneFailures.add(toolCallId);
+                        this.pendingSystemErrors = this.pendingSystemErrors.filter(e => e.toolCallId !== toolCallId);
+                        return {
+                            content: [{ type: 'text' as const, text: `[SYSTEM ERROR] Couldn't paint "${outcome.caption}": ${quickError}` }],
+                            details: { caption: outcome.caption, failed: true, systemError: true },
+                        };
+                    }
                     return {
                         content: [{ type: 'text' as const, text: `Painting "${outcome.caption}" for the players now (arrives in the background). Continue narrating.` }],
                         details: { caption: outcome.caption },
@@ -807,7 +841,8 @@ export class Table {
         let highlights: string[] = [];
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
-            const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id));
+            const systemErrors = this.pendingSystemErrors.splice(0).map(e => e.message);
+            const stateNote = buildStateNote(db, this.campaignId, id => this.playerAway(id), systemErrors);
             await agent.prompt(playerMessageForModel(opts.promptSpeaker, opts.promptText, stateNote));
         } catch (err) {
             threw = true;

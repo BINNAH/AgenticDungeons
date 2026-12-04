@@ -14,7 +14,7 @@ import type { ImageQueue } from './queue';
 export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 
 export const GENERATE_IMAGE_RULES = `## Images
-- **${GENERATE_IMAGE_TOOL_NAME}**: generate a custom fantasy illustration for the players (shown inline in the chat) of anything in the game — an item, clue, symbol, improvised NPC, creature, or dramatic scene. Use sparingly (max 1 per turn) for memorable reveals or when a player asks to see something; skip routine travel and combat highlights (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls.`;
+- **${GENERATE_IMAGE_TOOL_NAME}**: generate a custom fantasy illustration for the players (shown inline in the chat) of anything in the game — an item, clue, symbol, improvised NPC, creature, or dramatic scene. Use sparingly (max 1 per turn) for memorable reveals or when a player asks to see something; skip routine travel and combat highlights (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls. If it returns a \`[SYSTEM ERROR]\`, follow the System Errors rule — do NOT pretend it worked or is still painting.`;
 
 export const GENERATE_IMAGE_DESCRIPTION =
     'Generate a custom fantasy illustration for the players (shown inline in the chat) of anything in the game: an item, clue, symbol, improvised NPC, creature, or dramatic scene. Use sparingly — at most once per turn — for memorable reveals or when a player asks to see something. Do NOT use for routine location arrivals or combat highlights (those are already illustrated). Only depict what is already true and visible right now, after any needed rolls.';
@@ -44,7 +44,7 @@ export interface ScenePictureSnapshot {
 
 export type ScenePictureRequestResult =
     | { queued: true; caption: string }
-    | { queued: false; reason: string };
+    | { queued: false; reason: string; systemError?: boolean };
 
 const MAX_CAPTION_CHARS = 120;
 const MAX_DESCRIPTION_CHARS = 1000;
@@ -95,10 +95,15 @@ export interface ScenePicturesDeps {
     urlFor(file: string): string;
     onUpdate(sessionId: string, picture: ScenePicture): void;
     retryMs?: number;
+    /** Brief grace window for `waitForQuickFailure` to catch immediate provider errors without blocking slow renders. */
+    fastFailMs?: number;
 }
+
+const DEFAULT_FAST_FAIL_MS = 400;
 
 export class ScenePictures {
     private readonly jobs = new Set<Promise<void>>();
+    private readonly activeOutcomes = new Map<string, Promise<string | null>>();
     private closed = false;
     private retryAt = 0;
     private lastError: string | null = null;
@@ -130,7 +135,12 @@ export class ScenePictures {
         if (existing) return { queued: true, caption: existing.caption };
 
         if (Date.now() < this.retryAt) {
-            return { queued: false, reason: 'Image generation is temporarily unavailable after a recent error. Describe this moment in words instead.' };
+            const detail = this.lastError ? ` (${this.lastError})` : '';
+            return {
+                queued: false,
+                systemError: true,
+                reason: `Image generation is down after a recent error${detail}.`,
+            };
         }
         if (this.jobs.size >= MAX_QUEUED_JOBS) {
             return { queued: false, reason: 'Too many illustrations are already queued. Describe this moment in words instead.' };
@@ -145,30 +155,77 @@ export class ScenePictures {
         };
         this.save(picture);
 
+        let resolveOutcome!: (error: string | null) => void;
+        const outcomePromise = new Promise<string | null>(resolve => { resolveOutcome = resolve; });
+        this.activeOutcomes.set(toolCallId, outcomePromise);
+
         // Snapshot the prompt now so later state or equipment changes cannot rewrite this moment.
         const prompt = scenePrompt({ caption, description, characters: input.characters }, snapshot);
         const job = this.deps.queue.run(async images => {
-            if (this.closed || !this.deps.store.getSession(sessionId)) return;
+            if (this.closed || !this.deps.store.getSession(sessionId)) {
+                resolveOutcome(null);
+                return;
+            }
             if (Date.now() < this.retryAt) {
-                this.save({ ...picture, status: 'failed', error: this.lastError ?? 'Image generation is temporarily unavailable after a recent error.' });
+                const error = this.lastError ?? 'Image generation is temporarily unavailable after a recent error.';
+                this.save({ ...picture, status: 'failed', error });
+                resolveOutcome(error);
                 return;
             }
             const png = await images.generate({ prompt, width: this.deps.width, height: this.deps.height });
-            if (this.closed || !this.deps.store.getSession(sessionId)) return;
+            if (this.closed || !this.deps.store.getSession(sessionId)) {
+                resolveOutcome(null);
+                return;
+            }
             writeFileSync(join(this.deps.dir, picture.file), png);
             this.lastError = null;
             this.save({ ...picture, status: 'ready' });
+            resolveOutcome(null);
         }).catch(err => {
-            if (this.closed) return;
+            if (this.closed) {
+                resolveOutcome(null);
+                return;
+            }
             const message = (err as Error).message || 'Image generation failed.';
             this.retryAt = Date.now() + (this.deps.retryMs ?? 60_000);
             this.lastError = message;
             console.warn(`[images] couldn't paint scene "${caption}": ${message}`);
             if (this.deps.store.getSession(sessionId)) this.save({ ...picture, status: 'failed', error: message });
-        }).finally(() => this.jobs.delete(job));
+            resolveOutcome(message);
+        }).finally(() => {
+            this.jobs.delete(job);
+            if (this.activeOutcomes.get(toolCallId) === outcomePromise) this.activeOutcomes.delete(toolCallId);
+            resolveOutcome(null);
+        });
         this.jobs.add(job);
 
         return { queued: true, caption };
+    }
+
+    /**
+     * Wait briefly for a queued render to fail right away (e.g. ComfyUI offline or rejected workflow).
+     * Returns the error string if it failed within `timeoutMs`, or `null` if it succeeded or is still painting.
+     */
+    async waitForQuickFailure(
+        sessionId: string,
+        toolCallId: string,
+        timeoutMs = this.deps.fastFailMs ?? DEFAULT_FAST_FAIL_MS,
+    ): Promise<string | null> {
+        const pending = this.activeOutcomes.get(toolCallId);
+        if (!pending) {
+            const saved = this.deps.store.listScenePictures(sessionId).find(p => p.toolCallId === toolCallId);
+            return saved?.status === 'failed' ? (saved.error ?? 'Image generation failed.') : null;
+        }
+        if (timeoutMs <= 0) return null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<null>(resolve => {
+            timer = setTimeout(() => resolve(null), timeoutMs);
+        });
+        try {
+            return await Promise.race([pending, timeout]);
+        } finally {
+            if (timer !== undefined) clearTimeout(timer);
+        }
     }
 
     async idle(): Promise<void> { await Promise.all(this.jobs); }
