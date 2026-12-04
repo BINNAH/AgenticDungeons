@@ -13,18 +13,25 @@ import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode } from '../store/settings';
 import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
-import { IconDice, IconEdit, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
+import { IconDice, IconEdit, IconLayers, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
+import { ProviderConfigSection, ProviderSetupWizardModal, useProviderConfigAvailable } from './ProviderSetup';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
 import { Button, confirmDialog, cx, formatDate, IconButton, SectionTitle, Spinner, Toggle } from './ui';
 import './settings-modal.css';
 
-export type SettingsSection = 'audio' | 'dice' | 'general' | 'campaign';
+export type SettingsSection = 'audio' | 'dice' | 'providers' | 'general' | 'campaign';
 
 const BASE_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
     { id: 'audio', label: 'Audio', icon: <IconVolume size={16} /> },
     { id: 'dice', label: 'Dice', icon: <IconDice size={16} /> },
     { id: 'general', label: 'General', icon: <IconSettings size={16} /> },
 ];
+
+const PROVIDERS_SECTION: { id: SettingsSection; label: string; icon: ReactNode } = {
+    id: 'providers',
+    label: 'Providers',
+    icon: <IconLayers size={16} />,
+};
 
 const CAMPAIGN_SECTION: { id: SettingsSection; label: string; icon: ReactNode } = {
     id: 'campaign',
@@ -420,8 +427,17 @@ export function SettingsModalContent({ section, onSection, onClose, dialogRef }:
     const titleId = useId();
     const panelId = useId();
     const campaignId = usePlay(st => st.campaignId);
-    const sections = campaignId ? [...BASE_SECTIONS, CAMPAIGN_SECTION] : BASE_SECTIONS;
-    const activeSection: SettingsSection = section === 'campaign' && !campaignId ? 'audio' : section;
+    const providersAvailable = useProviderConfigAvailable();
+    const sections = [
+        ...BASE_SECTIONS.slice(0, 2),
+        ...(providersAvailable ? [PROVIDERS_SECTION] : []),
+        ...BASE_SECTIONS.slice(2),
+        ...(campaignId ? [CAMPAIGN_SECTION] : []),
+    ];
+    const activeSection: SettingsSection =
+        (section === 'campaign' && !campaignId) || (section === 'providers' && !providersAvailable)
+            ? 'audio'
+            : section;
 
     return (
         <div
@@ -461,6 +477,7 @@ export function SettingsModalContent({ section, onSection, onClose, dialogRef }:
                 >
                     {activeSection === 'audio' && <AudioSection />}
                     {activeSection === 'dice' && <DiceSection />}
+                    {activeSection === 'providers' && providersAvailable && <ProviderConfigSection onClose={onClose} />}
                     {activeSection === 'general' && <GeneralSection />}
                     {activeSection === 'campaign' && campaignId && <CampaignSection campaignId={campaignId} onClose={onClose} />}
                 </div>
@@ -502,15 +519,19 @@ function SettingsModalDialog({ section, onSection, onClose }: {
     );
 }
 
-/** App-wide settings modal host. */
+/** App-wide settings modal host (also mounts the guided provider setup wizard). */
 export function SettingsHost() {
     const { open, section } = useSettingsModal();
-    if (!open) return null;
     return (
-        <SettingsModalDialog
-            section={section}
-            onSection={next => useSettingsModal.setState({ section: next })}
-            onClose={closeSettings}
-        />
+        <>
+            {open && (
+                <SettingsModalDialog
+                    section={section}
+                    onSection={next => useSettingsModal.setState({ section: next })}
+                    onClose={closeSettings}
+                />
+            )}
+            <ProviderSetupWizardModal />
+        </>
     );
 }

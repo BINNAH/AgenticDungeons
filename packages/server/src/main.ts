@@ -7,10 +7,11 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createGameServer } from './app';
+import { createProviderConfigRouter } from './config-env';
 import { createComfyUi, type ImageProvider } from './images/comfyui';
 import { createLocalGpuImages } from './images/local-gpu';
 import {
@@ -134,6 +135,10 @@ const app = express();
 const supervised = process.env.AGENTIC_DUNGEONS_SUPERVISED === '1' && process.connected;
 app.use('/api/server-control', createServerControl({
     restart: supervised ? () => process.send?.({ type: 'restart' }) : undefined,
+    busy: () => game.busy,
+}));
+app.use('/api/config', createProviderConfigRouter({
+    envPath: resolve('.env'),
     busy: () => game.busy,
 }));
 app.use('/api', game.router);

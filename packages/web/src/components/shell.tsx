@@ -7,9 +7,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, match, useLocation } from '../router';
 import { useApp } from '../store/app';
 import { useSettings } from '../store/settings';
-import { IconAlert, IconBack, IconMap, IconPlus, IconSettings, IconSidebar, IconUsers, IconX } from './icons';
+import { IconAlert, IconBack, IconMap, IconPlus, IconSettings, IconSidebar, IconSparkle, IconUsers, IconX } from './icons';
+import { openProviderWizard, useProviderConfigAvailable } from './ProviderSetup';
 import { openSettings } from './SettingsModal';
-import { Avatar, cx } from './ui';
+import { Avatar, Button, cx } from './ui';
 import './app-shell.css';
 
 function ConnectionStatus() {
@@ -190,6 +191,7 @@ export function PageHeader({ title, subtitle, back, backLabel, actions }: {
 export function StatusBanner() {
     const status = useApp(s => s.status);
     const error = useApp(s => s.statusError);
+    const canConfigure = useProviderConfigAvailable();
     if (error) {
         return (
             <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200 flex gap-2.5">
@@ -200,12 +202,33 @@ export function StatusBanner() {
     if (!status || status.dm.ready) return null;
     return (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-            <div className="flex gap-2.5">
-                <IconAlert size={18} className="shrink-0 mt-0.5 text-amber-300" />
-                <div>
-                    <div className="font-semibold">The Dungeon Master isn't set up yet</div>
-                    <p className="text-amber-100/80 mt-0.5">{status.dm.hint} Put them in <code className="text-amber-200">.env</code> (see <code className="text-amber-200">.env.example</code>) and restart the server. You can still build campaigns and characters.</p>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex gap-2.5 flex-1 min-w-0">
+                    <IconAlert size={18} className="shrink-0 mt-0.5 text-amber-300" />
+                    <div>
+                        <div className="font-semibold">The Dungeon Master isn't set up yet</div>
+                        {canConfigure ? (
+                            <p className="text-amber-100/80 mt-0.5">
+                                Connect a cloud AI provider or a local server right here, or edit <code className="text-amber-200">.env</code> and restart. You can still build campaigns and characters meanwhile.
+                            </p>
+                        ) : (
+                            <p className="text-amber-100/80 mt-0.5">
+                                {status.dm.hint} Put them in <code className="text-amber-200">.env</code> (see <code className="text-amber-200">.env.example</code>) and restart the server. You can still build campaigns and characters.
+                            </p>
+                        )}
+                    </div>
                 </div>
+                {canConfigure && (
+                    <Button
+                        tone="amber"
+                        size="sm"
+                        className="shrink-0 self-start sm:self-center"
+                        onClick={() => openProviderWizard()}
+                    >
+                        <IconSparkle size={14} />
+                        Set up DM model
+                    </Button>
+                )}
             </div>
         </div>
     );
