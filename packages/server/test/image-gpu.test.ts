@@ -127,6 +127,7 @@ describe('Local GPU image server', () => {
             height: 512,
             refCount: 1,
             strength: 0.7,
+            stream: false,
         });
 
         images.close();
@@ -185,6 +186,25 @@ describe('Local GPU image server', () => {
 
         const { images } = make({ port, command: fakeCommand });
         await expect(images.ready()).rejects.toThrow(/IMAGE_GPU_PORT/);
+    });
+
+    it('streams live startup and diffusion step progress via onProgress', async () => {
+        const port = await freePort();
+        const { images } = make({ port, model: 'flux2-klein-9b', command: fakeCommand });
+        const events: Array<{ status: string; step?: number; totalSteps?: number }> = [];
+
+        const png = await images.generate({
+            prompt: 'A tavern lantern',
+            width: 512,
+            height: 512,
+            onProgress: p => events.push(p),
+        });
+        expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        expect(events[0]?.status).toMatch(/Starting flux2-klein-9b/);
+        expect(events).toContainEqual({ status: 'Encoding prompt…', step: undefined, totalSteps: undefined });
+        expect(events).toContainEqual({ status: 'Step 1/4', step: 1, totalSteps: 4 });
+        expect(events).toContainEqual({ status: 'Step 4/4', step: 4, totalSteps: 4 });
+        expect(events).toContainEqual({ status: 'Decoding image…', step: 4, totalSteps: 4 });
     });
 
     it('explains how to fix a missing uv binary', async () => {

@@ -76,9 +76,12 @@ export class PortraitService {
         const { db, store, llm, images, hooks, dir, size, emit } = this.deps;
         let character = db.getCharacter(characterId)!;
 
+        const variants = mode === 'preview' ? [MAIN_VARIANT] : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
+
         // Pin down the full look once (while the LLM is still loaded), so every image is the same person.
         // Fall back to the written description + race/class traits if the model fails, so portraits still paint.
         if (!character.appearance_expanded && llm) {
+            emit({ type: 'portrait_progress', characterId, done: 0, total: variants.length, variant: 'main', status: 'Describing appearance…' });
             try {
                 const expanded = await expandAppearance(llm, character);
                 character = db.updateCharacter(characterId, { appearance_expanded: expanded }) ?? character;
@@ -87,14 +90,27 @@ export class PortraitService {
             }
         }
 
-        const variants = mode === 'preview' ? [MAIN_VARIANT] : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
         const style = pickStyle();
         store.deletePortraits(characterId);
 
         await (this.deps.queue ?? new ImageQueue(images!, hooks)).run(async images => {
             for (const [i, variant] of variants.entries()) {
                 emit({ type: 'portrait_progress', characterId, done: i, total: variants.length, variant: variant.key });
-                const png = await images.generate({ prompt: portraitPrompt(character, variant, style), width: size, height: size });
+                const png = await images.generate({
+                    prompt: portraitPrompt(character, variant, style),
+                    width: size,
+                    height: size,
+                    onProgress: p => emit({
+                        type: 'portrait_progress',
+                        characterId,
+                        done: i,
+                        total: variants.length,
+                        variant: variant.key,
+                        status: p.status,
+                        step: p.step,
+                        totalSteps: p.totalSteps,
+                    }),
+                });
                 const file = variant.key === 'main' ? `portrait-${characterId}.png` : `portrait-${characterId}-${variant.key}.png`;
                 writeFileSync(join(dir, file), png);
                 const filePath = `portraits/${file}`;

@@ -144,6 +144,6 @@ export type ServerMessage =
          */
         segment: number;
     } & NarrationClip)
-    | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string }
+    | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string; status?: string; step?: number; totalSteps?: number }
     | { type: 'portrait_done'; characterId: string; error?: string }
     | { type: 'error'; error: string };

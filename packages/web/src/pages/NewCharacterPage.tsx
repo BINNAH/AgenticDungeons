@@ -97,8 +97,16 @@ function PortraitStep({ character, campaignId, back, onChanged }: {
                         {running ? (
                             <>
                                 <Spinner size={28} className="text-violet-400" />
-                                <span className="text-xs font-medium text-ink">Painting portrait…</span>
-                                <span className="text-[11px] text-dim">This takes a few seconds</span>
+                                <span className="text-xs font-medium text-ink">
+                                    {progress?.step && progress?.totalSteps
+                                        ? `Step ${progress.step}/${progress.totalSteps}`
+                                        : (progress?.status ?? 'Painting portrait…')}
+                                </span>
+                                <span className="text-[11px] text-dim">
+                                    {progress?.step && progress?.totalSteps
+                                        ? `Painting ${progress.variant !== 'done' ? progress.variant : 'portrait'}`
+                                        : 'This takes a few seconds'}
+                                </span>
                             </>
                         ) : (
                             <>

@@ -61,7 +61,19 @@ const server = createServer((req, res) => {
                 height: body.height,
                 refCount: Array.isArray(body.images) ? body.images.length : 0,
                 strength: body.strength ?? null,
+                stream: Boolean(body.stream),
             };
+            if (body.stream) {
+                res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+                res.write(`${JSON.stringify({ type: 'status', status: 'Encoding prompt…' })}\n`);
+                for (let step = 1; step <= 4; step++) {
+                    res.write(`${JSON.stringify({ type: 'step', step, total: 4, status: `Step ${step}/4` })}\n`);
+                }
+                res.write(`${JSON.stringify({ type: 'status', step: 4, total: 4, status: 'Decoding image…' })}\n`);
+                res.write(`${JSON.stringify({ type: 'done', image: TINY_PNG.toString('base64') })}\n`);
+                res.end();
+                return;
+            }
             res.writeHead(200, { 'Content-Type': 'image/png' });
             res.end(TINY_PNG);
         });

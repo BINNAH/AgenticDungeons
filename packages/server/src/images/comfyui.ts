@@ -13,6 +13,15 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomInt, randomUUID } from 'node:crypto';
 
+export interface ImageProgress {
+    /** Human-readable backend status (e.g. "Loading flux2-klein-9b…", "Step 2/4", "Decoding image…"). */
+    status: string;
+    /** Optional 1-based current diffusion step. */
+    step?: number;
+    /** Optional total diffusion steps for the current image. */
+    totalSteps?: number;
+}
+
 export interface ImageRequest {
     prompt: string;
     negative?: string;
@@ -23,6 +32,8 @@ export interface ImageRequest {
     images?: Buffer[];
     /** Transformation strength (0–1) for img2img pipelines that use it. */
     strength?: number;
+    /** Optional live status/step updates while this image is being prepared or painted. */
+    onProgress?: (progress: ImageProgress) => void;
 }
 
 export interface ImageProvider {

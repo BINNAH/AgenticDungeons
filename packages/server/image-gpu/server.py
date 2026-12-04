@@ -24,11 +24,14 @@ import base64
 import gc
 import inspect
 import io
+import json
 import os
+import queue
 import sys
 import threading
 import time
 import warnings
+from collections.abc import Callable, Iterator
 from typing import Any
 
 for _stream in (sys.stdout, sys.stderr):
@@ -43,7 +46,7 @@ import diffusers
 import torch
 import uvicorn
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from huggingface_hub import snapshot_download
 from PIL import Image
 from pydantic import BaseModel
@@ -334,7 +337,10 @@ def decode_reference_images(encoded: list[str], width: int, height: int) -> list
     return out
 
 
-def run_generation(req: "GenerateRequest") -> bytes:
+def run_generation(
+    req: "GenerateRequest",
+    emit: Callable[[dict[str, Any]], None] | None = None,
+) -> bytes:
     assert pipe is not None
     width = round_dim(req.width)
     height = round_dim(req.height)
@@ -344,8 +350,16 @@ def run_generation(req: "GenerateRequest") -> bytes:
 
     ref_images = decode_reference_images(req.images, width, height) if req.images else []
 
+    if emit is not None and lock.locked():
+        emit({"type": "status", "status": "Waiting for GPU…"})
+
     with lock, torch.inference_mode():
+        if emit is not None and device == "cuda" and offload_mode == "none" and not on_gpu:
+            emit({"type": "status", "status": "Loading model onto GPU…"})
         ensure_on_device()
+        if emit is not None:
+            emit({"type": "status", "status": "Encoding prompt…"})
+
         gen_device = "cuda" if device == "cuda" and offload_mode == "none" else "cpu"
         generator = torch.Generator(device=gen_device).manual_seed(req.seed) if req.seed is not None else None
 
@@ -379,6 +393,16 @@ def run_generation(req: "GenerateRequest") -> bytes:
         if req.negative and guidance > 0.0 and "negative_prompt" in sig.parameters:
             kwargs["negative_prompt"] = req.negative
 
+        if emit is not None and "callback_on_step_end" in sig.parameters:
+            def on_step_end(_pipe: Any, step_index: int, _timestep: Any, callback_kwargs: dict[str, Any]) -> dict[str, Any]:
+                step_num = step_index + 1
+                emit({"type": "step", "step": step_num, "total": steps, "status": f"Step {step_num}/{steps}"})
+                if step_num >= steps:
+                    emit({"type": "status", "step": steps, "total": steps, "status": "Decoding image…"})
+                return callback_kwargs
+
+            kwargs["callback_on_step_end"] = on_step_end
+
         # Filter to accepted kwargs in case of minor diffusers version differences.
         if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
             kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
@@ -403,6 +427,7 @@ class GenerateRequest(BaseModel):
     guidance_scale: float | None = None
     images: list[str] | None = None
     strength: float | None = None
+    stream: bool = False
 
 
 @app.post("/generate")
@@ -413,6 +438,33 @@ def generate(req: GenerateRequest):
     steps = req.steps if req.steps is not None else int(model_spec["steps"])
     say(f"[image-gpu] painting {req.width}x{req.height} {mode} ({steps} steps, {model_spec['alias']})...")
     started = time.perf_counter()
+
+    if req.stream:
+        events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                png = run_generation(req, emit=events.put)
+                elapsed = time.perf_counter() - started
+                say(f"[image-gpu] painted {req.width}x{req.height} {mode} in {elapsed:.2f}s ({model_spec['alias']})")
+                events.put({"type": "done", "image": base64.b64encode(png).decode("ascii")})
+            except Exception as err:
+                say(f"[image-gpu] generation error: {err}")
+                events.put({"type": "error", "error": str(err)})
+            finally:
+                events.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def body() -> Iterator[bytes]:
+            while True:
+                item = events.get()
+                if item is None:
+                    break
+                yield (json.dumps(item) + "\n").encode("utf-8")
+
+        return StreamingResponse(body(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
     try:
         png = run_generation(req)
     except Exception as err:

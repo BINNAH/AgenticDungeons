@@ -10,7 +10,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import type { ImageProvider, ImageRequest } from './comfyui';
+import type { ImageProgress, ImageProvider, ImageRequest } from './comfyui';
 
 /** The Python project: server.py, pyproject.toml, uv.lock. */
 export const IMAGE_GPU_DIR = fileURLToPath(new URL('../../image-gpu', import.meta.url));
@@ -101,9 +101,31 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
     let readyDone = false;
     let closed = false;
     let editCapable = /klein|flux\.?2/i.test(model);
+    let startupStatus = `Starting ${model}…`;
+    const startupListeners = new Set<(progress: ImageProgress) => void>();
+
+    function updateStartupStatus(status: string): void {
+        if (status === startupStatus) return;
+        startupStatus = status;
+        for (const listener of startupListeners) listener({ status });
+    }
+
+    function parseStartupStatus(line: string): string | null {
+        const dlProgress = /(\d+\.\d+\s*\/\s*\d+\.\d+\s*GB\s*\(\d+%\))/i.exec(line);
+        if (dlProgress) return `Downloading ${model} (${dlProgress[1]})…`;
+        if (/\[image-gpu\]\s+downloading\b/i.test(line)) return `Downloading ${model}…`;
+        if (/\[image-gpu\]\s+download complete\b/i.test(line)) return `Loading ${model} weights…`;
+        if (/\[image-gpu\]\s+loading\b/i.test(line)) return `Loading ${model}…`;
+        const loadWeights = /Loading weights:\s*(\d+)%/i.exec(line);
+        if (loadWeights) return `Loading ${model} weights (${loadWeights[1]}%)…`;
+        const loadPipe = /Loading pipeline components.*?:\s*(\d+)%/i.exec(line);
+        if (loadPipe) return `Loading ${model} (${loadPipe[1]}%)…`;
+        return null;
+    }
 
     async function launch(): Promise<'gpu'> {
         if (closed) throw new Error('local image server was closed while starting.');
+        updateStartupStatus(`Starting ${model}…`);
         const existing = await probe(baseUrl);
         if (existing === 'other') {
             throw new Error(`port ${port} is taken by another program. Set IMAGE_GPU_PORT to a free port.`);
@@ -131,6 +153,8 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
                 if (!line.trim() || NOISE.test(line)) continue;
                 tail.push(line);
                 if (tail.length > 12) tail.shift();
+                const parsed = parseStartupStatus(line);
+                if (parsed && !readyDone) updateStartupStatus(parsed);
                 log(line.startsWith('[image-gpu]') ? line : `[image-gpu] ${line}`);
             }
         };
@@ -184,7 +208,52 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
         return starting;
     }
 
+    async function readStreamedImage(res: Response, onProgress: (p: ImageProgress) => void): Promise<Buffer> {
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error('Local GPU image stream had no body.');
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let imageBase64: string | null = null;
+
+        const handleLine = (raw: string) => {
+            const line = raw.trim();
+            if (!line) return;
+            const event = JSON.parse(line) as { type?: string; status?: string; step?: number; total?: number; image?: string; error?: string };
+            if (event.type === 'error') {
+                throw new Error(`Local GPU image generation failed: ${event.error ?? 'unknown error'}`);
+            }
+            if (event.type === 'done' && typeof event.image === 'string') {
+                imageBase64 = event.image;
+                return;
+            }
+            if ((event.type === 'step' || event.type === 'status') && event.status) {
+                onProgress({ status: event.status, step: event.step, totalSteps: event.total });
+            }
+        };
+
+        try {
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let nl: number;
+                while ((nl = buffer.indexOf('\n')) >= 0) {
+                    const line = buffer.slice(0, nl);
+                    buffer = buffer.slice(nl + 1);
+                    handleLine(line);
+                }
+            }
+            buffer += decoder.decode();
+            if (buffer.trim()) handleLine(buffer);
+        } finally {
+            reader.releaseLock();
+        }
+        if (!imageBase64) throw new Error('Local GPU image stream ended without an image.');
+        return Buffer.from(imageBase64, 'base64');
+    }
+
     async function requestImage(req: ImageRequest): Promise<Buffer> {
+        const wantStream = Boolean(req.onProgress);
         const res = await fetch(`${baseUrl}/generate`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -196,6 +265,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
                 seed: req.seed,
                 images: req.images?.map(buf => buf.toString('base64')),
                 strength: req.strength,
+                stream: wantStream,
             }),
             signal: AbortSignal.timeout(timeoutMs),
         });
@@ -203,7 +273,30 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
             const errBody = await res.json().catch(() => null) as { error?: string } | null;
             throw new Error(`Local GPU image generation failed: ${errBody?.error ?? `HTTP ${res.status}`}`);
         }
+        const contentType = res.headers.get('content-type') ?? '';
+        if (wantStream && contentType.includes('ndjson')) {
+            return readStreamedImage(res, req.onProgress!);
+        }
         return Buffer.from(await res.arrayBuffer());
+    }
+
+    async function waitUntilReady(onProgress?: (p: ImageProgress) => void): Promise<void> {
+        if (readyDone) {
+            await ensure();
+            return;
+        }
+        log(`[image-gpu] waiting for ${model} server to finish starting...`);
+        if (!onProgress) {
+            await ensure();
+            return;
+        }
+        onProgress({ status: startupStatus });
+        startupListeners.add(onProgress);
+        try {
+            await ensure();
+        } finally {
+            startupListeners.delete(onProgress);
+        }
     }
 
     function isConnectionError(err: unknown): boolean {
@@ -219,8 +312,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
         ready: ensure,
 
         async generate(req) {
-            if (!readyDone) log(`[image-gpu] waiting for ${model} server to finish starting...`);
-            await ensure();
+            await waitUntilReady(req.onProgress);
             try {
                 return await requestImage(req);
             } catch (err) {
@@ -228,7 +320,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
                 log('[image-gpu] lost the image server; restarting it');
                 starting = null;
                 readyDone = false;
-                await ensure();
+                await waitUntilReady(req.onProgress);
                 return requestImage(req);
             }
         },

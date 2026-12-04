@@ -15,6 +15,15 @@ export interface Toast {
     tone: 'error' | 'info' | 'success';
 }
 
+export interface PortraitProgress {
+    done: number;
+    total: number;
+    variant: string;
+    status?: string;
+    step?: number;
+    totalSteps?: number;
+}
+
 interface AppState {
     status: ServerStatus | null;
     statusError: string | null;
@@ -27,7 +36,7 @@ interface AppState {
     campaigns: CampaignListItem[] | null;
     campaignsError: string | null;
     /** characterId → progress of a running portrait batch. */
-    portraits: Record<string, { done: number; total: number; variant: string }>;
+    portraits: Record<string, PortraitProgress>;
     /** characterId → last portrait generation error (cleared when a new run starts or succeeds). */
     portraitErrors: Record<string, string>;
     /** Bumped when a character changes anywhere, so open screens can reload it. */
@@ -58,7 +67,17 @@ export const useApp = create<AppState>((set, get) => {
                 set(s => {
                     const { [msg.characterId]: _, ...restErrors } = s.portraitErrors;
                     return {
-                        portraits: { ...s.portraits, [msg.characterId]: { done: msg.done, total: msg.total, variant: msg.variant } },
+                        portraits: {
+                            ...s.portraits,
+                            [msg.characterId]: {
+                                done: msg.done,
+                                total: msg.total,
+                                variant: msg.variant,
+                                status: msg.status,
+                                step: msg.step,
+                                totalSteps: msg.totalSteps,
+                            },
+                        },
                         portraitErrors: restErrors,
                     };
                 });

@@ -10,9 +10,44 @@ import { createPortal } from 'react-dom';
 import { api } from '../../lib/api';
 import { suggestAppearance } from '../../lib/appearance';
 import type { CharacterView, PortraitInfo } from '../../lib/types';
-import { attempt, useApp } from '../../store/app';
+import { attempt, useApp, type PortraitProgress } from '../../store/app';
 import { IconDice, IconImage, IconSparkle, IconX } from '../icons';
 import { Button, cx, inputClass } from '../ui';
+
+const STANDALONE_STATUS = /^(?:Starting|Downloading|Loading|Describing|Waiting)\b/i;
+
+export function describePortraitProgress(progress: PortraitProgress | undefined): {
+    label: string;
+    counter: string | null;
+    percent: number;
+} {
+    if (!progress) return { label: 'Painting portrait…', counter: null, percent: 6 };
+    const variant = progress.variant && progress.variant !== 'done' ? progress.variant : 'portrait';
+    const hasSteps = Boolean(progress.step && progress.totalSteps);
+    const stepText = hasSteps ? `Step ${progress.step}/${progress.totalSteps}` : null;
+    const isStepOnlyStatus = progress.status ? /^Step\s+\d/i.test(progress.status) : false;
+
+    let label: string;
+    if (progress.variant === 'done') {
+        label = 'Finishing portrait…';
+    } else if (progress.status && STANDALONE_STATUS.test(progress.status)) {
+        label = progress.status;
+    } else if (progress.status && !isStepOnlyStatus) {
+        label = `Painting ${variant} · ${progress.status}`;
+    } else if (stepText && progress.total > 1) {
+        label = `Painting ${variant} · ${stepText}`;
+    } else {
+        label = `Painting ${variant}…`;
+    }
+
+    const counter = progress.total === 1 && stepText
+        ? stepText
+        : `${progress.done}/${progress.total}`;
+
+    const sub = hasSteps ? Math.min(1, progress.step! / progress.totalSteps!) : 0;
+    const percent = Math.max(6, Math.min(100, ((progress.done + sub) / Math.max(1, progress.total)) * 100));
+    return { label, counter, percent };
+}
 
 export function Lightbox({ images, start, onClose }: { images: PortraitInfo[]; start: number; onClose: () => void }) {
     const [i, setI] = useState(start);
@@ -164,18 +199,21 @@ export function PortraitStudio({ character, onSaved }: { character: CharacterVie
                             <IconSparkle size={14} /> Full set
                         </Button>
                     </div>
-                    {running && (
-                        <div className="rounded-lg bg-surface2 px-3 py-2">
-                            <div className="flex justify-between text-[11px] text-dim mb-1">
-                                <span>Painting {progress?.variant && progress.variant !== 'done' ? progress.variant : 'portrait'}…</span>
-                                {progress && <span>{progress.done}/{progress.total}</span>}
+                    {running && (() => {
+                        const view = describePortraitProgress(progress);
+                        return (
+                            <div className="rounded-lg bg-surface2 px-3 py-2">
+                                <div className="flex justify-between gap-2 text-[11px] text-dim mb-1">
+                                    <span className="truncate">{view.label}</span>
+                                    {view.counter && <span className="shrink-0 tabular-nums">{view.counter}</span>}
+                                </div>
+                                <div className="h-1.5 rounded-full bg-bg overflow-hidden">
+                                    <div className="h-full bg-violet-400/70 rounded-full transition-all duration-300"
+                                        style={{ width: `${view.percent}%` }} />
+                                </div>
                             </div>
-                            <div className="h-1.5 rounded-full bg-bg overflow-hidden">
-                                <div className="h-full bg-violet-400/70 rounded-full transition-all duration-700"
-                                    style={{ width: `${progress ? Math.max(6, (progress.done / Math.max(1, progress.total)) * 100) : 6}%` }} />
-                            </div>
-                        </div>
-                    )}
+                        );
+                    })()}
                 </>
             ) : (
                 <p className="text-[11px] text-dim">{status && !status.images.enabled ? status.images.hint : 'Checking portrait support…'}</p>
