@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { IconX } from '../components/icons';
-import { IconButton } from '../components/ui';
+import { cx, IconButton } from '../components/ui';
 
-/** A shared home for table details, character sheets, and future session tools. */
-export function SessionPanel({ id, title, onClose, actions, children }: {
-    id: string; title: string; onClose: () => void; actions?: ReactNode; children: ReactNode;
+/** A shared home for scene details, maps, quests, notes, battles, and character sheets. */
+export function SessionPanel({ id, title, eyebrow = 'Session', wide = false, onClose, actions, children }: {
+    id: string; title: string; eyebrow?: string; wide?: boolean; onClose: () => void; actions?: ReactNode; children: ReactNode;
 }) {
     const heading = useRef<HTMLHeadingElement>(null);
     // The heading starts outside the workspace while the panel opens.
@@ -20,10 +20,10 @@ export function SessionPanel({ id, title, onClose, actions, children }: {
         return () => window.removeEventListener('keydown', keydown);
     }, [onClose]);
 
-    return <aside id={id} className="session-panel" aria-labelledby={`${id}-title`}>
+    return <aside id={id} className={cx('session-panel', wide && 'is-wide')} aria-labelledby={`${id}-title`}>
         <header className="session-panel-header">
             <div className="flex-1 min-w-0">
-                <div className="text-[10px] uppercase tracking-wider text-dim">At the table</div>
+                <div className="text-[10px] uppercase tracking-wider text-dim">{eyebrow}</div>
                 <h2 ref={heading} id={`${id}-title`} tabIndex={-1} className="font-display text-lg text-ink truncate">{title}</h2>
             </div>
             {actions}

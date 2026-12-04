@@ -1,30 +1,43 @@
 /**
- * The party lives in the sidebar; character sheets and scene details open on demand.
+ * The party lives in the sidebar; scene, map, quests, notes, battles, and character sheets open on demand.
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { IconBack, IconScroll, IconUser, IconUsers } from '../components/icons';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { IconBack, IconCompass, IconMap, IconNote, IconScroll, IconSword, IconUser } from '../components/icons';
 import { openSettings } from '../components/SettingsModal';
 import { AppShell } from '../components/shell';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
 import { Button, IconButton } from '../components/ui';
-import { QuestPanel } from '../play/QuestPanel';
-import { SessionPanel } from '../play/SessionPanel';
-import { TablePanel } from '../play/TablePanel';
+import { BattlesPanel } from '../play/BattlesPanel';
+import { completedEncounters } from '../play/encounters';
+import { MapPanel } from '../play/MapPanel';
+import { NotesPanel } from '../play/NotesPanel';
 import { PlaySurface, type SessionPanelItem } from '../play/PlaySurface';
+import { QuestPanel } from '../play/QuestPanel';
+import { ScenePanel } from '../play/ScenePanel';
+import { SessionPanel } from '../play/SessionPanel';
 import { Link, navigate } from '../router';
 import { useApp } from '../store/app';
 import { myCharacterIds, usePlay } from '../store/play';
 
-type Panel = { kind: 'table' } | { kind: 'quests' } | { kind: 'character'; characterId: string };
+type Panel =
+    | { kind: 'scene' }
+    | { kind: 'map' }
+    | { kind: 'quests' }
+    | { kind: 'notes' }
+    | { kind: 'battles' }
+    | { kind: 'character'; characterId: string };
 
 export function PlayPage({ sessionId }: { sessionId: string }) {
     const open = usePlay(s => s.open);
     const close = usePlay(s => s.close);
     const loadError = usePlay(s => s.loadError);
+    const loading = usePlay(s => s.loading);
     const campaignId = usePlay(s => s.campaignId);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const gameState = usePlay(s => s.gameState);
+    const scene = usePlay(s => s.scene);
+    const items = usePlay(s => s.items);
     const dyingPCs = gameState?.dyingPCs;
     const notice = usePlay(s => s.notice);
     const dismissNotice = usePlay(s => s.dismissNotice);
@@ -54,20 +67,42 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
     const myIds = myCharacterIds(players);
     const mine = party.find(c => myIds.includes(c.id));
     const openCharacter = (id: string) => setPanel({ kind: 'character', characterId: id });
-    const showingTable = panel?.kind === 'table';
+    const showingScene = panel?.kind === 'scene';
+    const showingMap = panel?.kind === 'map';
     const showingQuests = panel?.kind === 'quests';
+    const showingNotes = panel?.kind === 'notes';
+    const showingBattles = panel?.kind === 'battles';
+
     const activeQuestCount = (gameState?.quests ?? []).filter(q => q.status === 'active').length;
+    const dmNotesCount = gameState?.notes?.length ?? 0;
+    const battleCount = useMemo(() => {
+        const past = loading ? 0 : completedEncounters(items).length;
+        return past + (gameState?.combat?.active ? 1 : 0);
+    }, [items, loading, gameState?.combat?.active]);
+
     const panelItems: SessionPanelItem[] = [
         {
-            id: 'table',
-            label: 'Table',
-            icon: <IconUsers size={17} />,
-            active: showingTable,
+            id: 'scene',
+            label: 'Scene',
+            icon: <IconCompass size={17} />,
+            active: showingScene,
             controlsId: panelId,
-            ariaLabel: showingTable ? 'Close table details' : 'Open table details',
+            ariaLabel: showingScene ? 'Close current scene' : 'Open current scene',
             onSelect: button => {
                 launcher.current = button;
-                if (showingTable) closePanel(); else setPanel({ kind: 'table' });
+                if (showingScene) closePanel(); else setPanel({ kind: 'scene' });
+            },
+        },
+        {
+            id: 'map',
+            label: 'Map',
+            icon: <IconMap size={17} />,
+            active: showingMap,
+            controlsId: panelId,
+            ariaLabel: showingMap ? 'Close adventure map' : 'Open adventure map',
+            onSelect: button => {
+                launcher.current = button;
+                if (showingMap) closePanel(); else setPanel({ kind: 'map' });
             },
         },
         {
@@ -83,6 +118,36 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
             onSelect: button => {
                 launcher.current = button;
                 if (showingQuests) closePanel(); else setPanel({ kind: 'quests' });
+            },
+        },
+        {
+            id: 'notes',
+            label: 'Notes',
+            icon: <IconNote size={17} />,
+            badge: dmNotesCount,
+            active: showingNotes,
+            controlsId: panelId,
+            ariaLabel: showingNotes
+                ? 'Close notes'
+                : dmNotesCount > 0 ? `Open notes (${dmNotesCount} tracked)` : 'Open notes',
+            onSelect: button => {
+                launcher.current = button;
+                if (showingNotes) closePanel(); else setPanel({ kind: 'notes' });
+            },
+        },
+        {
+            id: 'battles',
+            label: 'Battles',
+            icon: <IconSword size={17} />,
+            badge: battleCount,
+            active: showingBattles,
+            controlsId: panelId,
+            ariaLabel: showingBattles
+                ? 'Close battles log'
+                : battleCount > 0 ? `Open battles log (${battleCount})` : 'Open battles log',
+            onSelect: button => {
+                launcher.current = button;
+                if (showingBattles) closePanel(); else setPanel({ kind: 'battles' });
             },
         },
         ...((mine || character) ? [{
@@ -110,6 +175,18 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
         );
     }
 
+    const panelMeta = character
+        ? { title: character.name, eyebrow: 'Character sheet' }
+        : showingMap
+            ? { title: 'Map', eyebrow: 'Adventure map' }
+            : showingQuests
+                ? { title: 'Quests', eyebrow: 'Quest log' }
+                : showingNotes
+                    ? { title: 'Notes', eyebrow: 'Session notes' }
+                    : showingBattles
+                        ? { title: 'Battles', eyebrow: 'Combat log' }
+                        : { title: scene?.location.name ?? 'Scene', eyebrow: 'Current scene' };
+
     return (
         <div className="h-dvh flex flex-col overflow-hidden">
             <PlaySurface key={sessionId} sessionId={sessionId} onOpenSettings={() => openSettings()} panelItems={panelItems} onClosePanel={dismissPanel}
@@ -117,15 +194,40 @@ export function PlayPage({ sessionId }: { sessionId: string }) {
                     launcher.current = button;
                     if (character?.id === id) closePanel(); else openCharacter(id);
                 } }}
-                panel={panel && <SessionPanel id={panelId} title={character?.name ?? (showingQuests ? 'Quests' : 'Your table')} onClose={closePanel}
-                    actions={character && <>
-                        <IconButton label="Back to table details" onClick={() => setPanel({ kind: 'table' })}><IconBack size={16} /></IconButton>
-                        <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
-                    </>}>
-                    {character ? <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
-                        : showingQuests ? <div className="p-3"><QuestPanel /></div>
-                            : <div className="p-3"><TablePanel onOpenCharacter={openCharacter} /></div>}
-                </SessionPanel>} />
+                panel={panel ? ({ encounters, openEncounter, openLiveBattle }) => (
+                    <SessionPanel
+                        id={panelId}
+                        title={panelMeta.title}
+                        eyebrow={panelMeta.eyebrow}
+                        wide={showingMap}
+                        onClose={closePanel}
+                        actions={character && <>
+                            <IconButton label="Back to scene" onClick={() => setPanel({ kind: 'scene' })}><IconBack size={16} /></IconButton>
+                            <Link to={`/characters/${character.id}`} className="text-xs text-accent hover:underline px-2">Edit</Link>
+                        </>}
+                    >
+                        {character ? (
+                            <CharacterSheet character={character} dying={dyingPCs?.[character.id]} gameState={gameState} campaignId={campaignId} />
+                        ) : showingMap ? (
+                            <div className="p-3"><MapPanel onOpenNotes={() => setPanel({ kind: 'notes' })} /></div>
+                        ) : showingQuests ? (
+                            <div className="p-3"><QuestPanel /></div>
+                        ) : showingNotes ? (
+                            <div className="p-3"><NotesPanel /></div>
+                        ) : showingBattles ? (
+                            <div className="p-3"><BattlesPanel encounters={encounters} onOpenEncounter={openEncounter} onOpenLiveBattle={openLiveBattle} /></div>
+                        ) : (
+                            <div className="p-3">
+                                <ScenePanel
+                                    onOpenMap={() => setPanel({ kind: 'map' })}
+                                    onOpenNotes={() => setPanel({ kind: 'notes' })}
+                                    onOpenLiveBattle={openLiveBattle}
+                                />
+                            </div>
+                        )}
+                    </SessionPanel>
+                ) : null}
+            />
         </div>
     );
 }

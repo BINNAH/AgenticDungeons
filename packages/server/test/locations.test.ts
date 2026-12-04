@@ -264,4 +264,80 @@ describe('campaign portraits and start location', () => {
         ]);
         expect(scene?.portraits?.['elder maren']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp');
     });
+
+    it('builds a fog-of-war map with explored places, direct frontier exits, lingering hostiles, and quest markers', () => {
+        const atMillhaven: GameState = {
+            combat: null,
+            enemies: [],
+            templateId: T,
+            currentLocationId: 'millhaven',
+            visitedLocations: ['millhaven'],
+            quests: [{
+                id: 'clear_the_cave',
+                templateQuestId: 'clear_the_cave',
+                name: 'Clear the Goblin Cave',
+                description: 'Clear the cave.',
+                status: 'active',
+                giverNpcId: 'elder_maren',
+                giver: 'Elder Maren',
+                objectives: [
+                    { id: 'reach_cave', description: 'Find the cave', done: false },
+                    { id: 'return_to_maren', description: 'Return to Maren', done: false },
+                ],
+                acceptedAt: 1,
+                updatedAt: 1,
+            }],
+        };
+        const initialMap = describeScene(atMillhaven, undefined, assetUrl)?.map;
+        expect(initialMap?.totalLocations).toBe(5);
+        expect(initialMap?.locations.map(l => [l.id, l.visited])).toEqual([
+            ['millhaven', true],
+            ['forest_trail', false],
+        ]);
+        expect(initialMap?.edges).toEqual([['millhaven', 'forest_trail']]);
+        // Unvisited frontier exits never reveal room details or spoilers beyond name.
+        const frontier = initialMap?.locations.find(l => l.id === 'forest_trail');
+        expect(frontier).toEqual({ id: 'forest_trail', name: 'Forest Trail', visited: false });
+        // Rooms beyond the frontier stay completely hidden.
+        expect(initialMap?.locations.find(l => l.id === 'cave_entrance')).toBeUndefined();
+
+        // Exploring to the trail reveals Cave Entrance as a frontier exit with its active quest marker,
+        // and lingering hostiles left behind in visited rooms are surfaced on the map.
+        const onTrail: GameState = {
+            ...atMillhaven,
+            currentLocationId: 'forest_trail',
+            visitedLocations: ['millhaven', 'forest_trail'],
+            enemiesByLocation: {
+                millhaven: [{ id: 'e1', name: 'Stray Goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25 }],
+            },
+        };
+        const trailMap = describeScene(onTrail, undefined, assetUrl)?.map;
+        expect(trailMap?.locations.map(l => [l.id, l.visited])).toEqual([
+            ['millhaven', true],
+            ['forest_trail', true],
+            ['cave_entrance', false],
+        ]);
+        expect(trailMap?.locations.find(l => l.id === 'millhaven')?.enemyCount).toBe(1);
+        expect(trailMap?.locations.find(l => l.id === 'cave_entrance')).toEqual({
+            id: 'cave_entrance',
+            name: 'Cave Entrance',
+            visited: false,
+            questMarkers: ['Clear the Goblin Cave'],
+        });
+
+        // Once all exploration/kill objectives are done and only the turn-in talk objective remains,
+        // the quest giver's town lights up with the quest marker.
+        const readyToTurnIn: GameState = {
+            ...onTrail,
+            quests: [{
+                ...atMillhaven.quests![0],
+                objectives: [
+                    { id: 'reach_cave', description: 'Find the cave', done: true },
+                    { id: 'return_to_maren', description: 'Return to Maren', done: false },
+                ],
+            }],
+        };
+        const turnInMap = describeScene(readyToTurnIn, undefined, assetUrl)?.map;
+        expect(turnInMap?.locations.find(l => l.id === 'millhaven')?.questMarkers).toEqual(['Clear the Goblin Cave']);
+    });
 });

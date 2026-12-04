@@ -22,6 +22,7 @@
 /* Grow the left panel's layout space as it enters, keeping its contents at full width. */
 @keyframes session-panel-open { from { margin-left: calc(-1 * var(--session-panel-width)); } to { margin-left: 0; } }
 .session-panel { --session-panel-width: clamp(320px, 34cqw, 440px); flex: 0 0 var(--session-panel-width); display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--color-line); background: var(--color-bg); animation: session-panel-open .2s ease-out; }
+.session-panel.is-wide { --session-panel-width: clamp(380px, 44cqw, 560px); }
 .session-panel-header { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 64px; padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-surface); }
 .session-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .play-workspace.is-battle .play-story { flex: 0 0 clamp(320px, 36cqw, 440px); border-left: 1px solid var(--color-line); background: var(--color-bg); }
@@ -88,7 +89,6 @@
 .session-context > div > span { display: block; height: 100%; }
 .session-menu-launcher, .session-sidebar-close, .session-sidebar-backdrop, .session-bottom-bar { display: none; }
 @media (min-width: 641px) {
-    .session-table-party { display: none; }
     .session-sidebar.is-collapsed { width: 56px; flex-basis: 56px; padding-inline: 8px; }
     .session-sidebar.is-collapsed .session-sidebar-label { display: none; }
     .session-sidebar.is-collapsed .session-sidebar-campaign,
@@ -111,8 +111,9 @@
     .session-panel { animation: fade-in .15s ease-out; }
     .session-panel-header { padding-left: 56px; }
     .play-main:has(.session-bottom-bar) .play-composer { padding-bottom: 0.5rem; }
-    .session-bottom-bar { display: flex; flex-shrink: 0; align-items: stretch; justify-content: space-around; gap: 4px; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--color-line); background: #121215; }
-    .session-bottom-tab { position: relative; flex: 1; max-width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 46px; padding: 4px 6px; border: 0; border-radius: 10px; color: var(--color-dim); font-size: 11px; font-weight: 500; line-height: 1.1; touch-action: manipulation; transition: background .15s, color .15s; }
+    .session-bottom-bar { display: flex; flex-shrink: 0; align-items: stretch; justify-content: flex-start; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--color-line); background: #121215; }
+    .session-bottom-bar::-webkit-scrollbar { display: none; }
+    .session-bottom-tab { position: relative; flex: 1 0 54px; max-width: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 46px; padding: 4px 4px; border: 0; border-radius: 10px; color: var(--color-dim); font-size: 10px; font-weight: 500; line-height: 1.1; white-space: nowrap; touch-action: manipulation; transition: background .15s, color .15s; }
     .session-bottom-tab:hover { color: var(--color-ink); }
     .session-bottom-tab[aria-current="page"] { background: #263c51; color: #c4e6ff; }
     .session-bottom-dot { position: absolute; top: 6px; right: calc(50% - 14px); width: 7px; height: 7px; border-radius: 999px; background: var(--color-gold); }

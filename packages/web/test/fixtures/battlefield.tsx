@@ -7,10 +7,10 @@ import { StrictMode, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { create } from 'zustand';
 import '../../src/index.css';
-import { IconUser, IconUsers } from '../../src/components/icons';
+import { IconCompass, IconUser } from '../../src/components/icons';
 import { PlaySurface } from '../../src/play/PlaySurface';
+import { ScenePanel } from '../../src/play/ScenePanel';
 import { SessionPanel } from '../../src/play/SessionPanel';
-import { TablePanel } from '../../src/play/TablePanel';
 import { CharacterSheet } from '../../src/components/sheet/CharacterSheet';
 import { applyBattleEvents, battleFromTable } from '../../src/components/combat/battle';
 import type { CombatEvent, GameState, InitiativePrompt, PartyMember } from '../../src/lib/types';
@@ -156,11 +156,11 @@ function Fixture() {
             onClick={() => usePlay.getState().rollInitiative(ready.id, 'Seren')}>Simulate Seren’s roll on another device</button></div>}
         <PlaySurface sessionId="battlefield-fixture" onClosePanel={closePanel}
             panelItems={[
-                { id: 'table', label: 'Table', icon: <IconUsers size={17} />, active: panel === 'table', controlsId: 'fixture-panel', ariaLabel: 'Toggle table', onSelect: () => setPanel(panel === 'table' ? null : 'table') },
+                { id: 'scene', label: 'Scene', icon: <IconCompass size={17} />, active: panel === 'scene', controlsId: 'fixture-panel', ariaLabel: 'Toggle scene', onSelect: () => setPanel(panel === 'scene' ? null : 'scene') },
                 { id: 'character', label: 'Character', icon: <IconUser size={17} />, active: !!character, controlsId: 'fixture-panel', ariaLabel: 'Toggle character', onSelect: () => setPanel(character ? null : 'Aria') },
             ]}
-            panel={panel && <SessionPanel id="fixture-panel" title={character?.name ?? 'Your table'} onClose={closePanel}>
-                {character ? <CharacterSheet character={character} /> : <div className="p-3"><TablePanel onOpenCharacter={setPanel} /></div>}
+            panel={panel && <SessionPanel id="fixture-panel" title={character?.name ?? 'Scene'} onClose={closePanel}>
+                {character ? <CharacterSheet character={character} /> : <div className="p-3"><ScenePanel /></div>}
             </SessionPanel>} />
         <output className="shrink-0 text-[10px] text-dim px-2" aria-label="Playback diagnostics">HP updates: {diagnostics.hpUpdates} · Completed: {diagnostics.completions} · Impact: {diagnostics.lastImpact}</output>
     </div>;

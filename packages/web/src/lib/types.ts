@@ -4,17 +4,21 @@
  * so the client can't drift from what the server sends.
  */
 import type {
-    AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState,
-    LevelUpSummary, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus, SrdArmor, SrdSpell, SrdWeapon,
+    AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState, GroundItem,
+    LevelUpSummary, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus, SceneNote, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
 import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
 
+export type SceneMapView = NonNullable<SceneView['map']>;
+export type SceneMapLocation = SceneMapView['locations'][number];
+export type SceneNpcView = SceneView['npcs'][number];
+
 export type {
     AllyChattiness, ArenaBackground,
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
-    GameState, InitiativePrompt, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
-    ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
+    GameState, GroundItem, InitiativePrompt, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
+    SceneNote, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice,
 };
 
 /** Characters as the REST API returns them: with a ready-to-use portrait URL. */

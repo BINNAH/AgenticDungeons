@@ -13,9 +13,19 @@ import './play-surface.css';
 
 export type { SessionPanelItem };
 
-/** Battle takes the stage while story, table, and character share one side panel. */
+export interface PlaySurfacePanelContext {
+    encounters: Encounter[];
+    openEncounter: (encounter: Encounter) => void;
+    openLiveBattle?: () => void;
+}
+
+/** Battle takes the stage while story, scene, map, quests, notes, battles, and character share one side panel. */
 export function PlaySurface({ sessionId, panel, panelItems, characterNavigation, onOpenSettings, onClosePanel }: {
-    sessionId: string; panel?: ReactNode; panelItems?: SessionPanelItem[]; onOpenSettings?: () => void; onClosePanel?: () => void;
+    sessionId: string;
+    panel?: ReactNode | ((ctx: PlaySurfacePanelContext) => ReactNode);
+    panelItems?: SessionPanelItem[];
+    onOpenSettings?: () => void;
+    onClosePanel?: () => void;
     characterNavigation?: SessionCharacterNavigation;
 }) {
     const loading = usePlay(s => s.loading);
@@ -73,13 +83,17 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         });
     };
     const openLiveBattle = liveAvailable && !battleView ? () => openBattle() : undefined;
+    const renderedPanel = typeof panel === 'function'
+        ? panel({ encounters, openEncounter: openBattle, openLiveBattle })
+        : panel;
+    const hasPanel = !!renderedPanel;
 
     return (
         <div className="play-layout">
             <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={panelItems} characterNavigation={characterNavigation} />
             <div className="play-main" inert={menuOpen}>
-                <div className={cx('play-body', !!panel && 'has-panel')}>
-                    {panel}
+                <div className={cx('play-body', hasPanel && 'has-panel')}>
+                    {renderedPanel}
                     <main className="play-surface">
                         <div className={cx('play-workspace', battleView && 'is-battle')}>
                             <div className="play-stage" hidden={!battleView}>
@@ -94,7 +108,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                     </div>}
                                 </div>
                             </div>
-                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && !!panel} aria-label="Session story" tabIndex={-1}>
+                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
                                 <div className="play-chat">
                                     {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
                                         : !items.length ? <SessionIntro onPick={say} />
@@ -113,12 +127,12 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                 </div>
                 {panelItems && panelItems.length > 0 && (
                     <nav className="session-bottom-bar" aria-label="Session views">
-                        <button type="button" className="session-bottom-tab" aria-current={!panel ? 'page' : undefined}
-                            aria-label={!!panel && needsAttention ? `${battleView ? 'Battle' : 'Story'} (roll waiting)` : undefined}
+                        <button type="button" className="session-bottom-tab" aria-current={!hasPanel ? 'page' : undefined}
+                            aria-label={hasPanel && needsAttention ? `${battleView ? 'Battle' : 'Story'} (roll waiting)` : undefined}
                             onClick={() => onClosePanel?.()}>
                             {battleView ? <IconSword size={17} /> : <IconChat size={17} />}
                             <span>{battleView ? 'Battle' : 'Story'}</span>
-                            {!!panel && needsAttention && <span className="session-bottom-dot" aria-hidden="true" />}
+                            {hasPanel && needsAttention && <span className="session-bottom-dot" aria-hidden="true" />}
                         </button>
                         {panelItems.map(item => (
                             <button key={item.id} type="button" className="session-bottom-tab"

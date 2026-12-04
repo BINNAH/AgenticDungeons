@@ -15,12 +15,43 @@ export interface StartLocation {
     description: string;
 }
 
+export interface SceneNpcView {
+    id: string;
+    name: string;
+    role: string;
+    portraitUrl?: string | null;
+    hostile?: boolean;
+}
+
+export interface SceneMapLocation {
+    id: string;
+    name: string;
+    visited: boolean;
+    /** Only populated for visited locations; unvisited frontier exits never reveal room details. */
+    type?: 'town' | 'wilderness' | 'dungeon' | 'building';
+    description?: string;
+    npcs?: SceneNpcView[];
+    /** Living enemies currently known to be at this visited location. */
+    enemyCount?: number;
+    /** Active quest names with an incomplete objective pointing at this visible location. */
+    questMarkers?: string[];
+}
+
+export interface SceneMapView {
+    /** Visited locations plus their direct unvisited frontier exits. */
+    locations: SceneMapLocation[];
+    /** Undirected connections between visible locations where at least one endpoint is visited. */
+    edges: [string, string][];
+    /** Total number of locations in this adventure template. */
+    totalLocations: number;
+}
+
 export interface SceneView {
     /** The adventure (campaign template) name. */
     adventure: string;
-    location: { id: string; name: string; type: string };
+    location: { id: string; name: string; type: string; description?: string };
     exits: { id: string; name: string; visited: boolean }[];
-    npcs: { id: string; name: string; role: string; portraitUrl?: string | null; hostile?: boolean }[];
+    npcs: SceneNpcView[];
     /**
      * Pictures of the places the party has been (and is), by location name.
      * Never places ahead: those may already be painted, but they'd spoil the way.
@@ -32,6 +63,10 @@ export interface SceneView {
      * Never reveals unvisited locations ahead.
      */
     portraits?: Record<string, string>;
+    /**
+     * Fog-of-war adventure map: explored places plus direct unvisited frontier exits.
+     */
+    map?: SceneMapView;
 }
 
 /** Where a location's picture is served from, or null when it has none (yet). */
@@ -69,18 +104,110 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
             ? state.combat.enemies.filter(e => e.hp > 0 && e.npcId).map(e => e.npcId!)
             : [],
     );
-    const npcs = npcsAtLocation(state, template, location.id)
-        .filter(r => r.state.status === 'alive' && !fightingNpcIds.has(r.npc.id))
-        .map(({ npc: n, state: s }) => {
-            const portraitUrl = resolvePortrait(n.portrait);
+    const mapNpcsFor = (locationId: string): SceneNpcView[] =>
+        npcsAtLocation(state, template, locationId)
+            .filter(r => r.state.status === 'alive' && (locationId !== location.id || !fightingNpcIds.has(r.npc.id)))
+            .map(({ npc: n, state: s }) => {
+                const portraitUrl = resolvePortrait(n.portrait);
+                return {
+                    id: n.id,
+                    name: n.name,
+                    role: n.role,
+                    ...(portraitUrl ? { portraitUrl } : {}),
+                    ...(s.hostile ? { hostile: true } : {}),
+                };
+            });
+
+    const npcs = mapNpcsFor(location.id);
+    const explored = new Set<string>([...visited, location.id]);
+
+    // Build fog-of-war adventure map: explored locations + their direct unvisited exits.
+    const visibleIds = new Set<string>(explored);
+    for (const place of template.locations) {
+        if (!explored.has(place.id)) continue;
+        for (const connId of place.connections) {
+            if (template.locations.some(l => l.id === connId)) visibleIds.add(connId);
+        }
+    }
+
+    const templateQuests = [template.quest, ...(template.quests ?? [])].filter(Boolean);
+    const questMarkersByLocation = new Map<string, string[]>();
+    const addQuestMarker = (locId: string, questName: string) => {
+        const list = questMarkersByLocation.get(locId) ?? [];
+        if (!list.includes(questName)) list.push(questName);
+        questMarkersByLocation.set(locId, list);
+    };
+    for (const quest of state.quests ?? []) {
+        if (quest.status !== 'active') continue;
+        const tpl = templateQuests.find(q => q.id === (quest.templateQuestId ?? quest.id));
+        if (!tpl) continue;
+        let hasIncompleteTrigger = false;
+        for (const obj of quest.objectives) {
+            if (obj.done) continue;
+            const tplObj = tpl.objectives.find(o => o.id === obj.id);
+            const target = tplObj?.trigger?.visitLocation ?? tplObj?.trigger?.clearLocation;
+            if (target) {
+                hasIncompleteTrigger = true;
+                addQuestMarker(target, quest.name);
+            }
+        }
+        // When remaining objectives are turn-in / talk steps, pin the quest giver's location if alive.
+        const giverId = quest.giverNpcId ?? tpl.giver;
+        const hasPendingTalk = quest.objectives.some(o => !o.done && tpl.objectives.find(t => t.id === o.id)?.type === 'talk');
+        if (!hasIncompleteTrigger && hasPendingTalk && giverId && state.npcs?.[giverId]?.status !== 'dead') {
+            const giverLoc = template.locations.find(l => l.npcs?.includes(giverId));
+            if (giverLoc) addQuestMarker(giverLoc.id, quest.name);
+        }
+    }
+
+    const mapLocations: SceneMapLocation[] = template.locations
+        .filter(place => visibleIds.has(place.id))
+        .map(place => {
+            const isVisited = explored.has(place.id);
+            const markers = questMarkersByLocation.get(place.id);
+            if (!isVisited) {
+                return {
+                    id: place.id,
+                    name: place.name,
+                    visited: false,
+                    ...(markers?.length ? { questMarkers: markers } : {}),
+                };
+            }
+            const placeNpcs = place.id === location.id ? npcs : mapNpcsFor(place.id);
+            const livingEnemies = place.id === location.id
+                ? ((state.combat?.active ? state.combat.enemies : state.enemies) ?? []).filter(e => e.hp > 0).length
+                : (state.enemiesByLocation?.[place.id] ?? []).filter(e => e.hp > 0).length;
             return {
-                id: n.id,
-                name: n.name,
-                role: n.role,
-                ...(portraitUrl ? { portraitUrl } : {}),
-                ...(s.hostile ? { hostile: true } : {}),
+                id: place.id,
+                name: place.name,
+                visited: true,
+                type: place.type,
+                description: place.description,
+                ...(placeNpcs.length > 0 ? { npcs: placeNpcs } : {}),
+                ...(livingEnemies > 0 ? { enemyCount: livingEnemies } : {}),
+                ...(markers?.length ? { questMarkers: markers } : {}),
             };
         });
+
+    const seenEdges = new Set<string>();
+    const mapEdges: [string, string][] = [];
+    for (const place of template.locations) {
+        if (!visibleIds.has(place.id)) continue;
+        for (const connId of place.connections) {
+            if (!visibleIds.has(connId)) continue;
+            if (!explored.has(place.id) && !explored.has(connId)) continue;
+            const key = place.id < connId ? `${place.id}\0${connId}` : `${connId}\0${place.id}`;
+            if (seenEdges.has(key)) continue;
+            seenEdges.add(key);
+            mapEdges.push([place.id, connId]);
+        }
+    }
+
+    const map: SceneMapView = {
+        locations: mapLocations,
+        edges: mapEdges,
+        totalLocations: template.locations.length,
+    };
     const pictures: Record<string, string> = {};
     if (pictureUrl) {
         for (const place of template.locations) {
@@ -142,7 +269,7 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
 
     return {
         adventure: template.name,
-        location: { id: location.id, name: location.name, type: location.type },
+        location: { id: location.id, name: location.name, type: location.type, description: location.description },
         exits: location.connections.map(id => ({
             id,
             name: template.locations.find(l => l.id === id)?.name ?? id,
@@ -151,5 +278,6 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
         npcs,
         pictures,
         ...(Object.keys(portraits).length > 0 ? { portraits } : {}),
+        map,
     };
 }
