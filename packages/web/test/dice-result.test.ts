@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it } from 'vitest';
 import { DiceRollCard } from '../src/dice/DiceRollCard';
 import { dismissDice, finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
-import { skillRoll } from '../src/dice/rolls';
-import { applyLive, fromTranscript } from '../src/play/transcript';
+import { freeRoll, saveRoll, skillRoll } from '../src/dice/rolls';
+import { ToolCard } from '../src/play/items';
+import { applyLive, fromTranscript, type Item } from '../src/play/transcript';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 
 afterEach(resetDice);
@@ -71,4 +72,67 @@ it('does not let dismissal of an earlier result interrupt or hide the next roll'
     expect(useDiceTray.getState().last).toBe(b);
     dismissDice(b.id);
     expect(useDiceTray.getState().last).toBeNull();
+});
+
+it('parses disadvantage and Guidance skill checks into inline DiceRollCards', () => {
+    const dis = skillRoll('**Bram** — stealth check (DC 14)\nd20 disadvantage (Chain Mail): [18, 5] → 5 +2 +3 (Guidance) = **10** vs DC 14\n**FAIL** (by 4)');
+    expect(dis).toMatchObject({
+        who: 'Bram', label: 'stealth check', values: [18, 5], kept: 1, modifier: 5, total: 10,
+        target: 'DC 14', outcome: 'Failure', success: false, rollMode: 'disadvantage', advantage: 'Chain Mail',
+    });
+    const html = renderToStaticMarkup(createElement(DiceRollCard, { roll: dis! }));
+    expect(html).toContain('disadvantage · Chain Mail');
+    expect(html).toContain('Rolled 18 and 5; kept 5');
+});
+
+it('renders DM roll_dice results inline with DiceRollCard for single, advantage, and multi-die rolls', () => {
+    const d20 = freeRoll('Rolling for: Guard Perception\nRoll: 1d20+2\n  1d20: [20] = 20\n  Modifier: +2\nTotal: 22');
+    expect(d20).toMatchObject({ who: 'Dungeon Master', label: 'Guard Perception (1d20+2)', values: [20], kept: 0, modifier: 2, total: 22 });
+    const d20Html = renderToStaticMarkup(createElement(DiceRollCard, { roll: d20! }));
+    expect(d20Html).toContain('is-twenty');
+    expect(d20Html).toContain('Natural 20!');
+
+    const multi = freeRoll('Rolling for: Falling rocks\nRoll: 2d6+3\n  2d6: [4, 5] = 9\n  Modifier: +3\nTotal: 12');
+    expect(multi).toMatchObject({ who: 'Dungeon Master', values: [4, 5], keptIndices: [0, 1], sides: [6, 6], modifier: 3, total: 12 });
+    const multiHtml = renderToStaticMarkup(createElement(DiceRollCard, { roll: multi! }));
+    expect(multiHtml).toContain('Dungeon Master');
+    expect(multiHtml).toContain('Falling rocks (2d6+3)');
+    expect(multiHtml).toContain('>d6<');
+    expect(multiHtml).toContain('<strong>12</strong>');
+    expect(multiHtml).not.toContain('Natural 20');
+    expect(multiHtml).not.toContain('dice-tray-kept');
+
+    const keepHigh = freeRoll('Roll: 4d6kh3\n  4d6kh3: [2, 5, 6, 4] (kept: [6, 5, 4], dropped: [2]) = 15\nTotal: 15');
+    expect(keepHigh).toMatchObject({ values: [2, 5, 6, 4], keptIndices: [1, 2, 3], total: 15 });
+    const keepHtml = renderToStaticMarkup(createElement(DiceRollCard, { roll: keepHigh! }));
+    expect(keepHtml).toContain('kept');
+
+    const item: Extract<Item, { kind: 'tool' }> = {
+        kind: 'tool', key: 'dm-1', name: 'roll_dice', args: { formula: '2d6+3', reason: 'Falling rocks' },
+        result: 'Rolling for: Falling rocks\nRoll: 2d6+3\n  2d6: [4, 5] = 9\n  Modifier: +3\nTotal: 12',
+        isError: false, events: [], live: true, timestamp: 1,
+    };
+    const cardHtml = renderToStaticMarkup(createElement(ToolCard, { item }));
+    expect(cardHtml).toContain('dice-roll-card');
+    expect(cardHtml).toContain('Falling rocks (2d6+3)');
+});
+
+it('renders saving_throw results inline with DiceRollCard and follow-up consequences', () => {
+    const item: Extract<Item, { kind: 'tool' }> = {
+        kind: 'tool', key: 'save-1', name: 'saving_throw', args: { character_name: 'Bram', ability: 'dex', dc: 15, reason: 'poison dart trap' },
+        result: '**Bram** — DEX saving throw (poison dart trap): FAILS.', isError: false, live: true, timestamp: 1,
+        events: [
+            { type: 'save', target: 'Bram', ability: 'dex', roll: 6, modifier: 2, total: 8, dc: 15, saved: false, diceAppearance: { color: 'ruby', background: 'ocean' } },
+            { type: 'damage', attacker: 'poison dart trap', target: 'Bram', amount: 7, formula: '2d6', hp: 5, hp_max: 12 },
+            { type: 'text', content: 'Bram is now **poisoned**! (Disadvantage on attacks and ability checks)' },
+        ],
+    };
+    expect(saveRoll(item.events, item.args)).toMatchObject({ who: 'Bram', label: 'DEX save · poison dart trap', values: [6], total: 8, target: 'DC 15', success: false });
+    const html = renderToStaticMarkup(createElement(ToolCard, { item }));
+    expect(html).toContain('dice-roll-card');
+    expect(html).toContain('Bram');
+    expect(html).toContain('DEX save · poison dart trap');
+    expect(html).toContain('Failed save');
+    expect(html).toContain('for 7 damage');
+    expect(html).toContain('Bram is now poisoned!');
 });

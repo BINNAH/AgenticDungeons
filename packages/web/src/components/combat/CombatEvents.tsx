@@ -377,12 +377,17 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         const { queue, last } = useDiceTray.getState();
         if (!queue.length && last) dismissDice(last.id);
     }, [diceOnly, inBattleRoll]);
-    // Story view (diceOnly) plays combat rolls on the shared dice tray; watching
-    // the battlefield plays them inline in BattleDiceOverlay and docks them overhead.
+    // Story view (diceOnly) plays only this player's own combat rolls on the floating dice tray;
+    // DM/enemy/ally rolls skip the center overlay so they don't cover the chat.
+    // Watching the battlefield still plays all rolls inline in BattleDiceOverlay and docks them overhead.
     useEffect(() => {
         if (!canAnimate || !diceOnly || initiativeTrayBusy || phase !== 'windup' || !activeRoll) return;
+        if (!cast.isMine(activeRoll.who)) {
+            setPhase(motion ? 'travel' : 'impact');
+            return;
+        }
         let active = true;
-        const gesture = cast.isMine(activeRoll.who) ? throwForTool(toolCallId) : undefined;
+        const gesture = throwForTool(toolCallId);
         const presentation = presentDice(activeRoll, gesture);
         void presentation.done.then(() => {
             if (gesture) clearThrow(toolCallId);

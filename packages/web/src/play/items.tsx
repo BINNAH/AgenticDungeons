@@ -6,11 +6,12 @@ import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
-import { DiceRollCard } from '../dice/DiceRollCard';
-import { skillRoll } from '../dice/rolls';
+import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
+import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { IconAlert, IconBrain, IconChat, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
+import { socket } from '../lib/socket';
 import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
@@ -468,6 +469,39 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     return <DiceRollCard roll={roll} holding={holding} />;
 }
 
+function FreeRoll({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const roll = freeRoll(item.result, item.args, item.diceAppearance);
+    if (!roll) return <GenericTool item={item} />;
+    return <DiceRollCard roll={roll} />;
+}
+
+function SavingThrowCard({ item, holding }: { item: Extract<Item, { kind: 'tool' }>; holding: boolean }) {
+    const roll = saveRoll(item.events, item.args);
+    if (!roll) return null;
+    const consequences = combatOutcomes(item.events.filter(e => e.type !== 'save'));
+    const conditionLines = item.events
+        .filter((e): e is Extract<typeof e, { type: 'text' }> => e.type === 'text' && / is now \*\*/.test(e.content))
+        .map(e => e.content.replace(/\*\*/g, ''));
+    return (
+        <div className="space-y-1.5">
+            <DiceRollCard roll={roll} holding={holding} />
+            {!holding && (consequences.length > 0 || conditionLines.length > 0) && (
+                <div className="border-l-2 border-gold/30 pl-3 py-0.5 space-y-1">
+                    {consequences.map(line => (
+                        <p key={line.key} className={cx('chat-combat-outcome text-[14px] leading-relaxed',
+                            line.tone === 'danger' ? 'text-red-200' : line.tone === 'heal' ? 'text-emerald-200' : 'text-ink')}>
+                            {line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}
+                        </p>
+                    ))}
+                    {conditionLines.map((text, idx) => (
+                        <p key={`cond-${idx}`} className="text-[13px] text-amber-200/90 leading-relaxed">{text}</p>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 /** The starting location card shown at the top of the chat when a session opens. */
 export function StartLocationCard({ location, picture }: { location: StartLocation; picture: string }) {
     return (
@@ -575,6 +609,12 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
 }) {
     // Outcomes wait for their battlefield animation, just like the following DM text.
     const animating = useAnimations(s => s.queue.includes(item.key));
+    const pendingRoll = usePlay(s => item.result === null && s.playerRoll?.toolCallId === item.key && s.playerRoll.playerId !== socket.playerId ? s.playerRoll : null);
+    const pendingAppearance = usePlay(s => pendingRoll ? s.party.find(c => c.id === pendingRoll.characterId)?.dice_appearance ?? undefined : undefined);
+    if (pendingRoll) return <PendingRollCard prompt={pendingRoll} appearance={pendingAppearance} />;
+    if (item.name === 'saving_throw' && !item.isError && item.result !== null && saveRoll(item.events, item.args)) {
+        return <SavingThrowCard item={item} holding={animating} />;
+    }
     if (!item.isError && item.result !== null && item.events.some(e => e.type !== 'text')) {
         const outcomes = combatOutcomes(item.events);
         const actionLabel = battleAction?.kind === 'replay' ? 'Replay battle' : 'View battle';
@@ -618,6 +658,7 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
         );
     }
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
+    if (item.name === 'roll_dice' && !item.isError && item.result !== null) return <FreeRoll item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
     if (item.name === 'generate_image') {
         const refusal = item.result !== null && /^(can't|cannot)/i.test(item.result.trim());

@@ -3,34 +3,46 @@ import { playDiceImpact } from '../audio/sfx';
 import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { socket } from '../lib/socket';
-import { usePlay } from '../store/play';
+import { isMyCharacterName, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
-import { initiativeDiceRoll, skillRoll } from './rolls';
+import { initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 
-/** Skill checks run outside the virtualized transcript, including when scrolled away. */
-function SkillRollPlayback() {
+/** Chat rolls (skill checks and out-of-combat saves) play in the floating 3D tray only for this player's own characters. */
+function ChatRollPlayback() {
     const key = useAnimations(s => s.queue[0]);
     const item = usePlay(s => s.items.find(item => item.key === key));
+    const party = usePlay(s => s.party);
+    const players = usePlay(s => s.players);
+    const inCombat = usePlay(s => !!s.gameState?.combat?.active);
     const enabled = useSettings(s => s.dice !== 'off');
     useEffect(() => {
-        if (!key || item?.kind !== 'tool' || item.name !== 'skill_check' || item.events.some(e => e.type !== 'text')) return;
-        const roll = skillRoll(item.result, item.diceAppearance);
-        if (!roll || !enabled || reducedDiceMotion()) { clearThrow(key); finishAnimation(key); return; }
+        if (!key || item?.kind !== 'tool') return;
+        const isSkill = item.name === 'skill_check' && !item.events.some(e => e.type !== 'text');
+        const isOutOfCombatSave = item.name === 'saving_throw' && !inCombat;
+        if (!isSkill && !isOutOfCombatSave) return;
+        const roll = isSkill
+            ? skillRoll(item.result, item.diceAppearance)
+            : saveRoll(item.events, item.args);
+        if (!roll || !enabled || reducedDiceMotion() || !isMyCharacterName(roll.who, party, players)) {
+            clearThrow(key);
+            finishAnimation(key);
+            return;
+        }
         let active = true;
         const presentation = presentDice(roll, throwForTool(key));
         void presentation.done.then(() => { clearThrow(key); if (active) finishAnimation(key); });
         return () => { active = false; presentation.cancel(); };
-    }, [key, item, enabled]);
+    }, [key, item, party, players, inCombat, enabled]);
     return null;
 }
 
@@ -86,9 +98,9 @@ function InitiativeRollPlayback() {
 }
 
 export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance }) {
-    const playerRoll = usePlay(s => playback ? s.playerRoll : null);
+    const myPlayerRoll = usePlay(s => playback && !!s.playerRoll && s.playerRoll.playerId === socket.playerId);
     const myInitiativePending = usePlay(s => playback && !!s.initiative?.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId));
-    const job = useDiceTray(s => s.queue[0] ?? (playback && (playerRoll || myInitiativePending) ? null : s.last));
+    const job = useDiceTray(s => s.queue[0] ?? (playback && (myPlayerRoll || myInitiativePending) ? null : s.last));
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
     const theme = job?.roll.appearance?.color ?? appearance.color;
@@ -115,7 +127,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
         media.addEventListener('change', update);
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
-    return <>{playback && <><SkillRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
+    return <>{playback && <><ChatRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
         ? <TrayRoll key={job.id} job={job} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>

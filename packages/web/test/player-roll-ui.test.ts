@@ -26,6 +26,7 @@ vi.mock('../src/dice/presentation', () => ({
     useDiceTray: (selector: (value: { queue: { source?: 'initiative'; characterId?: string }[] }) => unknown) => selector({ queue: state.trayQueue as { source?: 'initiative'; characterId?: string }[] }),
 }));
 vi.mock('../src/lib/socket', () => ({ socket: { playerId: 'alice' } }));
+import { PendingRollCard } from '../src/dice/DiceRollCard';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 
 beforeEach(() => {
@@ -99,17 +100,24 @@ it.each([
     expect(html).toContain('Roll dice');
 });
 
-it('shows spectators who is rolling without exposing a throw surface or roll button', () => {
+it('does not pop up the floating modal for other players and renders an inline waiting card in chat instead', () => {
     state.playerRoll!.playerId = 'bob';
-    const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+    const html = renderToStaticMarkup(createElement(PendingRollCard, {
+        prompt: state.playerRoll!,
+        appearance: { color: 'emerald', background: 'forest' },
+    }));
+    expect(html).toContain('dice-roll-card');
+    expect(html).toContain(`--dice-body:${diceThemes.emerald.body}`);
     expect(html).toContain('Waiting for Aria to roll');
     expect(html).not.toContain('dice-throw-surface');
     expect(html).not.toContain('<button');
 });
 
-it('shows reconnect status and disappears when the request clears', () => {
+it('does not pop up the floating modal when a player is away and shows reconnect status inline', () => {
     state.playerRoll!.playerId = null;
-    expect(renderToStaticMarkup(createElement(PlayerRoll))).toContain('Waiting for Aria to reconnect');
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+    expect(renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }))).toContain('Waiting for Aria to reconnect');
     state.playerRoll = null;
     expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
 });

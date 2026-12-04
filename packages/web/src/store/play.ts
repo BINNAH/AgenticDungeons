@@ -12,7 +12,7 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { TurnNarration } from '../audio/turn-narration';
 import { playSfx, unlockSfx } from '../audio/sfx';
 import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
-import { skillRoll } from '../dice/rolls';
+import { saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
@@ -165,8 +165,16 @@ function newcomers(players: PlayerInfo[], party: PartyMember[]): boolean {
     return players.some(p => p.characterIds.some(id => !known.has(id)));
 }
 
-export function myCharacterIds(players: PlayerInfo[]): string[] {
+export function myCharacterIds(players: readonly PlayerInfo[]): string[] {
     return players.find(p => p.id === socket.playerId)?.characterIds ?? [];
+}
+
+/** Whether `name` is one of the characters currently controlled by this player. */
+export function isMyCharacterName(name: string, party: readonly PartyMember[], players: readonly PlayerInfo[]): boolean {
+    const ids = myCharacterIds(players);
+    if (!ids.length) return false;
+    const match = party.find(c => c.name.toLowerCase() === name.toLowerCase());
+    return !!match && ids.includes(match.id);
 }
 
 export const usePlay = create<PlayState>((set, get) => {
@@ -275,8 +283,10 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'player_roll':
                 if (msg.prompt) {
                     runningTool = msg.prompt.toolCallId;
-                    const last = useDiceTray.getState().last;
-                    if (last) dismissDice(last.id);
+                    if (msg.prompt.playerId === socket.playerId) {
+                        const last = useDiceTray.getState().last;
+                        if (last) dismissDice(last.id);
+                    }
                 }
                 set({ playerRoll: msg.prompt });
                 return;
@@ -332,14 +342,30 @@ export const usePlay = create<PlayState>((set, get) => {
                 runningTool = msg.id;
                 set({ items: applyLive(state.items, msg) });
                 return;
-            case 'tool_end':
-                // Combat cards animate one at a time; later chat (and the panel) waits for them.
-                if (!msg.isError && (msg.events?.some(e => e.type !== 'text') || (msg.name === 'skill_check' && skillRoll(msg.result)))
-                    && useSettings.getState().dice !== 'off' && !reducedDiceMotion()) enqueueAnimation(msg.id);
+            case 'tool_end': {
+                // Combat cards and our own chat rolls animate one at a time; ally/DM/other-player
+                // chat rolls show inline immediately instead of opening the floating center modal.
+                const diceActive = useSettings.getState().dice !== 'off' && !reducedDiceMotion();
+                const hasCombat = !!msg.events?.some(e => e.type !== 'text');
+                const inCombat = !!state.gameState?.combat?.active;
+                let shouldAnimate = false;
+                if (!msg.isError && diceActive) {
+                    if (msg.name === 'skill_check' && !hasCombat) {
+                        const roll = skillRoll(msg.result);
+                        shouldAnimate = !!roll && isMyCharacterName(roll.who, state.party, state.players);
+                    } else if (msg.name === 'saving_throw' && !inCombat) {
+                        const roll = saveRoll(msg.events ?? []);
+                        shouldAnimate = !!roll && isMyCharacterName(roll.who, state.party, state.players);
+                    } else {
+                        shouldAnimate = hasCombat;
+                    }
+                }
+                if (shouldAnimate) enqueueAnimation(msg.id);
                 runningTool = null;
                 set({ items: applyLive(get().items, msg), initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative });
                 releaseHeld();
                 return;
+            }
             case 'player_speech': {
                 set({ items: applyLive(state.items, msg) });
                 if (msg.autoPlay && state.ttsEnabled && useSettings.getState().playerVoice && state.campaignId) {

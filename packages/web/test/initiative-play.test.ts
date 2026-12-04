@@ -117,8 +117,24 @@ it('clears readiness on cancellation and navigation without sending any roll', (
 });
 
 const checkResult = '**Aria** — perception check (DC 13)\nd20: 18 +2 = **20** vs DC 13\n**PASS**';
+const allyCheckResult = '**Bram** — perception check (DC 13)\nd20: 14 +1 = **15** vs DC 13\n**PASS**';
 
-it('holds skill-check narration until the tray finishes and never rolls again on completion', () => {
+function seatParty() {
+    usePlay.setState({
+        party: [
+            { id: 'a', name: 'Aria', auto_combat: false } as never,
+            { id: 'b', name: 'Bram', auto_combat: true } as never,
+            { id: 'c', name: 'Cora', auto_combat: false } as never,
+        ],
+        players: [
+            { id: 'alice', name: 'Aria', online: true, characterIds: ['a'] },
+            { id: 'bob', name: 'Cora', online: true, characterIds: ['c'] },
+        ],
+    });
+}
+
+it('holds skill-check narration until the tray finishes for our own character and never rolls again on completion', () => {
+    seatParty();
     mocks.receive({ type: 'tool_start', id: 'perception', name: 'skill_check', args: { character_name: 'Aria', skill: 'perception' } });
     mocks.receive({ type: 'tool_end', id: 'perception', name: 'skill_check', result: checkResult, isError: false });
     mocks.receive({ type: 'text_delta', delta: 'You spot the wolves.' });
@@ -130,7 +146,33 @@ it('holds skill-check narration until the tray finishes and never rolls again on
     expect(mocks.send).not.toHaveBeenCalled();
 });
 
+it('shows ally, other-player, and DM chat rolls inline immediately without enqueueing the floating dice modal', () => {
+    seatParty();
+    // AI ally skill check
+    mocks.receive({ type: 'tool_start', id: 'ally-check', name: 'skill_check', args: { character_name: 'Bram', skill: 'perception' } });
+    mocks.receive({ type: 'tool_end', id: 'ally-check', name: 'skill_check', result: allyCheckResult, isError: false });
+    // Another player's skill check
+    mocks.receive({ type: 'tool_end', id: 'other-check', name: 'skill_check', result: '**Cora** — stealth check (DC 12)\nd20: 11 +4 = **15** vs DC 12\n**PASS**', isError: false });
+    // AI ally out-of-combat saving throw
+    mocks.receive({
+        type: 'tool_end', id: 'ally-save', name: 'saving_throw', result: '**Bram** — DEX saving throw: SAVES', isError: false,
+        events: [{ type: 'save', target: 'Bram', ability: 'dex', roll: 14, modifier: 2, total: 16, dc: 13, saved: true }],
+    });
+    // DM roll_dice
+    mocks.receive({ type: 'tool_end', id: 'dm-roll', name: 'roll_dice', result: 'Rolling for: Random encounter\nRoll: 1d20\n  1d20: [12] = 12\nTotal: 12', isError: false });
+    expect(useAnimations.getState().queue).toEqual([]);
+
+    // Own character's out-of-combat saving throw still animates in the floating tray.
+    mocks.receive({
+        type: 'tool_end', id: 'my-save', name: 'saving_throw', result: '**Aria** — DEX saving throw: SAVES', isError: false,
+        events: [{ type: 'save', target: 'Aria', ability: 'dex', roll: 15, modifier: 2, total: 17, dc: 13, saved: true }],
+    });
+    expect(useAnimations.getState().queue).toEqual(['my-save']);
+    finishAnimation('my-save');
+});
+
 it('shows checks immediately in Instant mode and does not animate failed or unrecognized tools', () => {
+    seatParty();
     useSettings.setState({ dice: 'off' });
     mocks.receive({ type: 'tool_end', id: 'instant', name: 'skill_check', result: checkResult, isError: false });
     expect(useAnimations.getState().queue).toEqual([]);

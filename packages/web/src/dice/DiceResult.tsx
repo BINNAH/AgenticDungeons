@@ -4,17 +4,22 @@ import type { DiceRoll } from './rolls';
 export function DiceResult({ roll, phase = 'outcome' }: {
     roll: DiceRoll; phase?: 'rolling' | 'die' | 'total' | 'outcome';
 }) {
-    const natural = roll.values[roll.kept];
+    const keptIndices = roll.keptIndices ?? [roll.kept];
+    const singleD20 = keptIndices.length === 1 && (roll.sides?.[roll.kept] ?? 20) === 20;
+    const natural = keptIndices.length === 1
+        ? roll.values[roll.kept]
+        : keptIndices.reduce((sum, idx) => sum + roll.values[idx], 0);
+    const droppedSome = keptIndices.length < roll.values.length;
     const total = phase === 'total' || phase === 'outcome';
     return <div className="dice-tray-result" role="status" aria-live="polite" aria-atomic="true">
         {phase !== 'rolling' ? <>
             <span className="dice-tray-natural">{natural}</span>
-            {roll.values.length > 1 && <span className="dice-tray-kept">kept</span>}
+            {droppedSome && <span className="dice-tray-kept">kept</span>}
             {total && roll.modifier !== undefined && <span className="dice-tray-math">{roll.modifier >= 0 ? '+' : '−'} {Math.abs(roll.modifier)} <span>=</span> <strong>{roll.total}</strong></span>}
             {total && roll.target && <span className="dice-tray-target">vs {roll.target}</span>}
             {phase === 'outcome' && <>
                 {roll.outcome && <span className={`dice-tray-outcome ${roll.success ? 'is-success' : 'is-failure'}`}>{roll.outcome}</span>}
-                {(natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
+                {singleD20 && (natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
             </>}
         </> : <span className="dice-tray-suspense">A little luck goes a long way.</span>}
     </div>;

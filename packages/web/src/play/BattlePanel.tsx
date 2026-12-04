@@ -22,8 +22,10 @@ export function useBattlePresentation() {
     const cast = useCast();
     const selected = useMemo(() => {
         const selection = selectBattle(items, frontKey);
-        return selection?.item.events.some(e => e.type !== 'text') ? selection : null;
-    }, [items, frontKey]);
+        if (!selection?.item.events.some(e => e.type !== 'text')) return null;
+        if (selection.item.name === 'saving_throw' && !game?.combat?.active) return null;
+        return selection;
+    }, [items, frontKey, game?.combat?.active]);
     const activeKey = selected ? frontKey : undefined;
     const table = useMemo(() => battleFromTable(game, party), [game, party]);
     const initial = useMemo(() => selected?.hasOpening

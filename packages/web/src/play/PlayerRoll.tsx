@@ -59,6 +59,8 @@ export function PlayerRoll() {
     if (trayBusy || animBusy) return null;
 
     if (prompt) {
+        // Only open the floating center dice modal for our own action; other players' waiting rolls show inline in chat.
+        if (!prompt.playerId || prompt.playerId !== socket.playerId) return null;
         const appearance = party?.find(c => c.id === prompt.characterId)?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
         return (
             <RollPrompt

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { IconChat, IconSword } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
+import { socket } from '../lib/socket';
 import { usePlay } from '../store/play';
 import { BattlePanel, BattleReplay, useBattlePresentation } from './BattlePanel';
 import { SessionIntro, Transcript } from './ChatView';
@@ -33,7 +34,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
     const say = usePlay(s => s.say);
     const playerRoll = usePlay(s => s.playerRoll);
     const initiative = usePlay(s => s.initiative);
-    const needsAttention = !!playerRoll || !!initiative;
+    const needsAttention = (!!playerRoll && playerRoll.playerId === socket.playerId) || !!initiative;
     const battle = useBattlePresentation();
     const liveAvailable = !!battle && !loading;
     const [replayState, setReplayState] = useState<{ key: string; run: number } | null>(null);

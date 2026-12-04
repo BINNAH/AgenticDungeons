@@ -8,6 +8,10 @@ export interface DiceRoll {
     label: string;
     values: number[];
     kept: number;
+    /** Indices of all kept dice when more than one die is kept (e.g. 2d6 or 4d6kh3). Defaults to `[kept]`. */
+    keptIndices?: number[];
+    /** Die sides per rolled value (e.g. 6 for d6). Defaults to 20. */
+    sides?: number[];
     modifier?: number;
     total?: number;
     target?: string;
@@ -17,19 +21,121 @@ export interface DiceRoll {
     rollMode?: 'advantage' | 'disadvantage';
 }
 
-const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: advantage \(([^)]+)\): \[([^\]]+)\] →|:) (\d+) ([+-]\d+) = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
+const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: (advantage|disadvantage) \(([^)]+)\): \[([^\]]+)\] →|:) (\d+) ([+-]\d+)(?: \+(\d+) \(Guidance\))? = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
 const validFace = (n: number) => Number.isInteger(n) && n >= 1 && n <= 20;
 
 export function skillRoll(result: string | null, appearance?: DiceAppearance): DiceRoll | null {
     const m = result && CHECK.exec(result);
     if (!m) return null;
-    const [, who, skill, dc, advantage, pair, natural, mod, total, outcome] = m;
+    const [, who, skill, dc, mode, reason, pair, natural, mod, guidance, total, outcome] = m;
     const values = pair ? pair.split(',').map(Number) : [Number(natural)];
     const kept = values.indexOf(Number(natural));
     if (!values.every(validFace) || values.length > 2 || kept < 0) return null;
-    return { who, label: `${skill} check`, values, kept, modifier: Number(mod), total: Number(total), ...(appearance && { appearance }),
-        target: `DC ${dc}`, outcome: outcome === 'PASS' ? 'Success' : 'Failure', success: outcome === 'PASS', advantage,
-        rollMode: advantage ? 'advantage' : undefined };
+    const modifier = Number(mod) + (guidance ? Number(guidance) : 0);
+    return { who, label: `${skill} check`, values, kept, modifier, total: Number(total), ...(appearance && { appearance }),
+        target: `DC ${dc}`, outcome: outcome === 'PASS' ? 'Success' : 'Failure', success: outcome === 'PASS',
+        ...(reason && { advantage: reason }),
+        ...(mode && { rollMode: mode as 'advantage' | 'disadvantage' }) };
+}
+
+/** Parse a `saving_throw` tool's save event into an inline dice roll card. */
+export function saveRoll(events: readonly CombatEvent[], args?: unknown): DiceRoll | null {
+    const event = events.find((e): e is Extract<CombatEvent, { type: 'save' }> => e.type === 'save');
+    const roll = eventRoll(event);
+    if (!roll) return null;
+    const reason = typeof (args as { reason?: unknown } | undefined)?.reason === 'string'
+        ? (args as { reason: string }).reason.trim()
+        : '';
+    return reason ? { ...roll, label: `${roll.label} · ${reason}` } : roll;
+}
+
+const FREE_GROUP = /^\s+(-?)(\d+)d(\d+)(k[hl]\d+)?:\s*\[([^\]]+)\](?:\s*\(kept:\s*\[([^\]]*)\],\s*dropped:\s*\[([^\]]*)\]\))?\s*=\s*(-?\d+)$/;
+
+/** Parse `roll_dice` tool output (formatted by engine `formatRoll`) into an inline dice card. */
+export function freeRoll(result: string | null, args?: unknown, appearance?: DiceAppearance): DiceRoll | null {
+    if (!result) return null;
+    const lines = result.split('\n');
+    let reason: string | undefined;
+    let formula: string | undefined;
+    let modifier: number | undefined;
+    let total: number | undefined;
+    const values: number[] = [];
+    const sides: number[] = [];
+    const keptIndices: number[] = [];
+    let groupCount = 0;
+    let singleKeepSpec: string | undefined;
+
+    for (const line of lines) {
+        if (line.startsWith('Rolling for: ')) {
+            reason = line.slice('Rolling for: '.length).trim() || undefined;
+            continue;
+        }
+        if (line.startsWith('Roll: ')) {
+            formula = line.slice('Roll: '.length).trim() || undefined;
+            continue;
+        }
+        const modMatch = /^\s+Modifier:\s*([+-]?\d+)$/.exec(line);
+        if (modMatch) {
+            modifier = Number(modMatch[1]);
+            continue;
+        }
+        const totalMatch = /^Total:\s*(-?\d+)$/.exec(line);
+        if (totalMatch) {
+            total = Number(totalMatch[1]);
+            continue;
+        }
+        const groupMatch = FREE_GROUP.exec(line);
+        if (groupMatch) {
+            const [, negative, , sidesRaw, keepSpec, rollsRaw, keptRaw] = groupMatch;
+            if (negative === '-') return null;
+            const dieSides = Number(sidesRaw);
+            const rolls = rollsRaw.split(',').map(s => Number(s.trim()));
+            if (!Number.isInteger(dieSides) || dieSides < 2 || !rolls.length || rolls.some(n => !Number.isInteger(n) || n < 1 || n > dieSides)) {
+                return null;
+            }
+            const base = values.length;
+            values.push(...rolls);
+            for (let i = 0; i < rolls.length; i++) sides.push(dieSides);
+            if (keptRaw !== undefined) {
+                const remaining = keptRaw.trim() ? keptRaw.split(',').map(s => Number(s.trim())) : [];
+                if (remaining.some(n => !Number.isInteger(n))) return null;
+                rolls.forEach((v, idx) => {
+                    const pos = remaining.indexOf(v);
+                    if (pos !== -1) {
+                        keptIndices.push(base + idx);
+                        remaining.splice(pos, 1);
+                    }
+                });
+            } else {
+                for (let i = 0; i < rolls.length; i++) keptIndices.push(base + i);
+            }
+            groupCount++;
+            singleKeepSpec = groupCount === 1 ? keepSpec : undefined;
+        }
+    }
+
+    if (!formula || total === undefined || !values.length || values.length > 12 || !keptIndices.length) return null;
+    const argReason = typeof (args as { reason?: unknown } | undefined)?.reason === 'string'
+        ? (args as { reason: string }).reason.trim()
+        : '';
+    const displayReason = reason || argReason || undefined;
+    const hasNonD20 = sides.some(s => s !== 20);
+    const rollMode: 'advantage' | 'disadvantage' | undefined =
+        groupCount === 1 && !hasNonD20 && values.length === 2 && keptIndices.length === 1
+            ? (singleKeepSpec === 'kh1' ? 'advantage' : singleKeepSpec === 'kl1' ? 'disadvantage' : undefined)
+            : undefined;
+    return {
+        who: 'Dungeon Master',
+        label: displayReason ? `${displayReason} (${formula})` : formula,
+        values,
+        kept: keptIndices[0],
+        ...(keptIndices.length > 1 && { keptIndices }),
+        ...(hasNonD20 && { sides }),
+        ...(modifier !== undefined && modifier !== 0 && { modifier }),
+        total,
+        ...(rollMode && { rollMode }),
+        ...(appearance && { appearance }),
+    };
 }
 
 export function eventRoll(event: CombatEvent | undefined): DiceRoll | null {

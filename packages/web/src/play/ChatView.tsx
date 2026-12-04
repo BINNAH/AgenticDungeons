@@ -7,8 +7,10 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { IconChevronDown, IconSword } from '../components/icons';
 import { Avatar } from '../components/ui';
+import { PendingRollCard } from '../dice/DiceRollCard';
 import { socket } from '../lib/socket';
-import type { StartLocation } from '../lib/types';
+import type { PlayerRollPrompt, StartLocation } from '../lib/types';
+import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
@@ -21,6 +23,8 @@ import './session-intro.css';
 interface ListContext {
     thinking: boolean;
     holding: boolean;
+    pendingRoll: PlayerRollPrompt | null;
+    pendingRollAppearance?: DiceAppearance;
     startLocation: StartLocation | null;
     startPicture: string | null;
 }
@@ -28,6 +32,11 @@ interface ListContext {
 function Footer({ context }: { context?: ListContext }) {
     return (
         <div className="transcript-footer max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
+            {context?.pendingRoll && (
+                <div className="py-1.5">
+                    <PendingRollCard prompt={context.pendingRoll} appearance={context.pendingRollAppearance} />
+                </div>
+            )}
             {context?.holding ? (
                 <div className="flex items-center gap-2 text-xs text-dim py-2 animate-pulse"><IconSword size={13} /> Waiting for the dice…</div>
             ) : context?.thinking ? (
@@ -122,9 +131,18 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     const openingLocation: StartLocation | null = startLocation
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
+    const orphanPendingRoll = playerRoll && playerRoll.playerId !== socket.playerId
+        && !revealed.some(item => item.kind === 'tool' && item.key === playerRoll.toolCallId)
+        ? playerRoll
+        : null;
+    const orphanPendingAppearance = orphanPendingRoll
+        ? party.find(c => c.id === orphanPendingRoll.characterId)?.dice_appearance ?? undefined
+        : undefined;
     const context: ListContext = {
         thinking: busy && !playerRoll && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
+        pendingRoll: orphanPendingRoll,
+        pendingRollAppearance: orphanPendingAppearance,
         startLocation: openingLocation,
         startPicture: openingPicture,
     };
