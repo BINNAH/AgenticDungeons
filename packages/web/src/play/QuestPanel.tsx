@@ -146,7 +146,7 @@ function ArchivedQuestCard({ quest }: { quest: QuestEntry }) {
 }
 
 export function QuestPanel() {
-    const quests = usePlay(s => s.gameState?.quests ?? []);
+    const quests = usePlay(s => s.gameState?.quests) ?? [];
     const [archiveOpen, setArchiveOpen] = useState(false);
 
     const active = quests.filter(q => q.status === 'active');

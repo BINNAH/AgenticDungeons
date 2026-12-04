@@ -7,13 +7,19 @@ const state = vi.hoisted(() => ({
     gameState: null as GameState | null,
 }));
 
+const selectors = vi.hoisted(() => [] as Array<(value: typeof state) => unknown>);
+
 vi.mock('../src/store/play', () => ({
-    usePlay: (selector: (value: typeof state) => unknown) => selector(state),
+    usePlay: (selector: (value: typeof state) => unknown) => {
+        selectors.push(selector);
+        return selector(state);
+    },
 }));
 
 import { QuestPanel } from '../src/play/QuestPanel';
 
 beforeEach(() => {
+    selectors.length = 0;
     state.gameState = { combat: null, enemies: [], quests: [] };
 });
 
@@ -23,6 +29,18 @@ describe('QuestPanel', () => {
         expect(html).toContain('Active Quests');
         expect(html).toContain('No active quests yet');
         expect(html).not.toContain('Completed &amp; Past');
+    });
+
+    it('keeps its store selector referentially stable when quests are undefined', () => {
+        state.gameState = { combat: null, enemies: [] };
+        const html = renderToStaticMarkup(createElement(QuestPanel));
+        expect(html).toContain('No active quests yet');
+        expect(selectors.length).toBeGreaterThan(0);
+        for (const selector of selectors) {
+            expect(Object.is(selector(state), selector(state))).toBe(true);
+            state.gameState = null;
+            expect(Object.is(selector(state), selector(state))).toBe(true);
+        }
     });
 
     it('renders active quests with objective progress and tucks finished quests behind a collapsed toggle', () => {
