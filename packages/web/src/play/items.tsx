@@ -387,7 +387,7 @@ const TOOL_ICONS: Record<string, string> = {
     read_character: '📖', skill_check: '🎲', move_to: '📍', unit_action: '⚔️', use_feature: '⚡', start_combat: '⚔️',
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     award_xp: '✨', level_up: '⬆️',
-    trade_with_npc: '🪙', spawn_enemies: '👹', load_encounter: '👹',
+    trade_with_npc: '🪙', set_npc_disposition: '🎭', spawn_enemies: '👹', load_encounter: '👹',
     drop_item: '⬇️', scene_note: '📝', update_quest: '📜', roll_dice: '🎲', generate_image: '🎨',
 };
 
@@ -396,7 +396,7 @@ const TOOL_LABELS: Record<string, string> = {
     start_combat: 'Start combat', equip_item: 'Equip', take_item: 'Take item', give_item: 'Give item',
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest',
     award_xp: 'Award XP', level_up: 'Level up',
-    trade_with_npc: 'Trade', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
+    trade_with_npc: 'Trade', set_npc_disposition: 'NPC attitude', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
     drop_item: 'Drop item', scene_note: 'Note', update_quest: 'Quest', roll_dice: 'Roll', generate_image: 'Image',
 };
 
@@ -429,6 +429,7 @@ function argSummary(name: string, args: unknown): string {
         case 'award_xp': return [typeof a.amount === 'number' ? `+${a.amount} XP` : '', who || 'party', typeof a.reason === 'string' ? a.reason : ''].filter(Boolean).join(' · ');
         case 'level_up': return who ? `Leveling up ${who}` : 'Leveling up';
         case 'trade_with_npc': return [who, a.action, a.item, a.npc ? `(${a.npc})` : ''].filter(Boolean).join(' ');
+        case 'set_npc_disposition': return [typeof a.npc === 'string' ? a.npc : '', typeof a.disposition === 'string' ? `→ ${a.disposition}` : '', typeof a.reason === 'string' ? `· ${a.reason}` : ''].filter(Boolean).join(' ');
         case 'update_quest': return [typeof a.action === 'string' ? a.action : '', typeof a.quest === 'string' ? a.quest : ''].filter(Boolean).join(' · ');
         case 'generate_image': return typeof a.caption === 'string' ? a.caption : 'Painting image…';
         default: return [who, a.item_name ?? a.item ?? a.npc_name ?? a.type ?? ''].filter(Boolean).join(' · ');

@@ -3,7 +3,9 @@ import { useState, type ReactNode } from 'react';
 import { IconCompass, IconDoor, IconMap, IconNote, IconSparkle, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, Badge, cx, HpBar, SectionTitle } from '../components/ui';
-import type { GroundItem, PortraitInfo } from '../lib/types';
+import type { GroundItem, PortraitInfo, SceneNpcView } from '../lib/types';
+
+type NpcDisposition = NonNullable<SceneNpcView['disposition']>;
 import { usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
@@ -14,6 +16,110 @@ export const LOCATION_ICONS: Record<string, string> = {
     dungeon: '🕳️',
     building: '🏛️',
 };
+
+export function resolveNpcDisposition(npc: Pick<SceneNpcView, 'disposition' | 'hostile'>): NpcDisposition {
+    if (npc.disposition === 'hostile' || npc.hostile) return 'hostile';
+    return npc.disposition ?? 'neutral';
+}
+
+export function npcMoodTooltip(npc: Pick<SceneNpcView, 'disposition' | 'hostile' | 'attitudeNotes'>): string | undefined {
+    const disposition = resolveNpcDisposition(npc);
+    const notes = npc.attitudeNotes?.filter(Boolean) ?? [];
+    if (notes.length > 0) {
+        const heading = disposition.charAt(0).toUpperCase() + disposition.slice(1);
+        return `${heading}: ${notes.join(' · ')}`;
+    }
+    return disposition !== 'neutral' ? `Disposition: ${disposition}` : undefined;
+}
+
+const NPC_MOOD_STYLES: Record<Exclude<NpcDisposition, 'neutral'>, {
+    button: string;
+    span: string;
+    name: string;
+    role: string;
+    badge: string;
+    label: string;
+}> = {
+    allied: {
+        button: 'bg-emerald-500/12 hover:bg-emerald-500/18 border-emerald-400/35 hover:border-emerald-300/55',
+        span: 'bg-emerald-500/12 border-emerald-400/35',
+        name: 'text-emerald-100',
+        role: 'text-emerald-200/70',
+        badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+        label: 'allied',
+    },
+    friendly: {
+        button: 'bg-emerald-500/[0.08] hover:bg-emerald-500/14 border-emerald-500/25 hover:border-emerald-400/45',
+        span: 'bg-emerald-500/[0.08] border-emerald-500/25',
+        name: 'text-ink',
+        role: 'text-dim',
+        badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+        label: 'friendly',
+    },
+    unfriendly: {
+        button: 'bg-amber-500/10 hover:bg-amber-500/15 border-amber-500/30 hover:border-amber-400/50',
+        span: 'bg-amber-500/10 border-amber-500/30',
+        name: 'text-amber-100',
+        role: 'text-amber-200/70',
+        badge: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
+        label: 'unfriendly',
+    },
+    hostile: {
+        button: 'bg-red-500/10 hover:bg-red-500/15 border-red-500/30 hover:border-red-400/50',
+        span: 'bg-red-500/10 border-red-500/30',
+        name: 'text-red-200',
+        role: 'text-red-300/80',
+        badge: 'bg-red-500/20 text-red-200 border-red-400/40',
+        label: 'hostile',
+    },
+};
+
+export function NpcChip({ npc, portraitUrl, onOpenPortrait }: {
+    npc: SceneNpcView;
+    portraitUrl?: string | null;
+    onOpenPortrait?: (info: PortraitInfo) => void;
+}) {
+    const disposition = resolveNpcDisposition(npc);
+    const mood = disposition !== 'neutral' ? NPC_MOOD_STYLES[disposition] : null;
+    const tooltip = npcMoodTooltip(npc);
+    const role = npc.role.replace(/_/g, ' ');
+    const isHostile = disposition === 'hostile';
+    const content = (
+        <>
+            {portraitUrl && <Avatar name={npc.name} url={portraitUrl} size="sm" tone={isHostile ? 'npc' : 'dm'} />}
+            <span className={mood ? mood.name : 'text-ink'}>{npc.name}</span>
+            <span className={mood ? mood.role : 'text-dim'}>· {role}</span>
+            {mood && (
+                <span className={cx('ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium border leading-none', mood.badge)}>
+                    {mood.label}
+                </span>
+            )}
+        </>
+    );
+
+    if (portraitUrl && onOpenPortrait) {
+        return (
+            <button type="button"
+                title={tooltip}
+                onClick={() => onOpenPortrait({ key: npc.id, label: `${npc.name} · ${role}`, url: portraitUrl })}
+                className={cx(
+                    'inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg border text-xs transition-colors cursor-zoom-in',
+                    mood ? mood.button : 'bg-surface2 hover:bg-raised border-transparent hover:border-gold/30',
+                )}>
+                {content}
+            </button>
+        );
+    }
+
+    return (
+        <span title={tooltip} className={cx(
+            'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border',
+            mood ? mood.span : 'bg-surface2 border-transparent',
+        )}>
+            {content}
+        </span>
+    );
+}
 
 function Card({ children, className }: { children: ReactNode; className?: string }) {
     return <section className={cx('rounded-2xl bg-surface border border-line p-3.5', className)}>{children}</section>;
@@ -59,32 +165,14 @@ function LocationCard({ onOpenMap }: { onOpenMap?: () => void }) {
                 <div className="mt-3">
                     <div className="text-[10px] uppercase tracking-wider text-dim font-semibold mb-1.5">Here</div>
                     <div className="flex flex-wrap gap-1.5">
-                        {scene.npcs.map(n => {
-                            const url = n.portraitUrl ?? findEntityPortrait(n.name, portraits);
-                            const role = n.role.replace(/_/g, ' ');
-                            return url ? (
-                                <button key={n.id} type="button"
-                                    onClick={() => setLightbox({ key: n.id, label: `${n.name} · ${role}`, url })}
-                                    className={cx(
-                                        'inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg border text-xs transition-colors cursor-zoom-in',
-                                        n.hostile
-                                            ? 'bg-red-500/10 hover:bg-red-500/15 border-red-500/30 hover:border-red-400/50'
-                                            : 'bg-surface2 hover:bg-raised border-transparent hover:border-gold/30',
-                                    )}>
-                                    <Avatar name={n.name} url={url} size="sm" tone={n.hostile ? 'npc' : 'dm'} />
-                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
-                                    <span className={n.hostile ? 'text-red-300/80' : 'text-dim'}>· {n.hostile ? 'hostile' : role}</span>
-                                </button>
-                            ) : (
-                                <span key={n.id} className={cx(
-                                    'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border',
-                                    n.hostile ? 'bg-red-500/10 border-red-500/30' : 'bg-surface2 border-transparent',
-                                )}>
-                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
-                                    <span className={n.hostile ? 'text-red-300/80' : 'text-dim'}>· {n.hostile ? 'hostile' : role}</span>
-                                </span>
-                            );
-                        })}
+                        {scene.npcs.map(n => (
+                            <NpcChip
+                                key={n.id}
+                                npc={n}
+                                portraitUrl={n.portraitUrl ?? findEntityPortrait(n.name, portraits)}
+                                onOpenPortrait={setLightbox}
+                            />
+                        ))}
                     </div>
                 </div>
             )}

@@ -9,8 +9,22 @@ import type { CampaignNpc, CampaignTemplate } from '../campaigns';
 import { getCampaignTemplate } from '../campaigns';
 import type { CombatEventCollector } from '../events';
 import { getArmor, getMonster, getWeapon } from '../srd';
-import type { Enemy, GameState, InventoryItem, NpcItem, NpcState } from '../types';
+import type { Enemy, GameState, InventoryItem, NpcDisposition, NpcItem, NpcState } from '../types';
 import { addGroundItem, sceneKey } from './scene';
+
+export const NPC_DISPOSITIONS: readonly NpcDisposition[] = [
+    'hostile',
+    'unfriendly',
+    'neutral',
+    'friendly',
+    'allied',
+] as const;
+
+/** Maximum number of concrete attitude reasons stored per NPC. */
+export const MAX_ATTITUDE_NOTES = 5;
+
+/** Minimum base market value (gp) an unfriendly merchant will consider buying. */
+export const UNFRIENDLY_MIN_BUY_VALUE_GP = 10;
 
 /** Known consumable prices in gp (items not in weapons/armor SRD). */
 const CONSUMABLE_PRICES_GP: Record<string, number> = {
@@ -59,6 +73,81 @@ export function itemSellPriceInGp(slug: string): number {
     return Math.max(1, Math.floor(itemPriceInGp(slug) / 2));
 }
 
+/** Resolve an NPC's effective disposition (defaults to 'neutral', synced with legacy `hostile` flag). */
+export function getNpcDisposition(npcState: Pick<NpcState, 'disposition' | 'hostile'>): NpcDisposition {
+    if (npcState.disposition === 'hostile' || npcState.hostile) return 'hostile';
+    return npcState.disposition ?? 'neutral';
+}
+
+/** Update an NPC's disposition while keeping the `hostile` boolean flag strictly in sync. */
+export function setNpcDispositionState(npcState: NpcState, disposition: NpcDisposition): void {
+    npcState.disposition = disposition;
+    if (disposition === 'hostile') npcState.hostile = true;
+    else delete npcState.hostile;
+}
+
+/** Append a concrete attitude reason to an NPC's social memory (deduplicated, capped at MAX_ATTITUDE_NOTES). */
+export function addNpcAttitudeNote(npcState: NpcState, reason: string): boolean {
+    const clean = reason.trim();
+    if (!clean) return false;
+    const lower = clean.toLowerCase();
+    const notes = (npcState.attitudeNotes ?? []).filter(n => n.toLowerCase() !== lower);
+    notes.push(clean);
+    while (notes.length > MAX_ATTITUDE_NOTES) notes.shift();
+    npcState.attitudeNotes = notes;
+    return true;
+}
+
+/** Remove attitude notes matching `query` (exact/substring, case-insensitive; or 'all'/'*'). Returns removed notes. */
+export function removeNpcAttitudeNote(npcState: NpcState, query: string): string[] {
+    const q = query.trim().toLowerCase();
+    if (!q || !npcState.attitudeNotes?.length) return [];
+    if (q === 'all' || q === '*') {
+        const removed = [...npcState.attitudeNotes];
+        delete npcState.attitudeNotes;
+        return removed;
+    }
+    const kept: string[] = [];
+    const removed: string[] = [];
+    for (const note of npcState.attitudeNotes) {
+        if (note.toLowerCase().includes(q)) removed.push(note);
+        else kept.push(note);
+    }
+    if (kept.length > 0) npcState.attitudeNotes = kept;
+    else delete npcState.attitudeNotes;
+    return removed;
+}
+
+/** Effective buy price in gp after applying merchant disposition modifiers (~10% friendly discount, ~20% allied, +25% unfriendly). */
+export function npcBuyPriceInGp(basePrice: number, disposition: NpcDisposition): number {
+    switch (disposition) {
+        case 'allied': return Math.max(1, Math.round(basePrice * 0.8));
+        case 'friendly': return Math.max(1, Math.round(basePrice * 0.9));
+        case 'unfriendly': return Math.max(1, Math.round(basePrice * 1.25));
+        default: return Math.max(1, Math.round(basePrice));
+    }
+}
+
+/** Effective sell payout in gp after applying merchant disposition modifiers (always below buy price for items >= 2gp). */
+export function npcSellPriceInGp(slug: string, disposition: NpcDisposition): number {
+    const market = itemPriceInGp(slug);
+    let raw: number;
+    switch (disposition) {
+        case 'allied': raw = Math.floor(market * 0.7); break;
+        case 'friendly': raw = Math.floor(market * 0.6); break;
+        case 'unfriendly': raw = Math.floor(market * 0.4); break;
+        default: raw = Math.floor(market * 0.5); break;
+    }
+    const buyPrice = npcBuyPriceInGp(market, disposition);
+    const capped = market >= 2 ? Math.min(raw, Math.max(1, buyPrice - 1)) : raw;
+    return Math.max(1, capped);
+}
+
+/** True when an item is low-value junk that an unfriendly merchant refuses to buy. */
+export function isUnfriendlyJunk(item: Pick<InventoryItem, 'index' | 'type'>): boolean {
+    return itemPriceInGp(item.index) < UNFRIENDLY_MIN_BUY_VALUE_GP;
+}
+
 /** Resolved combat stats for a template NPC (defaults to SRD commoner). */
 export function resolveNpcCombatStats(npc: CampaignNpc): {
     hp_max: number;
@@ -101,6 +190,7 @@ export function initialNpcState(npc: CampaignNpc): NpcState {
         status: 'alive',
         hp: stats.hp_max,
         hp_max: stats.hp_max,
+        disposition: 'neutral',
         gold: npc.gold ?? 0,
         items,
     };
@@ -151,6 +241,74 @@ export function findNpcHere(state: GameState, query: string): NpcRecord | undefi
         || candidates.find(r => r.npc.name.toLowerCase().startsWith(q))
         || candidates.find(r => r.npc.name.toLowerCase().includes(q))
         || candidates.find(r => r.npc.id.includes(q));
+}
+
+/** Fuzzy match a template NPC anywhere in the campaign (prefers the current location). */
+export function findTemplateNpc(state: GameState, query: string): NpcRecord | undefined {
+    const here = findNpcHere(state, query);
+    if (here) return here;
+    const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
+    if (!template?.npcs.length) return undefined;
+    const q = query.toLowerCase().trim();
+    const npc = template.npcs.find(n => n.id === q)
+        || template.npcs.find(n => n.name.toLowerCase() === q)
+        || template.npcs.find(n => n.name.toLowerCase().startsWith(q))
+        || template.npcs.find(n => n.name.toLowerCase().includes(q))
+        || template.npcs.find(n => n.id.includes(q));
+    return npc ? { npc, state: getNpcState(state, npc) } : undefined;
+}
+
+/**
+ * Record witness reactions on other living, non-hostile NPCs at the current
+ * location when the party attacks or kills an NPC in front of them.
+ */
+export function recordWitnessesOfViolence(state: GameState, victim: CampaignNpc, kind: 'attack' | 'kill'): string[] {
+    if (!state.templateId || !state.currentLocationId) return [];
+    const template = getCampaignTemplate(state.templateId);
+    if (!template) return [];
+
+    const fightingNpcIds = new Set(
+        state.combat?.active
+            ? state.combat.enemies.filter(e => e.hp > 0 && e.npcId).map(e => e.npcId!)
+            : [],
+    );
+    const witnessedBy: string[] = [];
+    for (const { npc: bystander } of npcsAtLocation(state, template, state.currentLocationId)) {
+        if (bystander.id === victim.id) continue;
+        if (fightingNpcIds.has(bystander.id)) continue;
+        const bystanderState = getNpcState(state, bystander);
+        if (bystanderState.status !== 'alive') continue;
+        const disp = getNpcDisposition(bystanderState);
+        if (disp === 'hostile') continue;
+
+        const mutable = ensureNpcState(state, bystander);
+        if (kind === 'kill') {
+            removeNpcAttitudeNote(mutable, `Witnessed the party attack ${victim.name}`);
+            addNpcAttitudeNote(mutable, `Witnessed the party kill ${victim.name}`);
+        } else {
+            addNpcAttitudeNote(mutable, `Witnessed the party attack ${victim.name}`);
+        }
+        if (disp === 'neutral' || disp === 'friendly' || disp === 'allied') {
+            setNpcDispositionState(mutable, 'unfriendly');
+        }
+        witnessedBy.push(bystander.name);
+    }
+    return witnessedBy;
+}
+
+/**
+ * Mark an NPC hostile due to an attack, recording the reason and notifying any
+ * non-hostile bystanders present at the current location.
+ */
+export function markNpcAttacked(state: GameState, npc: CampaignNpc): NpcState {
+    const npcState = ensureNpcState(state, npc);
+    const wasHostile = getNpcDisposition(npcState) === 'hostile';
+    setNpcDispositionState(npcState, 'hostile');
+    addNpcAttitudeNote(npcState, 'Attacked by the party');
+    if (!wasHostile) {
+        recordWitnessesOfViolence(state, npc, 'attack');
+    }
+    return npcState;
 }
 
 /** Build a combat `Enemy` from a living campaign NPC, reusing its current HP. */
@@ -207,13 +365,20 @@ export function syncNpcFromEnemy(state: GameState, enemy: Enemy, collector?: Com
     if (!npc) return;
 
     const npcState = ensureNpcState(state, npc);
+    const wasDead = npcState.status === 'dead';
     npcState.hp = Math.max(0, enemy.hp);
     npcState.hp_max = enemy.hp_max;
-    npcState.hostile = true;
+    setNpcDispositionState(npcState, 'hostile');
+    if (!npcState.attitudeNotes?.length) {
+        addNpcAttitudeNote(npcState, 'Attacked by the party');
+    }
 
     if (enemy.hp <= 0) {
         npcState.status = 'dead';
         dropNpcLoot(state, npc.name, npcState, collector);
+        if (!wasDead) {
+            recordWitnessesOfViolence(state, npc, 'kill');
+        }
     }
 }
 
@@ -240,9 +405,14 @@ export function removeNpcItem(npcState: NpcState, item: NpcItem, qty: number): v
     }
 }
 
-/** Format an NPC's items for sale as readable markdown lines. */
+/** Format an NPC's items for sale as readable markdown lines (applying disposition pricing). */
 export function formatNpcWares(npcState: NpcState): string[] {
+    const disposition = getNpcDisposition(npcState);
     return npcState.items
         .filter(i => i.price != null && i.quantity > 0)
-        .map(i => `- ${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}: ${i.price}gp`);
+        .map(i => {
+            const effective = npcBuyPriceInGp(i.price!, disposition);
+            const priceNote = effective !== i.price ? `${effective}gp (base ${i.price}gp)` : `${effective}gp`;
+            return `- ${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}: ${priceNote}`;
+        });
 }

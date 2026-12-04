@@ -1,22 +1,33 @@
 /**
- * Merchant trading action: trade_with_npc (browse, buy, sell).
+ * NPC actions: trade_with_npc (browse, buy, sell) and set_npc_disposition.
  */
 import { Type } from '@sinclair/typebox';
 import { getCampaignTemplate } from '../campaigns';
 import {
-    addNpcItem, ensureNpcState, findNpcHere, findNpcItem, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
-    npcsAtLocation, removeNpcItem,
+    addNpcAttitudeNote, addNpcItem, ensureNpcState, findNpcHere, findNpcItem, findTemplateNpc, formatNpcWares,
+    getNpcDisposition, isUnfriendlyJunk, itemPriceInGp, MAX_ATTITUDE_NOTES, npcBuyPriceInGp, npcSellPriceInGp,
+    npcsAtLocation, removeNpcAttitudeNote, removeNpcItem, setNpcDispositionState, UNFRIENDLY_MIN_BUY_VALUE_GP,
 } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
+import type { NpcDisposition } from '../types';
 import { findCharacter } from '../util';
 import { cloneInv, findInventoryItem, recalcAc, removeFromInventory } from './character';
 import { checkActor, checkCanAct } from './gates';
 import { defineAction, NO_CAMPAIGN, textResult } from './types';
 
+function describePricing(disposition: NpcDisposition): string | null {
+    switch (disposition) {
+        case 'allied': return 'allied (~20% discount, best sell rates)';
+        case 'friendly': return 'friendly (~10% discount, better sell rates)';
+        case 'unfriendly': return `unfriendly (+25% markup, lower sell rates, refuses low-value junk under ${UNFRIENDLY_MIN_BUY_VALUE_GP}gp)`;
+        default: return null;
+    }
+}
+
 export const tradeWithNpc = defineAction({
     name: 'trade_with_npc',
     label: 'Trade with NPC',
-    description: 'Browse, buy from, or sell items to a merchant NPC at the current location. Buying charges the item\'s listed price; selling pays half its SRD market value (minimum 1gp), capped by the merchant\'s gold on hand. Not available during combat or with hostile/dead NPCs.',
+    description: 'Browse, buy from, or sell items to a merchant NPC at the current location. Prices adjust with NPC disposition (friendly ~10% discount & better sell rate, allied ~20%, unfriendly +25% markup & refuses low-value junk, hostile refuses trade). Selling is capped by the merchant\'s gold on hand. Not available during combat or with hostile/dead NPCs.',
     parameters: Type.Object({
         action: Type.Union([Type.Literal('browse'), Type.Literal('buy'), Type.Literal('sell')], {
             description: '"browse" lists stock and prices; "buy" purchases from the NPC; "sell" sells from the character\'s inventory to a merchant',
@@ -53,12 +64,19 @@ export const tradeWithNpc = defineAction({
 
         const { npc, state: currentState } = match;
         if (currentState.status === 'dead') return textResult(`${npc.name} is dead.`);
-        if (currentState.hostile) return textResult(`${npc.name} is hostile and refuses to trade.`);
+        const disposition = getNpcDisposition(currentState);
+        if (disposition === 'hostile') return textResult(`${npc.name} is hostile and refuses to trade.`);
 
         // ── Browse ──
         if (params.action === 'browse') {
             const wares = formatNpcWares(currentState);
-            const lines = [`**${npc.name}** (${npc.role}) — Gold on hand: ${currentState.gold}gp`];
+            const roleTag = disposition !== 'neutral' ? `${npc.role}, ${disposition}` : npc.role;
+            const lines = [`**${npc.name}** (${roleTag}) — Gold on hand: ${currentState.gold}gp`];
+            const pricingNote = describePricing(disposition);
+            if (pricingNote) lines.push(`Pricing: ${pricingNote}.`);
+            if (currentState.attitudeNotes?.length) {
+                lines.push(`Attitude memory: ${currentState.attitudeNotes.join('; ')}.`);
+            }
             if (wares.length > 0) lines.push('', 'For sale:', ...wares);
             else lines.push('', `${npc.name} has nothing for sale.`);
             return textResult(lines.join('\n'));
@@ -85,10 +103,13 @@ export const tradeWithNpc = defineAction({
                 return textResult(`${npc.name} only has ${stockItem.quantity} ${stockItem.name} in stock.`);
             }
 
-            const totalCost = stockItem.price! * qty;
+            const baseUnitPrice = stockItem.price!;
+            const unitPrice = npcBuyPriceInGp(baseUnitPrice, disposition);
+            const totalCost = unitPrice * qty;
             const qtyLabel = qty === 1 ? stockItem.name : `${qty}× ${stockItem.name}`;
             if (charInv.gold < totalCost) {
-                return textResult(`${char.name} has ${charInv.gold}gp, but ${qtyLabel} costs ${totalCost}gp.`);
+                const modNote = unitPrice !== baseUnitPrice ? ` (${disposition} pricing)` : '';
+                return textResult(`${char.name} has ${charInv.gold}gp, but ${qtyLabel} costs ${totalCost}gp${modNote}.`);
             }
 
             charInv.gold -= totalCost;
@@ -104,8 +125,9 @@ export const tradeWithNpc = defineAction({
             db.saveGameState(campaignId, state);
             onCharacterUpdated?.(char.id);
 
+            const modNote = unitPrice !== baseUnitPrice ? ` (${disposition} price, base ${baseUnitPrice * qty}gp)` : '';
             const questNote = questSync.updates.length ? `\n${questSync.updates.join('\n')}` : '';
-            return textResult(`${char.name} buys ${qtyLabel} from ${npc.name} for ${totalCost}gp. (${char.name}: ${charInv.gold}gp left)${questNote}`);
+            return textResult(`${char.name} buys ${qtyLabel} from ${npc.name} for ${totalCost}gp${modNote}. (${char.name}: ${charInv.gold}gp left)${questNote}`);
         }
 
         // ── Sell ──
@@ -126,7 +148,11 @@ export const tradeWithNpc = defineAction({
             return textResult(`${char.name} only has ${charItem.quantity} ${charItem.name}, can't sell ${qty}.`);
         }
 
-        const unitPrice = itemSellPriceInGp(charItem.index);
+        if (disposition === 'unfriendly' && isUnfriendlyJunk(charItem)) {
+            return textResult(`${npc.name} is unfriendly and refuses to buy low-value junk like ${charItem.name} (only considers goods worth at least ${UNFRIENDLY_MIN_BUY_VALUE_GP}gp).`);
+        }
+
+        const unitPrice = npcSellPriceInGp(charItem.index, disposition);
         const totalPayout = unitPrice * qty;
         const qtyLabel = qty === 1 ? charItem.name : `${qty}× ${charItem.name}`;
         if (npcState.gold < totalPayout) {
@@ -150,7 +176,91 @@ export const tradeWithNpc = defineAction({
         db.saveGameState(campaignId, state);
         onCharacterUpdated?.(char.id);
 
+        const rateNote = disposition !== 'neutral' ? `, ${disposition} rate` : '';
         const acNote = acChanged ? ` (${char.name}'s AC: ${acAfter})` : '';
-        return textResult(`${char.name} sells ${qtyLabel} to ${npc.name} for ${totalPayout}gp (${unitPrice}gp each).${unequippedMsg}${acNote} (${char.name}: ${charInv.gold}gp, ${npc.name}: ${npcState.gold}gp left)`);
+        return textResult(`${char.name} sells ${qtyLabel} to ${npc.name} for ${totalPayout}gp (${unitPrice}gp each${rateNote}).${unequippedMsg}${acNote} (${char.name}: ${charInv.gold}gp, ${npc.name}: ${npcState.gold}gp left)`);
+    },
+});
+
+export const setNpcDisposition = defineAction({
+    name: 'set_npc_disposition',
+    label: 'Set NPC Disposition',
+    description: `Record a lasting shift in how a living campaign NPC feels toward the party, with a concrete reason (capped at ${MAX_ATTITUDE_NOTES} recent notes). Disposition affects merchant prices, favors, and social check DCs. Hostile NPCs will not revert to a non-hostile disposition unless clear_reason is explicitly provided explaining what ended hostilities (or matching a grudge note to clear).`,
+    parameters: Type.Object({
+        npc: Type.String({ description: 'Campaign NPC name or id (prefers NPCs at the current location)' }),
+        disposition: Type.Union([
+            Type.Literal('hostile'),
+            Type.Literal('unfriendly'),
+            Type.Literal('neutral'),
+            Type.Literal('friendly'),
+            Type.Literal('allied'),
+        ], { description: 'New disposition: "hostile", "unfriendly", "neutral", "friendly", or "allied"' }),
+        reason: Type.String({ description: 'Concrete reason for how they feel (e.g. "Threatened her in the square", "Returned her stolen supplies")' }),
+        clear_reason: Type.Optional(Type.String({
+            description: 'Optional existing attitude note (or substring, or "all") to remove; required when de-escalating a hostile NPC to explain what ended hostilities',
+        })),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (!state.templateId) {
+            return textResult('No campaign template loaded — use scene_note to record attitudes for improvised NPCs.');
+        }
+
+        const reason = (params.reason || '').trim();
+        if (!reason) {
+            return textResult('Provide a concrete reason for the disposition change.');
+        }
+
+        const match = findTemplateNpc(state, params.npc);
+        if (!match) {
+            const template = getCampaignTemplate(state.templateId);
+            const here = npcsAtLocation(state, template, state.currentLocationId)
+                .filter(r => r.state.status === 'alive')
+                .map(r => r.npc.name);
+            const fallback = here.length > 0 ? ` Living NPCs here: ${here.join(', ')}.` : '';
+            return textResult(`NPC "${params.npc}" not found in this campaign.${fallback} Use scene_note for improvised NPCs.`);
+        }
+
+        const { npc, state: current } = match;
+        if (current.status === 'dead') {
+            return textResult(`${npc.name} is dead; their disposition can no longer change.`);
+        }
+
+        const prev = getNpcDisposition(current);
+        const clearQuery = (params.clear_reason || '').trim();
+
+        // Guard against hostile NPCs silently reverting unless explicitly cleared.
+        if (prev === 'hostile' && params.disposition !== 'hostile') {
+            if (state.combat?.active && state.combat.enemies.some(e => e.npcId === npc.id && e.hp > 0)) {
+                return textResult(`${npc.name} is actively fighting in combat — resolve or end combat before changing their hostile disposition.`);
+            }
+            if (!clearQuery) {
+                return textResult(`${npc.name} is hostile and will not silently revert to ${params.disposition}. Pass clear_reason explaining what concrete amends, surrender, or magic ended hostilities (or matching the grudge to clear).`);
+            }
+        }
+
+        const npcState = ensureNpcState(state, npc);
+        const removed = clearQuery ? removeNpcAttitudeNote(npcState, clearQuery) : [];
+        setNpcDispositionState(npcState, params.disposition);
+        addNpcAttitudeNote(npcState, reason);
+
+        db.saveGameState(campaignId, state);
+
+        const shift = prev === params.disposition
+            ? `${npc.name} remains **${params.disposition}**`
+            : `${npc.name}'s disposition shifts: **${prev} → ${params.disposition}**`;
+        const lines = [`${shift}. Reason: "${reason}".`];
+        if (removed.length > 0) {
+            lines.push(`Cleared note${removed.length === 1 ? '' : 's'}: ${removed.map(n => `"${n}"`).join(', ')}.`);
+        } else if (prev === 'hostile' && params.disposition !== 'hostile' && clearQuery) {
+            lines.push(`Hostility cleared (${clearQuery}).`);
+        }
+        if (npcState.attitudeNotes && npcState.attitudeNotes.length > 1) {
+            lines.push(`Social memory (${npcState.attitudeNotes.length}/${MAX_ATTITUDE_NOTES}): ${npcState.attitudeNotes.join('; ')}.`);
+        }
+        return textResult(lines.join('\n'));
     },
 });

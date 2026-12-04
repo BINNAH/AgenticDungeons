@@ -38,7 +38,10 @@ export {
     consumeGuidanceBonus, consumeGuidingBoltAdvantage, dispelMagicOnTarget,
 } from './rules/effects';
 export {
-    getNpcState, npcsAtLocation, findNpcHere, npcToEnemy, formatNpcWares, itemPriceInGp, itemSellPriceInGp,
+    NPC_DISPOSITIONS, MAX_ATTITUDE_NOTES, UNFRIENDLY_MIN_BUY_VALUE_GP,
+    getNpcState, getNpcDisposition, setNpcDispositionState, addNpcAttitudeNote, removeNpcAttitudeNote,
+    npcsAtLocation, findNpcHere, findTemplateNpc, npcToEnemy, formatNpcWares,
+    itemPriceInGp, itemSellPriceInGp, npcBuyPriceInGp, npcSellPriceInGp, isUnfriendlyJunk,
     type NpcRecord,
 } from './rules/npc';
 export {

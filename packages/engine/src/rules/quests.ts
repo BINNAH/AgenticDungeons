@@ -12,7 +12,7 @@ import type { CampaignQuest, CampaignTemplate, QuestObjectiveTrigger } from '../
 import { getCampaignTemplate } from '../campaigns';
 import type { GameDB } from '../db';
 import type { CampaignCharacter, GameState, QuestEntry, QuestObjectiveState, QuestRewardSummary } from '../types';
-import { classifyItem, npcsAtLocation } from './npc';
+import { classifyItem, getNpcDisposition, npcsAtLocation } from './npc';
 
 /** All quests declared in a campaign template (supports both `quest` and optional `quests`). */
 export function templateQuests(template: CampaignTemplate | undefined): CampaignQuest[] {
@@ -261,7 +261,7 @@ export function availableTemplateQuestsHere(
     const trackedIds = new Set((state.quests ?? []).map(q => q.templateQuestId ?? q.id));
     const livingHere = new Map(
         npcsAtLocation(state, template, state.currentLocationId)
-            .filter(r => r.state.status === 'alive' && !r.state.hostile)
+            .filter(r => r.state.status === 'alive' && getNpcDisposition(r.state) !== 'hostile')
             .map(r => [r.npc.id, r.npc.name]),
     );
     const out: { quest: CampaignQuest; giverName: string }[] = [];

@@ -12,7 +12,7 @@ import { passivePerception } from './class-features';
 import { canLevelUp } from './progression';
 import { autopilotIds, getEffectiveAc, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
 import { getActiveEffects, getConditions, getConcentration } from './rules/effects';
-import { npcsAtLocation } from './rules/npc';
+import { getNpcDisposition, npcsAtLocation } from './rules/npc';
 import { formatQuestsForStateNote, templateQuests } from './rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
 import type { GameDB } from './db';
@@ -58,7 +58,8 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **award_xp**: grant milestone or non-combat XP (combat victory XP and template quest completion XP are already awarded automatically — don't double-award).
 - **level_up**: advance a character who has enough XP to the next level (out of combat). Ask the player if they want average or rolled HP (and ability increases on ASI levels like 4, 8, 12, 16, 19).
 - **trade_with_npc**: browse, buy from, or sell items to a merchant NPC here.
-- **scene_note**: record a lasting fact no other tool tracks (a barred door, an NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
+- **set_npc_disposition**: record a lasting shift in how a campaign NPC feels toward the party (\`hostile\`, \`unfriendly\`, \`neutral\`, \`friendly\`, \`allied\`) with a concrete reason. Affects merchant pricing, favors, and social DCs (set higher Persuasion/Deception DCs or refuse favors when \`unfriendly\`). Hostile NPCs stay hostile until explicitly cleared with \`clear_reason\`.
+- **scene_note**: record a lasting fact no other tool tracks (a barred door, an improvised NPC's grudge, a promise). Notes show in the game state; remove them when they stop being true.
 - **update_quest**: manage the party's quest log. Call with \`accept\` only once the party agrees to take a quest (never pre-add). Mechanical objectives on template quests (visiting places, clearing encounters, taking items) update automatically; use \`update\` only for roleplay solutions or improvised steps, and \`complete\` / \`fail\` when finished (completing a template quest automatically awards its XP and transfers promised gold/items the quest giver actually carries here).
 
 Tools only act for the player who is speaking, and in combat only on that character's turn, once per message. If a tool refuses, do what it says: narrate and let the right player decide. Players have full agency — if they attack, rob, or provoke an NPC, resolve it with the tools and let the world react with natural consequences.
@@ -169,12 +170,26 @@ export function buildStateNote(
         if (livingNpcs.length) {
             const parts = livingNpcs.map(({ npc, state: s }) => {
                 const details: string[] = [npc.role];
-                if (s.hostile) details.push('hostile');
+                const disposition = getNpcDisposition(s);
+                if (disposition !== 'neutral') details.push(disposition);
                 if (s.hp < s.hp_max) details.push(`${s.hp}/${s.hp_max} HP`);
                 if (s.gold > 0) details.push(`${s.gold}gp`);
                 return `${npc.name} (${details.join(', ')})`;
             });
             lines.push(`NPCs here: ${parts.join('; ')}.`);
+
+            const attitudeEntries = livingNpcs
+                .map(({ npc, state: s }) => {
+                    const disposition = getNpcDisposition(s);
+                    const notes = s.attitudeNotes ?? [];
+                    if (disposition === 'neutral' && notes.length === 0) return null;
+                    const reasonText = notes.length > 0 ? `: ${notes.join('; ')}` : '';
+                    return `${npc.name} [${disposition}${reasonText}]`;
+                })
+                .filter((entry): entry is string => entry !== null);
+            if (attitudeEntries.length > 0) {
+                lines.push(`NPC attitudes: ${attitudeEntries.join(' | ')} — adjust Persuasion/Deception DCs and favors accordingly.`);
+            }
         }
         if (deadNpcs.length) {
             lines.push(`Fallen NPCs here: ${deadNpcs.map(r => r.npc.name).join(', ')}.`);

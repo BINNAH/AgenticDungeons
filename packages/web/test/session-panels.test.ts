@@ -170,6 +170,33 @@ describe('ScenePanel', () => {
             expect(Object.is(selector(state), selector(state))).toBe(true);
         }
     });
+
+    it('renders subtle NPC mood badges and attitude tooltips for non-neutral dispositions', () => {
+        state.scene = {
+            ...sampleScene,
+            npcs: [
+                { id: 'elder_maren', name: 'Elder Maren', role: 'quest_giver', disposition: 'friendly', attitudeNotes: ['Returned her stolen supplies'] },
+                { id: 'brin_the_smith', name: 'Brin the Smith', role: 'merchant', disposition: 'unfriendly', attitudeNotes: ['Threatened him in the square'] },
+                { id: 'garrett', name: 'Old Garrett', role: 'scout', disposition: 'allied', attitudeNotes: ['Saved him from the wolves'] },
+                { id: 'bandit_chief', name: 'Redbrand', role: 'guard', disposition: 'hostile', hostile: true, attitudeNotes: ['Attacked by the party'] },
+                { id: 'villager', name: 'Millhand', role: 'commoner', disposition: 'neutral' },
+            ],
+        };
+        const html = renderToStaticMarkup(createElement(ScenePanel));
+        expect(html).toContain('bg-emerald-500/15');
+        expect(html).toContain('bg-emerald-500/20');
+        expect(html).toContain('bg-amber-500/15');
+        expect(html).toContain('bg-red-500/20');
+        expect(html).toContain('>friendly<');
+        expect(html).toContain('>unfriendly<');
+        expect(html).toContain('>allied<');
+        expect(html).toContain('>hostile<');
+        expect(html).not.toContain('>neutral<');
+        expect(html).toContain('title="Friendly: Returned her stolen supplies"');
+        expect(html).toContain('title="Unfriendly: Threatened him in the square"');
+        expect(html).toContain('title="Allied: Saved him from the wolves"');
+        expect(html).toContain('title="Hostile: Attacked by the party"');
+    });
 });
 
 describe('MapPanel & layoutMapNodes', () => {

@@ -34,7 +34,7 @@ import {
     hasHasteActive, hasShieldSpellActive, isIncapacitated, removeActiveEffect,
     removeCondition, startConcentration,
 } from './effects';
-import { ensureNpcState, findNpcHere, npcToEnemy, syncNpcFromEnemy } from './npc';
+import { ensureNpcState, findNpcHere, markNpcAttacked, npcToEnemy, syncNpcFromEnemy } from './npc';
 import { addGroundItem, sceneKey } from './scene';
 import { debug, findByName, findCharacter } from '../util';
 
@@ -1658,8 +1658,7 @@ export function promoteNpcToEnemy(
         return { deadMessage: `${npc.name} is already dead.` };
     }
 
-    const npcState = ensureNpcState(state, npc);
-    npcState.hostile = true;
+    const npcState = markNpcAttacked(state, npc);
 
     if (state.combat?.active) {
         const existing = state.combat.enemies.find(e => e.npcId === npc.id && e.hp > 0);

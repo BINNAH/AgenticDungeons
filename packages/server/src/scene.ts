@@ -6,7 +6,10 @@
  * leaves out the DM-only parts of a template (notes, encounters, loot, NPC
  * dialogue), so it is safe to send to every player.
  */
-import { getCampaignTemplate, npcsAtLocation, resolveCampaignAsset, type GameState } from '@agentic-dungeons/engine';
+import {
+    getCampaignTemplate, getNpcDisposition, npcsAtLocation, resolveCampaignAsset,
+    type GameState, type NpcDisposition,
+} from '@agentic-dungeons/engine';
 
 export interface StartLocation {
     id: string;
@@ -21,6 +24,8 @@ export interface SceneNpcView {
     role: string;
     portraitUrl?: string | null;
     hostile?: boolean;
+    disposition?: NpcDisposition;
+    attitudeNotes?: string[];
 }
 
 export interface SceneMapLocation {
@@ -109,12 +114,16 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
             .filter(r => r.state.status === 'alive' && (locationId !== location.id || !fightingNpcIds.has(r.npc.id)))
             .map(({ npc: n, state: s }) => {
                 const portraitUrl = resolvePortrait(n.portrait);
+                const disposition = getNpcDisposition(s);
+                const attitudeNotes = s.attitudeNotes?.length ? [...s.attitudeNotes] : undefined;
                 return {
                     id: n.id,
                     name: n.name,
                     role: n.role,
                     ...(portraitUrl ? { portraitUrl } : {}),
-                    ...(s.hostile ? { hostile: true } : {}),
+                    ...(disposition === 'hostile' ? { hostile: true } : {}),
+                    disposition,
+                    ...(attitudeNotes ? { attitudeNotes } : {}),
                 };
             });
 

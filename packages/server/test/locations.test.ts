@@ -260,9 +260,64 @@ describe('campaign portraits and start location', () => {
                 role: 'merchant',
                 portraitUrl: '/api/campaign-assets/goblin_cave/goblin-cave/brin-the-smith.webp',
                 hostile: true,
+                disposition: 'hostile',
             },
         ]);
         expect(scene?.portraits?.['elder maren']).toBe('/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp');
+    });
+
+    it('surfaces NPC disposition and attitudeNotes in scene.npcs and map locations', () => {
+        const state: GameState = {
+            combat: null,
+            enemies: [],
+            templateId: T,
+            currentLocationId: 'millhaven',
+            visitedLocations: ['millhaven'],
+            npcs: {
+                elder_maren: {
+                    status: 'alive',
+                    hp: 6,
+                    hp_max: 6,
+                    disposition: 'friendly',
+                    attitudeNotes: ['Returned her stolen supplies'],
+                    gold: 50,
+                    items: [],
+                },
+                brin_the_smith: {
+                    status: 'alive',
+                    hp: 26,
+                    hp_max: 26,
+                    disposition: 'unfriendly',
+                    attitudeNotes: ['Threatened him in the square', 'Tried to haggle rudely'],
+                    gold: 40,
+                    items: [],
+                },
+            },
+        };
+        const scene = describeScene(state, undefined, assetUrl);
+        expect(scene?.npcs).toEqual([
+            {
+                id: 'elder_maren',
+                name: 'Elder Maren',
+                role: 'quest_giver',
+                portraitUrl: '/api/campaign-assets/goblin_cave/goblin-cave/elder-maren.webp',
+                disposition: 'friendly',
+                attitudeNotes: ['Returned her stolen supplies'],
+            },
+            {
+                id: 'brin_the_smith',
+                name: 'Brin the Smith',
+                role: 'merchant',
+                portraitUrl: '/api/campaign-assets/goblin_cave/goblin-cave/brin-the-smith.webp',
+                disposition: 'unfriendly',
+                attitudeNotes: ['Threatened him in the square', 'Tried to haggle rudely'],
+            },
+        ]);
+        const millhaven = scene?.map?.locations.find(l => l.id === 'millhaven');
+        expect(millhaven?.npcs?.map(n => [n.id, n.disposition, n.attitudeNotes])).toEqual([
+            ['elder_maren', 'friendly', ['Returned her stolen supplies']],
+            ['brin_the_smith', 'unfriendly', ['Threatened him in the square', 'Tried to haggle rudely']],
+        ]);
     });
 
     it('builds a fog-of-war map with explored places, direct frontier exits, lingering hostiles, and quest markers', () => {

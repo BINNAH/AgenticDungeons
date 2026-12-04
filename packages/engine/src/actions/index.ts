@@ -5,7 +5,7 @@ import { dropItem, equipItem, giveItem, readCharacter, rest, skillCheck, stabili
 import { loadEncounter, spawnEnemies } from './encounters';
 import { useFeature } from './features';
 import { sceneNote } from './notes';
-import { tradeWithNpc } from './npc';
+import { setNpcDisposition, tradeWithNpc } from './npc';
 import { awardXp, levelUp } from './progression';
 import { updateQuest } from './quests';
 import { rollDice } from './roll';
@@ -20,7 +20,7 @@ export {
     readCharacter, skillCheck, savingThrow, setCondition, prepareSpells,
     equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
     awardXp, levelUp,
-    spawnEnemies, loadEncounter, sceneNote, updateQuest, rollDice, tradeWithNpc,
+    spawnEnemies, loadEncounter, sceneNote, updateQuest, rollDice, tradeWithNpc, setNpcDisposition,
 };
 
 /**
@@ -52,6 +52,7 @@ export const dmActions: GameAction<any>[] = [
     awardXp,
     levelUp,
     tradeWithNpc,
+    setNpcDisposition,
     sceneNote,
     updateQuest,
 ];

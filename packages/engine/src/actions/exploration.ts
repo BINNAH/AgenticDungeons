@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { getCampaignTemplate } from '../campaigns';
 import { CombatEventCollector } from '../events';
 import { autoStartCombat } from '../rules/combat';
-import { classifyItem, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
+import { classifyItem, getNpcDisposition, npcsAtLocation, syncNpcFromEnemy } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, removeGroundItem, sceneKey } from '../rules/scene';
 import { getMonster } from '../srd';
@@ -133,10 +133,26 @@ export const moveTo = defineAction({
             lines.push('', '**NPCs present:**');
             for (const { npc, state: npcState } of livingNpcs) {
                 const tags: string[] = [npc.role];
-                if (npcState.hostile) tags.push('HOSTILE');
+                const disposition = getNpcDisposition(npcState);
+                if (disposition === 'hostile') tags.push('HOSTILE');
+                else if (disposition !== 'neutral') tags.push(disposition);
                 if (npcState.hp < npcState.hp_max) tags.push(`HP ${npcState.hp}/${npcState.hp_max}`);
                 lines.push(`- **${npc.name}** (${tags.join(', ')}): ${npc.description}`);
-                if (!npcState.hostile && npc.dialogue.greeting) lines.push(`  > "${npc.dialogue.greeting}"`);
+                if (disposition !== 'neutral' || npcState.attitudeNotes?.length) {
+                    const cue = disposition === 'hostile'
+                        ? 'refuses trade and cooperation'
+                        : disposition === 'unfriendly'
+                            ? 'higher Persuasion/Deception DCs, reluctant to grant favors or quests'
+                            : disposition === 'friendly'
+                                ? 'lower social DCs, helpful, ~10% merchant discount'
+                                : disposition === 'allied'
+                                    ? 'deeply loyal, generous favors, ~20% merchant discount'
+                                    : '';
+                    const reasons = npcState.attitudeNotes?.length ? npcState.attitudeNotes.join('; ') : '';
+                    const detail = [reasons, cue].filter(Boolean).join(' — ');
+                    lines.push(`  - *Disposition (${disposition}):* ${detail}`);
+                }
+                if (disposition !== 'hostile' && npc.dialogue.greeting) lines.push(`  > "${npc.dialogue.greeting}"`);
             }
         }
         if (deadNpcs.length > 0) {

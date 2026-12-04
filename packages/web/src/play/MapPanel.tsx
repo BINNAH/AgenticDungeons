@@ -2,12 +2,12 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { IconCompass, IconDoor, IconNote, IconPin, IconSkull, IconSparkle, IconZoomIn, IconZoomOut } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
-import { Avatar, Badge, Button, cx } from '../components/ui';
+import { Badge, Button, cx } from '../components/ui';
 import type { GroundItem, PortraitInfo, SceneMapLocation } from '../lib/types';
 import { usePlay } from '../store/play';
 import { findEntityPortrait } from './cast';
 import { LocationPicture } from './LocationPicture';
-import { LOCATION_ICONS } from './ScenePanel';
+import { LOCATION_ICONS, NpcChip } from './ScenePanel';
 import './map-panel.css';
 
 export interface MapNodePosition {
@@ -508,24 +508,14 @@ export function MapPanel({ onOpenNotes }: { onOpenNotes?: () => void }) {
                                 <div>
                                     <div className="text-[10px] uppercase tracking-wider text-dim font-semibold mb-1.5">People here</div>
                                     <div className="flex flex-wrap gap-1.5">
-                                        {selected.npcs.map(n => {
-                                            const url = n.portraitUrl ?? findEntityPortrait(n.name, portraits);
-                                            const role = n.role.replace(/_/g, ' ');
-                                            return url ? (
-                                                <button key={n.id} type="button"
-                                                    onClick={() => setLightbox({ key: n.id, label: `${n.name} · ${role}`, url })}
-                                                    className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg bg-surface2 hover:bg-raised border border-transparent hover:border-gold/30 text-xs transition-colors cursor-zoom-in">
-                                                    <Avatar name={n.name} url={url} size="sm" tone={n.hostile ? 'npc' : 'dm'} />
-                                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
-                                                    <span className="text-dim">· {n.hostile ? 'hostile' : role}</span>
-                                                </button>
-                                            ) : (
-                                                <span key={n.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface2 text-xs">
-                                                    <span className={n.hostile ? 'text-red-200' : 'text-ink'}>{n.name}</span>
-                                                    <span className="text-dim">· {n.hostile ? 'hostile' : role}</span>
-                                                </span>
-                                            );
-                                        })}
+                                        {selected.npcs.map(n => (
+                                            <NpcChip
+                                                key={n.id}
+                                                npc={n}
+                                                portraitUrl={n.portraitUrl ?? findEntityPortrait(n.name, portraits)}
+                                                onOpenPortrait={setLightbox}
+                                            />
+                                        ))}
                                     </div>
                                 </div>
                             )}

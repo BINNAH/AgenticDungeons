@@ -197,12 +197,18 @@ export interface NpcItem extends InventoryItem {
     price?: number;
 }
 
-/** Live per-campaign state for a template NPC (HP, status, attitude, gold, inventory). */
+export type NpcDisposition = 'hostile' | 'unfriendly' | 'neutral' | 'friendly' | 'allied';
+
+/** Live per-campaign state for a template NPC (HP, status, disposition, attitude notes, gold, inventory). */
 export interface NpcState {
     status: 'alive' | 'dead';
     hp: number;
     hp_max: number;
     hostile?: boolean;
+    /** Lasting social disposition toward the party (defaults to 'neutral'; synced with `hostile` when 'hostile'). */
+    disposition?: NpcDisposition;
+    /** Capped list of concrete reasons behind how this NPC feels toward the party. */
+    attitudeNotes?: string[];
     gold: number;
     items: NpcItem[];
     /** Prevents dropping death loot more than once. */

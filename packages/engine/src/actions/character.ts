@@ -17,7 +17,7 @@ import {
     clearEffectsOnLongRest, consumeGuidanceBonus, getActiveEffects, getConditionAbilityCheckDisadvantage,
     getConditions, getConcentration,
 } from '../rules/effects';
-import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, removeNpcItem } from '../rules/npc';
+import { addNpcItem, ensureNpcState, findNpcHere, findNpcItem, getNpcDisposition, removeNpcItem } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
 import { addGroundItem, sceneKey } from '../rules/scene';
 import { calculateArmorAC, getArmor, getProficiencyBonus, getSpell, getWeapon } from '../srd';
@@ -480,7 +480,7 @@ export const giveItem = defineAction({
             if (giverNpc.state.status === 'dead') {
                 return textResult(`${giverNpc.npc.name} is dead. Use take_item to loot anything they dropped.`);
             }
-            if (giverNpc.state.hostile) {
+            if (getNpcDisposition(giverNpc.state) === 'hostile') {
                 return textResult(`${giverNpc.npc.name} is hostile and won't give anything willingly.`);
             }
             if (state.combat?.active && state.combat.enemies.some(e => e.npcId === giverNpc.npc.id && e.hp > 0)) {
