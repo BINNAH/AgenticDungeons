@@ -46,6 +46,7 @@ function startDev(dataDir: string, port: number) {
         LLM_BASE_URL: undefined,
         LLM_MODEL: undefined,
         TTS_PROVIDER: undefined,
+        IMAGE_PROVIDER: 'none',
         COMFYUI_URL: '',
         COMFYUI_DIR: '',
         COMFYUI_START_CMD: '',

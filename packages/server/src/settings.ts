@@ -38,8 +38,23 @@ export type TtsSettings =
     /** Any OpenAI-style /audio/speech endpoint: Kokoro-FastAPI, OpenAI, ... */
     | { provider: 'openai-compatible'; baseUrl: string; apiKey?: string; model?: string; voice?: string; voices?: string[] };
 
+export type ImageOffloadSetting = 'auto' | 'none' | 'model';
+
 export type ImageSettings =
     | { provider: 'none' }
+    /** Local GPU image generation & editing via packages/server/image-gpu (diffusers + SDNQ), started with uv. */
+    | {
+        provider: 'local-gpu';
+        port: number;
+        /** Preset (z-image-turbo, z-image-turbo-int8, flux2-klein-4b, flux2-klein-9b) or HF repo id. */
+        model?: string;
+        /** Quantization mode for unquantized HF repos (auto, 4bit, uint4, int8, fp8, none). */
+        quant?: string;
+        /** VRAM offload mode (auto, none, model). */
+        offload?: ImageOffloadSetting;
+        /** Free GPU VRAM after each batch via POST /free. */
+        freeAfter?: boolean;
+    }
     | {
         provider: 'comfyui';
         url: string;
@@ -158,17 +173,38 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
     }
 
     const comfyUrl = env.COMFYUI_URL?.trim().replace(/\/+$/, '');
-    const images: ImageSettings = comfyUrl
-        ? {
+    const rawImageProvider = env.IMAGE_PROVIDER?.trim().toLowerCase();
+    const imageProvider = rawImageProvider || (comfyUrl ? 'comfyui' : 'none');
+    let images: ImageSettings;
+    if (imageProvider === 'none') {
+        images = { provider: 'none' };
+    } else if (imageProvider === 'local-gpu') {
+        const rawOffload = env.IMAGE_OFFLOAD?.trim().toLowerCase();
+        const offload: ImageOffloadSetting = rawOffload === 'none' || rawOffload === 'model' || rawOffload === 'auto'
+            ? rawOffload
+            : (rawOffload ? (() => { throw new Error(`Unknown IMAGE_OFFLOAD "${env.IMAGE_OFFLOAD}". Use auto, none, or model.`); })() : 'auto');
+        images = {
+            provider: 'local-gpu',
+            port: num(env.IMAGE_GPU_PORT) ?? 3503,
+            model: env.IMAGE_MODEL?.trim() || undefined,
+            quant: env.IMAGE_QUANT?.trim() || undefined,
+            offload,
+            freeAfter: bool(env.IMAGE_FREE_AFTER) ?? false,
+        };
+    } else if (imageProvider === 'comfyui') {
+        if (!comfyUrl) throw new Error('IMAGE_PROVIDER=comfyui requires COMFYUI_URL.');
+        images = {
             provider: 'comfyui',
             url: comfyUrl,
             workflowPath: env.COMFYUI_WORKFLOW?.trim() || undefined,
             checkpoint: env.COMFYUI_CHECKPOINT?.trim() || undefined,
-            freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? false,
+            freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? bool(env.IMAGE_FREE_AFTER) ?? false,
             dir: env.COMFYUI_DIR?.trim() || undefined,
             startCommand: env.COMFYUI_START_CMD?.trim() || undefined,
-        }
-        : { provider: 'none' };
+        };
+    } else {
+        throw new Error(`Unknown IMAGE_PROVIDER "${imageProvider}". Use local-gpu, comfyui, or none.`);
+    }
 
     return {
         dataDir: resolve(env.AGENTIC_DUNGEONS_DATA || 'data'),

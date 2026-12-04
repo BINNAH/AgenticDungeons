@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createGameServer } from './app';
-import { createComfyUi } from './images/comfyui';
+import { createComfyUi, type ImageProvider } from './images/comfyui';
+import { createLocalGpuImages } from './images/local-gpu';
 import {
     clearInstance, createShutdownToken, isLoopback, loopbackHostFor, SHUTDOWN_HEADER, SHUTDOWN_PATH,
     stopPreviousInstance, verifyShutdownToken, writeInstance,
@@ -69,11 +70,26 @@ if (settings.tts.provider === 'kokoro') {
     tts = createOpenAiTts(settings.tts);
 }
 
-const comfy = settings.images.provider === 'comfyui'
-    ? createComfyUi({ ...settings.images, logFile: join(settings.dataDir, 'comfyui.log') })
-    : null;
-const images = comfy;
-if (comfy && settings.images.provider === 'comfyui') {
+let images: ImageProvider | null = null;
+let closeImages: (() => void) | null = null;
+let imageSummary: string | null = null;
+let imageDescribe: string | undefined;
+
+if (settings.images.provider === 'local-gpu') {
+    const localGpu = createLocalGpuImages(settings.images);
+    images = localGpu;
+    closeImages = () => localGpu.close();
+    imageSummary = `${localGpu.name} (${settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'})`;
+    imageDescribe = `Local GPU (${settings.images.model ?? 'z-image-turbo'})`;
+    void localGpu.ready().catch(err => {
+        console.warn(`! Local GPU image startup failed: ${(err as Error).message} Pictures will try again when they're needed.`);
+    });
+} else if (settings.images.provider === 'comfyui') {
+    const comfy = createComfyUi({ ...settings.images, logFile: join(settings.dataDir, 'comfyui.log') });
+    images = comfy;
+    closeImages = () => comfy.close();
+    imageSummary = `${comfy.name} (${settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'}${comfy.autoStart ? ', auto-start' : ''})`;
+    imageDescribe = `ComfyUI at ${settings.images.url}`;
     const warmUp = !settings.images.freeAfter;
     void comfy.ready().then(async () => {
         if (!warmUp) return;
@@ -100,7 +116,7 @@ const game = createGameServer({
     describe: {
         llm: settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : undefined,
         tts: settings.tts.provider,
-        images: settings.images.provider === 'comfyui' ? `ComfyUI at ${settings.images.url}` : undefined,
+        images: imageDescribe,
     },
 });
 
@@ -140,7 +156,7 @@ if (devMode) {
     } catch (error) {
         console.error(`✖ Vite dev server failed to start: ${(error as Error).message}`);
         gpuTts?.close();
-        comfy?.close();
+        closeImages?.();
         game.close();
         process.exit(1);
     }
@@ -163,7 +179,7 @@ function reportReady() {
         settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
-        `  Pictures : ${images ? `${images.name} (${settings.images.provider === 'comfyui' && settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'}${comfy?.autoStart ? ', auto-start' : ''})` : 'off (COMFYUI_URL)'}`,
+        `  Pictures : ${imageSummary ?? 'off (IMAGE_PROVIDER=local-gpu or COMFYUI_URL)'}`,
         `  Data     : ${settings.dataDir}`,
         !devMode && !existsSync(webDist) ? '  (Web UI not built yet; run `npm run build` for production, or `npm start` for dev mode.)' : '',
     ];
@@ -177,7 +193,7 @@ const shutdown = (reason?: string, exitCode = 0) => {
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
-    comfy?.close();
+    closeImages?.();
     game.close();
     let remaining = listeners.length;
     const closeListeners = () => {
@@ -207,7 +223,7 @@ if (supervised) {
 process.on('exit', () => {
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
-    comfy?.close();
+    closeImages?.();
 });
 
 async function listen(listener: typeof server | NonNullable<typeof secureServer>, port: number): Promise<void> {

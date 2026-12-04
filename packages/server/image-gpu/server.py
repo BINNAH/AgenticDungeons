@@ -1,0 +1,446 @@
+"""
+Local GPU image generation (and multi-reference editing) for AgenticDungeons
+via Hugging Face diffusers + SDNQ quantization.
+
+Endpoints:
+    POST /generate   {"prompt", "width", "height", "seed"?, "images"?: [base64...], ...} -> image/png
+    POST /free       -> {"ok": true} (offload model from VRAM between batches)
+    GET  /health     -> {"status": "ok", "service": "agentic-dungeons-image-gpu", ...}
+
+Presets (--model):
+    z-image-turbo       Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32  (default; Apache 2.0, ungated, ~6 GB VRAM)
+    z-image-turbo-int8  Disty0/Z-Image-Turbo-SDNQ-int8           (Apache 2.0, ungated, ~10 GB VRAM)
+    flux2-klein-4b      Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic (Apache 2.0, native multi-ref editing, ~5 GB VRAM)
+    flux2-klein-9b      Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32 (native multi-ref editing, ~11 GB VRAM)
+    <owner/repo>        Any diffusers Hugging Face repo id (quantized on the fly unless --quant none)
+
+The AgenticDungeons server starts this itself when IMAGE_PROVIDER=local-gpu. To
+run it by hand:
+    uv run server.py --port 3503
+"""
+
+import argparse
+import base64
+import gc
+import inspect
+import io
+import os
+import sys
+import threading
+import time
+import warnings
+from typing import Any
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", line_buffering=True)  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+warnings.filterwarnings("ignore")
+
+import diffusers
+import torch
+import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse, Response
+from PIL import Image
+from pydantic import BaseModel
+
+# Importing sdnq registers SDNQConfig with diffusers and transformers so pre-quantized
+# SDNQ checkpoints load seamlessly via from_pretrained.
+try:
+    import sdnq  # noqa: F401
+    from sdnq import SDNQConfig
+    from sdnq.common import use_torch_compile as sdnq_triton_available
+    from sdnq.loader import apply_sdnq_options_to_model
+except Exception:
+    SDNQConfig = None  # type: ignore[assignment,misc]
+    sdnq_triton_available = False
+    apply_sdnq_options_to_model = None  # type: ignore[assignment]
+
+SERVICE = "agentic-dungeons-image-gpu"
+DEFAULT_MODEL = "z-image-turbo"
+
+MODEL_PRESETS: dict[str, dict[str, Any]] = {
+    "z-image-turbo": {
+        "repo": "Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32",
+        "family": "z-image",
+        "steps": 8,
+        "guidance_scale": 0.0,
+        "supports_edit": False,
+        "supports_img2img": True,
+        "min_resident_gb": 8.0,
+        "prequantized": True,
+    },
+    "z-image-turbo-int8": {
+        "repo": "Disty0/Z-Image-Turbo-SDNQ-int8",
+        "family": "z-image",
+        "steps": 8,
+        "guidance_scale": 0.0,
+        "supports_edit": False,
+        "supports_img2img": True,
+        "min_resident_gb": 12.0,
+        "prequantized": True,
+    },
+    "flux2-klein-4b": {
+        "repo": "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic",
+        "family": "flux2-klein",
+        "steps": 4,
+        "guidance_scale": 1.0,
+        "supports_edit": True,
+        "supports_img2img": True,
+        "min_resident_gb": 7.5,
+        "prequantized": True,
+    },
+    "flux2-klein-9b": {
+        "repo": "Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32",
+        "family": "flux2-klein",
+        "steps": 4,
+        "guidance_scale": 1.0,
+        "supports_edit": True,
+        "supports_img2img": True,
+        "min_resident_gb": 14.0,
+        "prequantized": True,
+    },
+}
+
+
+def say(line: str) -> None:
+    """Log a line to the launcher. Best effort: once the launcher is gone, stdout
+    is a dead pipe and writing to it raises."""
+    try:
+        print(line)
+    except Exception:
+        pass
+
+
+def resolve_spec(model_arg: str) -> dict[str, Any]:
+    key = model_arg.strip()
+    lower = key.lower()
+    if lower in MODEL_PRESETS:
+        return {"alias": lower, **MODEL_PRESETS[lower]}
+
+    if "flux.2" in lower or "flux2" in lower or "klein" in lower:
+        family = "flux2-klein"
+        steps = 4
+        guidance_scale = 1.0
+        supports_edit = True
+        min_gb = 16.0 if "9b" in lower else 10.0
+    elif "z-image" in lower or "zimage" in lower:
+        family = "z-image"
+        steps = 8 if "turbo" in lower else 25
+        guidance_scale = 0.0 if "turbo" in lower else 4.0
+        supports_edit = False
+        min_gb = 10.0
+    else:
+        family = "generic"
+        steps = 20
+        guidance_scale = 4.0
+        supports_edit = False
+        min_gb = 12.0
+
+    return {
+        "alias": key,
+        "repo": key,
+        "family": family,
+        "steps": steps,
+        "guidance_scale": guidance_scale,
+        "supports_edit": supports_edit,
+        "supports_img2img": True,
+        "min_resident_gb": min_gb,
+        "prequantized": "sdnq" in lower,
+    }
+
+
+def round_dim(value: int, multiple: int = 16) -> int:
+    return max(multiple * 4, int(round(value / multiple) * multiple))
+
+
+def free_vram_gb() -> float:
+    if not torch.cuda.is_available():
+        return 0.0
+    free_bytes, _total = torch.cuda.mem_get_info()
+    return free_bytes / (1024 ** 3)
+
+
+app = FastAPI(title="AgenticDungeons Local Image Server (GPU)")
+pipe: Any = None
+img2img_pipe: Any = None
+model_spec: dict[str, Any] = {}
+device: str = "cpu"
+gpu_name: str | None = None
+offload_mode: str = "none"  # "none" (resident on GPU), "model" (enable_model_cpu_offload), "cpu"
+on_gpu: bool = False
+lock = threading.Lock()  # one generation at a time on the GPU
+
+
+def load_pipeline(spec: dict[str, Any], target_device: str, quant: str, requested_offload: str) -> tuple[Any, str, bool]:
+    dtype = torch.bfloat16 if target_device == "cuda" else torch.float32
+    repo = spec["repo"]
+    family = spec["family"]
+
+    # Pick the specific pipeline class when available; fall back to DiffusionPipeline.
+    pipeline_cls = diffusers.DiffusionPipeline
+    if family == "flux2-klein" and hasattr(diffusers, "Flux2KleinPipeline"):
+        pipeline_cls = diffusers.Flux2KleinPipeline
+    elif family == "z-image" and hasattr(diffusers, "ZImagePipeline"):
+        pipeline_cls = diffusers.ZImagePipeline
+
+    load_kwargs: dict[str, Any] = {"torch_dtype": dtype}
+
+    # On-the-fly quantization for unquantized upstream HF repos when requested.
+    if not spec["prequantized"] and quant != "none" and SDNQConfig is not None and hasattr(diffusers, "PipelineQuantizationConfig"):
+        weights_dtype = {
+            "auto": "uint4",
+            "4bit": "uint4",
+            "uint4": "uint4",
+            "int8": "int8",
+            "fp8": "float8_e4m3fn",
+        }.get(quant.lower(), "uint4")
+        use_svd = weights_dtype == "uint4"
+        say(f"[image-gpu] applying on-the-fly SDNQ ({weights_dtype}{', svd' if use_svd else ''}) to {repo}")
+        sdnq_cfg = SDNQConfig(weights_dtype=weights_dtype, use_svd=use_svd)
+        load_kwargs["quantization_config"] = diffusers.PipelineQuantizationConfig(
+            quant_mapping={"transformer": sdnq_cfg, "text_encoder": sdnq_cfg}
+        )
+
+    loaded = pipeline_cls.from_pretrained(repo, **load_kwargs)
+
+    # Enable Triton quantized matmul when available on CUDA for faster SDNQ inference.
+    if target_device == "cuda" and sdnq_triton_available and apply_sdnq_options_to_model is not None:
+        for attr in ("transformer", "text_encoder"):
+            mod = getattr(loaded, attr, None)
+            if mod is not None and getattr(mod, "is_quantized", False):
+                try:
+                    setattr(loaded, attr, apply_sdnq_options_to_model(mod, use_quantized_matmul=True))
+                except Exception as err:
+                    say(f"[image-gpu] quantized matmul skipped for {attr}: {err}")
+
+    if target_device != "cuda":
+        return loaded, "cpu", False
+
+    # Decide between full GPU residency and model CPU offloading based on free VRAM.
+    use_offload = requested_offload == "model"
+    if requested_offload == "auto":
+        avail_gb = free_vram_gb()
+        if avail_gb < spec["min_resident_gb"]:
+            say(f"[image-gpu] {avail_gb:.1f} GB free VRAM (need ~{spec['min_resident_gb']:.1f} GB resident); enabling CPU offload")
+            use_offload = True
+
+    if use_offload:
+        loaded.enable_model_cpu_offload()
+        return loaded, "model", False
+
+    try:
+        loaded.to("cuda")
+        return loaded, "none", True
+    except torch.cuda.OutOfMemoryError:
+        say("[image-gpu] GPU out of memory during resident load; falling back to CPU offload")
+        gc.collect()
+        torch.cuda.empty_cache()
+        loaded.to("cpu")
+        loaded.enable_model_cpu_offload()
+        return loaded, "model", False
+
+
+def ensure_on_device() -> None:
+    global on_gpu, offload_mode
+    if device != "cuda" or offload_mode == "model" or on_gpu:
+        return
+    try:
+        pipe.to("cuda")
+        on_gpu = True
+    except torch.cuda.OutOfMemoryError:
+        say("[image-gpu] GPU out of memory restoring model; switching to CPU offload")
+        gc.collect()
+        torch.cuda.empty_cache()
+        pipe.to("cpu")
+        pipe.enable_model_cpu_offload()
+        offload_mode = "model"
+        on_gpu = False
+
+
+def get_img2img_pipe() -> Any:
+    global img2img_pipe
+    if img2img_pipe is None and hasattr(diffusers, "ZImageImg2ImgPipeline"):
+        img2img_pipe = diffusers.ZImageImg2ImgPipeline.from_pipe(pipe)
+    return img2img_pipe
+
+
+def decode_reference_images(encoded: list[str], width: int, height: int) -> list[Image.Image]:
+    out: list[Image.Image] = []
+    for raw in encoded:
+        data = base64.b64decode(raw)
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        # Ensure dimensions are multiples of 16 to avoid latent shape mismatches.
+        rw, rh = round_dim(img.width), round_dim(img.height)
+        if (rw, rh) != (img.width, img.height):
+            img = img.resize((rw, rh), Image.Resampling.LANCZOS)
+        out.append(img)
+    return out
+
+
+def run_generation(req: "GenerateRequest") -> bytes:
+    assert pipe is not None
+    width = round_dim(req.width)
+    height = round_dim(req.height)
+    steps = req.steps if req.steps is not None else int(model_spec["steps"])
+    guidance = req.guidance_scale if req.guidance_scale is not None else float(model_spec["guidance_scale"])
+    family = model_spec["family"]
+
+    ref_images = decode_reference_images(req.images, width, height) if req.images else []
+
+    with lock, torch.inference_mode():
+        ensure_on_device()
+        gen_device = "cuda" if device == "cuda" and offload_mode == "none" else "cpu"
+        generator = torch.Generator(device=gen_device).manual_seed(req.seed) if req.seed is not None else None
+
+        active_pipe = pipe
+        kwargs: dict[str, Any] = {
+            "prompt": req.prompt,
+            "width": width,
+            "height": height,
+            "num_inference_steps": steps,
+            "guidance_scale": guidance,
+        }
+        if generator is not None:
+            kwargs["generator"] = generator
+
+        if ref_images:
+            if family == "flux2-klein":
+                kwargs["image"] = ref_images if len(ref_images) > 1 else ref_images[0]
+            elif family == "z-image":
+                i2i = get_img2img_pipe()
+                if i2i is not None:
+                    active_pipe = i2i
+                    kwargs["image"] = ref_images[0].resize((width, height), Image.Resampling.LANCZOS)
+                    kwargs["strength"] = req.strength if req.strength is not None else 0.6
+                    kwargs.pop("width", None)
+                    kwargs.pop("height", None)
+            else:
+                kwargs["image"] = ref_images[0]
+
+        # Only pass negative_prompt when the pipeline accepts it and guidance > 0.
+        sig = inspect.signature(active_pipe.__call__)
+        if req.negative and guidance > 0.0 and "negative_prompt" in sig.parameters:
+            kwargs["negative_prompt"] = req.negative
+
+        # Filter to accepted kwargs in case of minor diffusers version differences.
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
+
+        result = active_pipe(**kwargs)
+        image = result.images[0]
+        if (image.width, image.height) != (req.width, req.height):
+            image = image.resize((req.width, req.height), Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+class GenerateRequest(BaseModel):
+    prompt: str
+    negative: str | None = None
+    width: int = 1024
+    height: int = 1024
+    seed: int | None = None
+    steps: int | None = None
+    guidance_scale: float | None = None
+    images: list[str] | None = None
+    strength: float | None = None
+
+
+@app.post("/generate")
+def generate(req: GenerateRequest):
+    if not req.prompt.strip():
+        return JSONResponse({"error": "prompt is empty."}, status_code=400)
+    started = time.perf_counter()
+    try:
+        png = run_generation(req)
+    except Exception as err:
+        say(f"[image-gpu] generation error: {err}")
+        return JSONResponse({"error": str(err)}, status_code=500)
+    elapsed = time.perf_counter() - started
+    mode = f"edit({len(req.images)})" if req.images else "txt2img"
+    say(f"[image-gpu] {req.width}x{req.height} {mode} in {elapsed:.2f}s ({model_spec['alias']})")
+    return Response(png, media_type="image/png", headers={"X-Generation-Time": f"{elapsed:.3f}"})
+
+
+@app.post("/free")
+def free_memory():
+    global on_gpu
+    if device == "cuda" and pipe is not None:
+        with lock:
+            if offload_mode == "none" and on_gpu:
+                pipe.to("cpu")
+                on_gpu = False
+            gc.collect()
+            torch.cuda.empty_cache()
+    return {"ok": True}
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "service": SERVICE,
+        "device": device,
+        "gpu": gpu_name,
+        "model": model_spec.get("alias"),
+        "repo": model_spec.get("repo"),
+        "family": model_spec.get("family"),
+        "supports_edit": bool(model_spec.get("supports_edit", False)),
+        "offload": offload_mode,
+    }
+
+
+def exit_when_stdin_closes() -> None:
+    """The parent holds our stdin open; EOF means it's gone, so go too.
+    Nothing here may raise before os._exit: the parent's stdout pipe is dead by now."""
+    try:
+        while sys.stdin.buffer.read(1024):
+            pass
+    except Exception:
+        pass
+    say("[image-gpu] parent process gone, exiting")
+    os._exit(0)
+
+
+def main() -> None:
+    global pipe, model_spec, device, gpu_name, offload_mode, on_gpu
+    parser = argparse.ArgumentParser(description="Local GPU image generation for AgenticDungeons")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=3503)
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Preset name (z-image-turbo, flux2-klein-4b, flux2-klein-9b) or HF repo id")
+    parser.add_argument("--quant", default="auto", choices=["auto", "4bit", "uint4", "int8", "fp8", "none"])
+    parser.add_argument("--offload", default="auto", choices=["auto", "none", "model"])
+    parser.add_argument("--device", default="auto", help="auto, cuda, or cpu")
+    parser.add_argument("--exit-with-stdin", action="store_true", help="exit when stdin closes (the launcher went away)")
+    args = parser.parse_args()
+
+    if args.exit_with_stdin:
+        threading.Thread(target=exit_when_stdin_closes, daemon=True).start()
+
+    device = args.device
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        gpu_name = torch.cuda.get_device_name(0)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    else:
+        say("[image-gpu] no CUDA GPU found; running on the CPU (very slow).")
+
+    model_spec = resolve_spec(args.model)
+    started = time.perf_counter()
+    say(f"[image-gpu] loading {model_spec['repo']} ({model_spec['family']}) on {gpu_name or device}...")
+    pipe, offload_mode, on_gpu = load_pipeline(model_spec, device, args.quant, args.offload)
+    say(f"[image-gpu] ready on {gpu_name or device} in {time.perf_counter() - started:.1f}s ({model_spec['alias']}, offload={offload_mode})")
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

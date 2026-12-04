@@ -1,0 +1,238 @@
+/**
+ * Local GPU image generation (and multi-reference editing) via the small Python
+ * server in packages/server/image-gpu, started with `uv run` (which installs
+ * PyTorch + CUDA + diffusers + sdnq into that folder's .venv on the first run
+ * and downloads the quantized model from Hugging Face).
+ *
+ * A matching image-gpu server already answering on the port is reused (one
+ * started by hand, or by another AgenticDungeons). The child gets a pipe on
+ * stdin and exits when it closes, so it never outlives this process.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { ImageProvider, ImageRequest } from './comfyui';
+
+/** The Python project: server.py, pyproject.toml, uv.lock. */
+export const IMAGE_GPU_DIR = fileURLToPath(new URL('../../image-gpu', import.meta.url));
+export const DEFAULT_IMAGE_GPU_MODEL = 'z-image-turbo';
+export const DEFAULT_IMAGE_GPU_PORT = 3503;
+const SERVICE = 'agentic-dungeons-image-gpu';
+/** Harmless startup chatter from torch / SDNQ / HF Hub on Windows. */
+const NOISE = /Redirects are currently not supported|Xet Storage is enabled|SDNQ: (?:Torch Compile|OpenVINO MM|Triton (?:Scaled )?MM)/;
+
+export type ImageOffloadMode = 'auto' | 'none' | 'model';
+
+export interface LocalGpuImageOptions {
+    /** Local port for the Python server (default 3503). */
+    port?: number;
+    /** Model preset (z-image-turbo, flux2-klein-4b, flux2-klein-9b) or HF repo id. */
+    model?: string;
+    /** Quantization mode for unquantized HF repos (auto, 4bit, uint4, int8, fp8, none). */
+    quant?: string;
+    /** VRAM offload strategy (auto, none, model). */
+    offload?: ImageOffloadMode;
+    /** Offload VRAM after each batch via POST /free. */
+    freeAfter?: boolean;
+    /** Override the command that starts the server; tests swap in a fake. */
+    command?: (opts: { port: number; model: string; quant: string; offload: ImageOffloadMode }) => { cmd: string; args: string[]; cwd: string };
+    /** Give up on a launch that isn't answering after this long (default 20 min: first run installs PyTorch + model). */
+    startupTimeoutMs?: number;
+    /** Per-image HTTP timeout (default 5 min). */
+    timeoutMs?: number;
+    log?: (line: string) => void;
+}
+
+export interface LocalGpuImageProvider extends ImageProvider {
+    /** Resolves once the local GPU image server is loaded and answering. */
+    ready(): Promise<'gpu'>;
+    /** Stop the server if this process started it. */
+    close(): void;
+}
+
+interface HealthResponse {
+    service?: string;
+    device?: string;
+    gpu?: string;
+    model?: string;
+    supports_edit?: boolean;
+    offload?: string;
+}
+
+function defaultCommand(opts: { port: number; model: string; quant: string; offload: ImageOffloadMode }) {
+    return {
+        cmd: 'uv',
+        args: [
+            'run',
+            '--project', IMAGE_GPU_DIR,
+            'server.py',
+            '--port', String(opts.port),
+            '--model', opts.model,
+            '--quant', opts.quant,
+            '--offload', opts.offload,
+            '--exit-with-stdin',
+        ],
+        cwd: IMAGE_GPU_DIR,
+    };
+}
+
+/** Our server's health, 'other' if something else holds the port, null if nothing answers. */
+async function probe(baseUrl: string): Promise<HealthResponse | 'other' | null> {
+    try {
+        const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2000) });
+        const body = await res.json().catch(() => null) as HealthResponse | null;
+        return res.ok && body?.service === SERVICE ? body : 'other';
+    } catch (err) {
+        return (err as Error).name === 'TimeoutError' ? 'other' : null;
+    }
+}
+
+export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuImageProvider {
+    const port = opts.port ?? DEFAULT_IMAGE_GPU_PORT;
+    const model = opts.model?.trim() || DEFAULT_IMAGE_GPU_MODEL;
+    const quant = opts.quant?.trim() || 'auto';
+    const offload: ImageOffloadMode = opts.offload ?? 'auto';
+    const freeAfter = opts.freeAfter ?? false;
+    const timeoutMs = opts.timeoutMs ?? 5 * 60_000;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const log = opts.log ?? (line => console.log(line));
+
+    let child: ChildProcess | null = null;
+    let starting: Promise<'gpu'> | null = null;
+    let closed = false;
+    let editCapable = /klein|flux\.?2/i.test(model);
+
+    async function launch(): Promise<'gpu'> {
+        if (closed) throw new Error('local image server was closed while starting.');
+        const existing = await probe(baseUrl);
+        if (existing === 'other') {
+            throw new Error(`port ${port} is taken by another program. Set IMAGE_GPU_PORT to a free port.`);
+        }
+        if (existing) {
+            if (typeof existing.supports_edit === 'boolean') editCapable = existing.supports_edit;
+            log(`[image-gpu] using the server already running on port ${port} (${existing.gpu ?? existing.device ?? 'ready'}, ${existing.model ?? model})`);
+            return 'gpu';
+        }
+        if (closed) throw new Error('local image server was closed while starting.');
+
+        const { cmd, args, cwd } = (opts.command ?? defaultCommand)({ port, model, quant, offload });
+        log(`[image-gpu] starting local GPU image server (${model}; first run installs PyTorch + diffusers and downloads the quantized model)`);
+        const proc = spawn(cmd, args, {
+            cwd,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: { ...process.env, HF_HUB_DISABLE_PROGRESS_BARS: '1', PYTHONUNBUFFERED: '1' },
+            windowsHide: true,
+        });
+        child = proc;
+
+        const tail: string[] = [];
+        const forward = (chunk: Buffer) => {
+            for (const line of chunk.toString().split(/\r?\n|\r/)) {
+                if (!line.trim() || NOISE.test(line)) continue;
+                tail.push(line);
+                if (tail.length > 12) tail.shift();
+                log(line.startsWith('[image-gpu]') ? line : `[image-gpu] ${line}`);
+            }
+        };
+        proc.stdout?.on('data', forward);
+        proc.stderr?.on('data', forward);
+
+        const exited = new Promise<never>((_, reject) => {
+            proc.once('error', err => reject((err as NodeJS.ErrnoException).code === 'ENOENT'
+                ? new Error(`"${cmd}" isn't installed. Install uv (https://docs.astral.sh/uv/), or set IMAGE_PROVIDER=comfyui or none.`)
+                : err));
+            proc.once('exit', code => reject(new Error(`the image server exited (code ${code}) before it was ready:\n  ${tail.join('\n  ')}`)));
+        });
+        exited.catch(() => {});
+        proc.once('exit', () => { if (child === proc) child = null; });
+
+        const startupTimeoutMs = opts.startupTimeoutMs ?? 20 * 60_000;
+        const deadline = Date.now() + startupTimeoutMs;
+        while (Date.now() < deadline) {
+            await Promise.race([exited, new Promise(r => setTimeout(r, 500))]);
+            if (closed) {
+                proc.stdin?.end();
+                proc.kill();
+                throw new Error('local image server was closed while starting.');
+            }
+            const health = await probe(baseUrl);
+            if (health && health !== 'other') {
+                if (typeof health.supports_edit === 'boolean') editCapable = health.supports_edit;
+                return 'gpu';
+            }
+        }
+        proc.stdin?.end();
+        proc.kill();
+        throw new Error(`the image server didn't answer on port ${port} within ${Math.round(startupTimeoutMs / 1000)}s.`);
+    }
+
+    function ensure(): Promise<'gpu'> {
+        if (!starting) {
+            starting = launch().catch(err => {
+                starting = null;
+                throw err;
+            });
+        }
+        return starting;
+    }
+
+    async function requestImage(req: ImageRequest): Promise<Buffer> {
+        const res = await fetch(`${baseUrl}/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                prompt: req.prompt,
+                negative: req.negative,
+                width: req.width,
+                height: req.height,
+                seed: req.seed,
+                images: req.images?.map(buf => buf.toString('base64')),
+                strength: req.strength,
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+            const errBody = await res.json().catch(() => null) as { error?: string } | null;
+            throw new Error(`Local GPU image generation failed: ${errBody?.error ?? `HTTP ${res.status}`}`);
+        }
+        return Buffer.from(await res.arrayBuffer());
+    }
+
+    function isConnectionError(err: unknown): boolean {
+        return err instanceof TypeError;
+    }
+
+    return {
+        name: `local-gpu:${model}`,
+        get supportsEdit() {
+            return editCapable;
+        },
+
+        ready: ensure,
+
+        async generate(req) {
+            await ensure();
+            try {
+                return await requestImage(req);
+            } catch (err) {
+                if (!isConnectionError(err) || closed) throw err;
+                log('[image-gpu] lost the image server; restarting it');
+                starting = null;
+                await ensure();
+                return requestImage(req);
+            }
+        },
+
+        async release() {
+            if (!freeAfter) return;
+            await fetch(`${baseUrl}/free`, { method: 'POST', signal: AbortSignal.timeout(10_000) }).catch(() => {});
+        },
+
+        close() {
+            closed = true;
+            if (!child) return;
+            child.stdin?.end();
+            child.kill();
+            child = null;
+        },
+    };
+}

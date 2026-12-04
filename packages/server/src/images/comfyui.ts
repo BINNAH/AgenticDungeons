@@ -19,11 +19,17 @@ export interface ImageRequest {
     width: number;
     height: number;
     seed?: number;
+    /** Optional reference image(s) (PNG/JPEG bytes) for image editing or img2img. */
+    images?: Buffer[];
+    /** Transformation strength (0–1) for img2img pipelines that use it. */
+    strength?: number;
 }
 
 export interface ImageProvider {
     readonly name: string;
-    /** Generate one PNG. */
+    /** True when this provider supports native reference-image editing. */
+    readonly supportsEdit?: boolean;
+    /** Generate one PNG (or edit when `req.images` is supplied). */
     generate(req: ImageRequest): Promise<Buffer>;
     /** Release GPU memory after a batch, if the backend supports it. */
     release?(): Promise<void>;

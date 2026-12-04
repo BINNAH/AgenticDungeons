@@ -162,7 +162,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
-            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set COMFYUI_URL to enable portraits, location pictures, combat art, and DM scene illustrations.' },
+            images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set IMAGE_PROVIDER=local-gpu (or COMFYUI_URL) to enable portraits, location pictures, combat art, and DM scene illustrations.' },
         }),
     });
 

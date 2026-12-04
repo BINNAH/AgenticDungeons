@@ -73,7 +73,7 @@ need `npm install`. If a restart fails, its error appears in the original termin
 |---|---|---|
 | DM model | none: set one | `LLM_PROVIDER` + `LLM_MODEL` (+ key, or `LLM_BASE_URL` for local) |
 | Voice | Kokoro, built in, on the CPU | `TTS_PROVIDER=kokoro-gpu` for Kokoro on an NVIDIA GPU; `openai-compatible` for another TTS server or OpenAI; `none` to turn off |
-| Portraits | off | `COMFYUI_URL` pointing at ComfyUI (plus optional `COMFYUI_DIR` or `COMFYUI_START_CMD` to auto-start it) |
+| Portraits | off | `IMAGE_PROVIDER=local-gpu` (built-in `uv` diffusers + SDNQ GPU server, auto-downloads Z-Image Turbo or FLUX.2 Klein); or `COMFYUI_URL` for ComfyUI |
 
 Everything optional degrades gracefully: no ComfyUI means no portraits, no
 voice means text only. Only the model is needed to play.
@@ -324,13 +324,26 @@ encounters, loot, and a quest. The bundled one is in
 ## Portraits
 
 Characters get a portrait plus four expressions (happy, fierce, afraid,
-wounded) from your ComfyUI. The model first expands the player's short
+wounded) from your image backend. The model first expands the player's short
 description into a full look, so every image is the same person. During play,
-each message shows the expression that fits. The default workflow is basic
+each message shows the expression that fits.
+
+The easiest local setup is `IMAGE_PROVIDER=local-gpu`: `npm start` launches a
+managed `uv` Python server (`packages/server/image-gpu`) using Hugging Face
+`diffusers` and SDNQ 4-bit/8-bit quantization, automatically downloading a
+quantized model on first run and offloading to CPU automatically if free VRAM
+is tight. Choose a preset with `IMAGE_MODEL`:
+
+- `z-image-turbo` (default): `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (Apache 2.0, ungated, ~6 GB VRAM, 8 steps)
+- `z-image-turbo-int8`: `Disty0/Z-Image-Turbo-SDNQ-int8` (Apache 2.0, ~10 GB VRAM, 8 steps)
+- `flux2-klein-4b`: `Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic` (Apache 2.0, ~5 GB VRAM, 4 steps, native multi-reference editing)
+- `flux2-klein-9b`: `Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32` (~11 GB VRAM, 4 steps, native multi-reference editing)
+- Or any Hugging Face `diffusers` repo id (quantized on the fly unless `IMAGE_QUANT=none`).
+
+If you prefer ComfyUI instead, set `COMFYUI_URL` (the default workflow is basic
 SDXL; for anything else, export your workflow in API format, put
 `{{prompt}}`, `{{seed}}`, `{{width}}`, `{{height}}` where they belong, and set
-`COMFYUI_WORKFLOW`. A Z-Image Turbo example is in
-`packages/server/workflows/`.
+`COMFYUI_WORKFLOW`; see `packages/server/workflows/`).
 
 On Windows, an `OSError: [Errno 22] Invalid argument` with a traceback through
 `tqdm` ending in `app/logger.py` can mean ComfyUI lost its console output stream.

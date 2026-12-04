@@ -57,6 +57,7 @@ function startMain(dataDir: string, port: number, supervised = false, envPatch: 
         LLM_PROVIDER: '',
         LLM_MODEL: '',
         TTS_PROVIDER: 'none',
+        IMAGE_PROVIDER: 'none',
         COMFYUI_URL: '',
         COMFYUI_DIR: '',
         COMFYUI_START_CMD: '',

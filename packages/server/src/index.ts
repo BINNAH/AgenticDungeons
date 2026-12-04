@@ -7,7 +7,7 @@
  */
 export { createGameServer, type GameServer, type GameServerOptions } from './app';
 export { bindingFromSettings, resolveApiKey, resolveModel, OPENAI_COMPATIBLE, type LlmBinding } from './llm';
-export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings } from './settings';
+export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings, type ImageOffloadSetting } from './settings';
 export { createLlmNpcBrain } from './npc-brain';
 export { AudioCache, NarrationChunker, SentenceChunker, speakable, voicedChunks, type NarrationChunking, type TtsProvider, type TtsSynthesizeOptions, type TtsVoice, type VoicedChunk } from './tts';
 export { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster, DEFAULT_DM_STYLE, DM_VOICE_KEY, matchTemplateNpc, type ResolvedVoice, type VoiceCaster, type VoiceSettingsUpdate } from './tts/voices';
@@ -16,6 +16,7 @@ export { createKokoroGpuTts, KOKORO_GPU_DIR, type KokoroGpuOptions, type KokoroG
 export { createQwenTtsGpu, DEFAULT_QWEN_TTS_MODEL, QWEN_TTS_GPU_DIR, type QwenTtsGpu, type QwenTtsGpuOptions } from './tts/qwen-gpu';
 export { createOpenAiTts } from './tts/openai';
 export { createComfyUi, fillWorkflow, resolveComfyCommand, DEFAULT_WORKFLOW_PATH, type ComfyCommand, type ComfyOptions, type ComfyUiProvider, type ImageProvider, type ImageRequest } from './images/comfyui';
+export { createLocalGpuImages, DEFAULT_IMAGE_GPU_MODEL, DEFAULT_IMAGE_GPU_PORT, IMAGE_GPU_DIR, type ImageOffloadMode, type LocalGpuImageOptions, type LocalGpuImageProvider } from './images/local-gpu';
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
 export type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, ScenePicture, ServerMessage, PlayerInfo } from './protocol';
