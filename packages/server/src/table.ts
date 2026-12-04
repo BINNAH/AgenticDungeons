@@ -18,9 +18,9 @@ import { Agent, type AgentEvent, type AgentMessage } from '@mariozechner/pi-agen
 import type { AssistantMessage, Message } from '@mariozechner/pi-ai';
 import {
     allyAddressedChatAllowed, allyProactiveChatAllowed, createPlayerTurn, dmActions, dmPromptsSpecificHuman, DM_SYSTEM_PROMPT,
-    effectiveAllyChattiness, findAddressedAlly, getCampaignTemplate, isProactiveCooldownReady, npcsAtLocation, PartyMembershipError,
-    pickProactiveAlly, samePlayer,
-    type ActionContext, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
+    effectiveAllyChattiness, findAddressedAlly, formatGroundItem, getCampaignTemplate, getConditions, getEffectiveHp, getEffectiveHpMax,
+    isProactiveCooldownReady, lootAt, npcsAtLocation, PartyMembershipError, pickProactiveAlly, samePlayer,
+    type ActionContext, type AllyCharacterState, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
@@ -555,8 +555,13 @@ export class Table {
     /** Player-visible table context for AI allies (never DM secrets or dm_notes). */
     private allySceneContext(agent: Agent, state: GameState, party: readonly CampaignCharacter[]): {
         recentTranscript: string[];
+        sessionSummary?: string;
+        characterState: AllyCharacterState;
         locationName?: string;
+        exits?: string[];
         npcsHere?: string[];
+        lootHere?: string[];
+        activeQuests?: string[];
         partyMembers: string[];
     } {
         const recentTranscript = toTranscript(agent.state.messages)
@@ -567,18 +572,62 @@ export class Table {
             })
             .slice(-12);
 
+        const sessionSummary = this.deps.store.loadSummary(this.sessionId)?.text;
+        const characterState: AllyCharacterState = {
+            raging: state.raging,
+            conditions: state.conditions,
+            concentration: state.concentration,
+            activeEffects: state.activeEffects,
+            featureUses: state.featureUses,
+        };
+
         const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
         const location = template?.locations.find(l => l.id === state.currentLocationId);
+        const exits = template && location
+            ? location.connections.map(id => template.locations.find(l => l.id === id)?.name ?? id)
+            : undefined;
         const npcsHere = template && location
             ? npcsAtLocation(state, template, location.id)
                 .filter(r => r.state.status === 'alive')
                 .map(r => r.npc.name)
             : undefined;
-        const partyMembers = party
-            .filter(c => c.is_active && c.died_at == null)
-            .map(c => `${c.name}${c.class ? ` (${c.class})` : ''}`);
 
-        return { recentTranscript, locationName: location?.name, npcsHere, partyMembers };
+        const loot = lootAt(state, location);
+        const lootHere = [...loot.placed.map(e => e.loot.description), ...loot.ground.map(formatGroundItem)];
+
+        // Only accepted/tracked quests from the party's Quest Panel (never unaccepted template quests).
+        const activeQuests = (state.quests ?? [])
+            .filter(q => q.status === 'active')
+            .map(q => {
+                const open = q.objectives.filter(o => !o.done).map(o => o.description);
+                return open.length ? `${q.name} (${open.join(', ')})` : q.name;
+            });
+
+        const partyMembers = party
+            .filter(c => c.is_active)
+            .map(c => {
+                if (c.died_at != null) return `${c.name} (DEAD)`;
+                const details: string[] = [];
+                if (c.class) details.push(c.class);
+                details.push(`${getEffectiveHp(c)}/${getEffectiveHpMax(c)} HP`);
+                const dying = state.dyingPCs?.[c.id];
+                if (dying) details.push(dying.stable ? 'unconscious, stable' : 'dying');
+                const conds = getConditions(state, c.id).map(x => x.condition);
+                if (conds.length) details.push(conds.join(', '));
+                return `${c.name} (${details.join(', ')})`;
+            });
+
+        return {
+            recentTranscript,
+            ...(sessionSummary ? { sessionSummary } : {}),
+            characterState,
+            locationName: location?.name,
+            ...(exits?.length ? { exits } : {}),
+            npcsHere,
+            ...(lootHere.length ? { lootHere } : {}),
+            ...(activeQuests.length ? { activeQuests } : {}),
+            partyMembers,
+        };
     }
 
     private async maybeRespondAsAddressedAlly(

@@ -45,6 +45,7 @@ export {
     templateQuests, findTemplateQuest, findTrackedQuest, findQuestObjective, syncQuests, availableTemplateQuestsHere,
     type QuestSyncResult,
 } from './rules/quests';
+export { formatGroundItem, lootAt } from './rules/scene';
 export * from './npc/brain';
 export * from './actions';
 export * from './dm';

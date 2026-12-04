@@ -484,4 +484,50 @@ describe('Proactive AI ally chime-ins & chattiness levers (Milestone 3)', () => 
         });
         expect(second).toBeNull();
     });
+
+    it('passes full sheet & player-visible table state (gold, party HP, active quests, loot, summary) to respondAsAlly without DM secrets', async () => {
+        game.db.updateCharacter(allyId, {
+            appearance: 'Bright red hair and chain mail.',
+            inventory: {
+                equipped: { weapon: 'mace', shield: true },
+                items: [{ index: 'mace', name: 'Mace', type: 'weapon', quantity: 1 }],
+                gold: 10,
+            },
+        });
+        game.db.setHpCurrent(heroId, 5);
+        const state = game.db.loadGameState(campaignId);
+        state.quests = [{
+            id: 'clear_cave',
+            name: 'Clear the Goblin Cave',
+            description: 'Clear out the goblins.',
+            status: 'active',
+            objectives: [{ id: 'o1', description: 'Find the cave', done: false }],
+            rewards: { gold: 50 },
+            acceptedAt: Date.now(),
+            updatedAt: Date.now(),
+        }];
+        state.groundItems = {
+            here: [{ index: 'dagger', name: 'Dented Dagger', type: 'weapon', quantity: 1, where: 'by the well' }],
+        };
+        game.db.saveGameState(campaignId, state);
+        game.store.saveSummary(sessionId, { text: 'The party met at the town square.', messagesCovered: 2, createdAt: Date.now() });
+
+        let captured: AllyChatInput | null = null;
+        respondImpl = async input => {
+            captured = input;
+            return { mode: 'reply_to_party', text: 'I have 10 gold on me!' };
+        };
+
+        const since = player.mark();
+        player.send({ type: 'say', text: 'Hey Mira, how much gold do you have?' });
+        await player.waitFor('busy', m => !m.busy, since);
+
+        expect(captured).not.toBeNull();
+        expect(captured!.character.inventory?.gold).toBe(10);
+        expect(captured!.character.appearance).toBe('Bright red hair and chain mail.');
+        expect(captured!.activeQuests).toEqual(['Clear the Goblin Cave (Find the cave)']);
+        expect(captured!.lootHere).toContain('Dented Dagger (by the well)');
+        expect(captured!.sessionSummary).toBe('The party met at the town square.');
+        expect(captured!.partyMembers?.some(m => m.includes('Aria') && m.includes('5/'))).toBe(true);
+    });
 });

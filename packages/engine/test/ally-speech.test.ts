@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     ALLY_CHATTINESS_MODES,
     DEFAULT_ALLY_CHATTINESS,
+    DM_SYSTEM_PROMPT,
     allyAddressedChatAllowed,
     allyCombatSpeechAllowed,
     allyProactiveChatAllowed,
+    buildAllyChatPrompt,
     buildAllyProactivePrompt,
     dmPromptsSpecificHuman,
     effectiveAllyChattiness,
@@ -313,5 +315,79 @@ describe('Proactive ally chattiness, cooldown, rotation, and spotlight heuristic
             chattiness: 'lively',
         });
         expect(livelyPrompt).toContain('TABLE VIBE: Lively');
+    });
+
+    it('includes full character sheet, appearance (not appearance_expanded), gold, inventory, and player-visible table state in static-first order', () => {
+        const { db, campaignId } = setup();
+        const cleric = addCharacter(db, campaignId, {
+            name: 'ClericPerson',
+            gender: 'male',
+            race: 'elf',
+            class: 'cleric',
+            level: 2,
+            stats: { str: 12, dex: 10, con: 14, int: 10, wis: 16, cha: 12 },
+            appearance: 'Fiery red hair and silver chain mail.',
+            backstory: 'Raised in a coastal abbey; keeps a careful ledger of every coin.',
+            inventory: {
+                equipped: { weapon: 'mace', armor: 'scale-mail', shield: true },
+                items: [
+                    { index: 'mace', name: 'Mace', type: 'weapon', quantity: 1 },
+                    { index: 'scale-mail', name: 'Scale Mail', type: 'armor', quantity: 1 },
+                    { index: 'shield', name: 'Shield', type: 'shield', quantity: 1 },
+                    { index: 'potion-of-healing', name: 'Potion of Healing', type: 'item', quantity: 2 },
+                ],
+                gold: 10,
+            },
+        });
+        db.updateCharacter(cleric.id, { appearance_expanded: '8k oil painting dramatic rim lighting portrait prompt' });
+        db.setAutoCombat(campaignId, cleric.id, true);
+        const [ally] = db.getCampaignCharacters(campaignId);
+
+        const prompt = buildAllyChatPrompt({
+            character: ally,
+            speaker: 'Poop Man',
+            message: 'ClericPerson how much gold do you have?',
+            recentTranscript: ['[Poop Man]: What kind of job?'],
+            sessionSummary: 'The party arrived in Millhaven and met Elder Maren.',
+            characterState: {
+                conditions: { [ally.id]: [{ condition: 'poisoned', sourceId: 'spider-1' }] },
+                concentration: { [ally.id]: { spell: 'bless', spellName: 'Bless', targets: [ally.id], slotLevel: 1 } },
+                activeEffects: {
+                    [ally.id]: [{ id: 'e1', spell: 'bless', spellName: 'Bless', casterId: ally.id, slotLevel: 1, attackSaveBonusDice: '1d4' }],
+                },
+                featureUses: { [ally.id]: { channel_divinity: 0 } },
+            },
+            locationName: 'Millhaven',
+            exits: ['Forest Trail'],
+            npcsHere: ['Elder Maren'],
+            lootHere: ['A dented iron dagger lying by the well'],
+            activeQuests: ['Clear the Goblin Cave (Defeat the goblins)'],
+            partyMembers: ['Poop Man (Fighter, 12/12 HP)', 'ClericPerson (Cleric, 10/10 HP, poisoned)'],
+        });
+
+        expect(prompt).toContain('YOUR CHARACTER: ClericPerson (Level 2 male elf cleric)');
+        expect(prompt).toContain('APPEARANCE: Fiery red hair and silver chain mail.');
+        expect(prompt).not.toContain('8k oil painting');
+        expect(prompt).toContain('BACKSTORY: Raised in a coastal abbey');
+        expect(prompt).toContain('PROFICIENT SKILLS:');
+        expect(prompt).toContain('PASSIVE PERCEPTION:');
+        expect(prompt).toContain('CONDITIONS: poisoned');
+        expect(prompt).toContain('CONCENTRATING ON: Bless');
+        expect(prompt).toContain('ACTIVE EFFECTS: Bless');
+        expect(prompt).toContain('FEATURES:');
+        expect(prompt).toContain('EQUIPPED: Weapon: Mace');
+        expect(prompt).toContain('GOLD: 10 gp');
+        expect(prompt).toContain('INVENTORY: Potion of Healing x2');
+        expect(prompt).toContain('LOCATION: Millhaven (Exits: Forest Trail)');
+        expect(prompt).toContain('LOOT VISIBLE HERE: A dented iron dagger lying by the well');
+        expect(prompt).toContain('ACTIVE QUESTS: Clear the Goblin Cave (Defeat the goblins)');
+        expect(prompt).toContain('STORY SO FAR: The party arrived in Millhaven');
+        // Static character bio comes before volatile scene state for prefix-cache stability.
+        expect(prompt.indexOf('BACKSTORY:')).toBeLessThan(prompt.indexOf('LOCATION:'));
+        expect(prompt.indexOf('GOLD:')).toBeLessThan(prompt.indexOf('RECENT TABLE CONVERSATION:'));
+    });
+
+    it('forbids the DM from speaking or writing dialogue lines for any party member, including AI allies', () => {
+        expect(DM_SYSTEM_PROMPT).toContain('neither human players nor AI-controlled allies');
     });
 });

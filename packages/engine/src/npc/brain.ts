@@ -11,9 +11,16 @@
  * `NPC_DECISION_TOOLS`, then pass the tool call to `parseNpcDecision`.
  */
 import { Type } from '@sinclair/typebox';
+import {
+    effectiveFightingStyle, featurePoolId, getClassFeatures, getFeatureMaxUses,
+    getFightingStyleDef, passivePerception, SAVE_PROFICIENCIES, SKILLS, skillModifier,
+} from '../class-features';
+import { canLevelUp, xpForNextLevel } from '../progression';
+import { abilityModifier } from '../rules/character';
+import { computeEffectiveAc } from '../rules/effects';
 import type { AllyChattiness, CampaignCharacter, Enemy, GameState } from '../types';
 import type { SrdMonster } from '../srd';
-import { getSpell } from '../srd';
+import { getArmor, getSpell, getWeapon } from '../srd';
 
 export const ALLY_CHATTINESS_MODES: readonly AllyChattiness[] = [
     'off',
@@ -89,27 +96,34 @@ export interface AllyTurnInput {
     round: number;
 }
 
-export interface AllyChatInput {
+/** Live game-state slice needed to show an ally's own active status accurately (never DM secrets). */
+export type AllyCharacterState = Pick<GameState, 'raging' | 'conditions' | 'concentration' | 'activeEffects' | 'featureUses'>;
+
+export interface AllyContextInput {
     character: CampaignCharacter;
-    speaker: string;
-    message: string;
     /** Recent player-visible transcript lines (never DM secrets or hidden notes). */
     recentTranscript: string[];
+    /** Optional earlier session summary (from compaction) for long sessions. */
+    sessionSummary?: string;
+    /** Live character effects/conditions/feature uses for accurate own-sheet display. */
+    characterState?: AllyCharacterState;
     locationName?: string;
+    exits?: string[];
     npcsHere?: string[];
+    lootHere?: string[];
+    activeQuests?: string[];
     partyMembers?: string[];
 }
 
-export interface AllyProactiveInput {
-    character: CampaignCharacter;
+export interface AllyChatInput extends AllyContextInput {
+    speaker: string;
+    message: string;
+}
+
+export interface AllyProactiveInput extends AllyContextInput {
     /** The DM narration that just finished. */
     dmMessage: string;
-    /** Recent player-visible transcript lines (never DM secrets or hidden notes). */
-    recentTranscript: string[];
     chattiness: Extract<AllyChattiness, 'balanced' | 'lively'>;
-    locationName?: string;
-    npcsHere?: string[];
-    partyMembers?: string[];
     /** Player-visible notable beats from this turn (crits, fumbles, new location, close calls). */
     recentHighlights?: string[];
 }
@@ -365,44 +379,166 @@ export function buildAllyPrompt({ character: char, livingEnemies, allyPCs, round
     return lines.join('\n');
 }
 
-function buildAllyContextLines(input: {
-    character: CampaignCharacter;
-    recentTranscript: string[];
-    locationName?: string;
-    npcsHere?: string[];
-    partyMembers?: string[];
-}): string[] {
-    const { character: char, recentTranscript, locationName, npcsHere, partyMembers } = input;
+function signed(n: number): string {
+    return n >= 0 ? `+${n}` : `${n}`;
+}
+
+function truncateText(raw: string, maxLen: number): string {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 3).trimEnd()}...` : clean;
+}
+
+/**
+ * Build an AI ally's player-visible context with static character sheet fields
+ * first (for prompt/KV cache reuse) and volatile table state at the end.
+ * Never includes DM secrets, hidden notes, or `appearance_expanded`.
+ */
+function buildAllyContextLines(input: AllyContextInput): string[] {
+    const {
+        character: char,
+        recentTranscript,
+        sessionSummary,
+        characterState,
+        locationName,
+        exits,
+        npcsHere,
+        lootHere,
+        activeQuests,
+        partyMembers,
+    } = input;
     const lines: string[] = [];
-    const identity = [char.race, char.class].filter(Boolean).join(' ') || 'adventurer';
-    lines.push(`YOUR CHARACTER: ${char.name} (level ${char.level || 1} ${identity}, HP ${formatHpPct(char.hp_current ?? char.hp_max ?? 1, char.hp_max ?? 1)})`);
-    if (char.backstory?.trim()) {
-        const snippet = char.backstory.replace(/\s+/g, ' ').trim();
-        lines.push(`BACKGROUND: ${snippet.length > 260 ? `${snippet.slice(0, 257)}...` : snippet}`);
+
+    // 1. Static identity, bio, stats, and proficiencies (best prefix-cache stability).
+    const identity = [char.gender, char.race, char.class].filter(Boolean).join(' ') || 'adventurer';
+    lines.push(`YOUR CHARACTER: ${char.name} (Level ${char.level || 1} ${identity})`);
+    if (char.appearance?.trim()) {
+        lines.push(`APPEARANCE: ${truncateText(char.appearance, 300)}`);
     }
+    if (char.backstory?.trim()) {
+        lines.push(`BACKSTORY: ${truncateText(char.backstory, 800)}`);
+    }
+
+    const style = effectiveFightingStyle(char.class, char.fighting_style);
+    const styleDef = getFightingStyleDef(style);
+    if (styleDef) lines.push(`FIGHTING STYLE: ${styleDef.name} (${styleDef.summary})`);
+
     if (char.stats) {
         const s = char.stats;
-        lines.push(`STATS: STR ${s.str}, DEX ${s.dex}, CON ${s.con}, INT ${s.int}, WIS ${s.wis}, CHA ${s.cha}`);
+        const fmt = (score: number) => `${score}(${signed(abilityModifier(score))})`;
+        lines.push(`STATS: STR ${fmt(s.str)}, DEX ${fmt(s.dex)}, CON ${fmt(s.con)}, INT ${fmt(s.int)}, WIS ${fmt(s.wis)}, CHA ${fmt(s.cha)}`);
+        const saveProfs = SAVE_PROFICIENCIES[(char.class ?? '').toLowerCase()] ?? [];
+        if (saveProfs.length) lines.push(`SAVE PROFICIENCIES: ${saveProfs.map(a => a.toUpperCase()).join(', ')}`);
+        const profSkills = SKILLS
+            .map(sk => ({ sk, mod: skillModifier(char.class, char.level || 1, s, sk) }))
+            .filter(x => x.mod.proficient)
+            .map(x => `${x.sk.name} ${signed(x.mod.total)}${x.mod.expertise ? ' (Expertise)' : ''}`);
+        if (profSkills.length) lines.push(`PROFICIENT SKILLS: ${profSkills.join(', ')}`);
+        lines.push(`PASSIVE PERCEPTION: ${passivePerception(char.class, char.level || 1, s)}`);
     }
+
+    // 2. Own vitals, gear, gold, features, and spells.
+    const vitals: string[] = [
+        `HP ${formatHpPct(char.hp_current ?? char.hp_max ?? 1, char.hp_max ?? 1)}`,
+    ];
+    if (char.ac != null) {
+        const effAc = characterState
+            ? computeEffectiveAc(
+                char.ac,
+                char.id,
+                char.stats,
+                !!char.inventory?.equipped?.armor,
+                !!char.inventory?.equipped?.shield,
+                characterState as GameState,
+            )
+            : char.ac;
+        vitals.push(effAc !== char.ac ? `AC ${effAc} (base ${char.ac})` : `AC ${char.ac}`);
+    }
+    if (char.xp != null) {
+        const next = xpForNextLevel(char.level || 1);
+        const ready = canLevelUp(char.level || 1, char.xp) ? ` (level ${(char.level || 1) + 1} ready!)` : '';
+        vitals.push(next != null ? `XP ${char.xp}/${next}${ready}` : `XP ${char.xp}`);
+    }
+    if (characterState?.raging?.includes(char.id)) vitals.push('RAGING');
+    lines.push(`VITALS: ${vitals.join(' | ')}`);
+
+    if (characterState) {
+        const conds = characterState.conditions?.[char.id] ?? [];
+        if (conds.length) lines.push(`CONDITIONS: ${conds.map(x => x.condition).join(', ')}`);
+        const conc = characterState.concentration?.[char.id];
+        if (conc) lines.push(`CONCENTRATING ON: ${conc.spellName}`);
+        const effects = characterState.activeEffects?.[char.id] ?? [];
+        if (effects.length) lines.push(`ACTIVE EFFECTS: ${effects.map(e => e.spellName).join(', ')}`);
+    }
+
+    const features = getClassFeatures(char.class, char.level || 1);
+    if (features.length) {
+        const usedMap = characterState?.featureUses?.[char.id] ?? {};
+        const list = features.map(f => {
+            const max = getFeatureMaxUses(f, char.level || 1);
+            const pool = featurePoolId(f.id);
+            const used = usedMap[pool] ?? usedMap[f.id] ?? 0;
+            const uses = max != null ? ` (${Math.max(0, max - used)}/${max})` : '';
+            return `${f.name}${uses}`;
+        });
+        lines.push(`FEATURES: ${list.join(', ')}`);
+    }
+
+    const inv = char.inventory;
+    if (inv) {
+        const gear: string[] = [];
+        if (inv.equipped.weapon) {
+            const w = getWeapon(inv.equipped.weapon);
+            gear.push(w ? `Weapon: ${w.name} (${w.damage.damage_dice} ${w.damage.damage_type})` : `Weapon: ${inv.equipped.weapon}`);
+        }
+        if (inv.equipped.armor) {
+            const a = getArmor(inv.equipped.armor);
+            gear.push(a ? `Armor: ${a.name} (AC ${a.armor_class.base})` : `Armor: ${inv.equipped.armor}`);
+        }
+        if (inv.equipped.shield) gear.push('Shield: +2 AC');
+        if (gear.length) lines.push(`EQUIPPED: ${gear.join(' | ')}`);
+        lines.push(`GOLD: ${inv.gold} gp`);
+        const otherItems = inv.items.filter(
+            i => i.quantity > 0
+                && i.index !== inv.equipped.weapon
+                && i.index !== inv.equipped.armor
+                && !(i.type === 'shield' && inv.equipped.shield),
+        );
+        lines.push(`INVENTORY: ${otherItems.length ? otherItems.map(i => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ''}`).join(', ') : 'none'}`);
+    } else {
+        lines.push('GOLD: 0 gp');
+    }
+
     const ss = char.spell_state;
     if (ss) {
-        const ready: string[] = [];
-        for (const idx of ss.cantrips) {
-            const sp = getSpell(idx);
-            if (sp) ready.push(sp.name);
+        const spellParts: string[] = [];
+        if (ss.cantrips.length) {
+            spellParts.push(`Cantrips: ${ss.cantrips.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
         }
-        const known = ss.preparedSpells.length > 0 ? ss.preparedSpells : ss.knownSpells;
-        for (const idx of known) {
-            const sp = getSpell(idx);
-            if (!sp || sp.level === 0) continue;
-            const slot = ss.slots[sp.level];
-            if (slot && slot.used < slot.max) ready.push(`${sp.name} (${slot.max - slot.used} slots)`);
+        const slots = Object.entries(ss.slots).map(([lvl, slot]) => `Lv${lvl}: ${slot.max - slot.used}/${slot.max}`);
+        if (slots.length) spellParts.push(`Slots: ${slots.join(', ')}`);
+        if (ss.preparedSpells.length) {
+            spellParts.push(`Prepared: ${ss.preparedSpells.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
         }
-        if (ready.length) lines.push(`AVAILABLE SPELLS: ${ready.join(', ')}`);
+        const unprepared = ss.knownSpells.filter(idx => !ss.preparedSpells.includes(idx));
+        if (unprepared.length) {
+            spellParts.push(`Known/Unprepared: ${unprepared.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
+        }
+        if (spellParts.length) lines.push(`SPELLS: ${spellParts.join(' | ')}`);
     }
-    if (locationName) lines.push(`LOCATION: ${locationName}`);
+
+    // 3. Volatile player-visible table & world state.
+    if (locationName) {
+        const exitNote = exits?.length ? ` (Exits: ${exits.join(', ')})` : '';
+        lines.push(`LOCATION: ${locationName}${exitNote}`);
+    }
     if (npcsHere?.length) lines.push(`NPCs HERE: ${npcsHere.join(', ')}`);
+    if (lootHere?.length) lines.push(`LOOT VISIBLE HERE: ${lootHere.join('; ')}`);
+    if (activeQuests?.length) lines.push(`ACTIVE QUESTS: ${activeQuests.join('; ')}`);
     if (partyMembers?.length) lines.push(`PARTY: ${partyMembers.join(', ')}`);
+    if (sessionSummary?.trim()) {
+        lines.push('');
+        lines.push(`STORY SO FAR: ${truncateText(sessionSummary, 800)}`);
+    }
 
     if (recentTranscript.length > 0) {
         lines.push('');
