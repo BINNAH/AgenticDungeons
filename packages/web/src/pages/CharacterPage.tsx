@@ -3,10 +3,13 @@
  * voice, and delete.
  */
 import { useEffect, useState } from 'react';
+import type { FightingStyle } from '@agentic-dungeons/engine';
 import { CHARACTER_CREATION_NOTE, getCreationClass } from '@agentic-dungeons/engine/character-options';
+import { effectiveFightingStyle } from '@agentic-dungeons/engine/class-features';
 import { IconBack, IconEdit, IconTrash } from '../components/icons';
 import { AbilityEditor } from '../components/sheet/Abilities';
 import { CharacterSheet } from '../components/sheet/CharacterSheet';
+import { FightingStylePicker } from '../components/sheet/FightingStylePicker';
 import { Button, confirmDialog, cx, Field, inputClass, Modal, Spinner } from '../components/ui';
 import { api, type CharacterInput } from '../lib/api';
 import { CLASSES, GENDERS, RACES } from '../lib/rules';
@@ -14,22 +17,27 @@ import type { CharacterView } from '../lib/types';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 
-function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () => void; onSaved: (c: CharacterView) => void }) {
+export function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () => void; onSaved: (c: CharacterView) => void }) {
     const [name, setName] = useState(c.name);
     const [gender, setGender] = useState(c.gender ?? '');
     const [race, setRace] = useState(c.race ?? '');
     const [cls, setCls] = useState(c.class ?? '');
+    const [fightingStyle, setFightingStyle] = useState<FightingStyle>(effectiveFightingStyle(c.class, c.fighting_style) ?? 'dueling');
     const [level, setLevel] = useState(c.level);
     const [stats, setStats] = useState(c.stats ?? { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 });
     const [backstory, setBackstory] = useState(c.backstory ?? '');
     const [busy, setBusy] = useState(false);
+    const isFighter = cls.trim().toLowerCase() === 'fighter';
     const genders = GENDERS.some(g => g === gender) || !gender ? [...GENDERS] : [gender, ...GENDERS];
     const races = RACES.some(r => r.name === race) || !race ? RACES.map(r => r.name) : [race, ...RACES.map(r => r.name)];
     const classes = CLASSES.some(k => k.name === c.class) || !c.class ? CLASSES.map(k => k.name) : [c.class, ...CLASSES.map(k => k.name)];
 
     const save = async () => {
         setBusy(true);
-        const input: CharacterInput = { name: name.trim(), gender: gender || null, race, class: cls, level, stats, backstory };
+        const input: CharacterInput = {
+            name: name.trim(), gender: gender || null, race, class: cls, level, stats, backstory,
+            fighting_style: isFighter ? fightingStyle : null,
+        };
         const updated = await attempt(() => api.updateCharacter(c.id, input));
         setBusy(false);
         if (updated) { onSaved(updated); onClose(); }
@@ -79,6 +87,9 @@ function EditCharacter({ c, onClose, onSaved }: { c: CharacterView; onClose: () 
                     </Field>
                 </div>
                 <p className="text-[11px] text-dim">{CHARACTER_CREATION_NOTE} Existing characters can keep their class.</p>
+                {isFighter && (
+                    <FightingStylePicker value={fightingStyle} onChange={setFightingStyle} />
+                )}
                 {(cls !== (c.class ?? '') || level !== c.level) && (
                     <p className="text-[11px] text-amber-200/80">HP is recalculated (and refilled) for the new class or level. Gear and spells stay as they are.</p>
                 )}

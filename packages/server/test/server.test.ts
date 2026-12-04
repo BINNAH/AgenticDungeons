@@ -155,7 +155,7 @@ describe('REST setup', () => {
     });
 
     it('creates the focused roster and rejects unavailable or missing classes without saving a character', async () => {
-        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric']) {
+        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric', 'Barbarian']) {
             const res = await api('POST', '/characters', { name: `Roster ${cls}`, class: ` ${cls.toUpperCase()} ` });
             expect(res.status).toBe(201);
             expect(res.body.character.class).toBe(cls);
@@ -163,12 +163,63 @@ describe('REST setup', () => {
             expect(res.body.character.inventory.items.length).toBeGreaterThan(0);
         }
         const before = game.db.listCharacters();
-        for (const cls of ['Barbarian', 'Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '', undefined, null]) {
+        for (const cls of ['Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '', undefined, null]) {
             const res = await api('POST', '/characters', { name: 'Unavailable hero', class: cls });
             expect(res.status).toBe(400);
-            expect(res.body.error).toContain('Fighter, Rogue, Wizard, Cleric');
+            expect(res.body.error).toContain('Fighter, Rogue, Wizard, Cleric, Barbarian');
         }
         expect(game.db.listCharacters()).toEqual(before);
+    });
+
+    it('creates Barbarians with Unarmored Defense and persists/validates Fighter fighting_style on POST and PUT', async () => {
+        const barbStats = { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 };
+        const barb = await api('POST', '/characters', { name: 'Grog', race: 'Half-Orc', class: 'Barbarian', stats: barbStats });
+        expect(barb.status).toBe(201);
+        expect(barb.body.character.class).toBe('Barbarian');
+        expect(barb.body.character.hp_max).toBe(14);
+        expect(barb.body.character.ac).toBe(13); // 10 + DEX 1 + CON 2
+        expect(barb.body.character.inventory.equipped.weapon).toBe('greataxe');
+        expect(barb.body.character.fighting_style).toBeNull();
+
+        const fighterStats = { str: 16, dex: 14, con: 14, int: 10, wis: 10, cha: 10 };
+        const defaulted = await api('POST', '/characters', { name: 'Default Fighter', class: 'Fighter', stats: fighterStats });
+        expect(defaulted.status).toBe(201);
+        expect(defaulted.body.character.fighting_style).toBe('dueling');
+        expect(defaulted.body.character.ac).toBe(18);
+
+        const defense = await api('POST', '/characters', {
+            name: 'Shield Wall',
+            class: 'Fighter',
+            stats: fighterStats,
+            fighting_style: 'defense',
+        });
+        expect(defense.status).toBe(201);
+        expect(defense.body.character.fighting_style).toBe('defense');
+        expect(defense.body.character.ac).toBe(19);
+        expect((await api('GET', `/characters/${defense.body.character.id}`)).body.character.fighting_style).toBe('defense');
+
+        const beforeBad = game.db.listCharacters().length;
+        for (const bad of ['two_weapon_fighting', '', 42]) {
+            const res = await api('POST', '/characters', { name: 'Bad Style', class: 'Fighter', fighting_style: bad });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toContain('Fighting Style');
+        }
+        expect(game.db.listCharacters()).toHaveLength(beforeBad);
+
+        const updated = await api('PUT', `/characters/${defaulted.body.character.id}`, { fighting_style: 'defense' });
+        expect(updated.status).toBe(200);
+        expect(updated.body.character.fighting_style).toBe('defense');
+        expect(updated.body.character.ac).toBe(19);
+        expect((await api('GET', `/characters/${defaulted.body.character.id}`)).body.character.fighting_style).toBe('defense');
+
+        const badPut = await api('PUT', `/characters/${defaulted.body.character.id}`, { fighting_style: 'bogus' });
+        expect(badPut.status).toBe(400);
+        expect((await api('GET', `/characters/${defaulted.body.character.id}`)).body.character.fighting_style).toBe('defense');
+
+        const toBarb = await api('PUT', `/characters/${defaulted.body.character.id}`, { class: 'Barbarian' });
+        expect(toBarb.status).toBe(200);
+        expect(toBarb.body.character.class).toBe('Barbarian');
+        expect(toBarb.body.character.fighting_style).toBeNull();
     });
 
     it('preserves legacy characters while limiting class changes to the focused roster', async () => {

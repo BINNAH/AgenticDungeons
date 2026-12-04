@@ -6,10 +6,13 @@
  * (adding a companion), they join its party.
  */
 import { useEffect, useState } from 'react';
+import type { FightingStyle } from '@agentic-dungeons/engine';
 import { CHARACTER_CREATION_NOTE, getCreationClass } from '@agentic-dungeons/engine/character-options';
+import { getFightingStyleDef } from '@agentic-dungeons/engine/class-features';
 import { IconAlert, IconBack, IconChevronRight, IconDice, IconSparkle } from '../components/icons';
 import { AbilityPicker, type Method } from '../components/sheet/Abilities';
 import { CharacterSheet, VoicePicker } from '../components/sheet/CharacterSheet';
+import { FightingStylePicker } from '../components/sheet/FightingStylePicker';
 import { PortraitGallery, PortraitStudio, usePortraits } from '../components/sheet/Portraits';
 import { PageHeader } from '../components/shell';
 import { Button, cx, Field, inputClass, Spinner } from '../components/ui';
@@ -170,6 +173,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     const [gender, setGender] = useState('');
     const [race, setRace] = useState('');
     const [cls, setCls] = useState('');
+    const [fightingStyle, setFightingStyle] = useState<FightingStyle>('dueling');
     const [level, setLevel] = useState(1);
     const [method, setMethod] = useState<Method>('standard');
     const [stats, setStats] = useState<CharacterStats>(suggestStats(''));
@@ -226,6 +230,7 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
         const character = await attempt(() => api.createCharacter({
             name: name.trim(), gender: gender || undefined, race, class: cls, level, stats,
             appearance: finalAppearance || undefined, backstory: backstory.trim() || undefined,
+            fighting_style: cls === 'Fighter' ? fightingStyle : undefined,
         }));
         if (!character) {
             setBusy(false);
@@ -277,6 +282,8 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
     }
 
     const info = classInfo(cls);
+    const isFighter = cls === 'Fighter';
+    const selectedStyle = isFighter ? getFightingStyleDef(fightingStyle) : undefined;
     const reviewStep = BASE_STEPS.length - 1;
     return (
         <main className="max-w-2xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6">
@@ -339,6 +346,13 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                                 ))}
                             </div>
                         </div>
+                        {isFighter && (
+                            <FightingStylePicker
+                                value={fightingStyle}
+                                onChange={setFightingStyle}
+                                hint="Choose your Fighter's combat specialty. You can change this later from their sheet."
+                            />
+                        )}
                         <Field label="Level" hint="Most adventures start at level 1.">
                             <div className="flex gap-1.5">
                                 {[1, 2, 3, 4, 5].map(l => (
@@ -414,6 +428,11 @@ export function NewCharacterPage({ campaignId }: { campaignId: string | null }) 
                                 ))}
                             </div>
                             {info && <div className="text-xs text-dim">Starting gear: {info.gear}</div>}
+                            {selectedStyle && (
+                                <div className="text-xs text-dim">
+                                    <span className="text-ink/80">Fighting style:</span> {selectedStyle.name} — {selectedStyle.summary}
+                                </div>
+                            )}
                             {appearance.trim() && <div className="text-xs text-dim"><span className="text-ink/80">Looks:</span> {appearance.trim()}</div>}
                             {backstory.trim() && <div className="text-xs text-dim line-clamp-3"><span className="text-ink/80">Story:</span> {backstory.trim()}</div>}
                         </div>

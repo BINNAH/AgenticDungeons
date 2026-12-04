@@ -7,6 +7,7 @@ import type {
     LevelUpSummary, NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
 import type { Campaign } from './types';
+import type { FightingStyle } from '@agentic-dungeons/engine';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 export class ApiError extends Error {
@@ -74,6 +75,7 @@ export interface CharacterInput {
     stats?: CharacterStats;
     hp_max?: number;
     ac?: number;
+    fighting_style?: FightingStyle | null;
 }
 
 export const api = {

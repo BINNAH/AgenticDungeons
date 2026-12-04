@@ -388,6 +388,14 @@ export const CLASS_FEATURES: readonly ClassFeatureDef[] = [
         kind: 'passive',
         summary: 'Advantage on Dexterity saving throws against effects you can see.',
     },
+    {
+        id: 'extra_attack',
+        name: 'Extra Attack',
+        className: 'barbarian',
+        minLevel: 5,
+        kind: 'passive',
+        summary: 'Attack twice, instead of once, whenever you take the Attack action on your turn.',
+    },
 
     // Fighter (Champion)
     {

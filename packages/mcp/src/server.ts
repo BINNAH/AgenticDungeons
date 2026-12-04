@@ -11,10 +11,11 @@
  * same file.
  */
 import {
-    CHARACTER_CREATION_CLASSES, CHARACTER_CREATION_NOTE, getCreationClass, buildStateNote, dmActions, getCampaignTemplate,
+    CHARACTER_CREATION_CLASSES, CHARACTER_CREATION_NOTE, FIGHTING_STYLES, FIGHTING_STYLE_NOTE,
+    getCreationClass, getFightingStyle, getFightingStyleDef, buildStateNote, dmActions, getCampaignTemplate,
     listCampaignTemplates, startCampaignFromTemplate, suggestStats,
     type ActionContext, type Campaign, type CampaignCharacter, type Character, type CharacterStats,
-    type GameAction, type GameDB, type NpcBrain,
+    type FightingStyle, type GameAction, type GameDB, type NpcBrain,
 } from '@agentic-dungeons/engine';
 import {
     CLIENT_CAPABILITIES_META_KEY, McpServer, fromJsonSchema, inputRequired, inputResponse,
@@ -106,6 +107,9 @@ const NewCharacter = Type.Object({
     }, { description: 'Ability scores. Omit to use the standard array (15, 14, 13, 12, 10, 8) arranged for the class.' })),
     appearance: Type.Optional(Type.String({ description: 'What they look like' })),
     backstory: Type.Optional(Type.String({ description: 'Who they are' })),
+    fighting_style: Type.Optional(Type.String({
+        description: `Fighter only. Choose one of: ${FIGHTING_STYLES.map(s => `${s.id} (${s.name})`).join(', ')}. Defaults to dueling for Fighters.`,
+    })),
     join_party: Type.Optional(Type.Boolean({ description: 'Add them to the open campaign\'s party (default true)' })),
 });
 const PartyAdd = Type.Object({
@@ -353,6 +357,12 @@ Next: create_character (or add_to_party for existing characters), then use the "
         const name = args.name.trim();
         const charClass = getCreationClass(args.class);
         if (!charClass) return errorResult(CHARACTER_CREATION_NOTE);
+        let fightingStyle: FightingStyle | undefined;
+        if (args.fighting_style !== undefined) {
+            const parsed = getFightingStyle(args.fighting_style);
+            if (!parsed) return errorResult(FIGHTING_STYLE_NOTE);
+            fightingStyle = parsed;
+        }
         const campaign = openCampaign();
         const join = args.join_party !== false && campaign !== null;
         if (join && party(campaign!.id).some(c => c.name.toLowerCase() === name.toLowerCase())) {
@@ -368,6 +378,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
             stats: args.stats ?? suggestStats(charClass),
             appearance: args.appearance?.trim() || undefined,
             backstory: args.backstory?.trim() || undefined,
+            fighting_style: fightingStyle,
         });
         if (join) db.addCharacterToCampaign(campaign!.id, created.id);
         // You made them, you play them.
@@ -377,7 +388,9 @@ Next: create_character (or add_to_party for existing characters), then use the "
         const joined = join
             ? `Joined the party of "${campaign!.name}"${player ? `, played by ${player}` : ''}.`
             : campaign ? 'Not added to a party (join_party was false).' : 'No campaign is open, so they\'re not in a party yet: use add_to_party after opening one.';
-        return textResult(`Created ${describeCharacter(created)} [${created.id}].\n${formatStats(created.stats)}\n${joined}`);
+        const styleDef = getFightingStyleDef(created.fighting_style);
+        const styleLine = styleDef ? `\nFighting Style: ${styleDef.name} — ${styleDef.summary}` : '';
+        return textResult(`Created ${describeCharacter(created)} [${created.id}].\n${formatStats(created.stats)}${styleLine}\n${joined}`);
     });
 
     tool('add_to_party', {

@@ -8,6 +8,7 @@
  */
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
+import { FIGHTING_STYLE_NOTE, getFightingStyle } from './character-options';
 import { assignedDiceAppearance, isDiceAppearance, type DiceAppearance } from './dice-appearance';
 import { calculateHpMax, getDefaultSpellState, getStartingEquipment, abilityModifier } from './rules/character';
 import { effectiveFightingStyle, unarmoredAc } from './class-features';
@@ -57,6 +58,23 @@ export interface UpdateCharacterInput {
 
 /** A party change the player needs to resolve before trying again. */
 export class PartyMembershipError extends Error {}
+
+/** Validate and normalize a Fighting Style against a character's class. */
+function normalizeFightingStyle(
+    charClass: string | null | undefined,
+    input: FightingStyle | null | undefined,
+    fallback: FightingStyle | null,
+): FightingStyle | null {
+    const isFighter = (charClass ?? '').trim().toLowerCase() === 'fighter';
+    if (input !== undefined && input !== null) {
+        const parsed = getFightingStyle(input);
+        if (!parsed) throw new Error(FIGHTING_STYLE_NOTE);
+        return isFighter ? parsed : null;
+    }
+    if (!isFighter) return null;
+    if (input === null) return effectiveFightingStyle(charClass);
+    return fallback;
+}
 
 /** AC from equipped armor and shield, or class unarmored defense / 10 + DEX when unarmored. */
 export function deriveAc(
@@ -366,9 +384,11 @@ export class GameDB {
         // Starting equipment when a class is set and no inventory was given.
         const inventory = data.inventory ?? (data.class ? getStartingEquipment(data.class) : null);
 
-        const fighting_style = data.fighting_style !== undefined
-            ? data.fighting_style
-            : effectiveFightingStyle(data.class);
+        const fighting_style = normalizeFightingStyle(
+            data.class,
+            data.fighting_style,
+            effectiveFightingStyle(data.class),
+        );
 
         // AC from equipped armor (or Unarmored Defense / 10 + DEX when unarmored).
         let ac = data.ac ?? null;
@@ -479,7 +499,13 @@ export class GameDB {
         }
 
         const inventory = data.inventory !== undefined ? data.inventory : existing.inventory;
-        const fighting_style = data.fighting_style !== undefined ? data.fighting_style : (existing.fighting_style ?? null);
+        const classChanged = data.class !== undefined
+            && (data.class ?? '').trim().toLowerCase() !== (existing.class ?? '').trim().toLowerCase();
+        const fighting_style = normalizeFightingStyle(
+            charClass,
+            data.fighting_style,
+            classChanged ? effectiveFightingStyle(charClass) : (existing.fighting_style ?? null),
+        );
 
         let ac = data.ac !== undefined ? data.ac : existing.ac;
         if (ac == null && stats) {

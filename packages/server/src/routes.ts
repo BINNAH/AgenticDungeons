@@ -6,10 +6,11 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import {
-    ALLY_CHATTINESS_MODES, applyLevelUp, CHARACTER_CREATION_NOTE, getCreationClass, isAllyChattiness, isDiceAppearance,
+    ALLY_CHATTINESS_MODES, applyLevelUp, CHARACTER_CREATION_NOTE, FIGHTING_STYLE_NOTE,
+    getCreationClass, getFightingStyle, isAllyChattiness, isDiceAppearance,
     listArmor, listCampaignTemplates, listMonsters, listSpells, listWeapons,
     PartyMembershipError, resolveCampaignAsset, startCampaignFromTemplate,
-    type Ability, type Character, type CharacterStats, type GameDB,
+    type Ability, type Character, type CharacterStats, type FightingStyle, type GameDB,
 } from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
@@ -67,6 +68,14 @@ function parseStats(value: unknown): CharacterStats | undefined {
         throw new HttpError(400, '"stats" needs str, dex, con, int, wis, and cha, each a number from 1 to 30.');
     }
     return Object.fromEntries(keys.map(k => [k, v[k]])) as unknown as CharacterStats;
+}
+
+function parseFightingStyle(value: unknown): FightingStyle | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const style = getFightingStyle(value);
+    if (!style) throw new HttpError(400, FIGHTING_STYLE_NOTE);
+    return style;
 }
 
 export function createRoutes(deps: RouteDeps): Router {
@@ -468,6 +477,7 @@ export function createRoutes(deps: RouteDeps): Router {
             stats: parseStats(b.stats),
             hp_max: optionalNumber(b.hp_max),
             ac: optionalNumber(b.ac),
+            fighting_style: parseFightingStyle(b.fighting_style),
         });
         res.status(201).json({ character: withUrls(character) });
     });
@@ -507,6 +517,7 @@ export function createRoutes(deps: RouteDeps): Router {
             stats: parseStats(b.stats),
             hp_max: optionalNumber(b.hp_max),
             ac: optionalNumber(b.ac),
+            fighting_style: parseFightingStyle(b.fighting_style),
         });
         if (character) hub.broadcastAll({ type: 'character_updated', character });
         res.json({ character: character && withUrls(character) });

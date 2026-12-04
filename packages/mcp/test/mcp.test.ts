@@ -134,7 +134,7 @@ describe('MCP server', () => {
 
         const bad = await call('create_character', { name: 'Zed', class: 'witch' });
         expect(bad.isError).toBe(true);
-        expect(bad.text).toContain('Fighter, Rogue, Wizard, Cleric');
+        expect(bad.text).toContain('Fighter, Rogue, Wizard, Cleric, Barbarian');
     });
 
     it('offers only the focused creation roster and refuses other classes without changing the party', async () => {
@@ -144,23 +144,53 @@ describe('MCP server', () => {
         const { tools } = await client.listTools();
         const creation = tools.find(t => t.name === 'create_character')!;
         expect(creation.inputSchema.required).toContain('class');
-        expect(JSON.stringify(creation.inputSchema.properties?.class)).toContain('Fighter, Rogue, Wizard, Cleric');
-        expect(JSON.stringify(creation.inputSchema.properties?.class)).not.toContain('Barbarian');
+        expect(JSON.stringify(creation.inputSchema.properties?.class)).toContain('Fighter, Rogue, Wizard, Cleric, Barbarian');
+        expect(JSON.stringify(creation.inputSchema.properties?.class)).not.toContain('Paladin');
+        expect(JSON.stringify(creation.inputSchema.properties?.fighting_style)).toContain('dueling');
 
-        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric']) {
+        for (const cls of ['Fighter', 'Rogue', 'Wizard', 'Cleric', 'Barbarian']) {
             const made = await call('create_character', { name: `Roster ${cls}`, class: ` ${cls.toUpperCase()} ` });
             expect(made.isError).toBe(false);
             expect(made.text).toContain(`level 1 ${cls}`);
         }
         const before = db.getCampaignCharacters(campaign.id);
-        for (const cls of ['Barbarian', 'Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '']) {
+        for (const cls of ['Bard', 'Druid', 'Monk', 'Paladin', 'Ranger', 'Sorcerer', 'Warlock', 'witch', '']) {
             const refused = await call('create_character', { name: 'Unavailable hero', class: cls });
             expect(refused.isError).toBe(true);
-            expect(refused.text).toContain('Fighter, Rogue, Wizard, Cleric');
+            expect(refused.text).toContain('Fighter, Rogue, Wizard, Cleric, Barbarian');
         }
         expect((await call('create_character', { name: 'Classless hero' })).isError).toBe(true);
-        expect(db.listCharacters()).toHaveLength(4);
+        expect(db.listCharacters()).toHaveLength(5);
         expect(db.getCampaignCharacters(campaign.id)).toEqual(before);
+    });
+
+    it('accepts optional fighting_style in create_character and rejects invalid values', async () => {
+        const { call, db } = await connect();
+        await call('new_campaign', { adventure: 'goblin' });
+
+        const defaulted = await call('create_character', { name: 'Aria', class: 'Fighter' });
+        expect(defaulted.isError).toBe(false);
+        expect(defaulted.text).toContain('Fighting Style: Dueling');
+        expect(db.listCharacters().find(c => c.name === 'Aria')?.fighting_style).toBe('dueling');
+
+        const defender = await call('create_character', { name: 'Bastion', class: 'Fighter', fighting_style: 'defense' });
+        expect(defender.isError).toBe(false);
+        expect(defender.text).toContain('Fighting Style: Defense');
+        const bastion = db.listCharacters().find(c => c.name === 'Bastion')!;
+        expect(bastion.fighting_style).toBe('defense');
+        expect(bastion.ac).toBe(19);
+
+        const barb = await call('create_character', { name: 'Grog', class: 'Barbarian' });
+        expect(barb.isError).toBe(false);
+        const grog = db.listCharacters().find(c => c.name === 'Grog')!;
+        expect(grog.hp_max).toBe(14);
+        expect(grog.ac).toBe(13);
+        expect(grog.fighting_style).toBeNull();
+
+        const bad = await call('create_character', { name: 'BadStyle', class: 'Fighter', fighting_style: 'bogus' });
+        expect(bad.isError).toBe(true);
+        expect(bad.text).toContain('Fighting Style');
+        expect(db.listCharacters().find(c => c.name === 'BadStyle')).toBeUndefined();
     });
 
     it('moves the party and appends the game state to game tool results', async () => {
