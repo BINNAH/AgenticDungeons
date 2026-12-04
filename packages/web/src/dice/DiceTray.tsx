@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { playDiceImpact } from '../audio/sfx';
 import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
+import { socket } from '../lib/socket';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { clearThrow, dismissDice, finishDice, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
-import { skillRoll } from './rolls';
+import { initiativeDiceRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
@@ -33,9 +34,61 @@ function SkillRollPlayback() {
     return null;
 }
 
+/** Plays the player's own initiative roll in the 3D dice tray when the server resolves it. */
+function InitiativeRollPlayback() {
+    const initiative = usePlay(s => s.initiative);
+    const party = usePlay(s => s.party);
+    const enabled = useSettings(s => s.dice !== 'off');
+    const pendingRef = useRef(new Set<string>());
+    const presentedRef = useRef(new Set<string>());
+    const promptIdRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (!initiative) {
+            pendingRef.current.clear();
+            promptIdRef.current = null;
+            return;
+        }
+        if (promptIdRef.current !== initiative.id) {
+            pendingRef.current.clear();
+            presentedRef.current.clear();
+            promptIdRef.current = initiative.id;
+        }
+        for (const entry of initiative.entries) {
+            const mine = !!entry.playerId && entry.playerId === socket.playerId;
+            if (!mine) continue;
+            const key = initiativeThrowKey(initiative.id, entry.characterId);
+            if (!entry.result) {
+                pendingRef.current.add(key);
+                continue;
+            }
+            if (!pendingRef.current.has(key) || presentedRef.current.has(key)) continue;
+            pendingRef.current.delete(key);
+            presentedRef.current.add(key);
+            if (!enabled || reducedDiceMotion()) {
+                clearThrow(key);
+                continue;
+            }
+            const fallbackAppearance = party.find(c => c.id === entry.characterId)?.dice_appearance ?? undefined;
+            const roll = initiativeDiceRoll(entry, fallbackAppearance);
+            if (!roll) {
+                clearThrow(key);
+                continue;
+            }
+            const presentation = presentDice(roll, throwForTool(key), {
+                source: 'initiative',
+                characterId: entry.characterId,
+            });
+            void presentation.done.then(() => clearThrow(key));
+        }
+    }, [initiative, party, enabled]);
+    return null;
+}
+
 export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance }) {
     const playerRoll = usePlay(s => playback ? s.playerRoll : null);
-    const job = useDiceTray(s => s.queue[0] ?? (playback && playerRoll ? null : s.last));
+    const myInitiativePending = usePlay(s => playback && !!s.initiative?.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId));
+    const job = useDiceTray(s => s.queue[0] ?? (playback && (playerRoll || myInitiativePending) ? null : s.last));
     const pending = useDiceTray(s => s.queue.length > 0);
     const mode = useSettings(s => s.dice);
     const theme = job?.roll.appearance?.color ?? appearance.color;
@@ -62,7 +115,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
         media.addEventListener('change', update);
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
-    return <>{playback && <SkillRollPlayback />}{mode !== 'off' && (job
+    return <>{playback && <><SkillRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
         ? <TrayRoll key={job.id} job={job} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
@@ -131,7 +184,7 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
             style={diceAppearanceStyle(appearance)} data-dice-color={theme} data-dice-background={background} aria-label={`${roll.who} · ${roll.label}`}>
             <header className="dice-tray-heading">
-                <div><span className="dice-tray-eyebrow">{roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
+                <div><span className="dice-tray-eyebrow">{job.source === 'initiative' ? 'Combat begins' : roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
                     <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>
                 <div className="dice-tray-controls">
                     {phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}

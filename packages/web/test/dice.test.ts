@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { clearThrow, finishDice, minimizeDice, presentDice, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
-import { eventRoll, skillRoll } from '../src/dice/rolls';
+import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, presentDice, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
+import { eventRoll, initiativeDiceRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
 
 afterEach(() => { resetDice(); vi.useRealTimers(); });
@@ -209,4 +209,21 @@ it('opens the next roll after minimization and clears retained dice when leaving
     expect(useDiceTray.getState().queue[0].roll.values).toEqual([1]);
     resetDice(); await second.done;
     expect(useDiceTray.getState()).toEqual({ queue: [], last: null, minimized: false });
+});
+
+it('builds validated 3D initiative dice rolls and preserves initiative tray metadata', async () => {
+    expect(initiativeThrowKey('init-1', 'aria')).toBe('initiative:init-1:aria');
+    expect(initiativeDiceRoll({ characterId: 'a', name: 'Aria', characterType: 'pc', playerId: 'alice' })).toBeNull();
+    const roll = initiativeDiceRoll(
+        { characterId: 'a', name: 'Aria', modifier: 3, characterType: 'pc', playerId: 'alice', diceAppearance: { color: 'emerald', background: 'forest' },
+            result: { name: 'Aria', characterType: 'pc', roll: 18, modifier: 3, total: 21 } },
+    );
+    expect(roll).toEqual({
+        who: 'Aria', label: 'Initiative', values: [18], kept: 0, modifier: 3, total: 21,
+        appearance: { color: 'emerald', background: 'forest' },
+    });
+    const presentation = presentDice(roll!, undefined, { source: 'initiative', characterId: 'a' });
+    expect(useDiceTray.getState().queue[0]).toMatchObject({ source: 'initiative', characterId: 'a', roll });
+    resetDice();
+    await presentation.done;
 });

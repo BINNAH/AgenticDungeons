@@ -14,6 +14,7 @@ vi.mock('../src/lib/api', () => ({ api: { session: mocks.session, campaign: mock
 import { usePlay } from '../src/store/play';
 import { useSettings } from '../src/store/settings';
 import { finishAnimation, useAnimations } from '../src/store/animation';
+import { finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
 import { isHeldBack } from '../src/play/transcript';
 
 const game: GameState = { combat: null, enemies: [] };
@@ -35,7 +36,7 @@ beforeEach(async () => {
     useSettings.setState({ dice: 'full', voice: false, sfx: false });
     await usePlay.getState().open('session');
 });
-afterEach(() => { usePlay.getState().close(); vi.useRealTimers(); });
+afterEach(() => { usePlay.getState().close(); resetDice(); vi.useRealTimers(); });
 
 const check: PlayerRollPrompt = { id: 'perception', toolCallId: 'check', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
 
@@ -137,4 +138,13 @@ it('shows checks immediately in Instant mode and does not animate failed or unre
     mocks.receive({ type: 'tool_end', id: 'error', name: 'skill_check', result: checkResult, isError: true });
     mocks.receive({ type: 'tool_end', id: 'canceled', name: 'skill_check', result: 'Canceled', isError: false });
     expect(useAnimations.getState().queue).toEqual([]);
+});
+
+it('dismisses a lingering prior dice tray result when a player initiative prompt arrives', () => {
+    const prior = presentDice({ who: 'Aria', label: 'Perception check', values: [15], kept: 0, modifier: 2, total: 17 });
+    finishDice(useDiceTray.getState().queue[0].id);
+    expect(useDiceTray.getState().last).not.toBeNull();
+    mocks.receive({ type: 'initiative', prompt });
+    expect(useDiceTray.getState().last).toBeNull();
+    prior.cancel();
 });

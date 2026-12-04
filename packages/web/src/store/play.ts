@@ -281,7 +281,13 @@ export const usePlay = create<PlayState>((set, get) => {
                 set({ playerRoll: msg.prompt });
                 return;
             case 'initiative':
-                if (msg.prompt) runningTool = msg.prompt.toolCallId;
+                if (msg.prompt) {
+                    runningTool = msg.prompt.toolCallId;
+                    if (msg.prompt.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId)) {
+                        const last = useDiceTray.getState().last;
+                        if (last) dismissDice(last.id);
+                    }
+                }
                 set({ initiative: msg.prompt,
                     revealedInitiatives: msg.prompt ? [...new Set([...state.revealedInitiatives, msg.prompt.toolCallId])] : state.revealedInitiatives });
                 return;

@@ -25,6 +25,7 @@ describe('shared initiative readiness', () => {
         const done = vi.fn(); void gate.done.then(done);
         expect(roll.mock.calls.map(c => c[0])).toEqual(['c', 'g']);
         expect(gate.snapshot().entries.slice(0, 2).every(e => !e.result)).toBe(true);
+        expect(gate.snapshot().entries.map(e => e.modifier)).toEqual([2, 1, 1, 2]);
         await vi.advanceTimersByTimeAsync(180_000);
         expect(done).not.toHaveBeenCalled();
         gate.roll('bob', 'b'); gate.roll('bob', 'b');

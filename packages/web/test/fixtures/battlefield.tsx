@@ -104,7 +104,7 @@ function run(name: string) {
         const results = opening[1];
         if (results.type !== 'initiative') return;
         const prompt: InitiativePrompt = { id: `${key}-ready`, toolCallId: key, opening: opening.filter(e => e.type !== 'initiative'), entries: initiative.map((p, i) => ({
-            characterId: p.id, name: p.name, characterType: p.type, playerId: p.type === 'pc' ? p.name === 'Aria' ? 'fixture-player' : 'fixture-seren' : null,
+            characterId: p.id, name: p.name, modifier: 2, characterType: p.type, playerId: p.type === 'pc' ? p.name === 'Aria' ? 'fixture-player' : 'fixture-seren' : null,
             ...(p.type === 'pc' ? {} : { result: results.entries[i] }),
         })) };
         // Simulate server broadcasts only in this UI lab. Socket tests cover real authority.

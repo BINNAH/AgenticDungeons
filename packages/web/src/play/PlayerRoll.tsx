@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react';
-import { DEFAULT_DICE_APPEARANCE } from '@agentic-dungeons/engine/dice-appearance';
+import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconChevronDown, IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { CheckTarget } from '../dice/CheckTarget';
 import type { ThrowGesture } from '../dice/gesture';
-import { reducedDiceMotion, rememberThrow, useDiceTray } from '../dice/presentation';
+import { initiativeThrowKey, reducedDiceMotion, rememberThrow, useDiceTray } from '../dice/presentation';
 import { diceAppearanceStyle } from '../dice/themes';
 import { ThrowSurface } from '../dice/ThrowSurface';
 import { socket } from '../lib/socket';
@@ -14,10 +14,16 @@ import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 import '../dice/dice.css';
 
+function formatInitiativeDice(modifier: number | undefined): string {
+    if (modifier === undefined || modifier === 0) return '1d20';
+    return `1d20 ${modifier > 0 ? `+${modifier}` : modifier}`;
+}
+
 /** Ready-up is part of the story too; watching the battle is never required to play. */
 export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } = {}) {
     const prompt = usePlay(s => s.initiative);
     const rollInitiative = usePlay(s => s.rollInitiative);
+    const trayQueue = useDiceTray(s => s.queue);
     if (!prompt) return null;
     return <section aria-label="Roll initiative" className="shrink-0 max-h-48 overflow-y-auto border-t border-gold/30 bg-gold/10 px-3 py-3">
         <div className="max-w-3xl mx-auto">
@@ -33,7 +39,8 @@ export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } 
                 {prompt.entries.map(entry => <div key={`${prompt.id}-${entry.characterId}`} className="flex items-center gap-3 text-xs">
                     <span className="text-ink">{entry.name}</span>
                     <InitiativeRoll entry={entry} mine={!!entry.playerId && entry.playerId === socket.playerId}
-                        roll={() => rollInitiative(prompt.id, entry.characterId)} instant rollMs={0} />
+                        roll={() => rollInitiative(prompt.id, entry.characterId)} instant rollMs={0}
+                        rollingInTray={trayQueue.some(job => job.source === 'initiative' && job.characterId === entry.characterId)} />
                 </div>)}
             </div>
         </div>
@@ -43,23 +50,75 @@ export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } 
 /** Opens the floating dice modal directly so the player can swipe or drag to roll. */
 export function PlayerRoll() {
     const prompt = usePlay(s => s.playerRoll);
+    const initiative = usePlay(s => s.initiative);
+    const party = usePlay(s => s.party);
+    const roll = usePlay(s => s.roll);
+    const rollInitiative = usePlay(s => s.rollInitiative);
     const trayBusy = useDiceTray(s => s.queue.length > 0);
     const animBusy = useAnimations(s => s.queue.length > 0);
-    if (!prompt || trayBusy || animBusy) return null;
-    return <RollPrompt key={prompt.id} prompt={prompt} />;
+    if (trayBusy || animBusy) return null;
+
+    if (prompt) {
+        const appearance = party?.find(c => c.id === prompt.characterId)?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
+        return (
+            <RollPrompt
+                key={prompt.id}
+                name={prompt.name}
+                label={prompt.label}
+                dice={prompt.dice}
+                check={prompt.check}
+                playerId={prompt.playerId}
+                appearance={appearance}
+                throwKey={prompt.toolCallId}
+                onRoll={() => roll(prompt.id)}
+            />
+        );
+    }
+
+    const myEntry = initiative?.entries.find(e => !e.result && !!e.playerId && e.playerId === socket.playerId);
+    if (!initiative || !myEntry) return null;
+
+    const member = party?.find(c => c.id === myEntry.characterId);
+    const dexMod = member?.stats ? Math.floor((member.stats.dex - 10) / 2) : undefined;
+    const modifier = myEntry.modifier ?? dexMod;
+    const appearance = myEntry.diceAppearance ?? member?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
+    return (
+        <RollPrompt
+            key={`${initiative.id}-${myEntry.characterId}`}
+            name={myEntry.name}
+            label="Initiative"
+            eyebrow="Combat begins · Your roll"
+            dice={formatInitiativeDice(modifier)}
+            statusHint="Combat begins. Roll for turn order."
+            playerId={myEntry.playerId}
+            appearance={appearance}
+            throwKey={initiativeThrowKey(initiative.id, myEntry.characterId)}
+            onRoll={() => rollInitiative(initiative.id, myEntry.characterId)}
+        />
+    );
 }
 
-function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
-    const roll = usePlay(s => s.roll);
-    const party = usePlay(s => s.party);
+interface RollPromptProps {
+    name: string;
+    label: string;
+    dice: string;
+    playerId: string | null;
+    appearance: DiceAppearance;
+    throwKey: string;
+    onRoll: () => void;
+    check?: PlayerRollPrompt['check'];
+    eyebrow?: string;
+    statusHint?: string;
+}
+
+function RollPrompt({ name, label, dice, playerId, appearance, throwKey, onRoll, check, eyebrow, statusHint }: RollPromptProps) {
     const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
     const [minimized, setMinimized] = useState(false);
     const stageId = useId();
-    const mine = !!prompt.playerId && prompt.playerId === socket.playerId;
-    const appearance = party?.find(c => c.id === prompt.characterId)?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
+    const mine = !!playerId && playerId === socket.playerId;
     const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
-    const rollMode = /\bdisadvantage\b/i.test(prompt.dice) ? 'disadvantage' : /\badvantage\b/i.test(prompt.dice) ? 'advantage' : undefined;
+    const rollMode = /\bdisadvantage\b/i.test(dice) ? 'disadvantage' : /\badvantage\b/i.test(dice) ? 'advantage' : undefined;
 
     useEffect(() => {
         if (!showStage) return;
@@ -73,8 +132,8 @@ function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
     const triggerRoll = (gesture?: ThrowGesture) => {
         if (!mine || sent) return;
         setSent(true);
-        rememberThrow(prompt.toolCallId, gesture);
-        roll(prompt.id);
+        rememberThrow(throwKey, gesture);
+        onRoll();
     };
 
     return (
@@ -88,10 +147,10 @@ function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
             <header className="dice-tray-heading">
                 <div>
                     <span className="dice-tray-eyebrow">
-                        {mine ? (rollMode ? `Your roll · ${rollMode}` : 'Your roll')
-                            : prompt.playerId ? 'Waiting for roll' : 'Player away'}
+                        {eyebrow ?? (mine ? (rollMode ? `Your roll · ${rollMode}` : 'Your roll')
+                            : playerId ? 'Waiting for roll' : 'Player away')}
                     </span>
-                    <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
+                    <p><strong>{name}</strong><span> · <span className="capitalize">{label}</span></span></p>
                 </div>
                 <div className="dice-tray-controls">
                     {mine && (
@@ -113,7 +172,7 @@ function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
                     )}
                 </div>
             </header>
-            {!minimized && prompt.check && <CheckTarget {...prompt.check} />}
+            {!minimized && check && <CheckTarget {...check} />}
             {showStage && (
                 <div id={stageId} className="dice-tray-stage has-throw" hidden={minimized}>
                     <div className="dice-tray-prompt-bed" aria-hidden="true" />
@@ -123,10 +182,10 @@ function RollPrompt({ prompt }: { prompt: PlayerRollPrompt }) {
                 </div>
             )}
             <div className="dice-tray-prompt-footer" role="status">
-                <span className="dice-tray-prompt-dice">{prompt.dice}</span>
+                <span className="dice-tray-prompt-dice">{dice}</span>
                 <span className="dice-tray-prompt-status">
-                    {mine ? (sent ? 'Rolling…' : 'Your roll. The DM is waiting for you.')
-                        : prompt.playerId ? `Waiting for ${prompt.name} to roll…` : `Waiting for ${prompt.name} to reconnect…`}
+                    {mine ? (sent ? 'Rolling…' : (statusHint ?? 'Your roll. The DM is waiting for you.'))
+                        : playerId ? `Waiting for ${name} to roll…` : `Waiting for ${name} to reconnect…`}
                 </span>
             </div>
         </section>

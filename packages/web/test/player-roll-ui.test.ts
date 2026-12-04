@@ -20,9 +20,10 @@ vi.mock('../src/store/play', () => ({ usePlay: (selector: (value: typeof state) 
 vi.mock('../src/store/settings', () => ({ useSettings: (selector: (value: { dice: DiceMode }) => unknown) => selector({ dice: state.dice }) }));
 vi.mock('../src/store/animation', () => ({ useAnimations: (selector: (value: { queue: string[] }) => unknown) => selector({ queue: state.animQueue }) }));
 vi.mock('../src/dice/presentation', () => ({
+    initiativeThrowKey: (initiativeId: string, characterId: string) => `initiative:${initiativeId}:${characterId}`,
     reducedDiceMotion: () => false,
     rememberThrow: vi.fn(),
-    useDiceTray: (selector: (value: { queue: unknown[] }) => unknown) => selector({ queue: state.trayQueue }),
+    useDiceTray: (selector: (value: { queue: { source?: 'initiative'; characterId?: string }[] }) => unknown) => selector({ queue: state.trayQueue as { source?: 'initiative'; characterId?: string }[] }),
 }));
 vi.mock('../src/lib/socket', () => ({ socket: { playerId: 'alice' } }));
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
@@ -111,4 +112,47 @@ it('shows reconnect status and disappears when the request clears', () => {
     expect(renderToStaticMarkup(createElement(PlayerRoll))).toContain('Waiting for Aria to reconnect');
     state.playerRoll = null;
     expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+});
+
+it('opens the swipeable dice roller modal for a pending player initiative roll', () => {
+    state.playerRoll = null;
+    state.initiative = { id: 'ready', toolCallId: 'start', opening: [], entries: [
+        { characterId: 'a', name: 'Aria', modifier: 3, characterType: 'pc', playerId: 'alice', diceAppearance: { color: 'emerald', background: 'forest' } },
+        { characterId: 'b', name: 'Bram', modifier: 1, characterType: 'pc', playerId: 'bob' },
+    ] };
+    const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('dice-tray dice-tray-prompt is-mine');
+    expect(html).toContain(`--dice-body:${diceThemes.emerald.body}`);
+    expect(html).toContain(`--tray-rail:${diceBackgrounds.forest.rail}`);
+    expect(html).toContain('dice-throw-surface');
+    expect(html).toContain('Combat begins · Your roll');
+    expect(html).toContain('Initiative');
+    expect(html).toContain('1d20 +3');
+    expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
+
+    // Keeps the roll button accessible without a 3D throw stage when dice animations are off.
+    state.dice = 'off';
+    const noAnim = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(noAnim).toContain('dice-tray dice-tray-prompt is-mine');
+    expect(noAnim).not.toContain('dice-throw-surface');
+    expect(noAnim).toMatch(/<button[^>]*>Roll dice<\/button>/);
+
+    // Hides once the player's own initiative roll has landed (even while waiting for others).
+    state.dice = 'full';
+    state.initiative.entries[0].result = { name: 'Aria', characterType: 'pc', roll: 14, modifier: 3, total: 17 };
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');
+});
+
+it('does not spoil an initiative result in the story bar while its 3D tray roll is still playing', () => {
+    state.initiative = { id: 'ready', toolCallId: 'start', opening: [], entries: [
+        { characterId: 'a', name: 'Aria', modifier: 2, characterType: 'pc', playerId: 'alice', result: { name: 'Aria', characterType: 'pc', roll: 14, modifier: 2, total: 16 } },
+    ] };
+    state.trayQueue = [{ source: 'initiative', characterId: 'a' }];
+    const rolling = renderToStaticMarkup(createElement(InitiativeReady));
+    expect(rolling).toContain('Rolling…');
+    expect(rolling).not.toContain('Aria rolled 14');
+
+    state.trayQueue = [];
+    const landed = renderToStaticMarkup(createElement(InitiativeReady));
+    expect(landed).toContain('Aria rolled 14, modifier 2, initiative 16');
 });

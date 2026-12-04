@@ -1,4 +1,4 @@
-import type { CombatEvent } from '../lib/types';
+import type { CombatEvent, InitiativePrompt } from '../lib/types';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 /** Presentation only: these numbers have already been rolled by the engine. */
@@ -56,4 +56,21 @@ export function eventRoll(event: CombatEvent | undefined): DiceRoll | null {
         result.rollMode = event.rollMode === 'disadvantage' ? 'disadvantage' : 'advantage';
     }
     return { ...result, ...(event.diceAppearance && { appearance: event.diceAppearance }) };
+}
+
+export function initiativeDiceRoll(
+    entry: InitiativePrompt['entries'][number],
+    fallbackAppearance?: DiceAppearance,
+): DiceRoll | null {
+    if (!entry.result || !validFace(entry.result.roll)) return null;
+    const appearance = entry.diceAppearance ?? entry.result.diceAppearance ?? fallbackAppearance;
+    return {
+        who: entry.name,
+        label: 'Initiative',
+        values: [entry.result.roll],
+        kept: 0,
+        modifier: entry.result.modifier,
+        total: entry.result.total,
+        ...(appearance && { appearance }),
+    };
 }

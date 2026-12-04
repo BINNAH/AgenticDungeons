@@ -48,6 +48,7 @@ export interface InitiativePrompt {
     entries: {
         characterId: string;
         name: string;
+        modifier?: number;
         diceAppearance?: DiceAppearance;
         characterType: InitiativeEntry['characterType'];
         playerId: string | null;

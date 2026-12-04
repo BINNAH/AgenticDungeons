@@ -24,7 +24,7 @@ export class InitiativeGate {
         this.done = new Promise<void>((resolve, reject) => { this.resolve = resolve; this.reject = reject; });
         this.entries = request.participants.map(p => {
             const playerId = p.characterType === 'pc' ? ownerOf(p.id) : null;
-            return { characterId: p.id, name: p.name, characterType: p.characterType, playerId,
+            return { characterId: p.id, name: p.name, modifier: p.modifier, characterType: p.characterType, playerId,
                 ...(appearanceOf && { diceAppearance: appearanceOf(p.id, p.name) }),
                 ...(!playerId ? { result: request.roll(p.id) } : {}) };
         });
