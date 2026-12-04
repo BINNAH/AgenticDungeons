@@ -56,7 +56,7 @@ export class PortraitService {
      */
     start(characterId: string, mode: PortraitMode): void {
         const { db, images } = this.deps;
-        if (!images) throw new Error('Image generation is not set up. Point COMFYUI_URL at a running ComfyUI server and restart.');
+        if (!images) throw new Error('Image generation is not set up. Set IMAGE_PROVIDER=local-gpu (or COMFYUI_URL) and restart.');
         const character = db.getCharacter(characterId);
         if (!character) throw new Error('Character not found.');
         if (!character.appearance?.trim()) throw new Error(`Describe what ${character.name} looks like first (the appearance field).`);

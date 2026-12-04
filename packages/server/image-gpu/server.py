@@ -44,8 +44,10 @@ import torch
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse, Response
+from huggingface_hub import snapshot_download
 from PIL import Image
 from pydantic import BaseModel
+from tqdm.auto import tqdm as _BaseTqdm
 
 # Importing sdnq registers SDNQConfig with diffusers and transformers so pre-quantized
 # SDNQ checkpoints load seamlessly via from_pretrained.
@@ -164,7 +166,16 @@ def free_vram_gb() -> float:
     return free_bytes / (1024 ** 3)
 
 
-app = FastAPI(title="AgenticDungeons Local Image Server (GPU)")
+def _make_app() -> FastAPI:
+    kwargs: dict[str, Any] = {"title": "AgenticDungeons Local Image Server (GPU)"}
+    # FastAPI 0.165+ auto-enables native OpenTelemetry middleware when opentelemetry-api
+    # is installed transitively, which breaks against opentelemetry-api 1.46's get_logger().
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        kwargs["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
+    return FastAPI(**kwargs)
+
+
+app = _make_app()
 pipe: Any = None
 img2img_pipe: Any = None
 model_spec: dict[str, Any] = {}
@@ -175,10 +186,52 @@ on_gpu: bool = False
 lock = threading.Lock()  # one generation at a time on the GPU
 
 
+class _ThrottledDownloadProgress(_BaseTqdm):
+    """Logs clean periodic download lines instead of raw \\r tqdm frames."""
+
+    _last_log: float = 0.0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["disable"] = False
+        kwargs["file"] = io.StringIO()
+        super().__init__(*args, **kwargs)
+        self._last_log = time.monotonic()
+
+    def display(self, msg: str | None = None, pos: int | None = None) -> None:
+        now = time.monotonic()
+        total = self.total or 0
+        # Only report multi-file or sizable byte downloads every 5 seconds.
+        if total < 10_000_000:
+            return
+        if self.n < total and (now - self._last_log) < 5.0:
+            return
+        self._last_log = now
+        pct = (self.n / total * 100.0) if total else 0.0
+        done_gb = self.n / (1024 ** 3)
+        total_gb = total / (1024 ** 3)
+        desc = (self.desc or "downloading").strip()
+        say(f"[image-gpu] {desc}: {done_gb:.2f} / {total_gb:.2f} GB ({pct:.0f}%)")
+
+
+def ensure_local_snapshot(repo: str) -> str:
+    if os.path.isdir(repo):
+        return repo
+    try:
+        # Fast path when already cached locally (no network).
+        return snapshot_download(repo, local_files_only=True)
+    except Exception:
+        pass
+    say(f"[image-gpu] downloading {repo} from Hugging Face (first run only)...")
+    local_dir = snapshot_download(repo, tqdm_class=_ThrottledDownloadProgress)
+    say(f"[image-gpu] download complete for {repo}; loading weights...")
+    return local_dir
+
+
 def load_pipeline(spec: dict[str, Any], target_device: str, quant: str, requested_offload: str) -> tuple[Any, str, bool]:
     dtype = torch.bfloat16 if target_device == "cuda" else torch.float32
     repo = spec["repo"]
     family = spec["family"]
+    local_dir = ensure_local_snapshot(repo)
 
     # Pick the specific pipeline class when available; fall back to DiffusionPipeline.
     pipeline_cls = diffusers.DiffusionPipeline
@@ -205,7 +258,7 @@ def load_pipeline(spec: dict[str, Any], target_device: str, quant: str, requeste
             quant_mapping={"transformer": sdnq_cfg, "text_encoder": sdnq_cfg}
         )
 
-    loaded = pipeline_cls.from_pretrained(repo, **load_kwargs)
+    loaded = pipeline_cls.from_pretrained(local_dir, **load_kwargs)
 
     # Enable Triton quantized matmul when available on CUDA for faster SDNQ inference.
     if target_device == "cuda" and sdnq_triton_available and apply_sdnq_options_to_model is not None:
@@ -356,6 +409,9 @@ class GenerateRequest(BaseModel):
 def generate(req: GenerateRequest):
     if not req.prompt.strip():
         return JSONResponse({"error": "prompt is empty."}, status_code=400)
+    mode = f"edit({len(req.images)})" if req.images else "txt2img"
+    steps = req.steps if req.steps is not None else int(model_spec["steps"])
+    say(f"[image-gpu] painting {req.width}x{req.height} {mode} ({steps} steps, {model_spec['alias']})...")
     started = time.perf_counter()
     try:
         png = run_generation(req)
@@ -363,8 +419,7 @@ def generate(req: GenerateRequest):
         say(f"[image-gpu] generation error: {err}")
         return JSONResponse({"error": str(err)}, status_code=500)
     elapsed = time.perf_counter() - started
-    mode = f"edit({len(req.images)})" if req.images else "txt2img"
-    say(f"[image-gpu] {req.width}x{req.height} {mode} in {elapsed:.2f}s ({model_spec['alias']})")
+    say(f"[image-gpu] painted {req.width}x{req.height} {mode} in {elapsed:.2f}s ({model_spec['alias']})")
     return Response(png, media_type="image/png", headers={"X-Generation-Time": f"{elapsed:.3f}"})
 
 

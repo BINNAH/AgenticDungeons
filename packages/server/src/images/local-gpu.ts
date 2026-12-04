@@ -98,6 +98,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
 
     let child: ChildProcess | null = null;
     let starting: Promise<'gpu'> | null = null;
+    let readyDone = false;
     let closed = false;
     let editCapable = /klein|flux\.?2/i.test(model);
 
@@ -167,10 +168,18 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
 
     function ensure(): Promise<'gpu'> {
         if (!starting) {
-            starting = launch().catch(err => {
-                starting = null;
-                throw err;
-            });
+            readyDone = false;
+            starting = launch().then(
+                res => {
+                    readyDone = true;
+                    return res;
+                },
+                err => {
+                    starting = null;
+                    readyDone = false;
+                    throw err;
+                },
+            );
         }
         return starting;
     }
@@ -210,6 +219,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
         ready: ensure,
 
         async generate(req) {
+            if (!readyDone) log(`[image-gpu] waiting for ${model} server to finish starting...`);
             await ensure();
             try {
                 return await requestImage(req);
@@ -217,6 +227,7 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
                 if (!isConnectionError(err) || closed) throw err;
                 log('[image-gpu] lost the image server; restarting it');
                 starting = null;
+                readyDone = false;
                 await ensure();
                 return requestImage(req);
             }
