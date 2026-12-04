@@ -1,7 +1,8 @@
 /**
- * Standalone server: `npm start` from the repo root.
+ * Standalone server: `npm start` (dev mode with Vite HMR + auto-reload) or
+ * `npm run start:prod` (production build serving packages/web/dist).
  * Reads settings from the environment / .env, serves the API under /api,
- * the WebSocket on /ws, and the web UI (packages/web/dist) when it's built.
+ * the WebSocket on /ws, and the web UI.
  */
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -23,6 +24,7 @@ import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 import { createKokoroGpuTts } from './tts/kokoro-gpu';
 import { createOpenAiTts } from './tts/openai';
 import { createQwenTtsGpu } from './tts/qwen-gpu';
+import { attachViteDev, type ViteDevHandle } from './vite-dev';
 
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
 
@@ -112,17 +114,29 @@ app.post(SHUTDOWN_PATH, (req, res) => {
     res.on('finish', () => shutdown('replaced by a new instance'));
 });
 
+const devMode = /^(1|true|yes|on)$/i.test(process.env.AGENTIC_DUNGEONS_DEV ?? '');
 const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
-if (existsSync(webDist)) {
-    app.use(express.static(webDist));
-    app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile('index.html', { root: webDist }));
-}
 
 const server = createServer(app);
 game.attachWebSocket(server, '/ws');
 const secureServer = httpsMaterial ? createHttpsServer({ key: httpsMaterial.key, cert: httpsMaterial.cert }, app) : null;
 if (secureServer) game.attachWebSocket(secureServer, '/ws');
 const listeners = secureServer ? [server, secureServer] : [server];
+
+let viteDev: ViteDevHandle | null = null;
+if (devMode) {
+    try {
+        viteDev = await attachViteDev({ app, server, secureServer });
+    } catch (error) {
+        console.error(`✖ Vite dev server failed to start: ${(error as Error).message}`);
+        gpuTts?.close();
+        game.close();
+        process.exit(1);
+    }
+} else if (existsSync(webDist)) {
+    app.use(express.static(webDist));
+    app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile('index.html', { root: webDist }));
+}
 
 function reportReady() {
     const addr = server.address();
@@ -134,13 +148,13 @@ function reportReady() {
         token: shutdownToken,
     });
     const lines = [
-        `AgenticDungeons running at http://localhost:${boundPort}`,
+        `AgenticDungeons running at http://localhost:${boundPort}${devMode ? ' (dev mode: Vite HMR + auto-reload)' : ''}`,
         settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
         `  Pictures : ${images ? `${images.name}${settings.images.provider === 'comfyui' && settings.images.freeAfter ? ' (freed after each batch)' : ' (kept loaded)'}` : 'off (COMFYUI_URL)'}`,
         `  Data     : ${settings.dataDir}`,
-        existsSync(webDist) ? '' : '  (Web UI not built yet; the API is at /api and the WebSocket at /ws.)',
+        !devMode && !existsSync(webDist) ? '  (Web UI not built yet; run `npm run build` for production, or `npm start` for dev mode.)' : '',
     ];
     console.log(lines.filter(Boolean).join('\n'));
 }
@@ -154,9 +168,16 @@ const shutdown = (reason?: string, exitCode = 0) => {
     gpuTts?.close();
     game.close();
     let remaining = listeners.length;
-    for (const listener of listeners) {
-        listener.close(() => { if (--remaining === 0) process.exit(exitCode); });
-        listener.closeIdleConnections();
+    const closeListeners = () => {
+        for (const listener of listeners) {
+            listener.close(() => { if (--remaining === 0) process.exit(exitCode); });
+            listener.closeIdleConnections();
+        }
+    };
+    if (viteDev) {
+        void viteDev.close().catch(() => {}).finally(closeListeners);
+    } else {
+        closeListeners();
     }
     setTimeout(() => {
         for (const listener of listeners) listener.closeAllConnections();

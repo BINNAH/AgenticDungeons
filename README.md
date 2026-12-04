@@ -45,8 +45,14 @@ Requires Node 22+.
 ```bash
 npm install
 cp .env.example .env     # then set LLM_PROVIDER and LLM_MODEL (and an API key for cloud models)
-npm run build            # the web UI
-npm start                # http://localhost:3500 — API at /api, WebSocket at /ws
+npm start                # http://localhost:3500 — dev mode with Vite HMR + server auto-reload
+```
+
+For a production build serving static files from `packages/web/dist`:
+
+```bash
+npm run build            # build the web UI
+npm run start:prod       # http://localhost:3500 — API at /api, WebSocket at /ws
 ```
 
 Open the app at **localhost on the server computer**, or at its **local IP
@@ -57,11 +63,11 @@ new process and refreshes automatically; other players reconnect to their
 tables. Saved campaigns and characters remain in place. Finish or stop an
 active DM turn before restarting, and save any unfinished form edits.
 
-Start with `npm start` to enable this button. After first installing this
-feature, restart once from the terminal to use the new launcher. Frontend
-source changes still need `npm run build` before restarting; dependency changes
-still need `npm install`. `npm run dev` continues to reload server code on file
-changes. If a restart fails, its error appears in the original terminal.
+Start with `npm start` (or `npm run start:prod`) to enable this button. In dev
+mode (`npm start`), frontend edits hot-reload via Vite and backend/`.env` edits
+restart the server automatically; in production mode (`npm run start:prod`),
+frontend source changes need `npm run build` first. Dependency changes still
+need `npm install`. If a restart fails, its error appears in the original terminal.
 
 | Feature | Default | To change |
 |---|---|---|
@@ -153,9 +159,9 @@ already trust it do not need to install it again.
 For an existing certificate, set `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` to its
 PEM files, with optional `HTTPS_PORT` (default 3443). `HTTPS_CA_FILE` is only
 needed to offer a local CA download. Remove the four `HTTPS_*` settings to
-return to HTTP only. The HTTPS listener is part of `npm start` / `npm run dev`,
-and serves the built web UI (`npm run build`); Vite's separate development
-server remains HTTP.
+return to HTTP only. The HTTPS listener is part of `npm start`, `npm run dev`,
+and `npm run start:prod` (including Vite HMR over HTTPS in dev mode); Vite's
+standalone `npm run dev:web` server remains HTTP.
 
 ### Voice on an NVIDIA GPU
 
@@ -360,11 +366,14 @@ pass `arenaBackgrounds: false` to `createGameServer`) to disable this separately
 ## Development
 
 ```bash
-npm test          # vitest: engine rules + server end-to-end with a scripted model
-npm run typecheck # strict tsc for every package
-npm run dev       # server with reload
-npm run dev:web   # web UI with hot reload (proxies to the server)
-npm run mcp       # the MCP server on stdio
+npm start           # dev mode on :3500 (Vite HMR + backend/engine/.env auto-reload)
+npm run build       # build the web UI for production (packages/web/dist)
+npm run start:prod  # production server on :3500 serving packages/web/dist
+npm test            # vitest: engine rules + server end-to-end with a scripted model
+npm run typecheck   # strict tsc for every package
+npm run dev:server  # backend-only watcher without Vite middleware
+npm run dev:web     # standalone Vite web UI on :5173 (proxies to the server)
+npm run mcp         # the MCP server on stdio
 ```
 
 Packages ship TypeScript source and run under `tsx`; there is no build step yet.

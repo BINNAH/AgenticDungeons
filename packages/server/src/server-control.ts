@@ -69,7 +69,7 @@ export function createServerControl(opts: { restart?: () => void; busy: () => bo
         res.json({
             instanceId,
             restartToken: opts.restart ? token : null,
-            unavailableReason: opts.restart ? null : 'Start the server with npm start to enable restarts here. npm run dev already reloads server code automatically.',
+            unavailableReason: opts.restart ? null : 'Start the server with npm start (or npm run start:prod) to enable restarts here.',
         });
     });
     router.post('/restart', (req, res) => {
@@ -78,7 +78,7 @@ export function createServerControl(opts: { restart?: () => void; busy: () => bo
             return;
         }
         if (!opts.restart) {
-            res.status(409).json({ error: 'Start the server with npm start to enable restarts from the app.' });
+            res.status(409).json({ error: 'Start the server with npm start (or npm run start:prod) to enable restarts from the app.' });
             return;
         }
         if (restarting) {
