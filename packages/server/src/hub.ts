@@ -160,6 +160,22 @@ export class Hub {
                 if (typeof msg.rollId !== 'string') throw new Error('Use the Roll dice button for your character.');
                 this.seated(conn).roll(playerId, msg.rollId);
                 return;
+            case 'retry_turn': {
+                const table = this.seated(conn);
+                table.retryTurn(playerId)
+                    .catch(err => table.broadcast({ type: 'dm_error', error: (err as Error).message }))
+                    .finally(() => this.scheduleIdle(table));
+                return;
+            }
+            case 'undo_turn':
+                this.seated(conn).undoTurn(playerId);
+                return;
+            case 'rewind':
+                if (typeof msg.checkpointId !== 'string' || !msg.checkpointId.trim()) {
+                    throw new Error('Choose a turn checkpoint to rewind to.');
+                }
+                this.seated(conn).rewind(msg.checkpointId);
+                return;
             default:
                 throw new Error(`Unknown message type "${(msg as { type?: string }).type}".`);
         }

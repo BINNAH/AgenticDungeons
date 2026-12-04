@@ -20,6 +20,6 @@ export { createComfyUi, fillWorkflow, resolveComfyCommand, DEFAULT_WORKFLOW_PATH
 export { createLocalGpuImages, DEFAULT_IMAGE_GPU_MODEL, DEFAULT_IMAGE_GPU_PORT, IMAGE_GPU_DIR, type ImageOffloadMode, type LocalGpuImageOptions, type LocalGpuImageProvider } from './images/local-gpu';
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
-export type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, ScenePicture, ServerMessage, PlayerInfo } from './protocol';
+export type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, ScenePicture, ServerMessage, PlayerInfo, TurnCheckpointSummary } from './protocol';
 export type { PlayerSpeech } from './tts/player-speech';
 export { describeScene, describeStartLocation, type SceneView, type StartLocation } from './scene';

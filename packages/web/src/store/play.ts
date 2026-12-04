@@ -15,7 +15,7 @@ import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/
 import { saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation } from '../lib/types';
+import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
 import { withArenaBackgrounds } from '../play/arena-backgrounds';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
@@ -113,6 +113,10 @@ interface PlayState {
     party: PartyMember[];
     ttsEnabled: boolean;
     context: { tokens: number | null; window: number } | null;
+    /** Saved pre-turn checkpoints for Retry, Undo, and Rewind. */
+    checkpoints: TurnCheckpointSummary[];
+    /** Populated when Undo restores the sender's last message back into the composer. */
+    restoredDraft: { seq: number; text: string } | null;
     /** The last problem with something this player sent. */
     notice: string | null;
 
@@ -120,6 +124,9 @@ interface PlayState {
     close(): void;
     say(text: string): void;
     abort(): void;
+    retryTurn(): void;
+    undoTurn(): void;
+    rewind(checkpointId: string): void;
     /** Read a DM message aloud (again), stopping whatever was playing. */
     narrate(key: string, text: string): void;
     narratePlayer(key: string, speech: PlayerSpeech): void;
@@ -139,6 +146,8 @@ const empty = {
     gameState: null, scene: null, startLocation: null as StartLocation | null,
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
     party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
+    checkpoints: [] as TurnCheckpointSummary[],
+    restoredDraft: null as { seq: number; text: string } | null,
     combatPictures: {} as Record<string, CombatPicture>,
     arenaBackgrounds: {} as Record<string, ArenaBackground>,
     scenePictures: {} as Record<string, ScenePicture>,
@@ -158,6 +167,7 @@ export function withPortraits(portraits: Record<string, string>, scene: SceneVie
 
 let tablesSeen = 0;
 let resyncAfterTurn = false;
+let restoredDraftSeq = 0;
 
 /** Someone sat down as a character who wasn't in the party yet (sitting down adds them). */
 function newcomers(players: PlayerInfo[], party: PartyMember[]): boolean {
@@ -273,11 +283,45 @@ export const usePlay = create<PlayState>((set, get) => {
                     combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []),
                     arenaBackgrounds: withArenaBackgrounds(state.arenaBackgrounds, msg.arenaBackgrounds ?? []),
                     scenePictures: withScenePictures(state.scenePictures, msg.scenePictures ?? []),
+                    checkpoints: msg.checkpoints ?? [],
                 });
                 // A reconnect may have missed events; a running turn is only partly visible.
                 if (msg.busy) resyncAfterTurn = true;
                 else if (tablesSeen > 1) void resync();
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
+                return;
+            }
+            case 'checkpoints':
+                set({ checkpoints: msg.checkpoints });
+                return;
+            case 'restored': {
+                resyncAfterTurn = false;
+                narration.stop();
+                liveTurnId = null;
+                liveNarration.reset();
+                dropHeld();
+                resetAnimations();
+                resetDice();
+                const restoredDraft = msg.restoreDraft && msg.restoreDraft.playerId === socket.playerId
+                    ? { seq: ++restoredDraftSeq, text: msg.restoreDraft.text }
+                    : state.restoredDraft;
+                set({
+                    items: fromTranscript(msg.transcript),
+                    gameState: msg.gameState,
+                    scene: msg.scene,
+                    pictures: withPictures(state.pictures, msg.scene),
+                    portraits: withPortraits(state.portraits, msg.scene),
+                    checkpoints: msg.checkpoints,
+                    combatPictures: withCombatPictures({}, msg.combatPictures),
+                    scenePictures: withScenePictures({}, msg.scenePictures),
+                    arenaBackgrounds: withArenaBackgrounds({}, msg.arenaBackgrounds),
+                    dmActive: false,
+                    initiative: null,
+                    revealedInitiatives: [],
+                    playerRoll: null,
+                    notice: null,
+                    restoredDraft,
+                });
                 return;
             }
             case 'player_roll':
@@ -486,6 +530,20 @@ export const usePlay = create<PlayState>((set, get) => {
             socket.send({ type: 'abort' });
             narration.stop();
             resetDice();
+        },
+
+        retryTurn() {
+            browserPlayer.unlock();
+            unlockSfx();
+            socket.send({ type: 'retry_turn' });
+        },
+
+        undoTurn() {
+            socket.send({ type: 'undo_turn' });
+        },
+
+        rewind(checkpointId) {
+            socket.send({ type: 'rewind', checkpointId });
         },
 
         narrate(key, text) {

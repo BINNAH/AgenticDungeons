@@ -12,7 +12,7 @@ import type { CombatEvent, PlayerSpeech, ServerMessage, TranscriptEntry } from '
 import { isDiceAppearance, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 export type Item =
-    | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech }
+    | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech; messageIndex?: number }
     | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number }
     | {
         kind: 'tool';
@@ -49,7 +49,11 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
         const key = `h${i}`;
         switch (e.kind) {
             case 'player':
-                return { kind: 'player', key: e.speech?.id ?? key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp, ...(e.speech ? { speech: e.speech } : {}) };
+                return {
+                    kind: 'player', key: e.speech?.id ?? key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp,
+                    ...(e.speech ? { speech: e.speech } : {}),
+                    ...(e.messageIndex !== undefined ? { messageIndex: e.messageIndex } : {}),
+                };
             case 'dm':
                 return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
             case 'tool':
@@ -89,6 +93,7 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
             return [...closeSegments(items), {
                 kind: 'player', key: msg.messageId ?? nextKey('p'), speaker: msg.speaker, text: msg.text,
                 portraitUrl: msg.portraitUrl, playerId: msg.playerId, timestamp: msg.timestamp,
+                ...(msg.messageIndex !== undefined ? { messageIndex: msg.messageIndex } : {}),
             }];
         case 'player_speech':
             return items.map(item => item.kind === 'player' && item.key === msg.speech.id ? { ...item, speech: msg.speech } : item);

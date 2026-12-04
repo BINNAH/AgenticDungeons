@@ -6,10 +6,10 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { IconChevronDown, IconSword } from '../components/icons';
-import { Avatar } from '../components/ui';
+import { Avatar, confirmDialog } from '../components/ui';
 import { PendingRollCard } from '../dice/DiceRollCard';
 import { socket } from '../lib/socket';
-import type { PlayerRollPrompt, StartLocation } from '../lib/types';
+import type { PlayerRollPrompt, StartLocation, TurnCheckpointSummary } from '../lib/types';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { useAnimations } from '../store/animation';
 import { myCharacterIds, usePlay } from '../store/play';
@@ -71,6 +71,11 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
+    const seated = usePlay(s => s.seated);
+    const checkpoints = usePlay(s => s.checkpoints);
+    const retryTurn = usePlay(s => s.retryTurn);
+    const undoTurn = usePlay(s => s.undoTurn);
+    const rewind = usePlay(s => s.rewind);
     const playerRoll = usePlay(s => s.playerRoll);
     const startLocation = usePlay(s => s.startLocation);
     const scene = usePlay(s => s.scene);
@@ -126,6 +131,35 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     }, [party, players]);
     const portraitByName = useMemo(() => new Map(party.map(c => [c.name.toLowerCase(), c.portraitUrl])), [party]);
 
+    const canActOnCheckpoints = !busy && seated;
+    const checkpointByIndex = useMemo(() => new Map(checkpoints.map(cp => [cp.messageIndex, cp])), [checkpoints]);
+    const latestCheckpoint = checkpoints.at(-1) ?? null;
+    const latestDmKey = useMemo(() => {
+        if (!canActOnCheckpoints || !latestCheckpoint) return null;
+        let playerIdx = -1;
+        for (let i = revealed.length - 1; i >= 0; i--) {
+            const it = revealed[i];
+            if (it.kind === 'player' && it.messageIndex === latestCheckpoint.messageIndex) {
+                playerIdx = i;
+                break;
+            }
+        }
+        if (playerIdx === -1) return null;
+        for (let i = revealed.length - 1; i > playerIdx; i--) {
+            const it = revealed[i];
+            if (it.kind === 'dm' && !it.streaming) return it.key;
+        }
+        return null;
+    }, [canActOnCheckpoints, latestCheckpoint, revealed]);
+    const latestTurnActions = useMemo(() => ({ onRetry: retryTurn, onUndo: undoTurn }), [retryTurn, undoTurn]);
+    const handleRewind = useCallback(async (cp: TurnCheckpointSummary) => {
+        const ok = await confirmDialog(
+            <>Rewind the adventure to before <strong>{cp.speaker}</strong>&rsquo;s turn? Everything after this point (chat, HP, items, combat, and world state) will be undone.</>,
+            { confirmLabel: 'Rewind', danger: true },
+        );
+        if (ok) rewind(cp.id);
+    }, [rewind]);
+
     const last = revealed.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
     const openingLocation: StartLocation | null = startLocation
@@ -152,9 +186,28 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
             case 'player': {
                 const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');
                 const first = item.speaker.split(' & ')[0].toLowerCase();
-                return <PlayerLine item={item} mine={mine} portraitUrl={portraitByName.get(first) ?? null} />;
+                const cp = canActOnCheckpoints && item.messageIndex !== undefined ? checkpointByIndex.get(item.messageIndex) : undefined;
+                const isLatestCp = !!cp && !!latestCheckpoint && cp.id === latestCheckpoint.id;
+                const onRewind = cp && !isLatestCp ? () => { void handleRewind(cp); } : undefined;
+                const fallbackTurnActions = cp && isLatestCp && !latestDmKey ? latestTurnActions : undefined;
+                return (
+                    <PlayerLine
+                        item={item}
+                        mine={mine}
+                        portraitUrl={portraitByName.get(first) ?? null}
+                        onRewind={onRewind}
+                        turnActions={fallbackTurnActions}
+                    />
+                );
             }
-            case 'dm': return <DmMessage item={item} portrait={cast.portrait} />;
+            case 'dm':
+                return (
+                    <DmMessage
+                        item={item}
+                        portrait={cast.portrait}
+                        turnActions={canActOnCheckpoints && latestDmKey === item.key ? latestTurnActions : undefined}
+                    />
+                );
             case 'tool': {
                 const encounter = encounterByTool.get(item.key);
                 const battleAction: CombatBattleAction | undefined = encounter

@@ -36,7 +36,7 @@ import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { PlayerInfo, ScenePicture, ServerMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
-import type { SessionStore } from './store';
+import type { CharacterSnapshot, SessionStore, TurnCheckpoint } from './store';
 import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
@@ -172,6 +172,7 @@ export class Table {
             arenaBackgrounds: this.deps.arenaBackgrounds?.list(this.sessionId) ?? [],
             initiative: this.initiative?.snapshot() ?? null,
             playerRoll: this.playerRoll?.snapshot() ?? null,
+            checkpoints: this.deps.store.listCheckpoints(this.sessionId),
         });
         this.paintAhead(gameState);
         // A fight already in progress when this feature was enabled can acquire its backdrop too.
@@ -437,6 +438,147 @@ export class Table {
             if (this.pending === 0) this.broadcast({ type: 'busy', busy: false });
         });
         return run;
+    }
+
+    /** Undo the latest player turn and restore the player's text to their composer draft. */
+    undoTurn(playerId: string): void {
+        if (this.busy) throw new Error('Wait for the DM to finish (or click Stop) before undoing.');
+        const cp = this.deps.store.getLatestCheckpoint(this.sessionId);
+        if (!cp) throw new Error('There is no turn to undo yet.');
+        this.restoreToCheckpoint(cp, { restoreDraft: { playerId, text: cp.playerText } });
+    }
+
+    /** Restore to the latest checkpoint and immediately re-run that turn for a fresh DM reply. */
+    retryTurn(playerId: string): Promise<void> {
+        if (this.busy) throw new Error('Wait for the DM to finish (or click Stop) before retrying.');
+        const cp = this.deps.store.getLatestCheckpoint(this.sessionId);
+        if (!cp) throw new Error('There is no turn to retry yet.');
+        const speakerId = this.seatIdForSpeaker(cp.speaker) ?? playerId;
+        this.restoreToCheckpoint(cp);
+        return this.say(speakerId, cp.playerText);
+    }
+
+    /** Rewind the session to the state right before a specific earlier turn checkpoint. */
+    rewind(checkpointId: string): void {
+        if (this.busy) throw new Error('Wait for the DM to finish (or click Stop) before rewinding.');
+        const cp = this.deps.store.getCheckpoint(this.sessionId, checkpointId);
+        if (!cp) throw new Error('That checkpoint is no longer available.');
+        this.restoreToCheckpoint(cp);
+    }
+
+    private seatIdForSpeaker(speaker: string): string | null {
+        for (const seat of this.seats.values()) {
+            if (seat.sockets.size > 0 && this.speakerFor(seat.id).speaker === speaker) return seat.id;
+        }
+        for (const seat of this.seats.values()) {
+            if (this.speakerFor(seat.id).speaker === speaker) return seat.id;
+        }
+        return null;
+    }
+
+    private snapshotParty(): CharacterSnapshot[] {
+        return this.deps.db.getCampaignCharacters(this.campaignId).map(c => ({
+            id: c.id,
+            level: c.level,
+            xp: c.xp,
+            hp_current: c.hp_current,
+            hp_max: c.hp_max,
+            ac: c.ac,
+            stats: c.stats,
+            inventory: c.inventory,
+            spell_state: c.spell_state,
+            died_at: c.died_at,
+            fighting_style: c.fighting_style ?? null,
+        }));
+    }
+
+    private restoreToCheckpoint(cp: TurnCheckpoint, opts?: { restoreDraft?: { playerId: string; text: string } }): void {
+        if (this.busy) throw new Error('Wait for the DM to finish (or click Stop) before restoring a checkpoint.');
+        if (this.initiative) {
+            this.initiative.cancel();
+            this.initiative = null;
+            this.broadcast({ type: 'initiative', prompt: null });
+        }
+        if (this.playerRoll) {
+            this.playerRoll.cancel();
+            this.playerRoll = null;
+            this.broadcast({ type: 'player_roll', prompt: null });
+        }
+
+        const { db, store } = this.deps;
+        const session = store.getSession(this.sessionId);
+        if (!session) throw new Error('This session no longer exists.');
+        const truncatedMessages = session.messages.slice(0, cp.messageIndex);
+        const remainingToolCallIds = collectToolCallIds(truncatedMessages);
+
+        db.transaction(() => {
+            db.saveGameState(this.campaignId, cp.gameState);
+            const patchNullable = db.connection.prepare(
+                'UPDATE characters SET hp_current = ?, hp_max = ?, ac = ?, stats = ?, inventory = ?, spell_state = ?, died_at = ?, fighting_style = ? WHERE id = ?',
+            );
+            for (const snap of cp.partySnapshot) {
+                if (!db.getCharacter(snap.id)) continue;
+                db.updateCharacter(snap.id, {
+                    level: snap.level,
+                    xp: snap.xp,
+                    ...(snap.hp_max !== null ? { hp_max: snap.hp_max } : {}),
+                    ...(snap.hp_current !== null ? { hp_current: snap.hp_current } : {}),
+                    ...(snap.ac !== null ? { ac: snap.ac } : {}),
+                    ...(snap.stats !== null ? { stats: snap.stats } : {}),
+                    ...(snap.inventory !== null ? { inventory: snap.inventory } : {}),
+                    ...(snap.spell_state !== null ? { spell_state: snap.spell_state } : {}),
+                    ...(snap.fighting_style !== null ? { fighting_style: snap.fighting_style } : {}),
+                });
+                patchNullable.run(
+                    snap.hp_current,
+                    snap.hp_max,
+                    snap.ac,
+                    snap.stats ? JSON.stringify(snap.stats) : null,
+                    snap.inventory ? JSON.stringify(snap.inventory) : null,
+                    snap.spell_state ? JSON.stringify(snap.spell_state) : null,
+                    snap.died_at,
+                    snap.fighting_style,
+                    snap.id,
+                );
+            }
+            store.saveMessages(this.sessionId, truncatedMessages);
+            if (cp.summary !== null) store.saveSummary(this.sessionId, cp.summary);
+            else store.clearSummary(this.sessionId);
+            store.deleteCheckpointsFrom(this.sessionId, cp.messageIndex);
+            store.truncateSessionMedia(this.sessionId, remainingToolCallIds, truncatedMessages.length);
+        });
+
+        this.agent = null;
+        this.narrationTurnId = null;
+        this.turnsSinceProactiveChimeIn = Number.POSITIVE_INFINITY;
+        this.pendingSystemErrors = [];
+        this.reportedSceneFailures.clear();
+        this.pictureBefore = null;
+        this.illustratedThisTurn = false;
+        this.turnHighlights = [];
+
+        const gameState = db.loadGameState(this.campaignId);
+        const scene = this.scene(gameState);
+        const transcript = toTranscript(truncatedMessages, store.listPlayerSpeech(this.sessionId));
+        const checkpoints = store.listCheckpoints(this.sessionId);
+        const combatPictures = this.deps.combatPictures?.list(this.sessionId) ?? [];
+        const scenePictures = this.deps.scenePictures?.list(this.sessionId) ?? [];
+        const arenaBackgrounds = this.deps.arenaBackgrounds?.list(this.sessionId) ?? [];
+        this.broadcast({
+            type: 'restored',
+            transcript,
+            gameState,
+            scene,
+            checkpoints,
+            combatPictures,
+            scenePictures,
+            arenaBackgrounds,
+            ...(opts?.restoreDraft ? { restoreDraft: opts.restoreDraft } : {}),
+        });
+        for (const snap of cp.partySnapshot) {
+            const character = db.getCharacter(snap.id);
+            if (character) this.deps.broadcastAll({ type: 'character_updated', character });
+        }
     }
 
     // ── The DM turn ──────────────────────────────────────────────
@@ -889,11 +1031,13 @@ export class Table {
         const { speaker, characterIds } = this.speakerFor(playerId);
         const messageId = randomUUID();
         const timestamp = Date.now();
+        const messageIndex = (this.agent?.state.messages ?? store.getSession(this.sessionId)?.messages ?? []).length;
         this.narrationTurnId = messageId;
 
         this.broadcast({
             type: 'player_message',
             messageId,
+            messageIndex,
             playerId,
             speaker,
             text,
@@ -919,6 +1063,16 @@ export class Table {
         for (const id of db.startCampaign(this.campaignId)) {
             this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(id)! });
         }
+        store.saveCheckpoint({
+            sessionId: this.sessionId,
+            messageIndex: agent.state.messages.length,
+            speaker,
+            playerText: text,
+            gameState: db.loadGameState(this.campaignId),
+            partySnapshot: this.snapshotParty(),
+            summary: store.loadSummary(this.sessionId),
+        });
+        this.broadcast({ type: 'checkpoints', checkpoints: store.listCheckpoints(this.sessionId) });
         this.turnAbort = turnAbort;
         try {
             // Multi-character seats don't guess a single character voice.
@@ -1136,6 +1290,21 @@ interface TurnNarration {
     flush(): void;
     /** Total DM clips queued for this turn (exact once `flush()` has been called). */
     clipCount(): number;
+}
+
+function collectToolCallIds(messages: AgentMessage[]): Set<string> {
+    const ids = new Set<string>();
+    for (const raw of messages) {
+        const m = raw as Message;
+        if (m.role === 'assistant' && Array.isArray(m.content)) {
+            for (const c of m.content) {
+                if (c.type === 'toolCall' && typeof c.id === 'string') ids.add(c.id);
+            }
+        } else if (m.role === 'toolResult' && typeof m.toolCallId === 'string') {
+            ids.add(m.toolCallId);
+        }
+    }
+    return ids;
 }
 
 function userMessageText(m: Message): string {

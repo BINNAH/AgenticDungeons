@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChat, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconStop, IconSword } from '../components/icons';
+import { IconAlert, IconBrain, IconChat, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { socket } from '../lib/socket';
@@ -35,6 +35,61 @@ export function MarkdownText({ text, className, highlight }: { text: string; cla
                 {text}
             </Markdown>
         </div>
+    );
+}
+
+// ── Checkpoint Action Icons ──────────────────────────────────────────
+
+function IconUndo({ size = 13 }: { size?: number }) {
+    return (
+        <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+        </svg>
+    );
+}
+
+function IconRewind({ size = 13 }: { size?: number }) {
+    return (
+        <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M12 7v5l3 2" />
+        </svg>
+    );
+}
+
+export interface TurnActions {
+    onRetry: () => void;
+    onUndo: () => void;
+}
+
+function TurnActionButtons({ actions }: { actions: TurnActions }) {
+    return (
+        <>
+            <button
+                type="button"
+                onClick={actions.onRetry}
+                aria-label="Retry turn"
+                title="Retry turn (re-roll DM response)"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
+            >
+                <IconRefresh size={12} />
+                <span>Retry</span>
+            </button>
+            <button
+                type="button"
+                onClick={actions.onUndo}
+                aria-label="Undo turn"
+                title="Undo turn (restore message to input)"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
+            >
+                <IconUndo size={12} />
+                <span>Undo</span>
+            </button>
+        </>
     );
 }
 
@@ -75,10 +130,12 @@ function ChatPortrait({ name, url, tone, onOpen }: {
     );
 }
 
-export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: {
+export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl, onRewind, turnActions }: {
     item: Extract<Item, { kind: 'player' }>;
     mine: boolean;
     portraitUrl: string | null;
+    onRewind?: () => void;
+    turnActions?: TurnActions;
 }) {
     const [open, setOpen] = useState(false);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
@@ -90,6 +147,7 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
     const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, beats: [{ text: item.text }] }], speech);
     const hasVoicePlay = serverVoice && campaignVoice && !!item.speech;
     const hasVoiceSettings = serverVoice && !!campaignId;
+    const hasActions = hasVoicePlay || hasVoiceSettings || !!onRewind || !!turnActions;
     return (
         <>
             <div className={cx('group/player flex flex-col', mine ? 'items-end' : 'items-start', speech && 'speech-active')}>
@@ -97,13 +155,26 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl }: 
                     <span className={cx('chat-message-heading font-display text-[13.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-dim')}>
                         {item.speaker}
                     </span>
-                    {(hasVoicePlay || hasVoiceSettings) && (
+                    {hasActions && (
                         <span className={cx(
                             'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
                             voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/player:opacity-100 focus-within:opacity-100',
                         )}>
                             <PlayerVoiceButton item={item} />
                             <VoiceSettingsButton speaker={item.speaker} />
+                            {onRewind && (
+                                <button
+                                    type="button"
+                                    onClick={onRewind}
+                                    aria-label="Rewind to before this turn"
+                                    title="Rewind to before this turn"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
+                                >
+                                    <IconRewind size={12} />
+                                    <span>Rewind</span>
+                                </button>
+                            )}
+                            {turnActions && <TurnActionButtons actions={turnActions} />}
                         </span>
                     )}
                     {speech && <SpeakingIndicator />}
@@ -257,9 +328,10 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     );
 }
 
-export const DmMessage = memo(function DmMessage({ item, portrait }: {
+export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }: {
     item: Extract<Item, { kind: 'dm' }>;
     portrait?: (name: string) => string | null;
+    turnActions?: TurnActions;
 }) {
     const dmThinking = useSettings(s => s.dmThinking);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
@@ -376,6 +448,11 @@ export const DmMessage = memo(function DmMessage({ item, portrait }: {
                 </div>
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
+            )}
+            {turnActions && !item.streaming && (
+                <div className="dm-turn-actions mt-1.5 px-1 flex items-center gap-1 opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100 transition-opacity">
+                    <TurnActionButtons actions={turnActions} />
+                </div>
             )}
         </div>
     );

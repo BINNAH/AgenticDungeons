@@ -7,8 +7,44 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
-import type { ArenaBackground, CombatPicture, ScenePicture } from './protocol';
+import type { CharacterInventory, CharacterStats, FightingStyle, GameState, SpellSlotState } from '@agentic-dungeons/engine';
+import type { ArenaBackground, CombatPicture, ScenePicture, TurnCheckpointSummary } from './protocol';
 import type { SavedPlayerSpeech } from './tts/player-speech';
+
+export type { TurnCheckpointSummary };
+
+export interface CharacterSnapshot {
+    id: string;
+    level: number;
+    xp: number;
+    hp_current: number | null;
+    hp_max: number | null;
+    ac: number | null;
+    stats: CharacterStats | null;
+    inventory: CharacterInventory | null;
+    spell_state: SpellSlotState | null;
+    died_at: number | null;
+    fighting_style: FightingStyle | null;
+}
+
+export interface TurnCheckpoint extends TurnCheckpointSummary {
+    sessionId: string;
+    gameState: GameState;
+    partySnapshot: CharacterSnapshot[];
+    summary: CompactionSummary | null;
+}
+
+export interface SaveTurnCheckpointInput {
+    id?: string;
+    sessionId: string;
+    messageIndex: number;
+    speaker: string;
+    playerText: string;
+    gameState: GameState;
+    partySnapshot: CharacterSnapshot[];
+    summary: CompactionSummary | null;
+    createdAt?: number;
+}
 
 export interface SavedCombatPicture extends Omit<CombatPicture, 'url'> {
     sessionId: string;
@@ -130,6 +166,20 @@ export class SessionStore {
             const background = JSON.parse(row.data) as SavedArenaBackground;
             if (background.status === 'pending') this.saveArenaBackground({ ...background, status: 'failed' });
         }
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS turn_checkpoints (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                message_index INTEGER NOT NULL,
+                speaker TEXT NOT NULL,
+                player_text TEXT NOT NULL,
+                game_state TEXT NOT NULL,
+                party_snapshot TEXT NOT NULL,
+                summary TEXT,
+                created_at INTEGER NOT NULL
+            )
+        `);
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_turn_checkpoints_session_message ON turn_checkpoints(session_id, message_index)');
     }
 
     // ── Sessions ──────────────────────────────────────────────
@@ -188,6 +238,7 @@ export class SessionStore {
     }
 
     deleteSession(id: string): boolean {
+        this.db.prepare('DELETE FROM turn_checkpoints WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM arena_backgrounds WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM player_speech WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
@@ -253,6 +304,130 @@ export class SessionStore {
 
     saveSummary(id: string, summary: CompactionSummary): void {
         this.db.prepare('UPDATE conversations SET summary = ? WHERE id = ?').run(JSON.stringify(summary), id);
+    }
+
+    clearSummary(id: string): void {
+        this.db.prepare('UPDATE conversations SET summary = NULL WHERE id = ?').run(id);
+    }
+
+    // ── Turn Checkpoints ──────────────────────────────────────
+
+    saveCheckpoint(cp: SaveTurnCheckpointInput): TurnCheckpoint {
+        const saved: TurnCheckpoint = {
+            id: cp.id ?? randomUUID(),
+            sessionId: cp.sessionId,
+            messageIndex: cp.messageIndex,
+            speaker: cp.speaker,
+            playerText: cp.playerText,
+            gameState: cp.gameState,
+            partySnapshot: cp.partySnapshot,
+            summary: cp.summary,
+            createdAt: cp.createdAt ?? Date.now(),
+        };
+        this.db.prepare(`
+            INSERT INTO turn_checkpoints (id, session_id, message_index, speaker, player_text, game_state, party_snapshot, summary, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, message_index) DO UPDATE SET
+                id = excluded.id,
+                speaker = excluded.speaker,
+                player_text = excluded.player_text,
+                game_state = excluded.game_state,
+                party_snapshot = excluded.party_snapshot,
+                summary = excluded.summary,
+                created_at = excluded.created_at
+        `).run(
+            saved.id,
+            saved.sessionId,
+            saved.messageIndex,
+            saved.speaker,
+            saved.playerText,
+            JSON.stringify(saved.gameState),
+            JSON.stringify(saved.partySnapshot),
+            saved.summary ? JSON.stringify(saved.summary) : null,
+            saved.createdAt,
+        );
+        return saved;
+    }
+
+    listCheckpoints(sessionId: string): TurnCheckpointSummary[] {
+        const rows = this.db.prepare(`
+            SELECT id, message_index, speaker, player_text, created_at
+            FROM turn_checkpoints
+            WHERE session_id = ?
+            ORDER BY message_index ASC
+        `).all(sessionId) as { id: string; message_index: number; speaker: string; player_text: string; created_at: number }[];
+        return rows.map(r => ({
+            id: r.id,
+            messageIndex: r.message_index,
+            speaker: r.speaker,
+            playerText: r.player_text,
+            createdAt: r.created_at,
+        }));
+    }
+
+    private parseCheckpointRow(row: {
+        id: string;
+        session_id: string;
+        message_index: number;
+        speaker: string;
+        player_text: string;
+        game_state: string;
+        party_snapshot: string;
+        summary: string | null;
+        created_at: number;
+    }): TurnCheckpoint {
+        return {
+            id: row.id,
+            sessionId: row.session_id,
+            messageIndex: row.message_index,
+            speaker: row.speaker,
+            playerText: row.player_text,
+            gameState: JSON.parse(row.game_state) as GameState,
+            partySnapshot: JSON.parse(row.party_snapshot) as CharacterSnapshot[],
+            summary: row.summary ? (JSON.parse(row.summary) as CompactionSummary) : null,
+            createdAt: row.created_at,
+        };
+    }
+
+    getCheckpoint(sessionId: string, id: string): TurnCheckpoint | null {
+        const row = this.db.prepare(`
+            SELECT id, session_id, message_index, speaker, player_text, game_state, party_snapshot, summary, created_at
+            FROM turn_checkpoints
+            WHERE session_id = ? AND id = ?
+        `).get(sessionId, id) as Parameters<SessionStore['parseCheckpointRow']>[0] | undefined;
+        return row ? this.parseCheckpointRow(row) : null;
+    }
+
+    getLatestCheckpoint(sessionId: string): TurnCheckpoint | null {
+        const row = this.db.prepare(`
+            SELECT id, session_id, message_index, speaker, player_text, game_state, party_snapshot, summary, created_at
+            FROM turn_checkpoints
+            WHERE session_id = ?
+            ORDER BY message_index DESC
+            LIMIT 1
+        `).get(sessionId) as Parameters<SessionStore['parseCheckpointRow']>[0] | undefined;
+        return row ? this.parseCheckpointRow(row) : null;
+    }
+
+    deleteCheckpointsFrom(sessionId: string, messageIndex: number): void {
+        this.db.prepare('DELETE FROM turn_checkpoints WHERE session_id = ? AND message_index >= ?').run(sessionId, messageIndex);
+    }
+
+    truncateSessionMedia(sessionId: string, remainingToolCallIds: Set<string>, messageCount: number): void {
+        this.db.transaction(() => {
+            this.db.prepare('DELETE FROM player_speech WHERE session_id = ? AND message_index >= ?').run(sessionId, messageCount);
+            for (const table of ['combat_pictures', 'scene_pictures', 'arena_backgrounds'] as const) {
+                if (remainingToolCallIds.size === 0) {
+                    this.db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(sessionId);
+                    continue;
+                }
+                const rows = this.db.prepare(`SELECT DISTINCT tool_call_id FROM ${table} WHERE session_id = ?`).all(sessionId) as { tool_call_id: string }[];
+                const del = this.db.prepare(`DELETE FROM ${table} WHERE session_id = ? AND tool_call_id = ?`);
+                for (const row of rows) {
+                    if (!remainingToolCallIds.has(row.tool_call_id)) del.run(sessionId, row.tool_call_id);
+                }
+            }
+        })();
     }
 
     // ── Portraits ─────────────────────────────────────────────

@@ -39,6 +39,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const combat = usePlay(s => s.gameState?.combat);
+    const restoredDraft = usePlay(s => s.restoredDraft);
     const dm = useApp(s => s.status?.dm);
     const [text, setText] = useState(() => {
         try { return sessionStorage.getItem(`draft.${sessionId}`) ?? ''; } catch { return ''; }
@@ -46,12 +47,26 @@ export function Composer({ sessionId }: { sessionId: string }) {
     const dictation = useDictation(setText);
     const [voiceHelp, setVoiceHelp] = useState(false);
     const box = useRef<HTMLTextAreaElement>(null);
+    const lastRestoredSeq = useRef(0);
 
     const myIds = myCharacterIds(players);
     const me = party.filter(c => myIds.includes(c.id));
     const current = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
     const myTurn = !!current && myIds.includes(current.id);
     const waitingOn = current && current.type === 'pc' && !myTurn ? current : undefined;
+
+    useEffect(() => {
+        if (!restoredDraft || restoredDraft.seq === lastRestoredSeq.current) return;
+        lastRestoredSeq.current = restoredDraft.seq;
+        setText(restoredDraft.text);
+        requestAnimationFrame(() => {
+            const el = box.current;
+            if (!el) return;
+            el.focus();
+            const end = el.value.length;
+            el.setSelectionRange(end, end);
+        });
+    }, [restoredDraft]);
 
     useEffect(() => {
         try { sessionStorage.setItem(`draft.${sessionId}`, text); } catch { /* ignore */ }

@@ -7,6 +7,7 @@
  * receives the DM's streamed reply.
  */
 import type { Character, CombatEvent, DiceAppearance, GameState, InitiativeEntry, PlayerRollRequest } from '@agentic-dungeons/engine';
+import type { TranscriptEntry } from './prompt';
 import type { SceneView } from './scene';
 import type { PlayerSpeech } from './tts/player-speech';
 
@@ -26,7 +27,18 @@ export type ClientMessage =
     | { type: 'say'; text: string }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'roll'; rollId: string }
-    | { type: 'abort' };
+    | { type: 'abort' }
+    | { type: 'retry_turn' }
+    | { type: 'undo_turn' }
+    | { type: 'rewind'; checkpointId: string };
+
+export interface TurnCheckpointSummary {
+    id: string;
+    messageIndex: number;
+    speaker: string;
+    playerText: string;
+    createdAt: number;
+}
 
 export interface PlayerInfo {
     id: string;
@@ -97,7 +109,19 @@ export interface ArenaBackground {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[] }
+    | { type: 'checkpoints'; checkpoints: TurnCheckpointSummary[] }
+    | {
+        type: 'restored';
+        transcript: TranscriptEntry[];
+        gameState: GameState;
+        scene: SceneView | null;
+        checkpoints: TurnCheckpointSummary[];
+        combatPictures: CombatPicture[];
+        scenePictures: ScenePicture[];
+        arenaBackgrounds: ArenaBackground[];
+        restoreDraft?: { playerId: string; text: string };
+    }
     | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'player_roll'; prompt: PlayerRollPrompt | null }
     | { type: 'players'; players: PlayerInfo[] }
@@ -105,6 +129,7 @@ export type ServerMessage =
     | {
         type: 'player_message';
         messageId?: string;
+        messageIndex?: number;
         playerId: string;
         speaker: string;
         text: string;
