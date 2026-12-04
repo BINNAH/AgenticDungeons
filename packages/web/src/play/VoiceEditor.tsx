@@ -11,6 +11,22 @@ import type { TtsVoice, VoiceSettings } from '../lib/types';
 import { useApp } from '../store/app';
 import { browserPlayer, usePlay } from '../store/play';
 
+const SPEED_MIN = 0.75;
+const SPEED_MAX = 1.5;
+const SPEED_STEP = 0.05;
+const SPEED_MARKS = [
+    { value: 0.75, label: '0.75× Slower', align: 'left' as const },
+    { value: 1.0, label: '1.0×', align: 'center' as const },
+    { value: 1.25, label: '1.25×', align: 'center' as const },
+    { value: 1.5, label: '1.5× Faster', align: 'right' as const },
+];
+
+/** Center X of the 16px range thumb along the track for a given speed value. */
+function speedThumbX(value: number): string {
+    const t = (value - SPEED_MIN) / (SPEED_MAX - SPEED_MIN);
+    return `calc(8px + (100% - 16px) * ${t})`;
+}
+
 const DM_PRESETS = [
     { label: 'Brisk', value: 'Brisk, engaging conversational tabletop pace' },
     { label: 'Storyteller', value: 'Warm, vivid tabletop storyteller, steady pace' },
@@ -206,18 +222,45 @@ export function VoiceEditorModal({ campaignId, speaker, onClose, onSaved }: {
                         </div>
                         <input
                             type="range"
-                            min={0.75}
-                            max={1.5}
-                            step={0.05}
+                            min={SPEED_MIN}
+                            max={SPEED_MAX}
+                            step={SPEED_STEP}
                             value={speed}
                             onChange={e => setSpeed(Number(e.target.value))}
                             aria-label="Talking speed"
-                            className="w-full accent-gold cursor-pointer"
+                            className="w-full block accent-gold cursor-pointer"
                         />
-                        <div className="flex justify-between text-[10px] text-dim/80 mt-0.5">
-                            <span>0.75× Slower</span>
-                            <span>1.0×</span>
-                            <span>1.5× Faster</span>
+                        <div className="relative h-1.5 mt-1" aria-hidden="true">
+                            {SPEED_MARKS.map(m => (
+                                <span
+                                    key={m.value}
+                                    style={{ left: speedThumbX(m.value) }}
+                                    className={cx(
+                                        'absolute top-0 bottom-0 w-px -translate-x-1/2 transition-colors',
+                                        Math.abs(speed - m.value) < 0.001 ? 'bg-gold' : 'bg-dim/40',
+                                    )}
+                                />
+                            ))}
+                        </div>
+                        <div className="relative h-4 mt-0.5 text-[10px] text-dim/80 select-none">
+                            {SPEED_MARKS.map(m => (
+                                <button
+                                    key={m.value}
+                                    type="button"
+                                    tabIndex={-1}
+                                    onClick={() => setSpeed(m.value)}
+                                    style={m.align === 'center' ? { left: speedThumbX(m.value) } : undefined}
+                                    className={cx(
+                                        'absolute top-0 whitespace-nowrap transition-colors hover:text-ink',
+                                        m.align === 'left' && 'left-0',
+                                        m.align === 'center' && '-translate-x-1/2',
+                                        m.align === 'right' && 'right-0',
+                                        Math.abs(speed - m.value) < 0.001 && 'text-gold',
+                                    )}
+                                >
+                                    {m.label}
+                                </button>
+                            ))}
                         </div>
                     </div>
 
