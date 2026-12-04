@@ -73,7 +73,7 @@ need `npm install`. If a restart fails, its error appears in the original termin
 |---|---|---|
 | DM model | none: set one | `LLM_PROVIDER` + `LLM_MODEL` (+ key, or `LLM_BASE_URL` for local) |
 | Voice | Kokoro, built in, on the CPU | `TTS_PROVIDER=kokoro-gpu` for Kokoro on an NVIDIA GPU; `openai-compatible` for another TTS server or OpenAI; `none` to turn off |
-| Portraits | off | `COMFYUI_URL` pointing at a running ComfyUI |
+| Portraits | off | `COMFYUI_URL` pointing at ComfyUI (plus optional `COMFYUI_DIR` or `COMFYUI_START_CMD` to auto-start it) |
 
 Everything optional degrades gracefully: no ComfyUI means no portraits, no
 voice means text only. Only the model is needed to play.
@@ -339,6 +339,13 @@ the portrait. Keep the same workflow and model settings. If a launcher manages
 ComfyUI, configure output redirection there so it survives the launching terminal
 closing. Other tracebacks need their own diagnosis; Errno 22 alone does not
 identify a console problem.
+
+To have `npm start` launch ComfyUI automatically when it isn't already running
+at `COMFYUI_URL`, set `COMFYUI_DIR` (your ComfyUI folder — Windows portable or
+standard checkout/venv) or `COMFYUI_START_CMD` (any custom launch command) in
+`.env`. Managed output is redirected to `<dataDir>/comfyui.log` (preventing
+Windows console `tqdm` errors), an already-running ComfyUI is reused untouched,
+and a ComfyUI started by the server is stopped when the server exits.
 
 Combat also gets an opening illustration and up to two highlights for critical
 hits or finishing blows (at most one highlight per round). These use the actual

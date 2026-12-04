@@ -52,6 +52,10 @@ export type ImageSettings =
          * Off by default: the image model stays loaded, so pictures come fast.
          */
         freeAfter?: boolean;
+        /** Optional ComfyUI install folder for auto-starting when COMFYUI_URL isn't running. */
+        dir?: string;
+        /** Optional shell command to auto-start ComfyUI when COMFYUI_URL isn't running. */
+        startCommand?: string;
     };
 
 export interface HttpsSettings {
@@ -153,13 +157,16 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         throw new Error(`Unknown TTS_PROVIDER "${ttsProvider}". Use kokoro, kokoro-gpu, qwen3-tts, openai-compatible, or none.`);
     }
 
-    const images: ImageSettings = env.COMFYUI_URL
+    const comfyUrl = env.COMFYUI_URL?.trim().replace(/\/+$/, '');
+    const images: ImageSettings = comfyUrl
         ? {
             provider: 'comfyui',
-            url: env.COMFYUI_URL.trim().replace(/\/+$/, ''),
+            url: comfyUrl,
             workflowPath: env.COMFYUI_WORKFLOW?.trim() || undefined,
             checkpoint: env.COMFYUI_CHECKPOINT?.trim() || undefined,
             freeAfter: bool(env.COMFYUI_FREE_AFTER) ?? false,
+            dir: env.COMFYUI_DIR?.trim() || undefined,
+            startCommand: env.COMFYUI_START_CMD?.trim() || undefined,
         }
         : { provider: 'none' };
 

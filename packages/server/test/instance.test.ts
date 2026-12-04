@@ -58,6 +58,8 @@ function startMain(dataDir: string, port: number, supervised = false, envPatch: 
         LLM_MODEL: '',
         TTS_PROVIDER: 'none',
         COMFYUI_URL: '',
+        COMFYUI_DIR: '',
+        COMFYUI_START_CMD: '',
         HTTPS_PORT: '', HTTPS_CERT_FILE: '', HTTPS_KEY_FILE: '', HTTPS_CA_FILE: '',
         ...envPatch,
     };

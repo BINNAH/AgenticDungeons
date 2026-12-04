@@ -15,7 +15,7 @@ export { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 export { createKokoroGpuTts, KOKORO_GPU_DIR, type KokoroGpuOptions, type KokoroGpuTts } from './tts/kokoro-gpu';
 export { createQwenTtsGpu, DEFAULT_QWEN_TTS_MODEL, QWEN_TTS_GPU_DIR, type QwenTtsGpu, type QwenTtsGpuOptions } from './tts/qwen-gpu';
 export { createOpenAiTts } from './tts/openai';
-export { createComfyUi, fillWorkflow, DEFAULT_WORKFLOW_PATH, type ImageProvider, type ImageRequest } from './images/comfyui';
+export { createComfyUi, fillWorkflow, resolveComfyCommand, DEFAULT_WORKFLOW_PATH, type ComfyCommand, type ComfyOptions, type ComfyUiProvider, type ImageProvider, type ImageRequest } from './images/comfyui';
 export type { ImageHooks } from './images/service';
 export { toTranscript, type TranscriptEntry } from './prompt';
 export type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, PlayerRollPrompt, NarrationClip, ScenePicture, ServerMessage, PlayerInfo } from './protocol';

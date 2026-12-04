@@ -7,6 +7,7 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createGameServer } from './app';
@@ -68,14 +69,23 @@ if (settings.tts.provider === 'kokoro') {
     tts = createOpenAiTts(settings.tts);
 }
 
-const images = settings.images.provider === 'comfyui' ? createComfyUi(settings.images) : null;
-if (images && settings.images.provider === 'comfyui' && !settings.images.freeAfter) {
-    // The GPU is ours (the DM model runs elsewhere): load the image model now and
-    // keep it loaded, so the first portrait or location picture comes quickly.
-    const started = Date.now();
-    images.generate({ prompt: 'a brass lantern on a wooden tavern table, fantasy painting', width: 512, height: 512 })
-        .then(() => console.log(`[images] image model loaded and warm (${((Date.now() - started) / 1000).toFixed(1)}s)`))
-        .catch(err => console.warn(`! ComfyUI warm-up failed: ${(err as Error).message} Pictures will try again when they're needed.`));
+const comfy = settings.images.provider === 'comfyui'
+    ? createComfyUi({ ...settings.images, logFile: join(settings.dataDir, 'comfyui.log') })
+    : null;
+const images = comfy;
+if (comfy && settings.images.provider === 'comfyui') {
+    const warmUp = !settings.images.freeAfter;
+    void comfy.ready().then(async () => {
+        if (!warmUp) return;
+        // The GPU is ours (the DM model runs elsewhere): load the image model now and
+        // keep it loaded, so the first portrait or location picture comes quickly.
+        const started = Date.now();
+        await comfy.generate({ prompt: 'a brass lantern on a wooden tavern table, fantasy painting', width: 512, height: 512 });
+        console.log(`[images] image model loaded and warm (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+    }).catch(err => {
+        const label = comfy.autoStart ? 'ComfyUI startup' : (warmUp ? 'ComfyUI warm-up' : 'ComfyUI check');
+        console.warn(`! ${label} failed: ${(err as Error).message} Pictures will try again when they're needed.`);
+    });
 }
 
 const game = createGameServer({
@@ -130,6 +140,7 @@ if (devMode) {
     } catch (error) {
         console.error(`✖ Vite dev server failed to start: ${(error as Error).message}`);
         gpuTts?.close();
+        comfy?.close();
         game.close();
         process.exit(1);
     }
@@ -152,7 +163,7 @@ function reportReady() {
         settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
-        `  Pictures : ${images ? `${images.name}${settings.images.provider === 'comfyui' && settings.images.freeAfter ? ' (freed after each batch)' : ' (kept loaded)'}` : 'off (COMFYUI_URL)'}`,
+        `  Pictures : ${images ? `${images.name} (${settings.images.provider === 'comfyui' && settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'}${comfy?.autoStart ? ', auto-start' : ''})` : 'off (COMFYUI_URL)'}`,
         `  Data     : ${settings.dataDir}`,
         !devMode && !existsSync(webDist) ? '  (Web UI not built yet; run `npm run build` for production, or `npm start` for dev mode.)' : '',
     ];
@@ -166,6 +177,7 @@ const shutdown = (reason?: string, exitCode = 0) => {
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
+    comfy?.close();
     game.close();
     let remaining = listeners.length;
     const closeListeners = () => {
@@ -195,6 +207,7 @@ if (supervised) {
 process.on('exit', () => {
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
+    comfy?.close();
 });
 
 async function listen(listener: typeof server | NonNullable<typeof secureServer>, port: number): Promise<void> {

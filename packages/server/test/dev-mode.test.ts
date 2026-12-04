@@ -47,6 +47,8 @@ function startDev(dataDir: string, port: number) {
         LLM_MODEL: undefined,
         TTS_PROVIDER: undefined,
         COMFYUI_URL: '',
+        COMFYUI_DIR: '',
+        COMFYUI_START_CMD: '',
         HTTPS_PORT: '',
         HTTPS_CERT_FILE: '',
         HTTPS_KEY_FILE: '',
