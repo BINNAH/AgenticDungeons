@@ -51,12 +51,34 @@ export function storyTile(item: ToolItem): StoryTileModel {
     const who = typeof args.character_name === 'string' ? args.character_name : undefined;
     if (item.result === null) return { title: label, subtitle: 'In progress…', tone: 'neutral', pending: true };
     const result = readableToolResult(item.result);
-    const first = plain(result.split('\n').find(line => line.trim()) ?? '');
+    const firstLine = (result.split('\n').find(line => line.trim()) ?? '').trim();
+    const first = plain(firstLine);
     const fallback: StoryTileModel = {
         title: label, subtitle: short(first || 'View details'), tone: item.isError ? 'danger' : 'neutral',
     };
     if (item.isError) return { ...fallback, title: `${label} · failed` };
 
+    if (item.name === 'read_character') {
+        const sheet = /^# ([^\r\n]+)\r?\n(Level \d+[^\r\n]*)/.exec(result.trim());
+        if (sheet) {
+            const name = sheet[1].trim();
+            return { category: label, title: name, subtitle: plain(sheet[2]), portrait: name, tone: 'warm' };
+        }
+    }
+    if (item.name === 'trade_with_npc') {
+        const browse = /^\*\*(.+)\*\* \(([^)]+)\) — Gold on hand: (\d+(?:\.\d+)?)gp$/.exec(firstLine);
+        if (browse) {
+            const role = browse[2].charAt(0).toUpperCase() + browse[2].slice(1).replace(/_/g, ' ').replace(', ', ' · ');
+            return { category: 'Trade · Browse', title: browse[1], portrait: browse[1], itemIcon: 'coins',
+                subtitle: `${role} · ${browse[3]} gp on hand`, tone: 'warm' };
+        }
+        const bought = /^(.+?) buys (.+?) from (.+?) for (\d+(?:\.\d+)?)gp(?:[ .(]|$)/.exec(firstLine);
+        const sold = /^(.+?) sells (.+?) to (.+?) for (\d+(?:\.\d+)?)gp(?:[ .(]|$)/.exec(firstLine);
+        const trade = bought ?? sold;
+        if (trade) return { category: bought ? 'Trade · Bought' : 'Trade · Sold', title: trade[2],
+            subtitle: `${bought ? 'From' : 'To'} ${trade[3]} · ${trade[4]} gp`,
+            portrait: trade[3], itemIcon: itemIconKind(trade[2]), tone: 'warm' };
+    }
     if (item.name === 'take_item') {
         const taken = /^(.+?) takes (.+)\.$/.exec(first);
         if (taken) {

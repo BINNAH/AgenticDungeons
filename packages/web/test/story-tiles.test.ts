@@ -6,6 +6,50 @@ function tool(name: string, result: string | null, args: unknown = {}): ToolItem
     return { kind: 'tool', key: name, name, result, args, isError: false, events: [], live: false, timestamp: 1 };
 }
 
+it('uses the returned character name for the portrait and shows the sheet identity', () => {
+    const result = '# Aria Moonfall\nLevel 3 Female Elf Wizard\nHP: 15/18 | AC: 12';
+    const args = { character_name: 'Aria' };
+    const model = storyTile(tool('read_character', result, args));
+    expect(model).toMatchObject({ category: 'Character sheet', title: 'Aria Moonfall',
+        subtitle: 'Level 3 Female Elf Wizard', portrait: 'Aria Moonfall', tone: 'warm' });
+    const [saved] = fromTranscript([{ kind: 'tool', name: 'read_character', result, args, isError: false, timestamp: 1 }]);
+    expect(storyTile(saved as ToolItem)).toEqual(model);
+    expect(storyTile(tool('read_character', '# Bram\r\nLevel 1\r\nHP: 12/12')))
+        .toMatchObject({ title: 'Bram', subtitle: 'Level 1', portrait: 'Bram' });
+    expect(storyTile(tool('read_character', '# Wizard_Guy\nLevel 1 Human Wizard')))
+        .toMatchObject({ title: 'Wizard_Guy', portrait: 'Wizard_Guy' });
+});
+
+it('shows the merchant portrait and actual gold when browsing, including empty stock', () => {
+    expect(storyTile(tool('trade_with_npc', '**Brin the Smith** (merchant) — Gold on hand: 40gp\n\nFor sale:\n- Dagger: 2gp', { npc: 'brin_the_smith' })))
+        .toMatchObject({ category: 'Trade · Browse', title: 'Brin the Smith', portrait: 'Brin the Smith', itemIcon: 'coins', subtitle: 'Merchant · 40 gp on hand' });
+    expect(storyTile(tool('trade_with_npc', '**Elder Maren** (quest_giver, friendly) — Gold on hand: 0gp\n\nElder Maren has nothing for sale.')))
+        .toMatchObject({ portrait: 'Elder Maren', subtitle: 'Quest giver · friendly · 0 gp on hand' });
+});
+
+it.each([
+    ['Aria buys 2× Potion of Healing from Brin the Smith for 100gp. (Aria: 5gp left)', 'Trade · Bought', '2× Potion of Healing', 'From Brin the Smith · 100 gp', 'potion'],
+    ['Aria sells Dagger to Brin the Smith for 0.5gp (0.5gp each, friendly rate). (Dagger unequipped) (Aria: 5.5gp, Brin the Smith: 39.5gp left)', 'Trade · Sold', 'Dagger', 'To Brin the Smith · 0.5 gp', 'dagger'],
+])('uses the confirmed trade and merchant in %s', (result, category, title, subtitle, itemIcon) => {
+    const model = storyTile(tool('trade_with_npc', result, { npc: 'Maren', action: 'browse', item: 'Shield' }));
+    expect(model).toMatchObject({ category, title, subtitle, itemIcon, portrait: 'Brin the Smith' });
+    const [saved] = fromTranscript([{ kind: 'tool', name: 'trade_with_npc', result, args: {}, isError: false, timestamp: 1 }]);
+    expect(storyTile(saved as ToolItem)).toEqual(model);
+});
+
+it.each([
+    ['read_character', 'No character matching "Aria". Available: Bram'],
+    ['read_character', '# Unrecognized output'],
+    ['trade_with_npc', 'Brin the Smith is hostile and refuses to trade.'],
+    ['trade_with_npc', 'Aria has 5gp, but Potion of Healing costs 50gp.'],
+])('keeps %s refusals and unknown output out of success cards', (name, result) => {
+    for (const item of [tool(name, result), tool(name, null), { ...tool(name, result), isError: true }]) {
+        const model = storyTile(item);
+        expect(model.portrait).toBeUndefined();
+        expect(model.category).toBeUndefined();
+    }
+});
+
 it('heads loot with the awarded item and its icon, not the requested item or flavor text', () => {
     const result = 'Aria takes Dagger (A dented iron dagger lying by the well, dropped in the last raid).\n1 item of loot remains here.';
     const args = { character_name: 'Bram', item: 'potion' };
