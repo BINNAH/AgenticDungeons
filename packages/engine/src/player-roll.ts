@@ -8,8 +8,14 @@ export interface PlayerRollRequest {
     /** Player-facing intent, without revealing the outcome or hidden information. */
     reason?: string;
     dice: string;
-    /** Known skill-check threshold, before any dice are drawn. */
-    check?: { dc: number; modifier: number };
+    /** Known check/save threshold and effects, before any dice are drawn. */
+    check?: {
+        dc: number;
+        modifier: number;
+        rollMode?: 'normal' | 'advantage' | 'disadvantage';
+        bonus?: { dice: string; label: string };
+        autoFailReason?: string;
+    };
 }
 
 export interface PlayerRollHost {

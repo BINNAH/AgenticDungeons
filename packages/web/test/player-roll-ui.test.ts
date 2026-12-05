@@ -177,6 +177,30 @@ it('does not pop up the floating modal for other players and renders an inline w
     expect(html).not.toContain('<button');
 });
 
+it('shows the success bar below the tray and in battle, including with animations off', () => {
+    state.playerRoll!.check = { dc: 18, modifier: 0 };
+    state.playerRoll!.dice = '1d20';
+    for (const dice of ['full', 'off'] as const) {
+        state.dice = dice;
+        for (const battleHost of [undefined, {} as HTMLElement]) {
+            const html = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
+            expect(html).toContain('15% chance of success. Show roll breakdown');
+            expect(html).toContain('aria-expanded="false"');
+            expect(html).toContain('style="width:15%"');
+        }
+    }
+});
+
+it('includes bonus dice in the chance and does not claim a bare d20 is enough', () => {
+    state.playerRoll!.check = { dc: 18, modifier: 0, bonus: { dice: '1d4', label: 'Guidance' } };
+    const html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('27.5% chance of success');
+    expect(html).toContain('Total 18+ with Guidance');
+    expect(html).not.toContain('Roll 18+ on the d20');
+    state.playerRoll!.check = undefined;
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).not.toContain('roll-chance');
+});
+
 it('makes the owning player’s compact waiting card a keyboard-accessible modal launcher', () => {
     state.playerRoll!.check = { dc: 15, modifier: 2 };
     const html = renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }));

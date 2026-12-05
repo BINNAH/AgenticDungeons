@@ -6,6 +6,7 @@ import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { BattleDiceFrame } from '../components/combat/BattleDiceFrame';
 import type { BattleRollMatchup } from '../components/combat/BattleDiceOverlay';
 import { CheckTarget } from '../dice/CheckTarget';
+import { RollChance } from '../dice/RollChance';
 import { RollTrayFrame } from '../dice/RollTrayFrame';
 import { PendingRollCard } from '../dice/DiceRollCard';
 import type { ThrowGesture } from '../dice/gesture';
@@ -188,6 +189,7 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
                 {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
                 {check && <div className="battle-dice-result-slot"><CheckTarget {...check} compact /></div>}
             </div>
+            {check && <RollChance check={check} dice={dice} />}
         </BattleDiceFrame>, battleHost);
     }
 

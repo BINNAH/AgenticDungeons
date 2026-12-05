@@ -268,7 +268,11 @@ export const skillCheck = defineAction({
             : rollMode === 'disadvantage' ? `2d20 (disadvantage) ${signed(mod)}`
             : `1d20 ${signed(mod)}`;
         const reason = params.reason?.replace(/\s+/g, ' ').trim();
-        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, diceLabel, { dc: params.dc, modifier: mod }, reason);
+        const guidance = getActiveEffects(state, char.id).find(e => !!e.skillCheckBonusDice);
+        await requestPlayerRoll(ctx, char, `${params.skill.replace(/_/g, ' ')} check`, diceLabel, {
+            dc: params.dc, modifier: mod, rollMode,
+            ...(guidance && { bonus: { dice: guidance.skillCheckBonusDice!, label: guidance.spellName } }),
+        }, reason);
         const rolled = rollMode === 'advantage' ? roll('2d20kh1')
             : rollMode === 'disadvantage' ? roll('2d20kl1')
             : roll('1d20');

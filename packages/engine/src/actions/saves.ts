@@ -13,7 +13,7 @@ import { CombatEventCollector } from '../events';
 import { requestPlayerRoll } from '../player-roll';
 import { maxSpellLevelForClass } from '../progression';
 import { getMod } from '../rules/character';
-import { checkConcentration, damagePC, getEffectiveHp, isAlive, rollPcSave } from '../rules/combat';
+import { checkConcentration, damagePC, getEffectiveHp, isAlive, pcSaveCheck, rollPcSave } from '../rules/combat';
 import {
     addCondition, dropConcentration, getConditionDescription, normalizeConditionName,
     removeCondition, VALID_CONDITIONS,
@@ -87,7 +87,7 @@ export const savingThrow = defineAction({
             char,
             `${ability.toUpperCase()} saving throw${reasonLabel}`,
             `1d20 ${signed(baseMod)}`,
-            { dc, modifier: baseMod },
+            pcSaveCheck(char, ability, dc, state),
         );
 
         const collector = new CombatEventCollector();

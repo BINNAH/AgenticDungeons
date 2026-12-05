@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { DiceRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
+import type { PlayerRollPrompt } from '../lib/types';
 
 /** Carry the ready layout through the server round trip without changing its copy or size. */
 export interface DicePrompt {
@@ -8,7 +9,7 @@ export interface DicePrompt {
     label: string;
     reason?: string;
     dice: string;
-    check?: { dc: number; modifier: number };
+    check?: PlayerRollPrompt['check'];
     eyebrow: string;
     statusHint?: string;
     minimized: boolean;

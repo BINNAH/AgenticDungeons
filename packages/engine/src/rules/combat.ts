@@ -12,7 +12,7 @@ import type {
     Ability, CampaignCharacter, CharacterInventory, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
-import { requestPlayerRoll, type PlayerRollHost } from '../player-roll';
+import { requestPlayerRoll, type PlayerRollHost, type PlayerRollRequest } from '../player-roll';
 import { CombatEventCollector, type CombatEvent, type InitiativeEntry, type InitiativeRequest, type SubRoll } from '../events';
 import {
     findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
@@ -121,17 +121,17 @@ export function scaleCantripDice(baseDice: string, casterLevel: number): string 
 
 // ── Saving Throws ────────────────────────────────────────────────────
 
-/** Roll a saving throw for a PC, adding proficiency, Bless (+1d4), advantage (Rage STR / Danger Sense / Haste DEX), and conditions. */
-export function rollPcSave(
+/** Share the pending save's odds with its resolution, without drawing or consuming dice. */
+export function pcSaveCheck(
     char: CampaignCharacter, ability: Ability, dc: number, state?: GameState,
-): { roll: number; modifier: number; total: number; saved: boolean; rolls?: number[]; rollMode?: RollMode; blessBonus?: number; autoFailReason?: string } {
+): NonNullable<PlayerRollRequest['check']> {
     const condEffect = getConditionSaveEffectForSave(state, char.id, ability);
     const abilityMod = getMod(char.stats, ability);
     const profBonus = isProficientInSave(char.class, ability) ? getProficiencyBonus(char.level || 1) : 0;
     const modifier = abilityMod + profBonus;
 
     if (condEffect.autoFail) {
-        return { roll: 0, modifier, total: 0, saved: false, autoFailReason: condEffect.autoFailReason };
+        return { dc, modifier, autoFailReason: condEffect.autoFailReason ?? 'Condition prevents this save' };
     }
 
     const rageAdv = ability === 'str' && (state?.raging?.includes(char.id) ?? false);
@@ -141,9 +141,21 @@ export function rollPcSave(
     const hasDis = condEffect.disadvantage;
     const mode: RollMode = hasAdv && hasDis ? 'normal' : hasAdv ? 'advantage' : hasDis ? 'disadvantage' : 'normal';
 
-    const r = rollD20(mode);
     const blessDice = getAttackSaveBonusDice(state, char.id);
-    const blessBonus = blessDice ? roll(blessDice).total : 0;
+    return { dc, modifier, rollMode: mode, ...(blessDice && { bonus: { dice: blessDice, label: 'Bless' } }) };
+}
+
+/** Roll a saving throw for a PC, adding proficiency, Bless, advantage, and conditions. */
+export function rollPcSave(
+    char: CampaignCharacter, ability: Ability, dc: number, state?: GameState,
+): { roll: number; modifier: number; total: number; saved: boolean; rolls?: number[]; rollMode?: RollMode; blessBonus?: number; autoFailReason?: string } {
+    const check = pcSaveCheck(char, ability, dc, state);
+    const { modifier } = check;
+    if (check.autoFailReason) {
+        return { roll: 0, modifier, total: 0, saved: false, autoFailReason: check.autoFailReason };
+    }
+    const r = rollD20(check.rollMode ?? 'normal');
+    const blessBonus = check.bonus ? roll(check.bonus.dice).total : 0;
     const total = r.natural + modifier + blessBonus;
     return {
         roll: r.natural,
@@ -178,7 +190,7 @@ export async function checkConcentration(
         char,
         `Concentration save (${conc.spellName})`,
         `1d20 ${conMod >= 0 ? `+${conMod}` : conMod}`,
-        { dc, modifier: conMod },
+        pcSaveCheck(char, 'con', dc, state),
     );
     const save = rollPcSave(char, 'con', dc, state);
     collector.add({ type: 'save', target: char.name, ability: 'con', dc, ...save });
@@ -745,7 +757,7 @@ async function resolveNpcAttack(
                 target,
                 `${onHit.ability.toUpperCase()} saving throw vs ${enemy.name}'s ${action!.name}`,
                 `1d20 ${saveMod >= 0 ? `+${saveMod}` : saveMod}`,
-                { dc: onHit.dc, modifier: saveMod },
+                pcSaveCheck(target, onHit.ability, onHit.dc, state),
             );
             const save = rollPcSave(target, onHit.ability, onHit.dc, state);
             collector.add({ type: 'save', target: target.name, ability: onHit.ability, dc: onHit.dc, ...save });
@@ -906,7 +918,7 @@ async function resolveEndOfTurnConditions(
             const { ability, dc } = c.saveEndOfTurn;
             if (pcChar && isAlive(pcChar)) {
                 const mod = getMod(pcChar.stats, ability) + (isProficientInSave(pcChar.class, ability) ? getProficiencyBonus(pcChar.level || 1) : 0);
-                await requestPlayerRoll(deps, pcChar, `${ability.toUpperCase()} saving throw to end ${c.condition}`, `1d20 ${mod >= 0 ? `+${mod}` : mod}`, { dc, modifier: mod });
+                await requestPlayerRoll(deps, pcChar, `${ability.toUpperCase()} saving throw to end ${c.condition}`, `1d20 ${mod >= 0 ? `+${mod}` : mod}`, pcSaveCheck(pcChar, ability, dc, state));
                 const save = rollPcSave(pcChar, ability, dc, state);
                 collector.add({ type: 'save', target: pcChar.name, ability, dc, ...save });
                 if (save.saved) {

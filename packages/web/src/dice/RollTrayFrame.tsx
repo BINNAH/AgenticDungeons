@@ -2,6 +2,7 @@ import { type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconX } from '../components/icons';
 import { CheckTarget } from './CheckTarget';
+import { RollChance } from './RollChance';
 import type { DicePrompt } from './presentation';
 import { diceAppearanceStyle } from './themes';
 
@@ -45,6 +46,7 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
             </div>}
             {prompt.check && <CheckTarget {...prompt.check} compact />}
         </div>}
+        {prompt.check && <RollChance check={prompt.check} dice={prompt.dice} />}
         {footer && <div className="dice-tray-session-footer">{footer}</div>}
     </section>;
 }
