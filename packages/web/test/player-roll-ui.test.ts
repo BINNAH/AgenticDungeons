@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
     dice: 'full' as DiceMode,
     trayQueue: [] as unknown[],
     animQueue: [] as string[],
+    minimizedKey: null as string | null,
 }));
 vi.mock('../src/store/play', () => ({ usePlay: (selector: (value: typeof state) => unknown) => selector(state) }));
 vi.mock('../src/store/settings', () => ({ useSettings: (selector: (value: { dice: DiceMode }) => unknown) => selector({ dice: state.dice }) }));
@@ -23,11 +24,14 @@ vi.mock('../src/dice/presentation', () => ({
     initiativeThrowKey: (initiativeId: string, characterId: string) => `initiative:${initiativeId}:${characterId}`,
     reducedDiceMotion: () => false,
     rememberThrow: vi.fn(),
+    minimizeRollPrompt: vi.fn(),
+    minimizeDice: vi.fn(),
+    useRollPrompt: (selector: (value: { minimizedKey: string | null }) => unknown) => selector(state),
     useDiceTray: (selector: (value: { queue: { source?: 'initiative'; characterId?: string }[] }) => unknown) => selector({ queue: state.trayQueue as { source?: 'initiative'; characterId?: string }[] }),
 }));
 vi.mock('../src/lib/socket', () => ({ socket: { playerId: 'alice' } }));
 import { PendingRollCard } from '../src/dice/DiceRollCard';
-import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
+import { InitiativeReady, MinimizedInitiativeRoll, PlayerRoll } from '../src/play/PlayerRoll';
 
 beforeEach(() => {
     state.playerRoll = { id: 'check', toolCallId: 'tool', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', reason: 'Look for tracks near the well.', dice: '1d20 +2' };
@@ -36,6 +40,7 @@ beforeEach(() => {
     state.dice = 'full';
     state.trayQueue = [];
     state.animQueue = [];
+    state.minimizedKey = null;
 });
 
 it('offers initiative in the story only for the owning player and shows server results', () => {
@@ -64,7 +69,11 @@ it('opens the swipeable dice modal with character style and an accessible roll b
     expect(html).toContain('Perception check');
     expect(html).toContain('<p class="dice-roll-reason">Look for tracks near the well.</p>');
     expect(html).toContain('1d20 +2');
-    expect(html).toContain('Your roll. The DM is waiting for you.');
+    expect(html).not.toContain('Your roll');
+    expect(html).not.toContain('Flick the dice');
+    expect(html).not.toContain('dice-tray-session-footer');
+    expect(html).toContain('aria-label="Minimize roll to chat"');
+    expect(html).toContain('>+2</text>');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
     expect(html).not.toContain('Roll needed to pass');
 });
@@ -75,6 +84,37 @@ it('keeps the roll button accessible without a 3D throw stage when dice animatio
     expect(html).toContain('dice-tray dice-tray-prompt is-mine');
     expect(html).not.toContain('dice-throw-surface');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
+});
+
+it('hides only the closed prompt and leaves its own inline card available', () => {
+    state.minimizedKey = 'tool';
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).toMatch(/<section[^>]*hidden=""/);
+    expect(renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }))).toContain('Open dice roll for Aria');
+    state.playerRoll!.toolCallId = 'next-tool';
+    expect(renderToStaticMarkup(createElement(PlayerRoll))).not.toContain('hidden=""');
+});
+
+it('retains non-d20 formulas and advantage information without inventing a modifier', () => {
+    state.playerRoll!.dice = '2d4 +2';
+    let html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('class="dice-tray-formula">2d4 +2');
+    expect(html).not.toContain('<text');
+    state.playerRoll!.dice = '2d20 (disadvantage) -2';
+    html = renderToStaticMarkup(createElement(PlayerRoll));
+    expect(html).toContain('class="dice-tray-formula">2d20 (disadvantage) -2');
+    expect(html).toContain('>−2</text>');
+});
+
+it('provides a chat launcher for a minimized initiative roll belonging to this player', () => {
+    state.initiative = { id: 'ready', toolCallId: 'start', opening: [], entries: [
+        { characterId: 'a', name: 'Aria', modifier: 3, characterType: 'pc', playerId: 'alice' },
+        { characterId: 'b', name: 'Bram', modifier: 1, characterType: 'pc', playerId: 'bob' },
+    ] };
+    expect(renderToStaticMarkup(createElement(MinimizedInitiativeRoll))).toBe('');
+    state.minimizedKey = 'initiative:ready:a';
+    expect(renderToStaticMarkup(createElement(MinimizedInitiativeRoll))).toContain('Open dice roll for Aria: Initiative');
+    state.minimizedKey = 'initiative:ready:b';
+    expect(renderToStaticMarkup(createElement(MinimizedInitiativeRoll))).toBe('');
 });
 
 it('waits until any currently animating dice roll finishes before popping up the next prompt', () => {
@@ -97,7 +137,8 @@ it.each([
     const html = renderToStaticMarkup(createElement(PlayerRoll));
     expect(html).toContain(`DC ${dc}`);
     expect(html).toContain(requirement);
-    expect(html).toContain(`total ${dc}+ to pass`);
+    expect(html).not.toContain('modifier included');
+    expect(html).toContain(`>${modifier >= 0 ? '+' : '−'}${Math.abs(modifier)}</text>`);
     expect(html).toContain('Roll dice');
 });
 
@@ -116,7 +157,7 @@ it('does not pop up the floating modal for other players and renders an inline w
     expect(html).not.toContain('<button');
 });
 
-it('keeps only a compact waiting message in chat for the player with the open modal', () => {
+it('makes the owning player’s compact waiting card a keyboard-accessible modal launcher', () => {
     state.playerRoll!.check = { dc: 15, modifier: 2 };
     const html = renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }));
     expect(html).toContain('Waiting for roll…');
@@ -125,7 +166,8 @@ it('keeps only a compact waiting message in chat for the player with the open mo
     expect(html).toContain('Perception check');
     expect(html).not.toContain('dice-roll-card');
     expect(html).not.toContain('Roll needed to pass');
-    expect(html).not.toContain('<button');
+    expect(html).toContain('<button');
+    expect(html).toContain('aria-label="Open dice roll for Aria: Perception check"');
 });
 
 it('does not pop up the floating modal when a player is away and shows reconnect status inline', () => {
@@ -147,9 +189,10 @@ it('opens the swipeable dice roller modal for a pending player initiative roll',
     expect(html).toContain(`--dice-body:${diceThemes.emerald.body}`);
     expect(html).toContain(`--tray-rail:${diceBackgrounds.forest.rail}`);
     expect(html).toContain('dice-throw-surface');
-    expect(html).toContain('Combat begins · Your roll');
+    expect(html).not.toContain('Your roll');
     expect(html).toContain('Initiative');
     expect(html).toContain('1d20 +3');
+    expect(html).toContain('>+3</text>');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
 
     // Keeps the roll button accessible without a 3D throw stage when dice animations are off.

@@ -222,9 +222,7 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
                 onClick={() => settled ? startDiceHandoff(job.id) : skip.current()} aria-label={settled ? 'Return roll to chat' : 'Skip dice animation'}>
                 {settled ? 'Close' : 'Skip'}
             </button>}
-            footer={revealed ? <DiceResult roll={roll} phase={phase} /> : <div className="dice-tray-prompt-footer" role="status">
-                <span className="dice-tray-prompt-dice">{prompt.dice}</span><span className="dice-tray-prompt-status">Rolling…</span>
-            </div>}>
+            footer={revealed ? <DiceResult roll={roll} phase={phase} /> : null}>
             {stage}
         </RollTrayFrame>;
     }

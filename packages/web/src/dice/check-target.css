@@ -6,8 +6,13 @@
 .dice-check-target-needed > strong { color: #ede4d2; font-size: 13px; font-weight: 600; }
 .dice-check-target-needed > span { color: #a7b0bb; font-size: 11px; }
 .dice-tray > .dice-check-target { margin: 12px 18px 0; }
+.dice-check-target.is-compact { flex: 0 0 130px; display: grid; gap: 8px; padding: 0; border: 0; border-radius: 0; background: none; }
+.dice-check-target.is-compact .dice-check-target-dc { gap: 5px; padding: 0; border: 0; }
+.dice-check-target.is-compact .dice-check-target-dc > strong { font-size: 24px; }
+.dice-check-target.is-compact .dice-check-target-needed > strong { font-size: 11px; font-weight: 400; color: #a7b0bb; }
 @media (max-width: 480px) {
     .dice-tray > .dice-check-target { margin-inline: 12px; }
     .dice-check-target { gap: 10px; padding: 9px 10px; }
     .dice-check-target-dc { padding-right: 10px; }
+    .dice-check-target.is-compact { flex-basis: 112px; }
 }

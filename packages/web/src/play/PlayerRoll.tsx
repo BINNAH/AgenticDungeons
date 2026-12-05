@@ -3,8 +3,9 @@ import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/
 import { IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { RollTrayFrame } from '../dice/RollTrayFrame';
+import { PendingRollCard } from '../dice/DiceRollCard';
 import type { ThrowGesture } from '../dice/gesture';
-import { initiativeThrowKey, reducedDiceMotion, rememberThrow, throwForTool, useDiceTray } from '../dice/presentation';
+import { initiativeThrowKey, minimizeRollPrompt, reducedDiceMotion, rememberThrow, useDiceTray, useRollPrompt } from '../dice/presentation';
 import { ThrowSurface } from '../dice/ThrowSurface';
 import { socket } from '../lib/socket';
 import type { PlayerRollPrompt } from '../lib/types';
@@ -16,6 +17,21 @@ import '../dice/dice.css';
 function formatInitiativeDice(modifier: number | undefined): string {
     if (modifier === undefined || modifier === 0) return '1d20';
     return `1d20 ${modifier > 0 ? `+${modifier}` : modifier}`;
+}
+
+/** Initiative has no pending skill-check card, so give its closed modal a chat entry too. */
+export function MinimizedInitiativeRoll() {
+    const initiative = usePlay(s => s.initiative);
+    const narrationPending = usePlay(s => !!s.initiative && !!s.dmReveal?.pendingTools?.includes(s.initiative.toolCallId));
+    const minimizedKey = useRollPrompt(s => s.minimizedKey);
+    const entry = initiative?.entries.find(e => !e.result && !!e.playerId && e.playerId === socket.playerId
+        && initiativeThrowKey(initiative.id, e.characterId) === minimizedKey);
+    if (!initiative || !entry || narrationPending) return null;
+    return <div className="py-1.5"><PendingRollCard appearance={entry.diceAppearance} prompt={{
+        id: initiative.id, toolCallId: initiativeThrowKey(initiative.id, entry.characterId),
+        characterId: entry.characterId, name: entry.name, playerId: entry.playerId,
+        label: 'Initiative', dice: formatInitiativeDice(entry.modifier),
+    }} /></div>;
 }
 
 /** Ready-up is part of the story too; watching the battle is never required to play. */
@@ -91,9 +107,7 @@ export function PlayerRoll() {
             key={`${initiative.id}-${myEntry.characterId}`}
             name={myEntry.name}
             label="Initiative"
-            eyebrow="Combat begins · Your roll"
             dice={formatInitiativeDice(modifier)}
-            statusHint="Combat begins. Roll for turn order."
             playerId={myEntry.playerId}
             appearance={appearance}
             throwKey={initiativeThrowKey(initiative.id, myEntry.characterId)}
@@ -112,19 +126,17 @@ interface RollPromptProps {
     throwKey: string;
     onRoll: () => void;
     check?: PlayerRollPrompt['check'];
-    eyebrow?: string;
-    statusHint?: string;
 }
 
-function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey, onRoll, check, eyebrow, statusHint }: RollPromptProps) {
+function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey, onRoll, check }: RollPromptProps) {
     const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
-    const [minimized, setMinimized] = useState(false);
+    const minimized = useRollPrompt(s => s.minimizedKey === throwKey);
     const mine = !!playerId && playerId === socket.playerId;
     const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
-    const rollMode = /\bdisadvantage\b/i.test(dice) ? 'disadvantage' : /\badvantage\b/i.test(dice) ? 'advantage' : undefined;
-    const frame = { name, label, reason, dice, check, minimized, statusHint,
-        eyebrow: eyebrow ?? (rollMode ? `Your roll · ${rollMode}` : 'Your roll') };
+    const d20 = dice.match(/^[12]d20(?:\s*\((?:dis)?advantage\))?\s*([+-]\s*\d+)?(?:\s+(?:dis)?advantage)?$/i);
+    const modifier = check?.modifier ?? (d20 ? Number(d20[1]?.replace(/\s/g, '') ?? 0) : undefined);
+    const frame = { name, label, reason, dice, check, minimized, eyebrow: '' };
 
     useEffect(() => {
         if (!showStage) return;
@@ -143,21 +155,13 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
     };
 
     return (
-        <RollTrayFrame prompt={frame} appearance={appearance} minimized={minimized} onMinimize={() => {
-            setMinimized(!minimized);
-            if (sent) rememberThrow(throwKey, throwForTool(throwKey), { ...frame, minimized: !minimized });
-        }}
+        <RollTrayFrame prompt={frame} appearance={appearance} minimized={minimized} onMinimize={() => minimizeRollPrompt(throwKey, true)}
             prompting showStage={showStage} label="Requested dice roll"
             action={<button type="button" className="dice-tray-roll-btn" disabled={sent} onClick={() => triggerRoll()}>
                 {sent ? 'Rolling…' : 'Roll dice'}
             </button>}
-            footer={<div className="dice-tray-prompt-footer" role="status">
-                <span className="dice-tray-prompt-dice">{dice}</span>
-                <span className="dice-tray-prompt-status">
-                    {sent ? 'Rolling…' : (statusHint ?? 'Your roll. The DM is waiting for you.')}
-                </span>
-            </div>}>
-            {sent ? <span className="dice-tray-rolling">Rolling…</span> : <ThrowSurface onThrow={triggerRoll} empty />}
+            footer={null}>
+            {sent ? <span className="dice-tray-rolling" role="status">Rolling…</span> : <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} />}
         </RollTrayFrame>
     );
 }

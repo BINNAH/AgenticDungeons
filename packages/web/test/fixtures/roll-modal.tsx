@@ -47,7 +47,8 @@ function roll(advantage = false, ally = false) {
         { kind: 'tool', key, name: 'skill_check', args: {}, result: null, isError: false, events: [], live: true, timestamp: Date.now() },
     ], playerRoll: ally ? null : {
         id: key, toolCallId: key, characterId: 'aria', name: who, playerId: socket.playerId,
-        label: 'Perception check', dice: advantage ? '1d20 +1 advantage' : '1d20 +1', check: { dc: 12, modifier: 1 },
+        label: 'Perception check', reason: 'Scanning the square for anything notable nearby.',
+        dice: advantage ? '1d20 +1 advantage' : '1d20 +1', check: { dc: 12, modifier: 1 },
     }, roll: () => { window.setTimeout(finish, 350); } }));
     if (ally) finish();
 }

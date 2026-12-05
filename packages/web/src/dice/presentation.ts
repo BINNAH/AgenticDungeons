@@ -29,6 +29,16 @@ const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof 
 let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt } | null = null;
 let serial = 0;
 
+/** Closing a pending roll only hides its modal; the transcript can reopen that same request. */
+export const useRollPrompt = create<{ minimizedKey: string | null }>(() => ({ minimizedKey: null }));
+
+export function minimizeRollPrompt(key: string, minimized: boolean): void {
+    useRollPrompt.setState(s => minimized ? { minimizedKey: key } : s.minimizedKey === key ? { minimizedKey: null } : s);
+    if (pendingThrow?.toolCallId === key && pendingThrow.prompt) {
+        pendingThrow = { ...pendingThrow, prompt: { ...pendingThrow.prompt, minimized } };
+    }
+}
+
 /** Key used to pair a player's initiative flick gesture with their engine result. */
 export function initiativeThrowKey(initiativeId: string, characterId: string): string {
     return `initiative:${initiativeId}:${characterId}`;
@@ -96,6 +106,7 @@ export function presentDice(
 export function resetDice(): void {
     for (const id of [...pending.keys()]) settleDice(id, false);
     pendingThrow = null;
+    useRollPrompt.setState({ minimizedKey: null });
     useDiceTray.setState({ last: null, minimized: false, handoffId: null });
 }
 

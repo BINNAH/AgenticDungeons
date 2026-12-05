@@ -1,6 +1,6 @@
-import { useId, type ReactNode, type Ref } from 'react';
+import { type ReactNode, type Ref } from 'react';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
-import { IconChevronDown } from '../components/icons';
+import { IconX } from '../components/icons';
 import { CheckTarget } from './CheckTarget';
 import type { DicePrompt } from './presentation';
 import { diceAppearanceStyle } from './themes';
@@ -23,28 +23,27 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
     trayRef?: Ref<HTMLElement>;
     label: string;
 }) {
-    const stageId = useId();
-    return <section ref={trayRef} aria-label={label}
+    const simpleD20 = /^[12]d20\s*(?:[+-]\s*\d+)?$/i.test(prompt.dice);
+    return <section ref={trayRef} aria-label={label} hidden={minimized}
         className={`dice-tray${prompting ? ' dice-tray-prompt' : ''} is-mine dice-tray-session${continuation ? ' is-continuation' : ''}${minimized ? ' is-minimized' : ''} ${className}`}
         style={diceAppearanceStyle(appearance)} data-dice-color={appearance.color} data-dice-background={appearance.background}>
         <header className="dice-tray-heading">
-            <div><span className="dice-tray-eyebrow">{prompt.eyebrow}</span>
-                <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
-                {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}</div>
+            <div><p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
+                {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}
+                <span className={simpleD20 && showStage ? 'sr-only' : 'dice-tray-formula'}>{prompt.dice}</span></div>
             <div className="dice-tray-controls">
                 {action}
-                {showStage && <button type="button" onClick={onMinimize}
-                    aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'} aria-expanded={!minimized} aria-controls={stageId}>
-                    {minimized ? 'Expand' : 'Minimize'}
-                    <IconChevronDown size={14} className={minimized ? 'dice-tray-chevron is-up' : 'dice-tray-chevron'} />
-                </button>}
+                <button type="button" className="dice-tray-close" onClick={onMinimize}
+                    aria-label="Minimize roll to chat" title="Minimize to chat"><IconX size={16} /></button>
             </div>
         </header>
-        {!minimized && prompt.check && <CheckTarget {...prompt.check} />}
-        {showStage && <div id={stageId} className="dice-tray-stage has-throw" hidden={minimized}>
-            <div className="dice-tray-prompt-bed" aria-hidden="true" />
-            {children}
+        {(showStage || prompt.check) && <div className="dice-tray-session-body">
+            {showStage && <div className="dice-tray-stage">
+                <div className="dice-tray-prompt-bed" aria-hidden="true" />
+                {children}
+            </div>}
+            {prompt.check && <CheckTarget {...prompt.check} compact />}
         </div>}
-        <div className="dice-tray-session-footer">{footer}</div>
+        {footer && <div className="dice-tray-session-footer">{footer}</div>}
     </section>;
 }

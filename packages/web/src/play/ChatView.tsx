@@ -21,6 +21,7 @@ import { withTableChat } from './table-chat';
 import { holdIndex, splitThink, type Item } from './transcript';
 import { revealDmItems } from './dm-reveal';
 import { NarrationControl } from './NarrationControl';
+import { MinimizedInitiativeRoll } from './PlayerRoll';
 import './session-intro.css';
 
 interface ListContext {
@@ -35,6 +36,7 @@ interface ListContext {
 function Footer({ context }: { context?: ListContext }) {
     return (
         <div className="transcript-footer max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-4 min-h-6">
+            <MinimizedInitiativeRoll />
             {context?.pendingRoll && (
                 <div className="py-1.5">
                     <PendingRollCard prompt={context.pendingRoll} appearance={context.pendingRollAppearance} />

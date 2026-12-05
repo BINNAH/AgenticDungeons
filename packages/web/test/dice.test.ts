@@ -1,12 +1,31 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
+import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, minimizeRollPrompt, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray, useRollPrompt } from '../src/dice/presentation';
 import { eventRoll, initiativeDiceRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
 
 afterEach(() => { resetDice(); vi.useRealTimers(); });
 const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+it('reopens only the matching pending roll and carries closing during the server wait into playback', () => {
+    const prompt = { name: 'Aria', label: 'Perception', dice: '1d20 +2', eyebrow: '', minimized: false };
+    rememberThrow('check', undefined, prompt);
+    minimizeRollPrompt('check', true);
+    expect(useRollPrompt.getState().minimizedKey).toBe('check');
+    expect(promptForTool('check')?.minimized).toBe(true);
+    minimizeRollPrompt('older-check', false);
+    expect(useRollPrompt.getState().minimizedKey).toBe('check');
+    const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [16], kept: 0 }, undefined, { prompt: promptForTool('check') });
+    expect(useDiceTray.getState().minimized).toBe(true);
+    presentation.cancel();
+    minimizeRollPrompt('check', false);
+    expect(useRollPrompt.getState().minimizedKey).toBeNull();
+    expect(promptForTool('check')?.minimized).toBe(false);
+    minimizeRollPrompt('check', true);
+    resetDice();
+    expect(useRollPrompt.getState().minimizedKey).toBeNull();
+});
 
 it('enlarges and centers all result faces square to the camera with upright numerals and no floor or dice overlap', () => {
     const camera = new OrthographicCamera();

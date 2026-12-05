@@ -5,8 +5,8 @@ import { readThrow, type PointerSample, type ThrowBounds, type ThrowGesture } fr
 interface Drag { id: number; start: PointerSample; samples: PointerSample[]; bounds: ThrowBounds }
 
 /** Pointer capture keeps a mouse or finger throw intact even past the tray edge. */
-export function ThrowSurface({ onThrow, empty = false, showHint = true }: {
-    onThrow: (gesture?: ThrowGesture) => void; empty?: boolean; showHint?: boolean;
+export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier }: {
+    onThrow: (gesture?: ThrowGesture) => void; empty?: boolean; showHint?: boolean; modifier?: number;
 }) {
     const drag = useRef<Drag | null>(null);
     const [touch, setTouch] = useState<{ x: number; y: number; width: number; height: number; trail: string } | null>(null);
@@ -65,7 +65,8 @@ export function ThrowSurface({ onThrow, empty = false, showHint = true }: {
             }
         }}>
         {empty && !touch && <svg className="dice-throw-emblem" viewBox="0 0 100 110" aria-hidden="true">
-            <path d="M50 3 95 29 95 81 50 107 5 81 5 29Z M50 3 24 67 95 81 50 3 M5 29 76 67 50 107 24 67 5 29 M24 67 76 67 95 29 M50 3 76 67" />
+            <path d="M50 3 95 29 95 81 50 107 5 81 5 29Z M50 3 24 35 5 29 M50 3 76 35 95 29 M24 35H76L50 81Z M24 35 5 81 50 81 95 81 76 35 M50 81V107" />
+            {modifier !== undefined && <text x="50" y="55" textAnchor="middle" dominantBaseline="middle">{modifier >= 0 ? '+' : '−'}{Math.abs(modifier)}</text>}
         </svg>}
         {touch && <svg className="dice-touch-feedback" viewBox={`0 0 ${touch.width} ${touch.height}`} aria-hidden="true">
             {touch.trail && <polyline points={touch.trail} fill="none" stroke="currentColor" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" opacity=".18" />}

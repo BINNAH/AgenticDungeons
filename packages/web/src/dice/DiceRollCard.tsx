@@ -4,7 +4,7 @@ import { socket } from '../lib/socket';
 import { CheckTarget } from './CheckTarget';
 import { DiceResult } from './DiceResult';
 import type { DiceRoll } from './rolls';
-import { useDiceTray } from './presentation';
+import { minimizeDice, minimizeRollPrompt, useDiceTray } from './presentation';
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 import './dice-roll-card.css';
@@ -22,17 +22,20 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
         {compact ? <RollStatus name={roll.who} label={roll.label}
             reason={roll.reason}
             status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
-            appearance={roll.appearance} /> : <RollCardResult roll={roll} />}
+            appearance={roll.appearance} onOpen={presentation && !handingOff ? () => minimizeDice(false) : undefined} /> : <RollCardResult roll={roll} />}
     </div>;
 }
 
-function RollStatus({ name, label, reason, status, appearance }: { name: string; label: string; reason?: string; status: string; appearance?: DiceAppearance }) {
-    return <div className="dice-roll-status" style={diceAppearanceStyle(appearance)} role="status">
+function RollStatus({ name, label, reason, status, appearance, onOpen }: { name: string; label: string; reason?: string; status: string; appearance?: DiceAppearance; onOpen?: () => void }) {
+    const contents = <>
         <svg viewBox="0 0 24 26" aria-hidden="true"><path d="m12 1 11 6v12l-11 6L1 19V7Zm0 0L6 9l6 10 6-10Zm-11 6 5 2h12l5-2M1 19h11l11 0M12 19v6" /></svg>
         <span className="dice-roll-status-context"><strong>{name}</strong><span> · {label}</span>
             {reason && <span className="dice-roll-reason">{reason}</span>}</span>
         <span className="dice-roll-status-text">{status}</span>
-    </div>;
+    </>;
+    return onOpen ? <button type="button" className="dice-roll-status is-interactive" style={diceAppearanceStyle(appearance)}
+        onClick={onOpen} aria-label={`Open dice roll for ${name}: ${label}`}>{contents}</button>
+        : <div className="dice-roll-status" style={diceAppearanceStyle(appearance)} role="status">{contents}</div>;
 }
 
 function RollCardResult({ roll }: { roll: DiceRoll }) {
@@ -72,7 +75,8 @@ function RollCardResult({ roll }: { roll: DiceRoll }) {
 /** Inline waiting card shown in the transcript while another player rolls their dice. */
 export function PendingRollCard({ prompt, appearance }: { prompt: PlayerRollPrompt; appearance?: DiceAppearance }) {
     if (prompt.playerId && prompt.playerId === socket.playerId) {
-        return <RollStatus name={prompt.name} label={prompt.label} reason={prompt.reason} status="Waiting for roll…" appearance={appearance} />;
+        return <RollStatus name={prompt.name} label={prompt.label} reason={prompt.reason} status="Waiting for roll…" appearance={appearance}
+            onOpen={() => minimizeRollPrompt(prompt.toolCallId, false)} />;
     }
     return (
         <section
