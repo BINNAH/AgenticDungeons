@@ -9,7 +9,7 @@ export function useAiRollPreparation(who: string, active: boolean, rollKey: stri
     const preparing = active && automatic && prepared !== rollKey;
     useEffect(() => {
         if (!preparing) return;
-        const timer = setTimeout(() => setPrepared(rollKey), 2_000 + Math.random() * 1_000);
+        const timer = setTimeout(() => setPrepared(rollKey), 1_000 + Math.random() * 500);
         return () => clearTimeout(timer);
     }, [preparing, rollKey]);
     return preparing;
