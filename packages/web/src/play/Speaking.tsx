@@ -9,13 +9,6 @@ export function useSpeaking(itemKey: string) {
     return { speech, block };
 }
 
-export function SpeakingIndicator() {
-    return <span className="speaking-indicator">
-        <span className="speaking-bars" aria-hidden="true"><i /><i /><i /></span>
-        Speaking
-    </span>;
-}
-
 export function SpokenPlainText({ text, highlight }: { text: string; highlight?: SpokenHighlight }) {
     const range = highlight ? spokenRange(text, highlight) : null;
     if (!range) return text;

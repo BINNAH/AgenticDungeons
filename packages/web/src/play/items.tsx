@@ -26,7 +26,7 @@ import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
-import { SpeakingIndicator, SpokenPlainText, useSpeaking } from './Speaking';
+import { SpokenPlainText, useSpeaking } from './Speaking';
 import { rehypeSpokenHighlight, rehypeSpokenReveal, spokenPassage, type SpokenHighlight } from './spoken-text';
 
 export function MarkdownText({ text, className, highlight, through }: { text: string; className?: string; highlight?: SpokenHighlight; through?: SpokenHighlight }) {
@@ -194,7 +194,6 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl, on
                             {turnActions && <TurnActionButtons actions={turnActions} />}
                         </span>
                     )}
-                    {speech && <SpeakingIndicator />}
                 </div>
                 <div className={cx('chat-player flex w-full gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
                     <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
@@ -219,6 +218,7 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
     const read = usePlay(s => s.narratePlayer);
     const stop = usePlay(s => s.stopNarration);
     const active = useNarration(s => s.key === item.key);
+    const playing = useNarration(s => s.key === item.key && s.playing);
     const speech = item.speech;
     if (!serverVoice || !campaignVoice || !speech) return null;
     const label = active ? 'Stop reading' : `Read ${item.speaker}’s message aloud`;
@@ -226,6 +226,7 @@ function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }
         className={cx(
             'inline-flex items-center justify-center w-6 h-6 rounded-full transition-colors',
             active ? 'text-gold bg-surface2/70 hover:bg-surface2' : 'text-dim/80 hover:text-ink hover:bg-surface2/80',
+            playing && 'voice-playing',
         )}>
         {active ? <IconStop size={13} /> : <IconPlay size={13} />}
     </button>;
@@ -269,6 +270,7 @@ function VoiceButton({ itemKey, text, streaming, idleLabel = 'Read aloud', class
                 state === 'idle'
                     ? 'text-dim/80 hover:text-ink hover:bg-surface2/80'
                     : 'text-gold bg-surface2/70 hover:bg-surface2',
+                state === 'playing' && 'voice-playing',
                 className,
             )}>
             {state === 'idle' ? <IconPlay size={13} /> : state === 'loading' ? <Spinner size={13} /> : <IconStop size={13} />}
@@ -315,7 +317,6 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
                             <VoiceSettingsButton speaker={speaker} />
                         </span>
                     )}
-                    {highlight && <SpeakingIndicator />}
                 </div>
                 <div className="chat-dialogue flex w-full items-start gap-3 sm:gap-3.5">
                     <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
@@ -373,7 +374,6 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
     const firstNarrationIdx = blocks.findIndex(block => block.kind === 'narration');
     const startsWithNarration = firstNarrationIdx === 0;
-    const narrationSpeaking = !!passage && blocks[passage.block]?.kind === 'narration';
 
     const showThinking = dmThinking !== 'hidden' && !!thinking;
     const thinkingOpen = showThinking && (thinkingToggle?.mode === dmThinking ? thinkingToggle.open : dmThinking === 'expanded');
@@ -406,7 +406,6 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
                     )}
                 </span>
             )}
-            {narrationSpeaking && <SpeakingIndicator />}
         </div>
     );
 

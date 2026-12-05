@@ -56,7 +56,7 @@ it('highlights only the active character card, including an individual-card repl
     playback.state = { key: 'dm:b3', playing: true, speech: { text: 'Come closer.', speaker: 'Maren', previous: [] } };
     const html = renderToStaticMarkup(createElement(DmMessage, { item }));
     expect(html.match(/speech-active/g)).toHaveLength(1);
-    expect(html.match(/speaking-indicator/g)).toHaveLength(1);
+    expect(html).not.toContain('speaking-indicator');
     expect(html.match(/<mark class="spoken-text">Come closer\.<\/mark>/g)).toHaveLength(1);
     expect(html.lastIndexOf('speech-active')).toBeGreaterThan(html.indexOf('Bram'));
 });
