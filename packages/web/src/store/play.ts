@@ -63,8 +63,13 @@ const narration = new Narration({
         useNarration.setState(state);
         updateDmReveal();
     },
-    // The DM's lines after a combat card wait, like its text, until the dice have rolled.
-    held: key => isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key),
+    // Keep the result narration quiet through both the roll and its collapse into chat.
+    // A settled tray stays in `last` until the handoff animation dismisses it.
+    held: key => {
+        const { queue, last } = useDiceTray.getState();
+        return queue.length > 0 || last !== null
+            || isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key);
+    },
 });
 const liveNarration = new TurnNarration(narration, updateDmReveal);
 
@@ -321,6 +326,9 @@ export const usePlay = create<PlayState>((set, get) => {
         releaseHeld();
         narration.resume();
         if (!s.queue.length && !get().busy && resyncAfterTurn) void resync();
+    });
+    useDiceTray.subscribe((s, prev) => {
+        if (s.queue !== prev.queue || s.last !== prev.last) narration.resume();
     });
 
     function onMessage(msg: ServerMessage): void {

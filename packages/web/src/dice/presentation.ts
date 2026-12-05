@@ -53,7 +53,7 @@ export function clearThrow(toolCallId?: string): void {
     if (!toolCallId || pendingThrow?.toolCallId === toolCallId) pendingThrow = null;
 }
 
-/** Release narration independently of the visible tray. No game actions are sent. */
+/** Complete the dice motion; narration separately waits for the retained tray to be dismissed. */
 function settleDice(id: number, retain: boolean): void {
     const entry = pending.get(id);
     if (!entry) return;

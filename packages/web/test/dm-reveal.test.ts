@@ -45,6 +45,7 @@ import { DmMessage } from '../src/play/items';
 import { NarrationControl } from '../src/play/NarrationControl';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 import { enqueueAnimation, finishAnimation } from '../src/store/animation';
+import { dismissDice, finishDice, presentDice, resetDice, startDiceHandoff, useDiceTray } from '../src/dice/presentation';
 
 beforeEach(async () => {
     vi.clearAllMocks(); mocks.clips.length = 0; mocks.audioSuspended = false;
@@ -79,7 +80,7 @@ function requestRoll(id = 'check') {
 }
 const rollHtml = () => renderToStaticMarkup(createElement(PlayerRoll));
 
-it.each(['check', 'initiative'] as const)('resumes spoken results after a %s when audio became suspended at the roll prompt', kind => {
+it.each(['check', 'initiative'] as const)('resumes spoken results only after a %s collapses back into chat', kind => {
     const toolId = `resume-${kind}`;
     start('Look around. Roll it.');
     if (kind === 'check') requestRoll(toolId);
@@ -99,13 +100,22 @@ it.each(['check', 'initiative'] as const)('resumes spoken results after a %s whe
     mocks.receive({ type: 'player_roll', prompt: null });
     mocks.receive({ type: 'tool_end', id: toolId, name: kind === 'check' ? 'skill_check' : 'start_combat', result: 'Success.', isError: false });
     enqueueAnimation(toolId);
+    presentDice({ who: 'Aria', label: kind, values: [14], kept: 0 }, undefined, { toolCallId: toolId });
+    const job = useDiceTray.getState().queue[0];
     mocks.receive({ type: 'text_delta', delta: 'You see tracks. They lead into the forest.' });
     clip(1, 'You see tracks.', undefined, 1);
     clip(2, 'They lead into the forest.', undefined, 1);
     mocks.receive({ type: 'dm_done', contextTokens: 0, contextWindow: 1000 });
     mocks.receive({ type: 'tts_done', turnId: 'turn' });
     expect(mocks.clips).toHaveLength(1); // Both result clips wait for the dice.
+    finishDice(job.id);
     finishAnimation(toolId);
+    expect(mocks.clips).toHaveLength(1); // The settled result is still covering the chat.
+    expect(html()).not.toContain('You see tracks.');
+    startDiceHandoff(job.id);
+    expect(mocks.clips).toHaveLength(1); // Keep silent throughout the collapse animation.
+    expect(html()).not.toContain('You see tracks.');
+    dismissDice(job.id);
     expect(mocks.clips).toHaveLength(2);
     mocks.clips[1].start();
     expect(html()).toContain('You see tracks.');
@@ -113,6 +123,20 @@ it.each(['check', 'initiative'] as const)('resumes spoken results after a %s whe
     mocks.clips[1].finish(); mocks.clips[2].start(); mocks.clips[2].finish();
     expect(usePlay.getState().dmReveal).toBeNull();
     expect(html()).toContain('They lead into the forest.');
+});
+
+it('holds audio that arrives after the dice settle and resumes it when the tray is cleared', () => {
+    start('The path is clear.');
+    presentDice({ who: 'Aria', label: 'Perception', values: [14], kept: 0 });
+    finishDice(useDiceTray.getState().queue[0].id);
+    clip(0, 'The path is clear.');
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(mocks.clips).toHaveLength(0);
+    expect(html()).toBe('');
+    resetDice(); // Navigation, disabled animations, or a replaced view cannot strand audio.
+    expect(mocks.clips).toHaveLength(1);
+    mocks.clips[0].start(); mocks.clips[0].finish();
+    expect(html()).toContain('The path is clear.');
 });
 
 it.each(['before', 'after'] as const)('waits for every pre-roll chunk when synthesis finishes %s playback', delivery => {

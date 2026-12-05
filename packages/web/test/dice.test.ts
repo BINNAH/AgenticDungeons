@@ -199,7 +199,7 @@ it('releases each presentation exactly once on skip, cancellation, reset, or tim
     expect(vi.getTimerCount()).toBe(0);
 });
 
-it('releases narration while retaining the same landed presentation until the user minimizes it', async () => {
+it('completes the dice motion while retaining the same landed presentation until it is dismissed', async () => {
     vi.useFakeTimers();
     const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [18], kept: 0 });
     const job = useDiceTray.getState().queue[0];
@@ -207,7 +207,7 @@ it('releases narration while retaining the same landed presentation until the us
     await presentation.done;
     expect(useDiceTray.getState().queue).toEqual([]);
     expect(useDiceTray.getState().last).toBe(job);
-    // The player's effect cleans up after narration is released; this must not hide the tray.
+    // The player's effect cleans up after the dice land; this must not hide the tray.
     presentation.cancel();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(useDiceTray.getState().last).toBe(job);
