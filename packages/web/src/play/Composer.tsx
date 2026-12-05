@@ -167,7 +167,9 @@ export function Composer({ sessionId }: { sessionId: string }) {
         setText('');
         dictation.clearNotice();
         setVoiceHelp(false);
-        if (!voiceHelp) box.current?.focus();
+        // Release the on-screen keyboard after sending on phones and tablets.
+        if (window.matchMedia('(pointer: coarse)').matches) box.current?.blur();
+        else if (!voiceHelp) box.current?.focus();
     };
 
     const placeholder = ooc ? 'Players only…' : myTurn ? 'Your turn…' : 'Message DM…';
