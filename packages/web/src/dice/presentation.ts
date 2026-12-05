@@ -23,7 +23,8 @@ export interface DicePresentation {
     toolCallId?: string;
     prompt?: DicePrompt;
 }
-export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean }>(() => ({ queue: [], last: null, minimized: false }));
+export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean; handoffId: number | null }>(
+    () => ({ queue: [], last: null, minimized: false, handoffId: null }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
 let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt } | null = null;
 let serial = 0;
@@ -66,9 +67,14 @@ function settleDice(id: number, retain: boolean): void {
 /** Keep the same presentation object mounted, including its landed 3D canvas. */
 export function finishDice(id: number): void { settleDice(id, true); }
 
+/** Reserve the final chat card's size before moving the settled tray into it. */
+export function startDiceHandoff(id: number): void {
+    useDiceTray.setState(s => s.last?.id === id && s.queue.length === 0 ? { handoffId: id } : s);
+}
+
 /** Expiring an old result must never dismiss a newer roll or release narration. */
 export function dismissDice(id: number): void {
-    useDiceTray.setState(s => s.last?.id === id ? { last: null } : s);
+    useDiceTray.setState(s => s.last?.id === id ? { last: null, handoffId: null } : s);
 }
 
 export function minimizeDice(minimized: boolean): void { useDiceTray.setState({ minimized }); }
@@ -83,14 +89,14 @@ export function presentDice(
         // A missing canvas or an unmounted view must never hold narration forever.
         pending.set(id, { resolve, timer: setTimeout(() => settleDice(id, false), 15_000) });
     });
-    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll, gesture, ...meta }], last: null, minimized: meta?.prompt?.minimized ?? false }));
+    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll, gesture, ...meta }], last: null, handoffId: null, minimized: meta?.prompt?.minimized ?? false }));
     return { done, cancel: () => settleDice(id, false) };
 }
 
 export function resetDice(): void {
     for (const id of [...pending.keys()]) settleDice(id, false);
     pendingThrow = null;
-    useDiceTray.setState({ last: null, minimized: false });
+    useDiceTray.setState({ last: null, minimized: false, handoffId: null });
 }
 
 export function reducedDiceMotion(): boolean {

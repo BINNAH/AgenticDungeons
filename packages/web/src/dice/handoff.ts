@@ -1,4 +1,4 @@
-/** Move the existing tray toward its compact transcript entry. Track scrolling
+/** Move the existing tray directly into the full-sized transcript card. Track scrolling
  * during flight; never scroll the reader or fly toward an unmounted/hidden row. */
 export function handoffDice(tray: HTMLElement, toolCallId: string | undefined, done: () => void): () => void {
     const start = tray.getBoundingClientRect();
@@ -10,10 +10,10 @@ export function handoffDice(tray: HTMLElement, toolCallId: string | undefined, d
     tray.style.transformOrigin = 'top left';
     tray.style.pointerEvents = 'none';
     const tick = (now: number) => {
-        const t = Math.min(1, (now - began) / 440);
+        const t = Math.max(0, Math.min(1, (now - began) / 440));
         const ease = 1 - (1 - t) ** 3;
-        // Fade the detailed face before it compresses into the small chat entry.
-        for (const child of contents) child.style.opacity = String(1 - Math.min(1, t / .22));
+        // Crossfade the detailed tray into the final card at the same bounds.
+        for (const child of contents) child.style.opacity = String(1 - Math.min(1, t / .65));
         const end = target?.isConnected ? target.getBoundingClientRect() : null;
         const bounds = scroller?.getBoundingClientRect();
         const visible = end && end.width > 0 && end.height > 0
@@ -25,6 +25,7 @@ export function handoffDice(tray: HTMLElement, toolCallId: string | undefined, d
         } else {
             tray.style.opacity = String(1 - ease);
         }
+        if (target) target.style.opacity = String(Math.max(0, (t - .55) / .45));
         if (t < 1) frame = requestAnimationFrame(tick);
         else done();
     };
@@ -35,6 +36,7 @@ export function handoffDice(tray: HTMLElement, toolCallId: string | undefined, d
         tray.style.removeProperty('transform-origin');
         tray.style.removeProperty('opacity');
         tray.style.removeProperty('pointer-events');
+        target?.style.removeProperty('opacity');
         for (const child of contents) child.style.removeProperty('opacity');
     };
 }

@@ -229,7 +229,7 @@ it('opens the next roll after minimization and clears retained dice when leaving
     expect(useDiceTray.getState().minimized).toBe(false);
     expect(useDiceTray.getState().queue[0].roll.values).toEqual([1]);
     resetDice(); await second.done;
-    expect(useDiceTray.getState()).toEqual({ queue: [], last: null, minimized: false });
+    expect(useDiceTray.getState()).toEqual({ queue: [], last: null, minimized: false, handoffId: null });
 });
 
 it('builds validated 3D initiative dice rolls and preserves initiative tray metadata', async () => {

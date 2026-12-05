@@ -1,5 +1,5 @@
 /** Manual integration fixture: /test/fixtures/roll-modal.html with dev:web.
- * Check ready/rolling geometry, minimize/expand, skip, five-second handoff,
+ * Check ready/rolling geometry, minimize/expand, skip, result auto-close,
  * consecutive rolls, compact chat placeholders, and reduced motion.
  */
 import { StrictMode } from 'react';

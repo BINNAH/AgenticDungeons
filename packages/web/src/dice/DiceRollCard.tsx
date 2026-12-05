@@ -1,11 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { PlayerRollPrompt } from '../lib/types';
 import { socket } from '../lib/socket';
 import { CheckTarget } from './CheckTarget';
 import { DiceResult } from './DiceResult';
 import type { DiceRoll } from './rolls';
-import { reducedDiceMotion, useDiceTray } from './presentation';
+import { useDiceTray } from './presentation';
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 import './dice-roll-card.css';
@@ -15,21 +14,11 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
     const presentation = useDiceTray(s => toolCallId
         ? s.queue.find(job => job.toolCallId === toolCallId) ?? (s.last?.toolCallId === toolCallId ? s.last : null)
         : null);
-    const compact = holding || !!presentation;
-    const slot = useRef<HTMLDivElement>(null);
-    const compactHeight = useRef(0);
-    useLayoutEffect(() => {
-        const element = slot.current;
-        if (!element) return;
-        if (compact) { compactHeight.current = element.offsetHeight; return; }
-        const from = compactHeight.current;
-        compactHeight.current = 0;
-        if (!from || reducedDiceMotion() || !element.animate) return;
-        const animation = element.animate([{ height: `${from}px`, opacity: .35 }, { height: `${element.offsetHeight}px`, opacity: 1 }],
-            { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
-        return () => animation.cancel();
-    }, [compact]);
-    return <div ref={slot} className="dice-roll-slot" data-dice-roll={toolCallId}>
+    const handingOff = useDiceTray(s => !!presentation && s.handoffId === presentation.id);
+    const compact = holding || (!!presentation && !handingOff);
+    // Lay out the real result before flight, then crossfade in place. A second
+    // height animation would make the tray collapse to the placeholder first.
+    return <div className={`dice-roll-slot${handingOff ? ' is-handoff' : ''}`} data-dice-roll={toolCallId} aria-hidden={handingOff || undefined}>
         {compact ? <RollStatus name={roll.who} label={roll.label}
             reason={roll.reason}
             status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}

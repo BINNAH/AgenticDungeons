@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it } from 'vitest';
 import { DiceRollCard } from '../src/dice/DiceRollCard';
-import { dismissDice, finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
+import { dismissDice, finishDice, presentDice, resetDice, startDiceHandoff, useDiceTray } from '../src/dice/presentation';
 import { freeRoll, saveRoll, skillRoll } from '../src/dice/rolls';
 import { ToolCard } from '../src/play/items';
 import { applyLive, fromTranscript, type Item } from '../src/play/transcript';
@@ -81,6 +81,29 @@ it('does not let dismissal of an earlier result interrupt or hide the next roll'
     expect(useDiceTray.getState().last).toBe(b);
     dismissDice(b.id);
     expect(useDiceTray.getState().last).toBeNull();
+});
+
+it('hands off only a settled result and clears its target when another roll starts', async () => {
+    const first = presentDice(roll);
+    const a = useDiceTray.getState().queue[0];
+    startDiceHandoff(a.id);
+    expect(useDiceTray.getState().handoffId).toBeNull();
+    finishDice(a.id);
+    await first.done;
+    startDiceHandoff(a.id);
+    expect(useDiceTray.getState().handoffId).toBe(a.id);
+    expect(useDiceTray.getState().last).toBe(a);
+    const second = presentDice(roll);
+    const b = useDiceTray.getState().queue[0];
+    expect(useDiceTray.getState().handoffId).toBeNull();
+    finishDice(b.id);
+    await second.done;
+    startDiceHandoff(b.id);
+    startDiceHandoff(a.id);
+    dismissDice(a.id);
+    expect(useDiceTray.getState().handoffId).toBe(b.id);
+    dismissDice(b.id);
+    expect(useDiceTray.getState()).toMatchObject({ last: null, handoffId: null });
 });
 
 it('parses disadvantage and Guidance skill checks into inline DiceRollCards', () => {

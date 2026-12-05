@@ -12,6 +12,7 @@
 .dice-roll-card .dice-tray-result { gap: 7px; padding: 8px 12px 12px; }
 .dice-roll-card .dice-tray-result * { animation: none; }
 .dice-roll-slot { overflow: hidden; border-radius: 12px; }
+.dice-roll-slot.is-handoff { opacity: 0; pointer-events: none; }
 .dice-roll-status { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid #b8935526; border-radius: 10px; background: #b8935508; font-size: 12px; color: #99a5b4; }
 .dice-roll-status > svg { width: 20px; height: 22px; flex-shrink: 0; fill: var(--dice-body, #233d4d); stroke: var(--dice-ink, #aa9264); stroke-width: .8; }
 .dice-roll-status-context { flex: 1; min-width: 0; overflow-wrap: anywhere; }

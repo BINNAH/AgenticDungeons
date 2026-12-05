@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { playDiceImpact } from '../audio/sfx';
 import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { socket } from '../lib/socket';
 import { isMyCharacterName, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
@@ -146,16 +146,16 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const [skipped, setSkipped] = useState(false);
-    const [closing, setClosing] = useState(false);
+    const closing = useDiceTray(s => s.handoffId === job.id);
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
     const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
     useEffect(() => {
         if (!playback || !settled) return;
-        const timer = setTimeout(() => setClosing(true), 5000);
+        const timer = setTimeout(() => startDiceHandoff(job.id), 900);
         return () => clearTimeout(timer);
-    }, [playback, settled]);
-    useEffect(() => {
+    }, [playback, settled, job.id]);
+    useLayoutEffect(() => {
         if (!closing) return;
         if (!tray.current || reducedDiceMotion()) { dismissDice(job.id); return; }
         return handoffDice(tray.current, job.toolCallId, () => dismissDice(job.id));
@@ -219,7 +219,7 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
             onMinimize={() => minimizeDice(!minimized)} continuation={!!job.prompt} label={`${roll.who} · ${roll.label}`}
             className={revealed && natural === 20 ? 'is-twenty' : revealed && natural === 1 ? 'is-one' : ''}
             action={<button type="button" className="dice-tray-roll-btn" disabled={closing}
-                onClick={() => settled ? setClosing(true) : skip.current()} aria-label={settled ? 'Return roll to chat' : 'Skip dice animation'}>
+                onClick={() => settled ? startDiceHandoff(job.id) : skip.current()} aria-label={settled ? 'Return roll to chat' : 'Skip dice animation'}>
                 {settled ? 'Close' : 'Skip'}
             </button>}
             footer={revealed ? <DiceResult roll={roll} phase={phase} /> : <div className="dice-tray-prompt-footer" role="status">
