@@ -59,7 +59,7 @@ function buildSubRolls(dmgRoll: RollResult): SubRoll[] | undefined {
             allRolls.push({ natural: val, modifier: 0, total: val, formula: `1d${group.sides}` });
         }
     }
-    return allRolls.length > 1 ? allRolls : undefined;
+    return allRolls.length ? allRolls : undefined;
 }
 
 /** Effective max HP; falls back to the class default when unset. */
@@ -1271,7 +1271,7 @@ async function resolveAllyTurn(
             type: 'damage', attacker: char.name, target: target.name,
             amount: applied.damage, formula: sneakDiceStr ? `${atk.damageDice}+${sneakDiceStr}` : atk.damageDice,
             hp: target.hp, hp_max: target.hp_max, killed: target.hp <= 0,
-            subRolls: subRolls.length > 1 ? subRolls : undefined,
+            subRolls: subRolls.length ? subRolls : undefined,
         });
         collector.text(`${char.name} attacks ${target.name} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${totalMod}) vs AC ${target.ac}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${applied.damage} damage${extraNote}${applied.note}. ${target.name} HP: ${target.hp}/${target.hp_max}.${target.hp <= 0 ? ` ${target.name} is slain!` : ''}`);
         syncNpcFromEnemy(state, target, collector);
@@ -1816,7 +1816,7 @@ export async function resolveAttack(
             collector.add({
                 type: 'damage', attacker: attacker.name, target: targetDisplayName,
                 amount: applied.damage, formula: eventFormula, hp: targetEnemy.hp, hp_max: targetEnemy.hp_max,
-                killed: targetEnemy.hp <= 0, subRolls: subRolls.length > 1 ? subRolls : undefined,
+                killed: targetEnemy.hp <= 0, subRolls: subRolls.length ? subRolls : undefined,
             });
             collector.text(`${rolledLine} ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${applied.damage} damage (${formulaText})${applied.note}. ${targetDisplayName} HP: ${targetEnemy.hp}/${targetEnemy.hp_max}.${targetEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
             syncNpcFromEnemy(state, targetEnemy, collector);
@@ -1831,7 +1831,7 @@ export async function resolveAttack(
             collector.add({
                 type: 'damage', attacker: attacker.name, target: targetDisplayName,
                 amount: damage, formula: eventFormula, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
-                subRolls: subRolls.length > 1 ? subRolls : undefined,
+                subRolls: subRolls.length ? subRolls : undefined,
             });
             collector.text(`${rolledLine} ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage (${formulaText})${resistNote}. ${targetDisplayName} HP: ${result.hp}/${targetChar.hp_max ?? 0}.`);
             collector.append(consequences);

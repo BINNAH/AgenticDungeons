@@ -11,7 +11,7 @@ export function withDiceAppearance(result: ActionResult, party: Character[], cam
     initiative: readonly { name: string; diceAppearance?: DiceAppearance }[] = []): ActionResult {
     const appearance = (who: string, id?: string) => rollerAppearance(party, campaignId, who, id);
     const events = result.details.events?.map(event => {
-        if (event.type === 'attack') return { ...event, diceAppearance: appearance(event.attacker) };
+        if (event.type === 'attack' || event.type === 'damage') return { ...event, diceAppearance: appearance(event.attacker) };
         if (event.type === 'save') return { ...event, diceAppearance: appearance(event.target) };
         if (event.type === 'death_save') return { ...event, diceAppearance: appearance(event.name, event.characterId) };
         if (event.type === 'initiative') return { ...event, entries: event.entries.map(entry => ({ ...entry,

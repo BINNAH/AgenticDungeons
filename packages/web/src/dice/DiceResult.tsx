@@ -18,7 +18,7 @@ export function DiceResult({ roll, phase = 'outcome' }: {
             {total && roll.modifier !== undefined && <span className="dice-tray-math">{roll.modifier >= 0 ? '+' : '−'} {Math.abs(roll.modifier)} <span>=</span> <strong>{roll.total}</strong></span>}
             {total && roll.target && <span className="dice-tray-target">vs {roll.target}</span>}
             {phase === 'outcome' && <>
-                {roll.outcome && <span className={`dice-tray-outcome ${roll.success ? 'is-success' : 'is-failure'}`}>{roll.outcome}</span>}
+                {roll.outcome && <span className={`dice-tray-outcome ${roll.success === true ? 'is-success' : roll.success === false ? 'is-failure' : ''}`}>{roll.outcome}</span>}
                 {singleD20 && (natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
             </>}
         </> : <span className="dice-tray-suspense">A little luck goes a long way.</span>}

@@ -4,7 +4,7 @@ import { playDiceImpact } from '../../audio/sfx';
 import { DiceLandingEffects } from '../../dice/DiceLandingEffects';
 import type { ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
-import type { DiceRoll } from '../../dice/rolls';
+import { diceNotation, diceSum, keptDice, singleD20, type DiceRoll } from '../../dice/rolls';
 import { diceAppearanceStyle } from '../../dice/themes';
 import { RollCountdown, ROLL_HOLD_MS, useRollCountdown } from '../../dice/useRollCountdown';
 import { diceSnapshotKey } from '../../dice/snapshots';
@@ -14,7 +14,7 @@ import { BattleDiceFrame } from './BattleDiceFrame';
 import type { Side } from './battle';
 import '../../dice/dice.css';
 
-export type BattleRollKind = 'melee' | 'ranged' | 'spell' | 'save' | 'death_save';
+export type BattleRollKind = 'melee' | 'ranged' | 'spell' | 'save' | 'death_save' | 'damage';
 
 export interface BattleRollActor {
     name: string;
@@ -131,10 +131,14 @@ export interface BattleRollSummary {
 
 /** Build a scannable two-level summary: hero total + verdict, with quiet uniform breakdown. */
 export function formatBattleRollSummary(roll: DiceRoll, phase: 'die' | 'total' | 'outcome'): BattleRollSummary {
-    const natural = roll.values[roll.kept];
+    const natural = diceSum(roll);
     const showTotal = phase === 'total' || phase === 'outcome';
     const headline = String(showTotal && roll.total !== undefined ? roll.total : natural);
     const outcome = phase === 'outcome' ? roll.outcome : undefined;
+    if (!singleD20(roll)) {
+        const modifier = showTotal && roll.modifier ? ` ${fmtMod(roll.modifier)}` : '';
+        return { headline, outcome, breakdown: `${diceNotation(roll)} · ${keptDice(roll).map(i => roll.values[i]).join(' + ')}${modifier}` };
+    }
     if (!showTotal) {
         const breakdown = roll.values.length > 1
             ? `Rolled ${roll.values.join(' & ')} · kept ${natural}`
@@ -194,6 +198,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const theme = appearance.color;
     const background = appearance.background;
     const natural = roll.values[roll.kept];
+    const isD20 = singleD20(roll);
     const required = requiredRollFor(roll, matchup.kind);
     const preparing = useAiRollPreparation(roll.who, !mine, diceSnapshotKey(roll));
     const [timing] = useState(() => battleDiceTiming(mine, quick));
@@ -253,6 +258,8 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
             renderer = createDiceRenderer(canvasRef.current, {
                 values: roll.values,
                 kept: roll.kept,
+                sides: roll.sides,
+                keptIndices: roll.keptIndices,
                 theme,
                 background,
                 duration: timing.throwMs,
@@ -274,14 +281,14 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
 
     const revealed = phase !== 'rolling';
     const autoHolding = !confirm && phase === 'outcome';
-    const outcomeTone = natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
+    const outcomeTone = isD20 && natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
     const summary = phase !== 'rolling' ? formatBattleRollSummary(roll, phase) : null;
     const needTarget = required
         ? (roll.target ? `${required.badge} · ${roll.target}` : required.badge)
         : null;
     return (
         <BattleDiceFrame cardRef={cardRef} matchup={matchup} mine={mine} appearance={appearance} hidden={hidden} {...countdown.interaction}
-            className={cx(revealed && natural === 20 && 'is-twenty', revealed && natural === 1 && 'is-one')}
+            className={cx(revealed && isD20 && natural === 20 && 'is-twenty', revealed && isD20 && natural === 1 && 'is-one')}
             mode={roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : undefined}
             target={needTarget && <span className={cx('battle-dice-need', required?.impossible && 'is-impossible')}>{needTarget}</span>}
             footer={<>
@@ -292,15 +299,15 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
             </>}>
             <div className={cx('battle-dice-stage', roll.values.length > 1 && 'has-two-dice')}>
                 <div className="battle-dice-canvas" ref={canvasRef} />
-                {preparing && <span className="dice-tray-rolling" role="status">Preparing to roll {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
+                {preparing && <span className="dice-tray-rolling" role="status">Preparing to roll {diceNotation(roll)}…</span>}
                 {fallback && (
                     <div className="battle-dice-fallback" aria-hidden="true">
                         {roll.values.map((value, i) => (
-                            <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>
+                            <span key={i} className={keptDice(roll).includes(i) ? 'is-kept' : ''}>{value}<small> d{roll.sides?.[i] ?? 20}</small></span>
                         ))}
                     </div>
                 )}
-                <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={timing.burstMs} />
+                <DiceLandingEffects value={natural} sides={roll.sides?.[roll.kept]} count={keptDice(roll).length} landed={revealed && !skipped} duration={timing.burstMs} />
                 <div className="battle-dice-result-slot">
                     <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
                         {summary && (
@@ -308,7 +315,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                                 <div className="battle-dice-verdict">
                                     <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
                                     {summary.outcome && (
-                                        <span className={cx('battle-dice-outcome', roll.success ? 'is-success' : 'is-failure', natural === 20 && 'is-gold')}>
+                                        <span className={cx('battle-dice-outcome', roll.success === true && 'is-success', roll.success === false && 'is-failure', isD20 && natural === 20 && 'is-gold')}>
                                             {summary.outcome}
                                         </span>
                                     )}

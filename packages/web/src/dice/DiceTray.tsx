@@ -14,7 +14,7 @@ import { rememberDiceSnapshot } from './snapshots';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
-import { initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
+import { diceNotation, freeRoll, keptDice, singleD20, initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
 import { RollTrayFrame } from './RollTrayFrame';
@@ -23,7 +23,7 @@ import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 
-/** Own checks use the throw tray; other characters' checks play inside their chat card. */
+/** Own checks use the throw tray; DM rolls and other characters' checks play inline. */
 function ChatRollPlayback() {
     const key = useAnimations(s => s.queue[0]);
     const item = usePlay(s => s.items.find(item => item.key === key));
@@ -36,16 +36,17 @@ function ChatRollPlayback() {
         if (!key || item?.kind !== 'tool' || narrationPending) return;
         const isSkill = item.name === 'skill_check' && !item.events.some(e => e.type !== 'text');
         const isOutOfCombatSave = item.name === 'saving_throw' && !inCombat;
-        if (!isSkill && !isOutOfCombatSave) return;
-        const roll = isSkill
-            ? skillRoll(item.result, item.diceAppearance)
-            : saveRoll(item.events, item.args);
+        const isDmRoll = item.name === 'roll_dice';
+        if (!isSkill && !isOutOfCombatSave && !isDmRoll) return;
+        const roll = isDmRoll ? freeRoll(item.result, item.args, item.diceAppearance)
+            : isSkill ? skillRoll(item.result, item.diceAppearance)
+                : saveRoll(item.events, item.args);
         if (!roll || !enabled || reducedDiceMotion()) {
             clearThrow(key);
             finishAnimation(key);
             return;
         }
-        if (!isMyCharacterName(roll.who, party, players)) {
+        if (isDmRoll || !isMyCharacterName(roll.who, party, players)) {
             // The virtualized card owns playback. If it is offscreen or unmounted,
             // still release narration instead of waiting for the reader to scroll.
             // Includes the ally's preparation and the renderer's loading fallback.
@@ -175,6 +176,7 @@ function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentati
     const closing = useDiceTray(s => s.handoffId === job.id);
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
+    const isD20 = singleD20(roll);
     const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
     useEffect(() => mountDicePresentation(job.id), [job.id]);
     const complete = () => {
@@ -225,6 +227,7 @@ function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentati
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
             renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
+                sides: roll.sides, keptIndices: roll.keptIndices,
                 duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
                 gesture: job.gesture, sharedTable: playback, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
@@ -233,22 +236,22 @@ function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentati
     const revealed = phase !== 'rolling';
     const stage = <>
         <div className="dice-tray-canvas" ref={canvas} />
-        {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
+        {!revealed && <span className="dice-tray-rolling">Rolling {diceNotation(roll)}…</span>}
         {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
-            <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
-        <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={burstMs} />
+            <span key={i} className={keptDice(roll).includes(i) ? 'is-kept' : ''}>{value}<small> d{roll.sides?.[i] ?? 20}</small></span>)}</div>}
+        <DiceLandingEffects value={natural} sides={roll.sides?.[roll.kept]} count={keptDice(roll).length} landed={revealed && !skipped} duration={burstMs} />
         {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
     </>;
     if (playback) {
         const prompt = job.prompt ?? {
-            name: roll.who, label: roll.label, reason: roll.reason, dice: roll.values.length > 1 ? '2d20' : '1d20', minimized: false,
+            name: roll.who, label: roll.label, reason: roll.reason, dice: diceNotation(roll), minimized: false,
             eyebrow: job.source === 'initiative' ? 'Combat begins · Your roll' : roll.rollMode ? `Your roll · ${roll.rollMode}` : 'Your roll',
             check: dc !== undefined && roll.modifier !== undefined ? { dc: Number(dc), modifier: roll.modifier } : undefined,
         };
         return <RollTrayFrame trayRef={tray} prompt={prompt} appearance={appearance} minimized={minimized}
             interaction={countdown.interaction}
             onMinimize={() => minimizeDice(!minimized)} continuation={!!job.prompt} label={`${roll.who} · ${roll.label}`}
-            className={revealed && natural === 20 ? 'is-twenty' : revealed && natural === 1 ? 'is-one' : ''}
+            className={revealed && isD20 && natural === 20 ? 'is-twenty' : revealed && isD20 && natural === 1 ? 'is-one' : ''}
             action={<button type="button" className="dice-tray-roll-btn" disabled={closing}
                 onClick={() => phase === 'outcome' ? complete() : skip.current()} aria-label={phase === 'outcome' ? 'Continue after roll' : 'Skip dice animation'}>
                 {phase === 'outcome' ? 'Continue' : 'Skip'}
@@ -260,7 +263,7 @@ function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentati
         </RollTrayFrame>;
     }
     return (
-        <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
+        <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && isD20 && natural === 20 ? ' is-twenty' : ''}${revealed && isD20 && natural === 1 ? ' is-one' : ''}`}
             style={diceAppearanceStyle(appearance)} data-dice-color={theme} data-dice-background={background} aria-label={`${roll.who} · ${roll.label}`}>
             <header className="dice-tray-heading">
                 <div>{(job.source === 'initiative' || roll.rollMode) && <span className="dice-tray-eyebrow">{job.source === 'initiative' ? 'Combat begins' : `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}`}</span>}

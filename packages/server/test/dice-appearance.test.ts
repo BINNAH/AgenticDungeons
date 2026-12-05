@@ -15,6 +15,7 @@ it('captures the rolling character for attacks, saves, death saves, initiative, 
             { type: 'death_save', characterId: a.id, name: 'Aria', roll: 12, result: 'success' },
             { type: 'initiative', entries: [{ name: 'Aria', characterType: 'pc', roll: 5, modifier: 2, total: 7 }] },
             { type: 'attack', attacker: 'Goblin', target: 'Aria', roll: 4, modifier: 2, total: 6, ac: 18, hit: false },
+            { type: 'damage', attacker: 'Aria', target: 'Bram', amount: 6, formula: '1d6', hp: 4, hp_max: 10 },
         ];
         const original = { content: [{ type: 'text' as const, text: 'Rules results' }], details: { events } };
         const result = withDiceAppearance(original, party, 'campaign', 'unit_action', {});
@@ -24,6 +25,7 @@ it('captures the rolling character for attacks, saves, death saves, initiative, 
         expect(result.details.events![2].diceAppearance).toEqual(appearance);
         expect(result.details.events![3]).toMatchObject({ entries: [{ diceAppearance: appearance }] });
         expect(isDiceAppearance(result.details.events![4].diceAppearance)).toBe(true);
+        expect(result.details.events![5].diceAppearance).toEqual(appearance);
         expect(withDiceAppearance(original, party, 'campaign', '', {}).details.events![4]).toEqual(result.details.events![4]);
         expect(events[0]).not.toHaveProperty('diceAppearance');
         db.setCharacterDiceAppearance(a.id, { color: 'rose', background: 'forest' });

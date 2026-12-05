@@ -25,6 +25,32 @@ export interface DiceRoll {
 const CHECK = /^\*\*(.+?)\*\* — (.+?) check \(DC (\d+)\)\s*\nd20(?: (advantage|disadvantage) \(([^)]+)\): \[([^\]]+)\] →|:) (\d+) ([+-]\d+)(?: \+(\d+) \(Guidance\))? = \*\*(-?\d+)\*\* vs DC \d+\s*\n\*\*(PASS|FAIL)\*\*/;
 const validFace = (n: number) => Number.isInteger(n) && n >= 1 && n <= 20;
 
+export const keptDice = (roll: DiceRoll): number[] => roll.keptIndices ?? [roll.kept];
+export const singleD20 = (roll: DiceRoll): boolean => keptDice(roll).length === 1 && (roll.sides?.[roll.kept] ?? 20) === 20;
+export const diceSum = (roll: DiceRoll): number => keptDice(roll).reduce((sum, i) => sum + roll.values[i], 0);
+export function diceNotation(roll: DiceRoll): string {
+    const groups = new Map<number, number>();
+    roll.values.forEach((_, i) => { const sides = roll.sides?.[i] ?? 20; groups.set(sides, (groups.get(sides) ?? 0) + 1); });
+    return [...groups].map(([sides, count]) => `${count}d${sides}`).join(' + ');
+}
+
+/** Historical events without individual faces stay text-only; never invent damage dice. */
+function damageRoll(event: Extract<CombatEvent, { type: 'damage' }>): DiceRoll | null {
+    if (!event.subRolls?.length) return null;
+    const sides = event.subRolls.map(r => /^1?d(\d+)(?:\s*[+-]\s*\d+)?$/i.exec(r.formula)?.[1]).map(Number);
+    const values = event.subRolls.map(r => r.natural);
+    if (values.some((v, i) => !Number.isInteger(v) || !Number.isInteger(sides[i]) || sides[i] < 2 || v < 1 || v > sides[i])) return null;
+    return { who: event.attacker, label: `${event.spell ? `${event.spell} · ` : ''}Damage · ${event.target}`,
+        values, sides, kept: 0, keptIndices: values.map((_, i) => i), total: values.reduce((sum, v) => sum + v, 0),
+        outcome: `${event.amount} damage dealt`, ...(event.diceAppearance && { appearance: event.diceAppearance }) };
+}
+
+/** Resolve the hit/save first, then show the recorded damage before applying its presentation. */
+export function combatDiceRolls(primary: CombatEvent | undefined, events: readonly CombatEvent[]): { event: CombatEvent; roll: DiceRoll }[] {
+    const candidates = [...(primary ? [primary] : []), ...events.filter(e => e.type === 'damage' && e !== primary)];
+    return candidates.flatMap(event => { const roll = eventRoll(event); return roll ? [{ event, roll }] : []; });
+}
+
 export function skillRoll(result: string | null, appearance?: DiceAppearance): DiceRoll | null {
     const m = result && CHECK.exec(result);
     if (!m) return null;
@@ -145,6 +171,7 @@ export function eventRoll(event: CombatEvent | undefined): DiceRoll | null {
     if (!event) return null;
     let result: DiceRoll;
     switch (event.type) {
+        case 'damage': return damageRoll(event);
         case 'attack': result = { who: event.attacker, label: event.spell ?? `Attack · ${event.target}`, values: [event.roll], kept: 0,
             modifier: event.modifier, total: event.total, target: `AC ${event.ac}`,
             outcome: event.crit ? 'Critical hit!' : event.hit ? 'Hit' : 'Miss', success: event.hit }; break;

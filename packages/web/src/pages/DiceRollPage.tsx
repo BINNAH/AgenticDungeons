@@ -3,7 +3,8 @@ import { unlockSfx } from '../audio/sfx';
 import { Button, Toggle } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { presentDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
-import type { DiceRoll } from '../dice/rolls';
+import { diceNotation, diceSum, type DiceRoll } from '../dice/rolls';
+import { STANDARD_DICE } from '../dice/dice-types';
 import type { ThrowGesture } from '../dice/gesture';
 import { diceBackgrounds, diceThemes, type DiceTheme } from '../dice/themes';
 import type { DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
@@ -20,6 +21,8 @@ export function DiceRollPage() {
     const shown = useDiceTray(s => !!(s.queue[0] ?? s.last));
     const [original] = useState(() => ({ dice: settings.dice, diceTheme: settings.diceTheme, sfx: settings.sfx }));
     const [rollMode, setRollMode] = useState<RollMode>('normal');
+    const [sides, setSides] = useState(20);
+    const [count, setCount] = useState(1);
     const [random, setRandom] = useState(true);
     const [first, setFirst] = useState(18);
     const [second, setSecond] = useState(4);
@@ -35,7 +38,7 @@ export function DiceRollPage() {
         useSettings.setState(original);
     }, [original]);
 
-    const run = (values?: number[], mode = rollMode, gesture?: ThrowGesture) => {
+    const run = (values?: number[], mode = rollMode, gesture?: ThrowGesture, dieSides = sides) => {
         if (useDiceTray.getState().queue.length) return;
         unlockSfx();
         const bounds = tray.current?.getBoundingClientRect();
@@ -43,12 +46,15 @@ export function DiceRollPage() {
             tray.current?.scrollIntoView({ block: 'center', behavior: reducedDiceMotion() ? 'auto' : 'smooth' });
         }
         const ticket = ++generation.current;
-        const dice = values ?? (random ? Array.from({ length: mode === 'normal' ? 1 : 2 }, () => 1 + Math.floor(Math.random() * 20))
-            : mode === 'normal' ? [first] : [first, second]);
-        const natural = mode === 'disadvantage' ? Math.min(...dice) : Math.max(...dice);
+        const dice = values ?? (random ? Array.from({ length: mode === 'normal' ? count : 2 }, () => 1 + Math.floor(Math.random() * dieSides))
+            : mode === 'normal' ? Array.from({ length: count }, () => first) : [first, second]);
+        const keptIndices = mode === 'normal' ? dice.map((_, i) => i) : [dice.indexOf(mode === 'disadvantage' ? Math.min(...dice) : Math.max(...dice))];
+        const natural = keptIndices.reduce((sum, i) => sum + dice[i], 0);
         const total = natural + modifier;
-        const roll: DiceRoll = { who: 'Test character', label: 'Perception check', values: dice, kept: dice.indexOf(natural),
-            modifier, total, target: `DC ${dc}`, success: total >= dc, outcome: total >= dc ? 'Success' : 'Failure',
+        const check = dieSides === 20 && keptIndices.length === 1;
+        const roll: DiceRoll = { who: 'Test character', label: check ? 'Perception check' : 'Dice roll', values: dice, kept: keptIndices[0],
+            keptIndices, sides: dice.map(() => dieSides), modifier, total,
+            ...(check && { target: `DC ${dc}`, success: total >= dc, outcome: total >= dc ? 'Success' : 'Failure' }),
             rollMode: mode === 'normal' ? undefined : mode, appearance: { color: settings.diceTheme, background } };
         const record = () => { if (generation.current === ticket) setHistory(rows => [roll, ...rows].slice(0, 8)); };
         if (settings.dice === 'off' || reducedDiceMotion()) { resetDice(); record(); }
@@ -70,13 +76,17 @@ export function DiceRollPage() {
         <div className="dice-lab-layout">
             <form className="dice-lab-controls" onSubmit={event => { event.preventDefault(); run(); }}>
                 <h2>Set up a roll</h2>
+                <label className="dice-lab-field">Die<select aria-label="Die" value={sides} onChange={event => {
+                    const value = Number(event.target.value); setSides(value); setFirst(n => Math.min(n, value)); setSecond(n => Math.min(n, value)); setRollMode('normal');
+                }}>{STANDARD_DICE.map(value => <option key={value} value={value}>d{value}{value === 100 ? ' · percentile pair' : ''}</option>)}</select></label>
                 <label className="dice-lab-field">Roll type<select aria-label="Roll type" value={rollMode} onChange={event => setRollMode(event.target.value as RollMode)}>
-                    <option value="normal">One d20</option><option value="advantage">Advantage · keep highest</option><option value="disadvantage">Disadvantage · keep lowest</option>
+                    <option value="normal">Sum all dice</option><option value="advantage" disabled={sides !== 20}>Advantage · keep highest</option><option value="disadvantage" disabled={sides !== 20}>Disadvantage · keep lowest</option>
                 </select></label>
+                {rollMode === 'normal' && numberField('Number of dice', count, setCount, 1, 10)}
                 <div className="dice-lab-toggle"><span>Random results</span><Toggle label="Random results" checked={random} onChange={setRandom} /></div>
                 <div className="dice-lab-pair">
-                    {numberField(rollMode === 'normal' ? 'Die result' : 'First die', first, setFirst, 1, 20, random)}
-                    {rollMode !== 'normal' && numberField('Second die', second, setSecond, 1, 20, random)}
+                    {numberField(rollMode === 'normal' ? 'Die result' : 'First die', first, setFirst, 1, sides, random)}
+                    {rollMode !== 'normal' && numberField('Second die', second, setSecond, 1, sides, random)}
                 </div>
                 <div className="dice-lab-pair">{numberField('Modifier', modifier, setModifier, -20, 20)}{numberField('Difficulty (DC)', dc, setDc, 1, 40)}</div>
                 <label className="dice-lab-field">Dice finish<select aria-label="Dice finish" value={settings.diceTheme} onChange={event => useSettings.setState({ diceTheme: event.target.value as DiceTheme })}>
@@ -97,10 +107,11 @@ export function DiceRollPage() {
                 <div className="dice-lab-preview-heading"><div><h2>Your dice tray</h2><p>Results stay on the table. Minimize whenever you like.</p></div>
                     <Button size="sm" tone="ghost" onClick={clear} disabled={!shown && !history.length}>Clear</Button></div>
                 <div className="dice-lab-presets" aria-label="Quick test rolls">
-                    <Button size="sm" tone="amber" disabled={pending} onClick={() => run([20], 'normal')}>Natural 20</Button>
-                    <Button size="sm" disabled={pending} onClick={() => run([1], 'normal')}>Natural 1</Button>
-                    <Button size="sm" disabled={pending} onClick={() => run([4, 18], 'advantage')}>Advantage</Button>
-                    <Button size="sm" disabled={pending} onClick={() => run([19, 2], 'disadvantage')}>Disadvantage</Button>
+                    <Button size="sm" tone="amber" disabled={pending} onClick={() => run([20], 'normal', undefined, 20)}>Natural 20</Button>
+                    <Button size="sm" disabled={pending} onClick={() => run([1], 'normal', undefined, 20)}>Natural 1</Button>
+                    <Button size="sm" disabled={pending} onClick={() => run([4, 18], 'advantage', undefined, 20)}>Advantage</Button>
+                    <Button size="sm" disabled={pending} onClick={() => run([5, 3], 'normal', undefined, 6)}>2d6 damage</Button>
+                    <Button size="sm" disabled={pending} onClick={() => run([3, 1, 4], 'normal', undefined, 4)}>3d4 damage</Button>
                 </div>
                 <div className="dice-lab-table" ref={tray}>
                     <DiceTray playback={false} appearance={{ color: settings.diceTheme, background }} onThrow={gesture => run(undefined, rollMode, gesture)} />
@@ -112,8 +123,8 @@ export function DiceRollPage() {
                 <p className="dice-lab-status" role="status">{pending ? 'Waiting for the reveal…' : history.length ? 'Reveal finished. Ready for another roll.' : 'No campaign or character required.'}</p>
                 {history.length > 0 && <div className="dice-lab-history"><h2>Recent test rolls</h2>
                     <ol>{history.map((roll, i) => <li key={history.length - i}>
-                        <span>{roll.rollMode ?? 'd20'} <span className="text-dim">[{roll.values.join(', ')}]</span></span>
-                        <span>{roll.values[roll.kept]} {roll.modifier! >= 0 ? '+' : '−'} {Math.abs(roll.modifier!)} = <strong>{roll.total}</strong></span>
+                        <span>{roll.rollMode ?? diceNotation(roll)} <span className="text-dim">[{roll.values.join(', ')}]</span></span>
+                        <span>{diceSum(roll)} {roll.modifier! >= 0 ? '+' : '−'} {Math.abs(roll.modifier!)} = <strong>{roll.total}</strong></span>
                         <span className={roll.success ? 'text-emerald-300' : 'text-red-300'}>{roll.outcome}</span>
                     </li>)}</ol>
                 </div>}

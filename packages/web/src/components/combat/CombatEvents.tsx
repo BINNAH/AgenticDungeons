@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { playSfx, type SoundName } from '../../audio/sfx';
 import { clearThrow, dismissDice, presentDice, throwForTool, useDiceTray } from '../../dice/presentation';
-import { eventRoll } from '../../dice/rolls';
+import { combatDiceRolls } from '../../dice/rolls';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { api } from '../../lib/api';
 import type { CombatEvent, NarrationClip } from '../../lib/types';
@@ -173,9 +173,8 @@ function beatFeedback(beat: BattleBeat | undefined, name: string, phase: BattleP
     }
 }
 
-function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cast: CombatCast): BattleRollMatchup | null {
-    const roll = beat?.roll;
-    if (!roll) return null;
+function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cast: CombatCast, roll: CombatEvent | undefined = beat?.roll): BattleRollMatchup | null {
+    if (!beat || !roll) return null;
     const actor = (name: string, rolling: boolean): BattleRollActor => {
         const fighter = fighters.find(f => f.name === name);
         return {
@@ -190,6 +189,10 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
         };
     };
     switch (roll.type) {
+        case 'damage': return {
+            actionLabel: 'Damage', actionSublabel: roll.spell ?? roll.formula, kind: 'damage',
+            left: actor(roll.attacker, true), right: actor(roll.target, false),
+        };
         case 'attack': {
             const kind = roll.spell ? 'spell' : roll.ranged ? 'ranged' : 'melee';
             return {
@@ -249,7 +252,11 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const steps = useMemo(() => battleBeats(events), [events]);
     const beat = playing ? steps[cursor] : undefined;
     const current = beat?.event;
-    const activeRoll = useMemo(() => eventRoll(beat?.roll), [beat?.roll]);
+    const rolls = useMemo(() => combatDiceRolls(beat?.roll, beat?.events ?? []), [beat]);
+    const [rollStep, setRollStep] = useState({ key: '', index: 0 });
+    const rollKey = `${run}-${cursor}`;
+    const rollIndex = rollStep.key === rollKey ? rollStep.index : 0;
+    const activeRoll = rolls[rollIndex]?.roll;
     const landed = phase === 'impact';
     const motion = beat?.motion;
     const timing = beat && !diceOnly ? battleTiming(beat, dice === 'quick') : { windup: 0, travel: 0, recovery: 0 };
@@ -307,9 +314,13 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const voiceAllySpeech = !!allySpeech && ttsEnabled && playerVoice && !!campaignId;
     const inBattleRoll = canAnimate && !diceOnly && !initiativeTrayBusy && phase === 'windup' && !!activeRoll;
     const finishRoll = useCallback(() => {
+        if (rollIndex + 1 < rolls.length) {
+            setRollStep({ key: rollKey, index: rollIndex + 1 });
+            return;
+        }
         if (toolCallId) clearThrow(toolCallId);
         setPhase(motion ? 'travel' : 'impact');
-    }, [motion, toolCallId]);
+    }, [motion, toolCallId, rollIndex, rolls.length, rollKey]);
     // Voice an AI ally's combat declaration before stepping into their dice roll.
     useEffect(() => {
         if (!allySpeech || !voiceAllySpeech || !campaignId) return;
@@ -384,18 +395,17 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     useEffect(() => {
         if (!canAnimate || !diceOnly || initiativeTrayBusy || phase !== 'windup' || !activeRoll) return;
         if (!cast.isMine(activeRoll.who)) {
-            setPhase(motion ? 'travel' : 'impact');
+            finishRoll();
             return;
         }
         let active = true;
         const gesture = throwForTool(toolCallId);
         const presentation = presentDice(activeRoll, gesture);
         void presentation.done.then(() => {
-            if (gesture) clearThrow(toolCallId);
-            if (active) setPhase(motion ? 'travel' : 'impact');
+            if (active) finishRoll();
         });
         return () => { active = false; presentation.cancel(); };
-    }, [canAnimate, diceOnly, initiativeTrayBusy, phase, activeRoll, motion, cast, toolCallId]);
+    }, [canAnimate, diceOnly, initiativeTrayBusy, phase, activeRoll, cast, toolCallId, finishRoll]);
     useEffect(() => {
         if (!playing || dice === 'off' || reducedMotion || (completed.current === false && !animate)) { finish(); return; }
         if (initiativeTrayBusy) return;
@@ -439,7 +449,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         ? 'Roll initiative when you’re ready. Everyone can roll together.'
         : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
     const showLog = logOpen && !initiative;
-    const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast) : null;
+    const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast, rolls[rollIndex]?.event) : null;
     // Keep the current turn visible without scrolling the battlefield or the page.
     useEffect(() => {
         const strip = orderStrip.current;
@@ -532,7 +542,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                 <div className="battle-player-dice" ref={showLog ? undefined : onDiceHost} />
                 {inBattleRoll && activeRoll && rollMatchup && (
                     <BattleDiceOverlay
-                        key={`${run}-${cursor}`}
+                        key={`${run}-${cursor}-${rollIndex}`}
                         roll={activeRoll}
                         matchup={rollMatchup}
                         mine={cast.isMine(activeRoll.who)}

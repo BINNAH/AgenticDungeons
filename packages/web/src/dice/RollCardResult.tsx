@@ -6,7 +6,8 @@ import { DiceLandingEffects } from './DiceLandingEffects';
 import { DiceResult } from './DiceResult';
 import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
-import type { DiceRoll } from './rolls';
+import { diceNotation, type DiceRoll } from './rolls';
+import { canRenderDice } from './dice-types';
 import { diceSnapshot, diceSnapshotKey, rememberDiceSnapshot } from './snapshots';
 import { diceAppearanceStyle } from './themes';
 import { useAiRollPreparation } from './use-roll-preparation';
@@ -20,7 +21,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const mode = useSettings(s => s.dice);
     const keptIndices = roll.keptIndices ?? [roll.kept];
     const singleD20 = keptIndices.length === 1 && (roll.sides?.[roll.kept] ?? 20) === 20;
-    const render3D = singleD20 && roll.values.length <= 2 && roll.values.every((_, i) => (roll.sides?.[i] ?? 20) === 20);
+    const render3D = canRenderDice(roll.values, roll.sides);
     const natural = roll.values[roll.kept];
     const key = diceSnapshotKey(roll);
     const preparing = useAiRollPreparation(roll.who, animate && mode !== 'off' && !reducedDiceMotion(), key);
@@ -93,7 +94,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
                 if (disposed || landed || !canvas.current) return;
                 const { color: theme, background } = currentRoll.appearance ?? DEFAULT_DICE_APPEARANCE;
                 renderer = createDiceRenderer(canvas.current, {
-                    values: currentRoll.values, kept: currentRoll.kept, theme, background, sharedTable: true,
+                    values: currentRoll.values, kept: currentRoll.kept, sides: currentRoll.sides, keptIndices: currentRoll.keptIndices, theme, background, sharedTable: true,
                     duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
                     onImpact: moving ? playDiceImpact : () => {}, onLanded: moving ? land : () => {}, onError: fail,
                 });
@@ -124,7 +125,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
         <div className={`dice-roll-card-table${render3D ? ' is-3d' : ''}`} role="img" aria-label={tableLabel}>
             {render3D && <div className="dice-tray-canvas" ref={canvas} />}
             {!preparing && image && <img className="dice-roll-card-snapshot" src={image} alt="" />}
-            {!revealed && <span className="dice-tray-rolling">{preparing ? 'Preparing to roll' : 'Rolling'} {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
+            {!revealed && <span className="dice-tray-rolling">{preparing ? 'Preparing to roll' : 'Rolling'} {diceNotation(roll)}…</span>}
             {revealed && !image && (fallback || !animate) && <DiceFallback roll={roll} />}
             <DiceLandingEffects value={natural} landed={animate && revealed} count={keptIndices.length}
                 sides={roll.sides?.[roll.kept]} duration={mode === 'quick' ? 600 : 1100} compact />

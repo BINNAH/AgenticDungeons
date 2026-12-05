@@ -209,7 +209,7 @@ it.each(['before', 'after'] as const)('waits for ally speech and DM setup with t
         mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: toolId });
     }
     expect(visible()).toEqual([toolId]);
-    expect(diceHtml()).toContain('Rolling d20');
+    expect(diceHtml()).toContain('Rolling 1d20');
     expect(mocks.clips).toHaveLength(2);
     expect(html()).not.toContain('Maren agrees');
     mocks.receive({ type: 'tts_done', turnId: 'turn' });

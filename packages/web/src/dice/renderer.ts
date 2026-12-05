@@ -5,6 +5,8 @@ import { DEFAULT_DICE_APPEARANCE, type DiceBackground } from '@agentic-dungeons/
 import { trayTexture } from './tray-texture';
 import type { ThrowGesture } from './gesture';
 import { faceAtlas, faceUvs, type FaceLabel } from './face-atlas';
+import { canRenderDice, physicalDice } from './dice-types';
+import { makePolyhedralDie } from './polyhedral-die';
 
 /** No remote assets: the numbered faces and subtle stone grain are drawn locally. */
 function faceTexture(theme: DiceTheme, result?: FaceLabel): THREE.CanvasTexture {
@@ -134,6 +136,8 @@ export function renderDieImage(theme: DiceTheme, result: FaceLabel): string {
 
 interface RendererOptions {
     values: number[]; kept: number; theme: DiceTheme; duration: number; centerDuration: number;
+    sides?: number[];
+    keptIndices?: number[];
     background?: DiceBackground;
     /** Session rolls share a CSS table with their ready prompt; render only dice and shadows over it. */
     sharedTable?: boolean;
@@ -144,6 +148,7 @@ interface RendererOptions {
 export interface DiceRenderer { dispose(): void; finish(): void; snapshot(): string }
 
 export function createDiceRenderer(container: HTMLElement, options: RendererOptions): DiceRenderer {
+    if (!canRenderDice(options.values, options.sides)) throw new Error('Unsupported dice result');
     if (spare?.renderer.getContext().isContextLost()) clearSpare();
     const cached = spare; spare = undefined;
     if (cached) clearTimeout(cached.timer);
@@ -172,9 +177,12 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const camera = new THREE.OrthographicCamera();
     camera.position.set(0, 12, 6); camera.lookAt(0, .3, 0);
     const aspect = Math.max(1, container.clientWidth / Math.max(1, container.clientHeight));
-    const width = Math.max(6, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
-    const recording = simulateThrow(options.values, width, Math.random, options.gesture);
-    const centered = centeredDice(options.values, camera.quaternion);
+    const physical = physicalDice(options.values, options.sides, options.keptIndices ?? [options.kept]);
+    const values = physical.map(d => d.value), sides = physical.map(d => d.sides);
+    const columns = Math.min(5, physical.length), rows = Math.ceil(physical.length / columns);
+    const width = Math.max(6, columns * 2.2 + .4, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
+    const recording = simulateThrow(values, width, Math.random, options.gesture, sides);
+    const centered = centeredDice(values, camera.quaternion, sides);
     const resting = recording.frames.at(-1)!;
     const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));
     const { depth } = recording;
@@ -198,9 +206,9 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     Object.assign(light.shadow.camera, { left: -11, right: 11, top: 6, bottom: -6 });
     light.shadow.bias = -.001; light.shadow.normalBias = .025; scene.add(light);
     const fill = new THREE.DirectionalLight('#84bbf6', 1.8); fill.position.set(5, 3, -4); scene.add(fill);
-    const texture = faceTexture(options.theme);
-    const dice = options.values.map((value, i) => {
-        const die = makeDie(options.theme, texture, value);
+    const texture = physical.some(d => d.sides === 20) ? faceTexture(options.theme) : undefined;
+    const dice = physical.map(({ value, sides, percentile }, i) => {
+        const die = sides === 20 ? makeDie(options.theme, texture!, value) : makePolyhedralDie(options.theme, sides, value, percentile);
         die.group.position.copy(recording.frames[0].positions[i]);
         die.group.quaternion.copy(recording.frames[0].rotations[i]).multiply(recording.orientations[i]);
         scene.add(die.group); return die;
@@ -210,7 +218,9 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const resize = () => {
         const w = container.clientWidth, h = container.clientHeight;
         if (!w || !h) return; // Minimized trays keep their settled canvas and camera.
-        const halfHeight = Math.max(2.8, (width + 1) / (w / h) / 2);
+        const halfHeight = Math.max(2.8, (width + 1) / (w / h) / 2,
+            physical.length > 2 ? columns * 2.2 * DICE_REVEAL_SCALE / (w / h) / 2 + .3 : 0,
+            rows * 2.2 * DICE_REVEAL_SCALE / 2 + .3);
         Object.assign(camera, { left: -halfHeight * w / h, right: halfHeight * w / h, top: halfHeight, bottom: -halfHeight, near: .1, far: 50 });
         camera.updateProjectionMatrix(); renderer.setSize(w, h); renderer.render(scene, camera);
     };
@@ -243,7 +253,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
                     die.position.copy(resting.positions[i]).lerp(centered.positions[i], eased);
                     die.quaternion.copy(restingRotations[i]).slerp(centered.rotations[i], eased);
                     die.scale.setScalar(1 + (DICE_REVEAL_SCALE - 1) * eased);
-                    const kept = i === options.kept;
+                    const kept = physical[i].kept;
                     material.color.setScalar(1 - (kept ? .25 : .6) * eased);
                     highlight.color.setScalar(1 - (kept ? 0 : .6) * eased);
                     highlight.emissiveIntensity = kept ? .65 * eased : 0;

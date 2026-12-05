@@ -7,7 +7,7 @@ const snapshots = new Map<string, string>();
 
 export function diceSnapshotKey(roll: DiceRoll): string {
     const { color, background } = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
-    return `${color}:${background}:${roll.values.join(',')}:${roll.kept}`;
+    return `${color}:${background}:${roll.values.join(',')}:${(roll.sides ?? roll.values.map(() => 20)).join(',')}:${(roll.keptIndices ?? [roll.kept]).join(',')}`;
 }
 
 export function diceSnapshot(roll: DiceRoll): string | undefined {

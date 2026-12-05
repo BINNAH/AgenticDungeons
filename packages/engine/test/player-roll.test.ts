@@ -63,7 +63,11 @@ it('waits before attack and damage dice, then resolves both from the same click'
     gate.release(); await attack;
     expect(state.enemies[0].hp).toBeLessThan(50);
     expect(gate.onPlayerRoll).toHaveBeenCalledOnce();
-    expect(collector.events.some(e => e.type === 'damage')).toBe(true);
+    expect(collector.events.find(e => e.type === 'damage')).toMatchObject({
+        amount: 21, subRolls: [{ natural: 8, modifier: 0, total: 8, formula: '1d8' }],
+    });
+    // The animation receives the original die, without drawing an extra result or hiding it on a crit.
+    expect(gate.random).toHaveBeenCalledTimes(2);
     db.close();
 });
 
