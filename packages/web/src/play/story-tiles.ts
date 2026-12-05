@@ -1,4 +1,5 @@
 import type { Item } from './transcript';
+import { itemIconKind, type ItemIconKind } from '../lib/item-icons';
 
 export type ToolItem = Extract<Item, { kind: 'tool' }>;
 export const DISPOSITIONS = ['hostile', 'unfriendly', 'neutral', 'friendly', 'allied'] as const;
@@ -15,6 +16,8 @@ const LABELS: Record<string, string> = {
 };
 
 export interface StoryTileModel {
+    category?: string;
+    itemIcon?: ItemIconKind;
     title: string;
     subtitle: string;
     context?: string;
@@ -54,6 +57,16 @@ export function storyTile(item: ToolItem): StoryTileModel {
     };
     if (item.isError) return { ...fallback, title: `${label} · failed` };
 
+    if (item.name === 'take_item') {
+        const taken = /^(.+?) takes (.+)\.$/.exec(first);
+        if (taken) {
+            // Parenthetical origin/flavor stays in the expanded result. Quantities and
+            // mixed gold + item pickups remain visible in the compact heading.
+            const loot = taken[2].split(' (', 1)[0];
+            return { category: 'Loot acquired', title: loot.replace(/(\d)gp\b/g, '$1 gp'),
+                subtitle: `Picked up by ${taken[1]}`, itemIcon: itemIconKind(loot), tone: 'warm' };
+        }
+    }
     if (item.name === 'set_npc_disposition') {
         const states = DISPOSITIONS.join('|');
         const shift = new RegExp(`^(.+?)'s disposition shifts: \\*\\*(${states}) → (${states})\\*\\*`).exec(result);
@@ -62,23 +75,23 @@ export function storyTile(item: ToolItem): StoryTileModel {
             const name = (shift ?? same)![1];
             const before = (shift?.[2] ?? same![2]) as Disposition;
             const after = (shift?.[3] ?? same![2]) as Disposition;
-            return { title: name, subtitle: after, portrait: name, disposition: { before, after },
+            return { category: label, title: name, subtitle: after, portrait: name, disposition: { before, after },
                 tone: DISPOSITIONS.indexOf(after) < 2 ? 'danger' : DISPOSITIONS.indexOf(after) > 2 ? 'good' : 'neutral' };
         }
     }
     if (item.name === 'scene_note') {
         const note = /Noted #(\d+) \((everywhere|here, at [^)]+)\): ([\s\S]+)/.exec(result);
-        if (note) return { title: short(plain(note[3]).split(/[;.!?](?:\s|$)/, 1)[0]), subtitle: 'Fact recorded',
+        if (note) return { category: label, title: short(plain(note[3]).split(/[;.!?](?:\s|$)/, 1)[0]), subtitle: 'Fact recorded',
             context: note[2] === 'everywhere' ? 'Everywhere' : note[2].slice('here, at '.length), tone: 'warm' };
         if (/^Removed #[\d, #]+\.$/.test(result.trim())) return { title: 'Scene updated', subtitle: 'Fact cleared', tone: 'neutral' };
     }
     if (item.name === 'award_xp' && result.startsWith('Awarded **')) {
         const xp = /\*\*\+(\d+) XP( each)?\*\*/.exec(result);
-        if (xp) return { title: `+${xp[1]} XP${xp[2] ?? ''}`, subtitle: who ?? 'Party experience', portrait: who, tone: 'warm' };
+        if (xp) return { category: label, title: `+${xp[1]} XP${xp[2] ?? ''}`, subtitle: who ?? 'Party experience', portrait: who, tone: 'warm' };
     }
     if (item.name === 'update_quest') {
         const quest = /^Quest (accepted|completed|failed): \*\*(.+?)\*\*/.exec(result);
-        if (quest) return { title: quest[2], subtitle: `Quest ${quest[1]}`, tone: quest[1] === 'failed' ? 'danger' : 'warm' };
+        if (quest) return { category: label, title: quest[2], subtitle: `Quest ${quest[1]}`, tone: quest[1] === 'failed' ? 'danger' : 'warm' };
     }
     if (/^(can't|cannot|not your turn|you can't|no |not added:)|\b(not found|doesn't have|could not|can't|cannot)\b/i.test(first)) {
         return { ...fallback, tone: 'warning' };

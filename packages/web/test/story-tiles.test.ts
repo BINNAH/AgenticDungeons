@@ -6,6 +6,42 @@ function tool(name: string, result: string | null, args: unknown = {}): ToolItem
     return { kind: 'tool', key: name, name, result, args, isError: false, events: [], live: false, timestamp: 1 };
 }
 
+it('heads loot with the awarded item and its icon, not the requested item or flavor text', () => {
+    const result = 'Aria takes Dagger (A dented iron dagger lying by the well, dropped in the last raid).\n1 item of loot remains here.';
+    const args = { character_name: 'Bram', item: 'potion' };
+    const model = storyTile(tool('take_item', result, args));
+    expect(model).toMatchObject({ category: 'Loot acquired', title: 'Dagger', subtitle: 'Picked up by Aria', itemIcon: 'dagger', tone: 'warm' });
+    const [saved] = fromTranscript([{ kind: 'tool', name: 'take_item', result, args, isError: false, timestamp: 1 }]);
+    expect(storyTile(saved as ToolItem)).toEqual(model);
+    expect(storyTile(tool('take_item', 'Aria takes +25gp (Locked chest containing coins and a Potion of Healing).\nNothing else to take here.')))
+        .toMatchObject({ title: '+25 gp', itemIcon: 'coins' });
+});
+
+it.each([
+    ['Aria takes +5gp (A small coin purse spilled near the smithy).', '+5 gp', 'coins'],
+    ['Aria takes 3× Dagger.', '3× Dagger', 'dagger'],
+    ['Aria takes +25gp, Potion of Healing (A hidden cache).', '+25 gp, Potion of Healing', 'potion'],
+    ['Aria takes Potion of Healing (Potion of Healing (2d4+2 HP)).', 'Potion of Healing', 'potion'],
+    ['Aria takes Longbow.', 'Longbow', 'bow'],
+    ['Aria takes Shield.', 'Shield', 'shield'],
+    ['Aria takes Silver Signet Ring.', 'Silver Signet Ring', 'ring'],
+    ['Aria takes Mysterious Keepsake.', 'Mysterious Keepsake', 'loot'],
+    ['Aria takes Keynote of the Well.', 'Keynote of the Well', 'loot'],
+])('preserves quantities and identifies loot in %s', (result, title, itemIcon) => {
+    expect(storyTile(tool('take_item', result))).toMatchObject({ title, itemIcon, tone: 'warm' });
+});
+
+it('does not show acquired loot for pending, refused, unknown or failed results', () => {
+    for (const result of [null, 'Everything here has already been taken.', '"Dagger" isn\'t in the loot here. Available:\n- Potion of Healing', 'Character "Aria" not found.', 'An unfamiliar result.']) {
+        const model = storyTile(tool('take_item', result, { item: 'dagger' }));
+        expect(model.title).toBe('Loot');
+        expect(model.itemIcon).toBeUndefined();
+        expect(model.category).toBeUndefined();
+    }
+    expect(storyTile({ ...tool('take_item', 'Aria takes Dagger.'), isError: true }))
+        .toMatchObject({ title: 'Loot · failed', tone: 'danger' });
+});
+
 it('shows the recorded attitude rather than the requested one, including unchanged attitudes', () => {
     const changed = storyTile(tool('set_npc_disposition', "Elder Maren's disposition shifts: **neutral → unfriendly**. Reason: \"Broken promise\".", { npc: 'Maren', disposition: 'allied' }));
     expect(changed).toMatchObject({ title: 'Elder Maren', portrait: 'Elder Maren', disposition: { before: 'neutral', after: 'unfriendly' }, tone: 'danger' });

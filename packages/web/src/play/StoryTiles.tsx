@@ -3,13 +3,16 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { IconAlert, IconBook, IconChevronDown, IconDice, IconHeart, IconNote, IconPin, IconScroll, IconShield, IconSparkle, IconSword, IconUser } from '../components/icons';
 import { Spinner } from '../components/ui';
+import { ItemIcon } from '../components/ItemIcon';
+import type { ItemIconKind } from '../lib/item-icons';
 import { useCast } from './cast';
 import { DISPOSITIONS, readableToolResult, storyTile, type ToolItem } from './story-tiles';
 import './story-tiles.css';
 
-function TileIcon({ item, mood }: { item: ToolItem; mood?: string }) {
+function TileIcon({ item, mood, itemIcon }: { item: ToolItem; mood?: string; itemIcon?: ItemIconKind }) {
     if (item.result === null) return <Spinner size={22} />;
     if (item.isError) return <IconAlert size={25} />;
+    if (itemIcon) return <ItemIcon kind={itemIcon} />;
     if (mood) return <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
         <circle cx="12" cy="12" r="9" /><path d="M8 9h.01M16 9h.01" strokeWidth="3" />
         <path d={mood === 'hostile' || mood === 'unfriendly' ? 'M8 17q4-5 8 0' : mood === 'neutral' ? 'M8 16h8' : 'M8 14q4 5 8 0'} />
@@ -17,7 +20,7 @@ function TileIcon({ item, mood }: { item: ToolItem; mood?: string }) {
     const Icon = item.name === 'set_npc_disposition' ? IconUser
         : ['award_xp', 'level_up'].includes(item.name) ? IconSparkle
         : item.name === 'update_quest' ? IconScroll
-        : ['equip_item', 'take_item', 'give_item', 'drop_item', 'trade_with_npc'].includes(item.name) ? IconShield
+        : ['equip_item', 'give_item', 'drop_item', 'trade_with_npc'].includes(item.name) ? IconShield
         : ['rest', 'stabilize', 'use_consumable'].includes(item.name) ? IconHeart
         : item.name === 'read_character' ? IconBook
         : ['unit_action', 'use_feature', 'start_combat'].includes(item.name) ? IconSword
@@ -42,10 +45,11 @@ export const StoryTiles = memo(function StoryTiles({ items }: { items: ToolItem[
                         <button key={item.key} type="button" className={`story-tile story-tone-${model.tone}`}
                             id={`${id}-tile-${index}`} aria-expanded={open} aria-controls={`${id}-details`}
                             disabled={model.pending} onClick={() => setExpanded(open ? null : item.key)}>
-                            <span className="story-tile-emblem" aria-hidden="true">
-                                {portrait ? <img src={portrait} alt="" draggable={false} /> : <TileIcon item={item} mood={change?.after} />}
+                            <span className={`story-tile-emblem${model.itemIcon ? ' story-tile-item' : ''}`} aria-hidden="true">
+                                {portrait ? <img src={portrait} alt="" draggable={false} /> : <TileIcon item={item} mood={change?.after} itemIcon={model.itemIcon} />}
                             </span>
                             <span className="story-tile-copy">
+                                {model.category && <span className="story-tile-category">{model.category}</span>}
                                 <span className="story-tile-title">{model.title}</span>
                                 <span className="story-tile-outcome">
                                     {change && change.before !== change.after && <><span>{change.before}</span><span aria-hidden="true">→</span><span className="sr-only">to</span></>}
