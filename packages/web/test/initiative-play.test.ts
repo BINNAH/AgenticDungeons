@@ -150,7 +150,7 @@ it('holds skill-check narration until the tray finishes for our own character an
     expect(mocks.send).not.toHaveBeenCalled();
 });
 
-it('queues ally and other-player checks in order and holds narration until their inline dice settle', () => {
+it('queues ally checks, other-player checks, and DM rolls in order until their inline dice settle', () => {
     seatParty();
     // AI ally skill check
     mocks.receive({ type: 'tool_start', id: 'ally-check', name: 'skill_check', args: { character_name: 'Bram', skill: 'perception' } });
@@ -164,7 +164,7 @@ it('queues ally and other-player checks in order and holds narration until their
     });
     // DM roll_dice
     mocks.receive({ type: 'tool_end', id: 'dm-roll', name: 'roll_dice', result: 'Rolling for: Random encounter\nRoll: 1d20\n  1d20: [12] = 12\nTotal: 12', isError: false });
-    expect(useAnimations.getState().queue).toEqual(['ally-check', 'other-check', 'ally-save']);
+    expect(useAnimations.getState().queue).toEqual(['ally-check', 'other-check', 'ally-save', 'dm-roll']);
     expect(useDiceTray.getState().queue).toEqual([]);
     mocks.receive({ type: 'text_delta', delta: 'Everyone notices the hidden door.' });
     const items = usePlay.getState().items;
@@ -174,6 +174,8 @@ it('queues ally and other-player checks in order and holds narration until their
     expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(true);
     finishAnimation('other-check');
     finishAnimation('ally-save');
+    expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(true);
+    finishAnimation('dm-roll');
     expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(false);
     expect(mocks.send).not.toHaveBeenCalled();
 
@@ -190,10 +192,13 @@ it('shows checks immediately in Instant mode and does not animate failed or unre
     seatParty();
     useSettings.setState({ dice: 'off' });
     mocks.receive({ type: 'tool_end', id: 'instant', name: 'skill_check', result: checkResult, isError: false });
+    mocks.receive({ type: 'tool_end', id: 'instant-dm', name: 'roll_dice', result: 'Roll: 1d20\n  1d20: [12] = 12\nTotal: 12', isError: false });
     expect(useAnimations.getState().queue).toEqual([]);
     useSettings.setState({ dice: 'full' });
     mocks.receive({ type: 'tool_end', id: 'error', name: 'skill_check', result: checkResult, isError: true });
     mocks.receive({ type: 'tool_end', id: 'canceled', name: 'skill_check', result: 'Canceled', isError: false });
+    mocks.receive({ type: 'tool_end', id: 'error-dm', name: 'roll_dice', result: 'Roll: 1d20\n  1d20: [12] = 12\nTotal: 12', isError: true });
+    mocks.receive({ type: 'tool_end', id: 'invalid-dm', name: 'roll_dice', result: 'Canceled', isError: false });
     expect(useAnimations.getState().queue).toEqual([]);
 });
 

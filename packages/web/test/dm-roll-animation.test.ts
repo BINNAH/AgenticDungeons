@@ -1,0 +1,170 @@
+// @vitest-environment happy-dom
+import { act, createElement, Fragment, StrictMode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ServerMessage } from '../src/lib/types';
+import type { createDiceRenderer } from '../src/dice/renderer';
+
+type DiceRenderOptions = Parameters<typeof createDiceRenderer>[1];
+
+const mocks = vi.hoisted(() => ({
+    receive: (_message: ServerMessage) => {},
+    send: vi.fn(), renderer: vi.fn(), session: vi.fn(),
+}));
+vi.mock('../src/lib/socket', () => ({ socket: {
+    playerId: 'alice', send: mocks.send, join: vi.fn(), leave: vi.fn(),
+    subscribe: (listener: (message: ServerMessage) => void) => { mocks.receive = listener; },
+} }));
+vi.mock('../src/lib/api', () => ({ api: {
+    session: mocks.session,
+    campaign: async () => ({ campaign: { name: 'Campaign' }, characters: [], gameState: { combat: null, enemies: [] }, scene: null, tts: { enabled: false } }),
+} }));
+vi.mock('../src/audio/narration', async original => ({
+    ...await original<typeof import('../src/audio/narration')>(),
+    createBrowserPlayer: () => ({ play: vi.fn(), stop: vi.fn(), unlock: vi.fn() }),
+}));
+vi.mock('../src/dice/renderer', () => ({ createDiceRenderer: mocks.renderer, prepareDiceAssets: vi.fn() }));
+vi.mock('../src/store/app', () => ({
+    useApp: (select: (state: { status: { tts: { enabled: boolean } }; toast: () => void }) => unknown) =>
+        select({ status: { tts: { enabled: false } }, toast: () => {} }),
+}));
+
+import { DiceTray } from '../src/dice/DiceTray';
+import { useDiceTray } from '../src/dice/presentation';
+import { ToolCard } from '../src/play/items';
+import { holdIndex, isHeldBack } from '../src/play/transcript';
+import { useAnimations } from '../src/store/animation';
+import { usePlay } from '../src/store/play';
+import { useSettings } from '../src/store/settings';
+
+let root: Root;
+let container: HTMLDivElement;
+let serial = 0;
+let key: string;
+const result = 'Rolling for: Search party finds the camp\nRoll: 1d20\n  1d20: [1] = 1\nTotal: 1';
+
+function Transcript() {
+    const items = usePlay(s => s.items);
+    const queue = useAnimations(s => s.queue);
+    const hold = holdIndex(items, queue);
+    return createElement(Fragment, null, items.filter((_, index) => hold === -1 || index <= hold)
+        .map(item => item.kind === 'tool' ? createElement(ToolCard, { key: item.key, item }) : null));
+}
+
+async function mount(cards = true) {
+    await act(async () => {
+        root.render(createElement(StrictMode, null, createElement(DiceTray), cards && createElement(Transcript)));
+    });
+}
+
+async function receiveRoll() {
+    await act(async () => {
+        mocks.receive({ type: 'tool_start', id: key, name: 'roll_dice', args: { formula: '1d20' } });
+        mocks.receive({ type: 'tool_end', id: key, name: 'roll_dice', result, isError: false });
+        mocks.receive({ type: 'text_delta', delta: 'The camp remains hidden.' });
+        await vi.dynamicImportSettled();
+    });
+}
+
+const narrationHeld = () => {
+    const { items } = usePlay.getState();
+    return isHeldBack(items, useAnimations.getState().queue, items.at(-1)!.key);
+};
+const skipButton = () => container.querySelector<HTMLButtonElement>('[aria-label="Skip dice animation"]');
+
+beforeEach(async () => {
+    vi.useFakeTimers(); vi.clearAllMocks();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    key = `dm-animation-${++serial}`;
+    mocks.session.mockResolvedValue({ session: { campaign_id: 'camp' }, transcript: [], busy: false });
+    mocks.renderer.mockImplementation((host: HTMLElement, options: DiceRenderOptions) => {
+        const canvas = document.createElement('canvas');
+        host.appendChild(canvas);
+        return { dispose: () => canvas.remove(), finish: () => options.onLanded(), snapshot: () => 'data:image/png;base64,landed' };
+    });
+    useSettings.setState({ dice: 'full', voice: false, sfx: false });
+    await usePlay.getState().open('session');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+});
+
+afterEach(async () => {
+    await act(async () => root.unmount());
+    usePlay.getState().close();
+    container.remove();
+    vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+it.each(['full', 'quick'] as const)('animates a live DM roll inline in %s mode before revealing the result and narration', async mode => {
+    useSettings.setState({ dice: mode });
+    await mount();
+    await receiveRoll();
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+    const options = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
+    expect(options.values).toEqual([1]);
+    expect(options.duration).toBe(mode === 'quick' ? 650 : 1650);
+    expect(container.querySelector('canvas')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Rolling dice"]')).not.toBeNull();
+    expect(skipButton()).not.toBeNull();
+    expect(container.textContent).not.toContain('Natural 1');
+    expect(narrationHeld()).toBe(true);
+    expect(useDiceTray.getState().queue).toEqual([]);
+
+    await act(async () => { options.onLanded(); });
+    expect(container.querySelector('[aria-label="Rolled 1"]')).not.toBeNull();
+    expect(narrationHeld()).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'quick' ? 700 : 1250); });
+    expect(container.textContent).toContain('Natural 1');
+    expect(useAnimations.getState().queue).toEqual([]);
+    expect(narrationHeld()).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it('waits for the DM introduction before starting the throw and supports skipping it', async () => {
+    await mount();
+    await act(async () => { usePlay.setState({ dmReveal: { from: 0, key: null, speech: null, pendingTools: [key] } }); });
+    await receiveRoll();
+    expect(container.textContent).toContain('Waiting for narration');
+    expect(mocks.renderer).not.toHaveBeenCalled();
+    expect(narrationHeld()).toBe(true);
+    await act(async () => { usePlay.setState({ dmReveal: null }); await vi.dynamicImportSettled(); });
+    expect(skipButton()).not.toBeNull();
+    await act(async () => { skipButton()!.click(); });
+    expect(useAnimations.getState().queue).toEqual([]);
+    expect(container.textContent).toContain('Natural 1');
+    expect(narrationHeld()).toBe(false);
+});
+
+it.each(['instant', 'reduced motion'] as const)('shows DM results immediately with %s', async preference => {
+    if (preference === 'instant') useSettings.setState({ dice: 'off' });
+    else vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    await mount();
+    await receiveRoll();
+    expect(useAnimations.getState().queue).toEqual([]);
+    expect(skipButton()).toBeNull();
+    expect(container.textContent).toContain('Natural 1');
+    expect(narrationHeld()).toBe(false);
+});
+
+it('releases narration when the virtualized DM roll card is offscreen', async () => {
+    await mount(false);
+    await receiveRoll();
+    expect(narrationHeld()).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    expect(useAnimations.getState().queue).toEqual([]);
+    expect(narrationHeld()).toBe(false);
+});
+
+it('keeps historical DM rolls settled when the transcript is reloaded', async () => {
+    mocks.session.mockResolvedValue({ session: { campaign_id: 'camp' }, busy: false, transcript: [
+        { kind: 'tool', name: 'roll_dice', args: {}, result, isError: false, timestamp: 1 },
+    ] });
+    usePlay.getState().close();
+    await usePlay.getState().open('session');
+    await mount();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(useAnimations.getState().queue).toEqual([]);
+    expect(skipButton()).toBeNull();
+    expect(container.textContent).toContain('Natural 1');
+});

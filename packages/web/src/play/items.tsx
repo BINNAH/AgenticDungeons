@@ -576,9 +576,10 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
 }
 
 function FreeRoll({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+    const holding = useAnimations(s => s.queue.includes(item.key));
     const roll = freeRoll(item.result, item.args, item.diceAppearance);
     if (!roll) return <GenericTool item={item} />;
-    return <DiceRollCard roll={roll} />;
+    return <DiceRollCard roll={roll} holding={holding} toolCallId={item.key} />;
 }
 
 function SavingThrowCard({ item, holding }: { item: Extract<Item, { kind: 'tool' }>; holding: boolean }) {

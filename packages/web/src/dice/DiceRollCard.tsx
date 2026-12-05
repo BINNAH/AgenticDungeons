@@ -17,9 +17,9 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
     const inline = usePlay(s => {
         const item = s.items.find(item => item.key === toolCallId);
         return item?.kind === 'tool'
-            && ((item.name === 'skill_check' && !item.events.some(e => e.type !== 'text'))
+            && (item.name === 'roll_dice' || ((item.name === 'skill_check' && !item.events.some(e => e.type !== 'text'))
                 || (item.name === 'saving_throw' && !s.gameState?.combat?.active))
-            && !isMyCharacterName(roll.who, s.party, s.players);
+                && !isMyCharacterName(roll.who, s.party, s.players));
     });
     const narrationPending = usePlay(s => !!toolCallId && !!s.dmReveal?.pendingTools?.includes(toolCallId));
     const first = useAnimations(s => !!toolCallId && s.queue[0] === toolCallId);

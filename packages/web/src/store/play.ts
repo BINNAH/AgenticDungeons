@@ -12,7 +12,7 @@ import { createBrowserPlayer, Narration, type NarrationState } from '../audio/na
 import { TurnNarration, type PlayerPreface } from '../audio/turn-narration';
 import { playSfx, unlockSfx } from '../audio/sfx';
 import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
-import { saveRoll, skillRoll } from '../dice/rolls';
+import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
@@ -531,14 +531,16 @@ export const usePlay = create<PlayState>((set, get) => {
                 });
                 return;
             case 'tool_end': {
-                // All character checks share the reveal queue, so narration cannot
-                // spoil an ally's or another player's inline dice animation.
+                // Character checks and DM rolls share the reveal queue, so narration
+                // cannot spoil their inline dice animation.
                 const diceActive = useSettings.getState().dice !== 'off' && !reducedDiceMotion();
                 const hasCombat = !!msg.events?.some(e => e.type !== 'text');
                 const inCombat = !!state.gameState?.combat?.active;
                 let shouldAnimate = false;
                 if (!msg.isError && diceActive) {
-                    if (msg.name === 'skill_check' && !hasCombat) {
+                    if (msg.name === 'roll_dice') {
+                        shouldAnimate = !!freeRoll(msg.result);
+                    } else if (msg.name === 'skill_check' && !hasCombat) {
                         const roll = skillRoll(msg.result);
                         shouldAnimate = !!roll;
                     } else if (msg.name === 'saving_throw' && !inCombat) {
