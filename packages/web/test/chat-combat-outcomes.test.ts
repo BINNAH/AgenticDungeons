@@ -5,7 +5,7 @@ import type { Encounter } from '../src/play/encounters';
 import { ToolCard } from '../src/play/items';
 import type { Item } from '../src/play/transcript';
 
-it('renders plain outcome lines in chat with no expandable combat log, arithmetic, or voice button', () => {
+it('renders combat cards with roll summaries and keeps detailed arithmetic collapsed', () => {
     const item: Extract<Item, { kind: 'tool' }> = {
         kind: 'tool', key: 'attack', name: 'unit_action', args: {}, result: 'hit', isError: false, live: false, timestamp: 1,
         events: [
@@ -15,9 +15,10 @@ it('renders plain outcome lines in chat with no expandable combat log, arithmeti
     };
     const html = renderToStaticMarkup(createElement(ToolCard, { item }));
     expect(html).toContain('Combat outcomes');
-    expect(html).toContain('Aria</strong>');
-    expect(html).toContain('hits Wolf for 4 damage!');
-    expect(html).not.toMatch(/<details|<summary|Actions &amp; outcomes|vs AC|1d6|7\/11|Read combat outcomes aloud/);
+    expect(html).toContain('Aria → Wolf');
+    expect(html).toContain('4 damage · 20 vs AC 13');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toMatch(/Actions &amp; outcomes|1d6|7\/11|Read combat outcomes aloud/);
 });
 
 it('renders a Replay battle button on the closing combat log when an encounter replay is attached', () => {
@@ -38,7 +39,8 @@ it('renders a Replay battle button on the closing combat log when an encounter r
         battleAction: { kind: 'replay', encounter, onOpen: vi.fn() },
         battleControlsId: 'battle-stage',
     }));
-    expect(html).toContain('Victory! All enemies are defeated.');
+    expect(html).toContain('Victory');
+    expect(html).toContain('+50 XP');
     expect(html).toContain('Replay battle');
     expect(html).toContain('aria-label="Replay battle (victory)"');
     expect(html).toContain('aria-controls="battle-stage"');
@@ -53,7 +55,7 @@ it('renders a View battle button for an active live fight', () => {
         item,
         battleAction: { kind: 'live', onOpen: vi.fn() },
     }));
-    expect(html).toContain('Combat begins!');
+    expect(html).toContain('Combat begins');
     expect(html).toContain('View battle');
     expect(html).toContain('aria-label="View live battle"');
 });

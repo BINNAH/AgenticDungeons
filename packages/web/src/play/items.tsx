@@ -9,7 +9,7 @@ import type { ActiveSpeech } from '../audio/narration';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChat, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop, IconSword } from '../components/icons';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop, IconSword } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { socket } from '../lib/socket';
@@ -25,6 +25,8 @@ import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
 import { StoryTiles } from './StoryTiles';
+import { CombatOutcomeTiles } from './CombatOutcomeTiles';
+import { combatStoryTiles } from './combat-story-tiles';
 import { isStoryTile } from './story-tiles';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
@@ -721,7 +723,7 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
         return <SavingThrowCard item={item} holding={animating} />;
     }
     if (!item.isError && item.result !== null && item.events.some(e => e.type !== 'text')) {
-        const outcomes = combatOutcomes(item.events);
+        const tiles = combatStoryTiles(item.events);
         const actionLabel = battleAction?.kind === 'replay' ? 'Replay battle' : 'View battle';
         const actionAriaLabel = battleAction?.kind === 'replay'
             ? `Replay battle (${battleAction.encounter.outcome.reason === 'victory' ? 'victory' : 'defeat'})`
@@ -739,17 +741,9 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
                             </button>
                         )}
                     </div>
-                ) : outcomes.length > 0 && (
-                    <div className="border-l-2 border-gold/30 pl-3 py-1">
-                        <ol aria-label="Combat outcomes" className="min-w-0 space-y-1.5">
-                            {outcomes.map(line => <li key={line.key} className={cx('chat-combat-outcome flex items-start gap-2 text-[15px] leading-relaxed break-words',
-                                line.tone === 'miss' ? 'text-dim' : line.tone === 'heal' ? 'text-emerald-200' : line.tone === 'danger' ? 'text-red-200' : line.tone === 'milestone' ? 'text-gold' : line.tone === 'speech' ? 'text-sky-200' : 'text-ink')}>
-                                {line.tone === 'speech'
-                                    ? <IconChat size={13} className="shrink-0 mt-1.5 opacity-70" />
-                                    : <IconSword size={13} className="shrink-0 mt-1.5 opacity-60" />}
-                                <span>{line.actor && <><strong className="font-semibold">{line.actor}</strong>{' '}</>}{line.text}</span>
-                            </li>)}
-                        </ol>
+                ) : tiles.length > 0 && (
+                    <div>
+                        <CombatOutcomeTiles tiles={tiles} toolKey={item.key} />
                         {battleAction && (
                             <button type="button" className="combat-replay-button mt-2.5" onClick={battleAction.onOpen}
                                 aria-controls={battleControlsId} aria-label={actionAriaLabel}>

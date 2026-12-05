@@ -1,5 +1,6 @@
 import type { Item } from './transcript';
 import { itemIconKind, type ItemIconKind } from '../lib/item-icons';
+import { actionStoryTile } from './action-story-tiles';
 
 export type ToolItem = Extract<Item, { kind: 'tool' }>;
 export const DISPOSITIONS = ['hostile', 'unfriendly', 'neutral', 'friendly', 'allied'] as const;
@@ -13,6 +14,7 @@ const LABELS: Record<string, string> = {
     level_up: 'Level up', trade_with_npc: 'Trade', set_npc_disposition: 'NPC attitude',
     spawn_enemies: 'Enemies appear', load_encounter: 'Encounter', scene_note: 'Scene note',
     update_quest: 'Quest', roll_dice: 'Roll', generate_image: 'Image',
+    set_condition: 'Condition', prepare_spells: 'Spell preparation',
 };
 
 export interface StoryTileModel {
@@ -22,9 +24,12 @@ export interface StoryTileModel {
     subtitle: string;
     context?: string;
     portrait?: string;
+    targetPortrait?: string;
     tone: 'neutral' | 'warm' | 'danger' | 'good' | 'warning';
     disposition?: { before: Disposition; after: Disposition };
     pending?: boolean;
+    /** The entire confirmed result is already represented by the card. */
+    summaryOnly?: boolean;
 }
 
 export function readableToolResult(result: string): string {
@@ -54,9 +59,12 @@ export function storyTile(item: ToolItem): StoryTileModel {
     const firstLine = (result.split('\n').find(line => line.trim()) ?? '').trim();
     const first = plain(firstLine);
     const fallback: StoryTileModel = {
-        title: label, subtitle: short(first || 'View details'), tone: item.isError ? 'danger' : 'neutral',
+        title: label, subtitle: short(first || 'Completed'), tone: item.isError ? 'danger' : 'neutral',
     };
     if (item.isError) return { ...fallback, title: `${label} · failed` };
+
+    const action = actionStoryTile(item.name, result);
+    if (action) return action;
 
     if (item.name === 'read_character') {
         const sheet = /^# ([^\r\n]+)\r?\n(Level \d+[^\r\n]*)/.exec(result.trim());
@@ -115,10 +123,19 @@ export function storyTile(item: ToolItem): StoryTileModel {
         const quest = /^Quest (accepted|completed|failed): \*\*(.+?)\*\*/.exec(result);
         if (quest) return { category: label, title: quest[2], subtitle: `Quest ${quest[1]}`, tone: quest[1] === 'failed' ? 'danger' : 'warm' };
     }
-    if (/^(can't|cannot|not your turn|you can't|no |not added:)|\b(not found|doesn't have|could not|can't|cannot)\b/i.test(first)) {
+    if (/^(can't|cannot|not your turn|you can't|no |not added:|unknown |specify |unequip what)|\b(not found|doesn't have|could not|can't|cannot|nothing happened|nothing changed|refuses to)\b/i.test(first)) {
         return { ...fallback, tone: 'warning' };
     }
     return fallback;
+}
+
+/** Tool arguments alone don't justify an expander; the result must add information. */
+export function storyTileHasDetails(item: ToolItem, model = storyTile(item)): boolean {
+    const result = readableToolResult(item.result ?? '').trim();
+    if (!result || model.pending || model.summaryOnly) return false;
+    const normalize = (text: string) => plain(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const visible = [model.category, model.title, model.subtitle, model.context].filter(Boolean).join(' ');
+    return !normalize(visible).includes(normalize(result));
 }
 
 /** Dice, battles, scenery and enemy artwork retain their own full-width presentation. */
