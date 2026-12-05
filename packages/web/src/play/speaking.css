@@ -24,7 +24,8 @@
 }
 
 /* Global stage-light: softly step back silent messages and inactive DM blocks while someone is speaking. */
-.play-story:has(.speech-active, .speech-narration-active) .transcript-item:not(:has(.speech-active, .speech-narration-active)),
+/* New artwork and settled dice keep their own five-second spotlight. */
+.play-story:has(.speech-active, .speech-narration-active) .transcript-item:not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
 .group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not(:has(.speech-active, .speech-narration-active)),
 .group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > :is(.dm-header, .dm-thinking-body) {
     opacity: 0.6;

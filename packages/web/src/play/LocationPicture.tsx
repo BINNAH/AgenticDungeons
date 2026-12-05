@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Lightbox } from '../components/sheet/Portraits';
 import { cx } from '../components/ui';
+import { useEventHighlight } from './use-event-highlight';
 
 export function LocationPicture({ name, url, className }: { name: string; url: string; className?: string }) {
     const [open, setOpen] = useState(false);
@@ -22,8 +23,10 @@ export function LocationPicture({ name, url, className }: { name: string; url: s
 
 function FadeIn({ src, alt }: { src: string; alt: string }) {
     const [loaded, setLoaded] = useState(false);
+    const recent = useEventHighlight(loaded, src);
     return (
         <img src={src} alt={alt} onLoad={() => setLoaded(true)} draggable={false}
+            data-event-highlight={recent || undefined}
             className={cx('w-full h-full object-cover transition-opacity duration-700', loaded ? 'opacity-100' : 'opacity-0')} />
     );
 }

@@ -1,6 +1,7 @@
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { PlayerRollPrompt } from '../lib/types';
 import { socket } from '../lib/socket';
+import { useEventHighlight } from '../play/use-event-highlight';
 import { CheckTarget } from './CheckTarget';
 import { DiceResult } from './DiceResult';
 import type { DiceRoll } from './rolls';
@@ -16,9 +17,11 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
         : null);
     const handingOff = useDiceTray(s => !!presentation && s.handoffId === presentation.id);
     const compact = holding || (!!presentation && !handingOff);
+    const recent = useEventHighlight(!compact && !handingOff, toolCallId);
     // Lay out the real result before flight, then crossfade in place. A second
     // height animation would make the tray collapse to the placeholder first.
-    return <div className={`dice-roll-slot${handingOff ? ' is-handoff' : ''}`} data-dice-roll={toolCallId} aria-hidden={handingOff || undefined}>
+    return <div className={`dice-roll-slot${handingOff ? ' is-handoff' : ''}`} data-dice-roll={toolCallId}
+        data-event-highlight={recent || undefined} aria-hidden={handingOff || undefined}>
         {compact ? <RollStatus name={roll.who} label={roll.label}
             reason={roll.reason}
             status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
