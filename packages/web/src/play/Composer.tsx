@@ -15,6 +15,7 @@ import { useSettings } from '../store/settings';
 import { socket } from '../lib/socket';
 import { chatDraft, type ChatMode } from './table-chat';
 import { DraftPresence, presenceText } from './presence';
+import { NarrationControl } from './NarrationControl';
 
 /** Shown when you're at the table but not as your character. */
 export function SeatBar() {
@@ -273,6 +274,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                                 <IconStop size={15} />
                             </button>
                         )}
+                        <NarrationControl />
                         <button type="button" onClick={send} disabled={!draft.text || dictation.active} aria-label={ooc ? 'Send to table' : 'Send to DM'} title={ooc ? 'Send to players only' : busy ? 'Send to DM (queued after the current reply)' : 'Send to DM'}
                             className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 disabled:opacity-30 transition-colors">
                             <IconSend size={16} />

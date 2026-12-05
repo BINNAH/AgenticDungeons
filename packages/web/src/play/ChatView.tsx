@@ -20,7 +20,6 @@ import { DmMessage, Notice, PlayerLine, StartLocationCard, TableChatLine, ToolCa
 import { withTableChat } from './table-chat';
 import { holdIndex, splitThink, type Item } from './transcript';
 import { revealDmItems } from './dm-reveal';
-import { NarrationControl } from './NarrationControl';
 import { MinimizedInitiativeRoll } from './PlayerRoll';
 import './session-intro.css';
 
@@ -252,12 +251,11 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
                 </div>}
                 components={{ Header, Footer }}
             />
-            <NarrationControl />
             {!following && (
                 <button
                     type="button"
                     onClick={() => { restick(); toBottom('smooth'); }}
-                    className={`transcript-latest absolute ${dmReveal ? 'bottom-16' : 'bottom-3'} left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised`}
+                    className="transcript-latest absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised"
                 >
                     <IconChevronDown size={14} /> Latest
                 </button>

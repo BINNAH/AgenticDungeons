@@ -26,6 +26,7 @@ export const IconX = make(<><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y
 export const IconTrash = make(<><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></>);
 export const IconEdit = make(<><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></>);
 export const IconPlay = make(<polygon points="6 4 20 12 6 20 6 4" />);
+export const IconSkipForward = make(<><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="4" x2="19" y2="20" /></>);
 export const IconStop = make(<rect x="6" y="6" width="12" height="12" rx="1.5" />);
 export const IconMic = make(<><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" /></>);
 export const IconSend = make(<><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>);

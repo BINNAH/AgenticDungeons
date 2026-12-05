@@ -218,7 +218,7 @@ it.each(['skip', 'mute', 'disabled', 'synthesis failure', 'playback failure', 'r
 it('reveals audible chunks in order, preserving Markdown and hiding later NPC beats and narration', () => {
     start();
     expect(html()).toBe('');
-    expect(renderToStaticMarkup(createElement(NarrationControl))).toContain('Skip · Show all');
+    expect(renderToStaticMarkup(createElement(NarrationControl))).toContain('aria-label="Skip narration and show all"');
     clip(0, 'The old gate leads to safety.');
     expect(html()).toBe(''); // A URL arriving is not the same as hearing it.
     mocks.clips[0].start();

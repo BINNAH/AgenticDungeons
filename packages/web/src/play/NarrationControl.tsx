@@ -1,21 +1,19 @@
-import { IconChevronRight, IconVolume } from '../components/icons';
-import { useNarration, usePlay } from '../store/play';
+import { IconSkipForward } from '../components/icons';
+import { usePlay } from '../store/play';
 
-/** Always reachable above the composer, even when the reader has scrolled up. */
+/** Compact skip action beside Send, available while narration holds back text. */
 export function NarrationControl() {
     const revealing = usePlay(s => !!s.dmReveal);
     const stop = usePlay(s => s.stopNarration);
-    const playing = useNarration(s => !!s.speech);
     if (!revealing) return null;
     return (
-        <div className="shrink-0 border-t border-line/60 bg-surface px-3 sm:px-5 py-2 flex items-center justify-between gap-3 text-xs">
-            <span className="flex items-center gap-2 text-dim" role="status">
-                <IconVolume size={14} /> {playing ? 'Following narration…' : 'Waiting for narration…'}
+        <button type="button" onClick={stop} aria-label="Skip narration and show all"
+            className="group relative w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-dim hover:text-ink hover:bg-surface2 transition-colors touch-manipulation focus-visible:outline-2 focus-visible:outline-accent">
+            <IconSkipForward size={20} />
+            <span aria-hidden="true"
+                className="pointer-events-none invisible absolute bottom-full right-0 z-20 mb-2 w-max max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-raised px-3 py-2 text-xs font-medium text-ink shadow-lg opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100 motion-reduce:transition-none">
+                Skip narration and show all
             </span>
-            <button type="button" onClick={stop} title="Stop narration and reveal the full response"
-                className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-ink bg-surface2 hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent">
-                Skip · Show all <IconChevronRight size={14} />
-            </button>
-        </div>
+        </button>
     );
 }
