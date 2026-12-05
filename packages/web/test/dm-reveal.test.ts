@@ -37,6 +37,13 @@ vi.mock('../src/store/play', async original => {
         useNarration: Object.assign((select: (state: ReturnType<typeof actual.useNarration.getState>) => unknown) => select(actual.useNarration.getState()), actual.useNarration),
     };
 });
+vi.mock('../src/store/animation', async original => {
+    const actual = await original<typeof import('../src/store/animation')>();
+    return { ...actual, useAnimations: Object.assign(
+        (select: (state: ReturnType<typeof actual.useAnimations.getState>) => unknown) => select(actual.useAnimations.getState()),
+        actual.useAnimations,
+    ) };
+});
 
 import { usePlay, setDictationActive } from '../src/store/play';
 import { useSettings } from '../src/store/settings';
@@ -45,7 +52,9 @@ import { DmMessage } from '../src/play/items';
 import { NarrationControl } from '../src/play/NarrationControl';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 import { BattlePanel, useBattlePresentation } from '../src/play/BattlePanel';
-import { enqueueAnimation, finishAnimation } from '../src/store/animation';
+import { enqueueAnimation, finishAnimation, useAnimations } from '../src/store/animation';
+import { DiceRollCard } from '../src/dice/DiceRollCard';
+import { skillRoll } from '../src/dice/rolls';
 import { dismissDice, finishDice, presentDice, resetDice, startDiceHandoff, useDiceTray } from '../src/dice/presentation';
 
 beforeEach(async () => {
@@ -141,12 +150,119 @@ it.each(['skip', 'mute', 'failure'] as const)('releases completed tiles after na
     expect(visibleToolKeys()).toEqual(['note']);
 });
 
-it('mounts animation owners even while preceding narration is still playing', () => {
+it('keeps combat animation owners mounted while preceding narration is still playing', () => {
     start('Before the roll.'); clip(0, 'Before the roll.'); mocks.clips[0].start();
-    mocks.receive({ type: 'tool_start', id: 'dice', name: 'skill_check', args: {}, narration: true });
-    mocks.receive({ type: 'tool_end', id: 'dice', name: 'skill_check', result: 'Success.', isError: false });
+    mocks.receive({ type: 'tool_start', id: 'dice', name: 'unit_action', args: {}, narration: true });
+    mocks.receive({ type: 'tool_end', id: 'dice', name: 'unit_action', result: 'Success.', isError: false });
     expect(visibleToolKeys()).toEqual([]);
     expect(visibleToolKeys(['dice'])).toEqual(['dice']);
+});
+
+it.each(['before', 'after'] as const)('waits for ally speech and DM setup with the roll cue delivered %s playback', async delivery => {
+    useSettings.setState({ dice: 'full', playerVoice: true });
+    const toolId = `ally-roll-${delivery}`;
+    const result = '**Bram** — persuasion check (DC 13)\nd20: 14 +1 = **15** vs DC 13\n**PASS**';
+    let emit!: (clip: NarrationClip) => void;
+    let finish!: () => void;
+    mocks.narratePlayer.mockImplementation((_campaign, _speech, onClip) => {
+        emit = onClip;
+        return new Promise<void>(resolve => { finish = resolve; });
+    });
+    mocks.receive({ type: 'player_message', messageId: 'turn', playerId: 'ally:bram', speaker: 'Bram', text: 'I ask for more gold.', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'turn', characterId: 'bram' } });
+    mocks.receive({ type: 'dm_start', turnId: 'turn', narration: true });
+    mocks.receive({ type: 'text_delta', delta: 'Bram, make a persuasion check.' });
+    mocks.receive({ type: 'tool_start', id: toolId, name: 'skill_check', args: {}, narration: true });
+    mocks.receive({ type: 'tool_end', id: toolId, name: 'skill_check', result, isError: false });
+    mocks.receive({ type: 'text_delta', delta: 'Maren agrees to pay more.' });
+    const diceHtml = () => renderToStaticMarkup(createElement(DiceRollCard, {
+        roll: skillRoll(result)!, holding: useAnimations.getState().queue.includes(toolId), toolCallId: toolId,
+    }));
+    const visible = () => visibleToolKeys(useAnimations.getState().queue);
+    clip(0, 'Bram, make a persuasion check.');
+    // Even a fully buffered result must wait for the dice, without blocking the setup gate.
+    clip(1, 'Maren agrees to pay more.', undefined, 1);
+    if (delivery === 'before') mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: toolId });
+    expect(useAnimations.getState().queue).toEqual([toolId]);
+    expect(visible()).toEqual([]);
+    expect(diceHtml()).toContain('Waiting for narration');
+    expect(diceHtml()).not.toContain('dice-tray-canvas');
+    await Promise.resolve();
+    emit({ index: 0, text: 'I ask for more gold.', url: 'ally-speech' });
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    mocks.clips[0].start();
+    expect(mocks.clips[0].url).toBe('ally-speech');
+    expect(visible()).toEqual([]);
+    mocks.clips[0].finish(); mocks.clips[1].start();
+    expect(mocks.clips[1].url).toBe('clip-turn-0');
+    expect(visible()).toEqual([]);
+    expect(diceHtml()).not.toContain('dice-tray-canvas');
+    mocks.clips[1].finish();
+    if (delivery === 'after') {
+        expect(visible()).toEqual([]);
+        mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: toolId });
+    }
+    expect(visible()).toEqual([toolId]);
+    expect(diceHtml()).toContain('Rolling d20');
+    expect(mocks.clips).toHaveLength(2);
+    expect(html()).not.toContain('Maren agrees');
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(visible()).toEqual([toolId]);
+    finishAnimation(toolId);
+    mocks.clips[2].start();
+    expect(mocks.clips[2].url).toBe('clip-turn-1');
+    expect(visible()).toEqual([toolId]); // Completing the roll must not hide its card again.
+    expect(diceHtml()).toContain('Success');
+    mocks.clips[2].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+    expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it('reaches consecutive automatic saves separately even when all their audio has arrived', () => {
+    useSettings.setState({ dice: 'full' });
+    start('Bram, make a dexterity save.');
+    const save = (id: string, target: string) => {
+        mocks.receive({ type: 'tool_start', id, name: 'saving_throw', args: {}, narration: true });
+        mocks.receive({ type: 'tool_end', id, name: 'saving_throw', result: 'Saved.', isError: false,
+            events: [{ type: 'save', target, ability: 'dex', roll: 14, modifier: 2, total: 16, dc: 13, saved: true }],
+        });
+    };
+    save('bram-save', 'Bram');
+    mocks.receive({ type: 'text_delta', delta: 'Now Cora, make a dexterity save.' });
+    save('cora-save', 'Cora');
+    mocks.receive({ type: 'text_delta', delta: 'Both avoid the trap.' });
+    clip(0, 'Bram, make a dexterity save.'); mocks.clips[0].start();
+    clip(1, 'Now Cora, make a dexterity save.', undefined, 1);
+    clip(2, 'Both avoid the trap.', undefined, 2);
+    for (const toolCallId of ['bram-save', 'cora-save']) mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId });
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual([]);
+    mocks.clips[0].finish();
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual(['bram-save']);
+    expect(usePlay.getState().dmReveal?.pendingTools).toEqual(['cora-save']);
+    finishAnimation('bram-save'); mocks.clips[1].start();
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual(['bram-save']);
+    mocks.clips[1].finish();
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual(['bram-save', 'cora-save']);
+    expect(mocks.clips).toHaveLength(2);
+    finishAnimation('cora-save'); mocks.clips[2].start(); mocks.clips[2].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+});
+
+it.each(['skip', 'mute', 'failure'] as const)('releases a queued ally roll when its setup narration ends by %s', mode => {
+    useSettings.setState({ dice: 'full' });
+    const toolId = `ally-release-${mode}`;
+    start('Bram, roll persuasion.');
+    mocks.receive({ type: 'tool_start', id: toolId, name: 'skill_check', args: {}, narration: true });
+    mocks.receive({ type: 'tool_end', id: toolId, name: 'skill_check', result: '**Bram** — persuasion check (DC 13)\nd20: 14 +1 = **15** vs DC 13\n**PASS**', isError: false });
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual([]);
+    if (mode === 'skip') usePlay.getState().stopNarration();
+    else if (mode === 'mute') useSettings.setState({ voice: false });
+    else mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual([toolId]);
+    expect(useAnimations.getState().queue).toEqual([toolId]);
+    finishAnimation(toolId);
 });
 
 it.each(['check', 'initiative'] as const)('resumes spoken results only after a %s collapses back into chat', kind => {

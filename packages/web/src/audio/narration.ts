@@ -98,6 +98,12 @@ export class Narration {
         return !this.playing && this.waiting.size === 0 && this.key === null;
     }
 
+    /** Includes buffered clips, so a pause between sentences is not a completed passage. */
+    hasPending(matches: (key: string | null) => boolean): boolean {
+        return (this.playing && matches(this.key))
+            || [...this.waiting.values()].some(clip => clip.url !== null && matches(clip.key));
+    }
+
     /** Begin a new run of clips, stopping whatever was playing. Pass the ticket to `push` and `end`. */
     start(opts: StartOptions = {}): number {
         this.drop();

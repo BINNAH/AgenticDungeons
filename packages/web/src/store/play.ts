@@ -37,25 +37,35 @@ const synthesizedTools = new Set<string>();
 function updateDmReveal(): void {
     const { dmReveal, items } = usePlay.getState();
     if (!dmReveal) return;
-    if (narration.idle && !liveNarration.pending) {
-        if (synthesisDone) {
+    let reveal = dmReveal;
+    if (!liveNarration.pending) {
+        if (narration.idle && synthesisDone) {
             usePlay.setState({ dmReveal: null });
             return;
         }
-        const reached = dmReveal.pendingTools?.filter(key => synthesizedTools.has(key)) ?? [];
+        // An automatic roll can finish on the server before its introduction is
+        // spoken. Its result audio may already be queued behind the dice, so wait
+        // only for speech BEFORE this tool, not for the entire audio queue to empty.
+        const reached = dmReveal.pendingTools?.filter(toolKey => {
+            if (!synthesisDone && !synthesizedTools.has(toolKey)) return false;
+            const at = items.findIndex(item => item.key === toolKey);
+            return at >= 0 && !narration.hasPending(key => {
+                const index = items.findIndex(item => item.key === key);
+                return index < at; // Unknown clips also wait; never skip a possible introduction.
+            });
+        }) ?? [];
         if (reached.length) {
             const throughTool = [...items].reverse().find(item => item.key === dmReveal.throughTool || reached.includes(item.key))?.key;
-            usePlay.setState({ dmReveal: {
-                ...dmReveal, key: null, speech: null, throughTool,
-                pendingTools: dmReveal.pendingTools?.filter(key => !synthesizedTools.has(key)),
-            } });
-            return;
+            reveal = { ...dmReveal, key: null, speech: null, throughTool,
+                pendingTools: dmReveal.pendingTools?.filter(key => !reached.includes(key)),
+            };
         }
     }
     const { key, speech } = narration.state;
     if (speech && items.some((item, index) => index >= dmReveal.from && item.kind === 'dm' && item.key === key)) {
-        usePlay.setState({ dmReveal: { ...dmReveal, key, speech } });
+        reveal = { ...reveal, key, speech };
     }
+    if (reveal !== dmReveal) usePlay.setState({ dmReveal: reveal });
 }
 const narration = new Narration({
     player: browserPlayer,

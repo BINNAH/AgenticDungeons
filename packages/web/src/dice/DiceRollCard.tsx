@@ -21,7 +21,9 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
                 || (item.name === 'saving_throw' && !s.gameState?.combat?.active))
             && !isMyCharacterName(roll.who, s.party, s.players);
     });
-    const active = useAnimations(s => !!toolCallId && s.queue[0] === toolCallId);
+    const narrationPending = usePlay(s => !!toolCallId && !!s.dmReveal?.pendingTools?.includes(toolCallId));
+    const first = useAnimations(s => !!toolCallId && s.queue[0] === toolCallId);
+    const active = first && !narrationPending;
     const presentation = useDiceTray(s => toolCallId
         ? s.queue.find(job => job.toolCallId === toolCallId) ?? (s.last?.toolCallId === toolCallId ? s.last : null)
         : null);
@@ -34,7 +36,7 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
         data-event-highlight={recent || undefined} aria-hidden={handingOff || undefined}>
         {compact ? <RollStatus name={roll.who} label={roll.label}
             reason={roll.reason}
-            status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
+            status={narrationPending ? 'Waiting for narration…' : holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
             appearance={roll.appearance} onOpen={presentation && !handingOff ? () => minimizeDice(false) : undefined} />
             : <RollCardResult roll={roll} animate={inline && holding && active}
                 onDone={() => { if (toolCallId) finishAnimation(toolCallId); }} />}

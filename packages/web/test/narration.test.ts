@@ -34,6 +34,24 @@ function setup() {
 }
 
 describe('Narration', () => {
+    it('distinguishes unfinished setup speech from result audio held behind dice', () => {
+        const p = fakePlayer();
+        const n = new Narration({ player: p.player, held: key => key === 'result' });
+        const ticket = n.start();
+        n.push(ticket, 0, 'ally', 'setup');
+        n.push(ticket, 1, 'dm', 'setup');
+        n.push(ticket, 2, 'result', 'result');
+        expect(n.hasPending(key => key === 'setup')).toBe(true);
+        p.finish();
+        expect(n.hasPending(key => key === 'setup')).toBe(true);
+        p.finish();
+        expect(n.idle).toBe(false);
+        expect(n.hasPending(key => key === 'setup')).toBe(false);
+        expect(n.hasPending(key => key === 'result')).toBe(true);
+        n.discard(key => key === 'result');
+        expect(n.hasPending(() => true)).toBe(false);
+    });
+
     it('announces each audible passage, waits for playback to start, and clears on stop', () => {
         const { n, p, states } = setup();
         const turn = n.start();

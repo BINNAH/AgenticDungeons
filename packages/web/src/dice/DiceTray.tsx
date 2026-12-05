@@ -27,12 +27,13 @@ import './dice.css';
 function ChatRollPlayback() {
     const key = useAnimations(s => s.queue[0]);
     const item = usePlay(s => s.items.find(item => item.key === key));
+    const narrationPending = usePlay(s => !!key && !!s.dmReveal?.pendingTools?.includes(key));
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const inCombat = usePlay(s => !!s.gameState?.combat?.active);
     const enabled = useSettings(s => s.dice !== 'off');
     useEffect(() => {
-        if (!key || item?.kind !== 'tool') return;
+        if (!key || item?.kind !== 'tool' || narrationPending) return;
         const isSkill = item.name === 'skill_check' && !item.events.some(e => e.type !== 'text');
         const isOutOfCombatSave = item.name === 'saving_throw' && !inCombat;
         if (!isSkill && !isOutOfCombatSave) return;
@@ -54,7 +55,7 @@ function ChatRollPlayback() {
         const presentation = presentDice(roll, throwForTool(key), { toolCallId: key, prompt: promptForTool(key) });
         void presentation.done.then(() => { clearThrow(key); if (active) finishAnimation(key); });
         return () => { active = false; presentation.cancel(); };
-    }, [key, item, party, players, inCombat, enabled]);
+    }, [key, item, party, players, inCombat, enabled, narrationPending]);
     return null;
 }
 
