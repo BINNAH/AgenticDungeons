@@ -83,6 +83,14 @@
 .dice-tray-session .dice-throw-emblem { width: 84px; height: 92px; left: calc(50% - 42px); top: calc(50% - 46px); }
 .dice-throw-emblem text { fill: #f4dbac; stroke: var(--tray-surround, #291e27); stroke-width: 3px; paint-order: stroke; font: bold 23px Georgia, serif; }
 .dice-tray-session-footer { display: grid; align-items: center; margin-top: 6px; }
+.dice-tray-countdown { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; padding: 0 14px; }
+.roll-countdown-hint { color: #b4c2d4; font-size: 10px; text-align: center; font-variant-numeric: tabular-nums; }
+.roll-countdown-pause { color: #d9eafb; border: 1px solid #ffffff30; border-radius: 999px; padding: 5px 10px; min-height: 30px; font-size: 10px; cursor: pointer; }
+.roll-countdown-pause:hover { background: #ffffff14; }
+.roll-countdown-pause:focus-visible { outline: 2px solid #e8c58b; outline-offset: 2px; }
+.roll-countdown-progress { position: absolute; inset: auto 0 0; height: 3px; background: #ffffff14; overflow: hidden; }
+.roll-countdown-progress > span { display: block; width: 100%; height: 100%; transform-origin: left center; background: linear-gradient(90deg, #5da7e8, #9ad1ff); }
+@media (hover: none) { .roll-countdown-hover-hint { display: none; } }
 .dice-tray-session-footer > * { width: 100%; }
 .dice-tray-session-footer .dice-tray-result { min-height: 40px; padding-bottom: 0; }
 .dice-tray-session .dice-tray-fallback { inset: 0; border: 0; background: none; }

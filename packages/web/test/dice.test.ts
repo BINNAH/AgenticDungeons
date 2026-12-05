@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, minimizeRollPrompt, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray, useRollPrompt } from '../src/dice/presentation';
+import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, minimizeRollPrompt, mountDicePresentation, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray, useRollPrompt } from '../src/dice/presentation';
 import { eventRoll, initiativeDiceRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
 
@@ -214,6 +214,25 @@ it('releases each presentation exactly once on skip, cancellation, reset, or tim
     resetDice(); await second.done;
     const third = presentDice(roll);
     await vi.advanceTimersByTimeAsync(15_000); await third.done;
+    expect(useDiceTray.getState().queue).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it('allows a mounted roll to pause indefinitely and restores recovery if its view disappears', async () => {
+    vi.useFakeTimers();
+    const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [18], kept: 0 });
+    const job = useDiceTray.getState().queue[0];
+    const unmount = mountDicePresentation(job.id);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useDiceTray.getState().queue).toEqual([job]);
+    unmount();
+    // React StrictMode may mount the same reader again immediately.
+    const unmountAgain = mountDicePresentation(job.id);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useDiceTray.getState().queue).toEqual([job]);
+    unmountAgain();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await presentation.done;
     expect(useDiceTray.getState().queue).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
 });

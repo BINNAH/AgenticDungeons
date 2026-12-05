@@ -237,7 +237,7 @@ function GeneralSection() {
                 />
                 <SettingRow
                     label="After battle rolls"
-                    hint="Pause with a Continue button after each combat roll, or advance automatically."
+                    hint="Continue after four seconds; hover, focus, or tap Pause timer to read longer. You can also choose to always wait."
                     control={
                         <select
                             aria-label="After battle rolls"

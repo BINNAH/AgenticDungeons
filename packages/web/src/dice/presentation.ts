@@ -89,6 +89,16 @@ export function dismissDice(id: number): void {
 
 export function minimizeDice(minimized: boolean): void { useDiceTray.setState({ minimized }); }
 
+/** A mounted reader owns completion; the watchdog is only for missing/unmounted trays. */
+export function mountDicePresentation(id: number): () => void {
+    const entry = pending.get(id);
+    if (entry) clearTimeout(entry.timer);
+    return () => {
+        const current = pending.get(id);
+        if (current) current.timer = setTimeout(() => settleDice(id, false), 15_000);
+    };
+}
+
 export function presentDice(
     roll: DiceRoll,
     gesture?: ThrowGesture,

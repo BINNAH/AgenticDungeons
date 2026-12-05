@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
+import { BattleDiceFrame } from '../components/combat/BattleDiceFrame';
+import type { BattleRollMatchup } from '../components/combat/BattleDiceOverlay';
+import { CheckTarget } from '../dice/CheckTarget';
 import { RollTrayFrame } from '../dice/RollTrayFrame';
 import { PendingRollCard } from '../dice/DiceRollCard';
 import type { ThrowGesture } from '../dice/gesture';
@@ -63,8 +67,8 @@ export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } 
     </section>;
 }
 
-/** Opens the floating dice modal directly so the player can swipe or drag to roll. */
-export function PlayerRoll() {
+/** Show the player's roll in the battlefield card, or in the floating story tray. */
+export function PlayerRoll({ battleHost }: { battleHost?: HTMLElement | null }) {
     const request = usePlay(s => s.playerRoll);
     const [submitted, setSubmitted] = useState<PlayerRollPrompt | null>(null);
     // The server clears player_roll before tool_end. Keep the submitted frame
@@ -85,12 +89,14 @@ export function PlayerRoll() {
     if (trayBusy || animBusy || narrationPending) return null;
 
     if (prompt) {
-        // Only open the floating center dice modal for our own action; other players' waiting rolls show inline in chat.
+        // Other players' pending rolls stay in chat; only the owner can roll here.
         if (!prompt.playerId || prompt.playerId !== socket.playerId) return null;
         const appearance = party?.find(c => c.id === prompt.characterId)?.dice_appearance ?? DEFAULT_DICE_APPEARANCE;
         return (
             <RollPrompt
                 key={prompt.id}
+                battleHost={battleHost}
+                portrait={party?.find(c => c.id === prompt.characterId)?.portraitUrl ?? null}
                 name={prompt.name}
                 label={prompt.label}
                 reason={prompt.reason}
@@ -114,6 +120,8 @@ export function PlayerRoll() {
     return (
         <RollPrompt
             key={`${initiative.id}-${myEntry.characterId}`}
+            battleHost={battleHost}
+            portrait={member?.portraitUrl ?? null}
             name={myEntry.name}
             label="Initiative"
             dice={formatInitiativeDice(modifier)}
@@ -126,6 +134,8 @@ export function PlayerRoll() {
 }
 
 interface RollPromptProps {
+    battleHost?: HTMLElement | null;
+    portrait: string | null;
     name: string;
     label: string;
     reason?: string;
@@ -137,7 +147,7 @@ interface RollPromptProps {
     check?: PlayerRollPrompt['check'];
 }
 
-function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey, onRoll, check }: RollPromptProps) {
+function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey, onRoll, check, battleHost, portrait }: RollPromptProps) {
     const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
     const minimized = useRollPrompt(s => s.minimizedKey === throwKey);
@@ -162,6 +172,24 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
         rememberThrow(throwKey, gesture, frame);
         onRoll();
     };
+
+    if (battleHost) {
+        const matchup: BattleRollMatchup = {
+            actionLabel: label,
+            kind: /death/i.test(label) ? 'death_save' : /attack/i.test(label) ? 'melee' : 'save',
+            left: { name, portrait, side: 'pc', down: false, mine, rolling: true },
+        };
+        return createPortal(<BattleDiceFrame matchup={matchup} mine={mine} appearance={appearance} reason={reason}
+            target={<span className="battle-dice-need">{dice}</span>}
+            footer={<button type="button" className="battle-dice-continue" disabled={sent} onClick={() => triggerRoll()}>{sent ? 'Rolling…' : 'Roll dice'}</button>}>
+            <div className="battle-dice-stage">
+                <div className="battle-dice-prompt-bed" aria-hidden="true" />
+                {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} />}
+                {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
+                {check && <div className="battle-dice-result-slot"><CheckTarget {...check} compact /></div>}
+            </div>
+        </BattleDiceFrame>, battleHost);
+    }
 
     return (
         <RollTrayFrame prompt={frame} appearance={appearance} minimized={minimized} onMinimize={() => minimizeRollPrompt(throwKey, true)}

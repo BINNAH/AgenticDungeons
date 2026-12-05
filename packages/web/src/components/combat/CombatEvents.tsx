@@ -222,7 +222,7 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     toolCallId?: string;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
@@ -231,6 +231,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     diceOnly?: boolean;
     logOpen: boolean; onLogOpenChange: (open: boolean) => void;
     onBack?: () => void; backControlsId?: string;
+    onDiceHost?: (node: HTMLDivElement | null) => void;
 }) {
     const dice = useSettings(s => s.dice);
     const playerVoice = useSettings(s => s.playerVoice);
@@ -528,6 +529,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         </div>
                     </div>
                 )}
+                <div className="battle-player-dice" ref={showLog ? undefined : onDiceHost} />
                 {inBattleRoll && activeRoll && rollMatchup && (
                     <BattleDiceOverlay
                         key={`${run}-${cursor}`}

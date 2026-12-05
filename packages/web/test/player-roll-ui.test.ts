@@ -5,6 +5,10 @@ import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { InitiativePrompt, PlayerRollPrompt } from '../src/lib/types';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 import type { DiceMode } from '../src/store/settings';
+import type { ReactNode } from 'react';
+
+// Inspect the portal contents without needing a browser DOM for these markup assertions.
+vi.mock('react-dom', () => ({ createPortal: (children: ReactNode) => children }));
 
 const state = vi.hoisted(() => ({
     playerRoll: null as PlayerRollPrompt | null,
@@ -76,6 +80,22 @@ it('opens the swipeable dice modal with character style and an accessible roll b
     expect(html).toContain('>+2</text>');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
     expect(html).not.toContain('Roll needed to pass');
+});
+
+it('uses the shared battlefield frame for our roll and keeps other players from rolling it', () => {
+    const battleHost = {} as HTMLElement;
+    const html = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
+    expect(html).toContain('battle-dice-card is-mine');
+    expect(html).toContain('Your roll');
+    expect(html).toContain('Roll dice');
+    expect(html).toContain('dice-throw-surface');
+    expect(html).not.toContain('dice-tray-prompt');
+    state.dice = 'off';
+    const instant = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
+    expect(instant).toContain('Roll dice');
+    expect(instant).not.toContain('dice-throw-surface');
+    state.playerRoll!.playerId = 'bob';
+    expect(renderToStaticMarkup(createElement(PlayerRoll, { battleHost }))).toBe('');
 });
 
 it('keeps the roll button accessible without a 3D throw stage when dice animations are off', () => {

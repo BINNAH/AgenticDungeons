@@ -1,11 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { BattleDiceOverlay } from '../components/combat/BattleDiceOverlay';
 import { playDiceImpact } from '../audio/sfx';
 import { IconChevronDown } from '../components/icons';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { socket } from '../lib/socket';
 import { isMyCharacterName, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, mountDicePresentation, presentDice, promptForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { RollCountdown, useRollCountdown } from './useRollCountdown';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
@@ -100,7 +103,7 @@ function InitiativeRollPlayback() {
     return null;
 }
 
-export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance }) {
+export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE, battleHost }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance; battleHost?: HTMLElement | null }) {
     const myPlayerRoll = usePlay(s => playback && !!s.playerRoll && s.playerRoll.playerId === socket.playerId);
     const myInitiativePending = usePlay(s => playback && !!s.initiative?.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId));
     const job = useDiceTray(s => s.queue[0] ?? (playback && (myPlayerRoll || myInitiativePending) ? null : s.last));
@@ -125,14 +128,28 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
     return <>{playback && <><ChatRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
-        ? <TrayRoll key={job.id} job={job} playback={playback} settled={!pending} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
+        ? playback && battleHost && pending
+            ? createPortal(<BattleTrayRoll key={job.id} job={job} />, battleHost)
+            : <TrayRoll key={job.id} job={job} playback={playback} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
             <div className="dice-tray-stage has-throw"><ThrowSurface onThrow={onThrow} empty /></div>
         </section>)}</>;
 }
 
-function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DicePresentation; playback: boolean; settled: boolean; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
+/** Initiative and skill results use the battlefield's card too when that view is open. */
+function BattleTrayRoll({ job }: { job: DicePresentation }) {
+    const member = usePlay(s => s.party.find(c => c.name === job.roll.who));
+    const quick = useSettings(s => s.dice === 'quick');
+    const confirm = useSettings(s => s.battleRollAdvance === 'confirm');
+    useEffect(() => mountDicePresentation(job.id), [job.id]);
+    return <BattleDiceOverlay roll={job.roll} mine quick={quick} confirm={confirm} gesture={job.gesture}
+        matchup={{ actionLabel: job.roll.label, kind: 'save', left: {
+            name: job.roll.who, portrait: member?.portraitUrl ?? null, side: 'pc', mine: true, rolling: true, down: false,
+        } }} onDone={() => { finishDice(job.id); dismissDice(job.id); }} />;
+}
+
+function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentation; playback: boolean; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode }] = useState(useSettings.getState);
@@ -150,11 +167,12 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
     const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
-    useEffect(() => {
-        if (!playback || !settled) return;
-        const timer = setTimeout(() => startDiceHandoff(job.id), 900);
-        return () => clearTimeout(timer);
-    }, [playback, settled, job.id]);
+    useEffect(() => mountDicePresentation(job.id), [job.id]);
+    const complete = () => {
+        finishDice(job.id);
+        if (playback) startDiceHandoff(job.id);
+    };
+    const countdown = useRollCountdown(playback && phase === 'outcome' && !closing, complete, tray, !minimized);
     useLayoutEffect(() => {
         if (!closing) return;
         if (!tray.current || reducedDiceMotion()) { dismissDice(job.id); return; }
@@ -171,7 +189,7 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
             const quick = mode === 'quick';
             later(() => setPhase('total'), quick ? 120 : 280);
             later(() => setPhase('outcome'), quick ? 250 : 550);
-            later(() => finishDice(job.id), quick ? 650 : 1150);
+            if (!playback) later(() => finishDice(job.id), quick ? 650 : 1150);
         };
         const fail = (error?: unknown) => {
             if (disposed) return;
@@ -187,7 +205,7 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
             landed = true;
             timers.forEach(clearTimeout);
             setPhase('outcome');
-            finishDice(job.id);
+            complete();
         };
         if (reducedDiceMotion()) { finishDice(job.id); return; }
         // Loading/GPU failures fall back to readable results, never a stuck roll.
@@ -216,13 +234,16 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
             check: dc !== undefined && roll.modifier !== undefined ? { dc: Number(dc), modifier: roll.modifier } : undefined,
         };
         return <RollTrayFrame trayRef={tray} prompt={prompt} appearance={appearance} minimized={minimized}
+            interaction={countdown.interaction}
             onMinimize={() => minimizeDice(!minimized)} continuation={!!job.prompt} label={`${roll.who} · ${roll.label}`}
             className={revealed && natural === 20 ? 'is-twenty' : revealed && natural === 1 ? 'is-one' : ''}
             action={<button type="button" className="dice-tray-roll-btn" disabled={closing}
-                onClick={() => settled ? startDiceHandoff(job.id) : skip.current()} aria-label={settled ? 'Return roll to chat' : 'Skip dice animation'}>
-                {settled ? 'Close' : 'Skip'}
+                onClick={() => phase === 'outcome' ? complete() : skip.current()} aria-label={phase === 'outcome' ? 'Continue after roll' : 'Skip dice animation'}>
+                {phase === 'outcome' ? 'Continue' : 'Skip'}
             </button>}
-            footer={revealed ? <DiceResult roll={roll} phase={phase} /> : null}>
+            footer={revealed ? <><DiceResult roll={roll} phase={phase} />
+                {phase === 'outcome' && !closing && <div className="dice-tray-countdown"><RollCountdown countdown={countdown} /></div>}
+            </> : null}>
             {stage}
         </RollTrayFrame>;
     }

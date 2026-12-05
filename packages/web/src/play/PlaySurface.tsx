@@ -42,6 +42,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
     const encounters = useMemo(() => loading ? [] : completedEncounters(items), [items, loading]);
     const replay = replayState ? encounters.find(encounter => encounter.key === replayState.key) ?? null : null;
     const [watching, setWatching] = useState(false);
+    const [diceHost, setDiceHost] = useState<HTMLDivElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const id = useId();
     const content = useRef<HTMLDivElement>(null);
@@ -128,7 +129,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                     onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
                                     className="play-content is-combat">
                                     <div className="play-battle" hidden={!battleView || !!replay}>
-                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onBack={backToStory} storyId={`${id}-story`} />}
+                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={setDiceHost} onBack={backToStory} storyId={`${id}-story`} />}
                                     </div>
                                     {replay && replayState && <div className="play-battle" hidden={!battleView}>
                                         <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
@@ -136,10 +137,10 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                 </div>
                             </div>
                         </div>
-                        <DiceTray />
+                        <DiceTray battleHost={battleView && !replay ? diceHost : null} />
                         {!replay && <>
                             {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
-                            <PlayerRoll />
+                            <PlayerRoll battleHost={battleView ? diceHost : null} />
                             <SeatBar />
                             <Composer key={sessionId} sessionId={sessionId} />
                         </>}

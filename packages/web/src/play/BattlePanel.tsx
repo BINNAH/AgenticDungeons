@@ -41,7 +41,7 @@ export function useBattlePresentation() {
 }
 
 /** Story plays the shared dice tray; watching battle adds movement and impact effects. */
-export function BattlePanel({ battle, watching, onBack, storyId }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean; onBack?: () => void; storyId?: string }) {
+export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean; onDiceHost?: (node: HTMLDivElement | null) => void; onBack?: () => void; storyId?: string }) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
     // Keep the chosen view when a new action remounts its animation player.
     const [logOpen, setLogOpen] = useState(false);
@@ -49,9 +49,11 @@ export function BattlePanel({ battle, watching, onBack, storyId }: { battle: Non
         <div className="battle-panel">
             <div className="battle-panel-inner">
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
+                    onDiceHost={onDiceHost}
                     logOpen={false} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} toolCallId={selected?.item.key} events={selected?.item.events ?? []} previous={selected?.before}
+                    onDiceHost={onDiceHost}
                     backgroundUrl={backgroundUrl}
                     logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}

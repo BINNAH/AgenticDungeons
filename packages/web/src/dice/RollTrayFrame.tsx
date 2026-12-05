@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref } from 'react';
+import { type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconX } from '../components/icons';
 import { CheckTarget } from './CheckTarget';
@@ -7,7 +7,7 @@ import { diceAppearanceStyle } from './themes';
 
 /** Ready, waiting for the server, rolling, and landed all occupy the same frame. */
 export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, action, children, footer,
-    showStage = true, prompting = false, continuation = false, className = '', trayRef, label,
+    showStage = true, prompting = false, continuation = false, className = '', trayRef, label, interaction,
 }: {
     prompt: DicePrompt;
     appearance: DiceAppearance;
@@ -22,9 +22,10 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
     className?: string;
     trayRef?: Ref<HTMLElement>;
     label: string;
+    interaction?: HTMLAttributes<HTMLElement>;
 }) {
     const simpleD20 = /^[12]d20\s*(?:[+-]\s*\d+)?$/i.test(prompt.dice);
-    return <section ref={trayRef} aria-label={label} hidden={minimized}
+    return <section {...interaction} ref={trayRef} aria-label={label} hidden={minimized}
         className={`dice-tray${prompting ? ' dice-tray-prompt' : ''} is-mine dice-tray-session${continuation ? ' is-continuation' : ''}${minimized ? ' is-minimized' : ''} ${className}`}
         style={diceAppearanceStyle(appearance)} data-dice-color={appearance.color} data-dice-background={appearance.background}>
         <header className="dice-tray-heading">

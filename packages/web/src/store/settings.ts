@@ -31,7 +31,7 @@ interface Settings {
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, playerVoice: true, hearSelf: true, voiceInputMode: 'review' as VoiceInputMode, pushToTalkKey: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, dmThinking: 'hidden' as DmThinkingMode, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
+const defaults = { voice: true, playerVoice: true, hearSelf: true, voiceInputMode: 'review' as VoiceInputMode, pushToTalkKey: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'auto' as BattleRollAdvance, dmThinking: 'hidden' as DmThinkingMode, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
 
 function load(): typeof defaults {
     try {
@@ -40,7 +40,8 @@ function load(): typeof defaults {
             voiceInputMode: saved.voiceInputMode === 'auto' ? 'auto' : 'review',
             pushToTalkKey: typeof saved.pushToTalkKey === 'boolean' ? saved.pushToTalkKey : true,
             diceTheme: Object.hasOwn(diceThemes, saved.diceTheme) ? saved.diceTheme : 'obsidian',
-            battleRollAdvance: ['confirm', 'auto'].includes(saved.battleRollAdvance) ? saved.battleRollAdvance : 'confirm',
+            // Older saves persisted the former confirm default even without choosing it.
+            battleRollAdvance: saved.rollCountdownVersion === 1 && saved.battleRollAdvance === 'confirm' ? 'confirm' : 'auto',
             dmThinking: ['hidden', 'collapsed', 'expanded'].includes(saved.dmThinking) ? saved.dmThinking : 'hidden',
             playerVoice: typeof saved.playerVoice === 'boolean' ? saved.playerVoice : saved.playerVoice !== 'off',
             hearSelf: typeof saved.hearSelf === 'boolean' ? saved.hearSelf : true };
@@ -54,6 +55,6 @@ export const useSettings = create<Settings>((set, get) => ({
     set(patch) {
         set(patch);
         const { voice, playerVoice, hearSelf, voiceInputMode, pushToTalkKey, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed } = get();
-        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, voiceInputMode, pushToTalkKey, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
+        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, voiceInputMode, pushToTalkKey, sfx, dice, battleRollAdvance, rollCountdownVersion: 1, dmThinking, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
     },
 }));

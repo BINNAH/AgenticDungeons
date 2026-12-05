@@ -6,12 +6,12 @@ import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 import { useSettings } from '../src/store/settings';
 
 describe('battle dice presentation', () => {
-    it('holds the final outcome for ~2 seconds in normal mode and stays synchronized with the countdown bar', () => {
+    it('holds the final outcome for four seconds even when throws use quick playback', () => {
         const mineNormal = battleDiceTiming(true, false);
         const otherNormal = battleDiceTiming(false, false);
         expect(mineNormal.throwMs).toBeGreaterThan(otherNormal.throwMs);
-        expect(mineNormal.holdMs).toBeGreaterThanOrEqual(2000);
-        expect(otherNormal.holdMs).toBeGreaterThanOrEqual(1900);
+        expect(mineNormal.holdMs).toBe(4000);
+        expect(otherNormal.holdMs).toBe(4000);
         expect(mineNormal.dockDelayMs).toBe(mineNormal.outcomeDelayMs + mineNormal.holdMs);
         expect(otherNormal.dockDelayMs).toBe(otherNormal.outcomeDelayMs + otherNormal.holdMs);
 
@@ -19,7 +19,8 @@ describe('battle dice presentation', () => {
         const otherQuick = battleDiceTiming(false, true);
         expect(mineQuick.throwMs).toBeLessThan(mineNormal.throwMs);
         expect(otherQuick.throwMs).toBeLessThan(otherNormal.throwMs);
-        expect(otherQuick.holdMs).toBeLessThan(otherNormal.holdMs);
+        expect(mineQuick.holdMs).toBe(4000);
+        expect(otherQuick.holdMs).toBe(4000);
         expect(mineQuick.dockDelayMs).toBe(mineQuick.outcomeDelayMs + mineQuick.holdMs);
         expect(otherQuick.dockDelayMs).toBe(otherQuick.outcomeDelayMs + otherQuick.holdMs);
     });
@@ -116,10 +117,10 @@ describe('battle dice presentation', () => {
         });
     });
 
-    it('defaults battle roll pacing to manual confirm and allows switching to auto', () => {
+    it('defaults battle roll pacing to auto and still allows manual confirmation', () => {
         const previous = useSettings.getState().battleRollAdvance;
         try {
-            expect(previous).toBe('confirm');
+            expect(previous).toBe('auto');
             useSettings.getState().set({ battleRollAdvance: 'auto' });
             expect(useSettings.getState().battleRollAdvance).toBe('auto');
             useSettings.getState().set({ battleRollAdvance: 'confirm' });
