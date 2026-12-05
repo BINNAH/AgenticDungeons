@@ -143,7 +143,7 @@ function ChatPortrait({ name, url, tone, onOpen }: {
             <img
                 src={url}
                 alt={name}
-                className="chat-portrait w-20 h-20 sm:w-28 sm:h-28 object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200"
+                className="chat-portrait size-[clamp(6rem,24cqw,11rem)] object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200"
                 loading="lazy"
                 draggable={false}
             />

@@ -16,7 +16,7 @@ it('renders player messages with an enlarged framed portrait outside the speech 
     };
     const html = renderToStaticMarkup(createElement(PlayerLine, { item, mine: true, portraitUrl: null }));
     expect(html).toContain('chat-portrait-frame');
-    expect(html).toContain('w-20 h-20 sm:w-28 sm:h-28');
+    expect(html).toContain('size-[clamp(6rem,24cqw,11rem)]');
     expect(html).toContain('aria-label="View Aria&#x27;s portrait"');
     expect(html).toContain('chat-player-text');
     expect(html).toContain('rounded-tr-md');
@@ -65,7 +65,7 @@ it('renders layered DM NPC dialogue with an enlarged portrait outside a speech b
     );
     expect(html).toContain('chat-dialogue');
     expect(html).toContain('chat-portrait-frame');
-    expect(html).toContain('w-20 h-20 sm:w-28 sm:h-28');
+    expect(html).toContain('size-[clamp(6rem,24cqw,11rem)]');
     expect(html).toContain('chat-dialogue-bubble');
     expect(html).toContain('rounded-tl-md');
     expect(html).toContain('Elder Maren');
