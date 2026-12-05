@@ -3,9 +3,11 @@ import { diceThemes, type DiceTheme } from './themes';
 const SIZE = 256, COLUMNS = 5, ROWS = 4;
 const atlases = new Map<DiceTheme, HTMLCanvasElement>();
 
-/** One shared texture for all twenty faces, cached between throws. */
-export function faceAtlas(theme: DiceTheme): HTMLCanvasElement {
-    const cached = atlases.get(theme);
+export interface FaceLabel { value: number; label: string; ink: string }
+
+/** Cache ordinary faces; result images can relabel one face without changing roll textures. */
+export function faceAtlas(theme: DiceTheme, result?: FaceLabel): HTMLCanvasElement {
+    const cached = !result && atlases.get(theme);
     if (cached) return cached;
     const canvas = document.createElement('canvas');
     canvas.width = SIZE * COLUMNS; canvas.height = SIZE * ROWS;
@@ -22,7 +24,7 @@ export function faceAtlas(theme: DiceTheme): HTMLCanvasElement {
         ctx.beginPath(); ctx.moveTo(128, 18); ctx.lineTo(237, 229); ctx.lineTo(19, 229); ctx.closePath(); ctx.stroke();
         // Broad, high-contrast numerals survive the small, tilted faces on phones.
         ctx.font = 'bold 108px Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-        const label = String(value), metrics = ctx.measureText(label);
+        const label = result?.value === value ? result.label : String(value), metrics = ctx.measureText(label);
         const width = metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight;
         const height = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
         // UVs put the triangle's centroid at (1/2, 2/3). Center the visible ink
@@ -33,11 +35,11 @@ export function faceAtlas(theme: DiceTheme): HTMLCanvasElement {
         const y = (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
         ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = colors.body;
         ctx.strokeText(label, x, y);
-        ctx.fillStyle = colors.ink; ctx.fillText(label, x, y);
-        if (value === 6 || value === 9) ctx.fillRect(-18, height / 2 + 8, 36, 4);
+        ctx.fillStyle = result?.value === value ? result.ink : colors.ink; ctx.fillText(label, x, y);
+        if (label === '6' || label === '9') ctx.fillRect(-18, height / 2 + 8, 36, 4);
         ctx.restore();
     }
-    atlases.set(theme, canvas);
+    if (!result) atlases.set(theme, canvas);
     return canvas;
 }
 

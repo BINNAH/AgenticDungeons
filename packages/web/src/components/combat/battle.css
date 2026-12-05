@@ -162,8 +162,12 @@
 .battle-roll-button:focus-visible { outline: 2px solid #ffe09a; outline-offset: 3px; }
 .battle-roll-wait { font-size: 9px; color: #9eb1c9; text-align: center; }
 .battle-initiative-result { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.battle-roll-total { font: 9px var(--font-mono); color: #bce8cb; white-space: nowrap; }
-.battle-stage.is-initiative .battle-overhead { height: 48px; }
+.initiative-die { display: block; width: var(--initiative-die-size, 72px); height: var(--initiative-die-size, 72px); flex-shrink: 0; filter: drop-shadow(0 3px 4px #0008); }
+.initiative-die > img, .initiative-die > svg { display: block; width: 100%; height: 100%; }
+.initiative-die text { font: 700 29px Arial, sans-serif; paint-order: stroke; stroke: var(--dice-body); stroke-width: 2px; }
+.initiative-die.is-rolling { animation: initiative-die-tumble .6s ease-in-out infinite alternate; }
+@keyframes initiative-die-tumble { from { transform: rotate(-12deg) scale(.9); } to { transform: rotate(12deg); } }
+.battle-stage.is-initiative .battle-overhead { height: calc(var(--initiative-die-size, 72px) + 4px); }
 .battle-stage.is-initiative .battle-status { color: #bde4ff; }
 .battle-number { font-size: 26px; line-height: 1; font-family: var(--font-mono); text-shadow: 0 2px 10px #000; }
 .battle-anchor { width: var(--unit-size); height: var(--unit-size); border-radius: 50%; background: #080e1744; box-shadow: 0 3px 0 #b8a37b18, inset 0 0 12px #0005; }
@@ -238,6 +242,7 @@
     100% { transform: scale(1); }
 }
 @container (max-width: 600px) {
+    .battle-field { --initiative-die-size: 52px; }
     .battle-field { --unit-size: 44px; --slot-width: 78px; padding: 52px 10px 8px; min-width: calc(var(--rank-size) * var(--slot-width) + 20px); gap: 8px; }
     .battle-overhead { height: 28px; }
     .battle-name { font-size: 10px; margin-top: 6px; height: 24px; }
@@ -266,7 +271,7 @@
     .battle-dice-total { font-size: 18px; }
 }
 @media (max-height: 740px) {
-    .battle-stage.is-initiative .battle-overhead { height: 34px; }
+    .battle-field { --initiative-die-size: 48px; }
     .battle-field { --unit-size: 40px; gap: 6px; }
     .battle-side-label { height: 10px; }
     .battle-unit { padding-bottom: 0; }
@@ -298,7 +303,7 @@
     .battle-name { height: 12px; margin-top: 5px; font-size: 9px; -webkit-line-clamp: 1; }
     .battle-health > span { margin-top: 2px; font-size: 8px; line-height: 1; }
     .battle-condition { margin-top: 2px; font-size: 7px; line-height: 1; }
-    .battle-stage.is-initiative .battle-overhead { height: 34px; }
+    .battle-field { --initiative-die-size: 48px; }
     .battle-dice-stage { height: 108px; }
 }
 @container play-stage (max-height: 380px) {
@@ -317,6 +322,7 @@
     .battle-dice-total { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
+    .initiative-die.is-rolling { animation: none; }
     .battle-piece { transform: none !important; transition: none; }
     .battle-projectile, .battle-burst { display: none; }
     .battle-dice-card, .battle-die-badge, .battle-speech-card { animation: none !important; transition: none !important; }

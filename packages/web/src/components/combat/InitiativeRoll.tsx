@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InitiativePrompt } from '../../lib/types';
-import { InlineDie } from './DiceAnimation';
-import { diceBackgrounds } from '../../dice/themes';
+import { InitiativeDie } from '../../dice/InitiativeDie';
 
 export interface InitiativeControls {
     prompt: InitiativePrompt;
@@ -34,13 +33,8 @@ export function InitiativeRoll({ entry, mine, roll, instant, rollMs, rollingInTr
     const ready = instant || landed || wasInTray.current;
     const { roll: natural, modifier, total } = entry.result;
     const appearance = entry.diceAppearance ?? entry.result.diceAppearance;
-    return <div className="battle-initiative-result" style={appearance ? { background: `linear-gradient(#0006, #0006), ${diceBackgrounds[appearance.background].preview}`, borderRadius: 6, padding: '3px 6px' } : undefined}>
-        <span className="battle-roll-wait">{ready ? 'Ready' : 'Rolling…'}</span>
-        <span className="inline-flex items-center gap-1">
-            <InlineDie value={natural} delay={ready ? 0 : rollMs} appearance={appearance} />
-            {ready && <span className="battle-roll-total" role="status" aria-label={`${entry.name} rolled ${natural}, modifier ${modifier}, initiative ${total}`}>
-                {modifier >= 0 ? '+' : '−'}{Math.abs(modifier)} = <strong>{total}</strong>
-            </span>}
-        </span>
+    const label = ready ? `${entry.name} rolled ${natural}, modifier ${modifier}, initiative ${total}` : `${entry.name} is rolling initiative`;
+    return <div className="battle-initiative-result" role="status" aria-label={label} title={label}>
+        <InitiativeDie natural={natural} total={total} modifier={modifier} appearance={appearance} rolling={!ready} />
     </div>;
 }

@@ -4,11 +4,11 @@ import { diceBackgrounds, diceThemes, type DiceTheme } from './themes';
 import { DEFAULT_DICE_APPEARANCE, type DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
 import { trayTexture } from './tray-texture';
 import type { ThrowGesture } from './gesture';
-import { faceAtlas, faceUvs } from './face-atlas';
+import { faceAtlas, faceUvs, type FaceLabel } from './face-atlas';
 
 /** No remote assets: the numbered faces and subtle stone grain are drawn locally. */
-function faceTexture(theme: DiceTheme): THREE.CanvasTexture {
-    const texture = new THREE.CanvasTexture(faceAtlas(theme));
+function faceTexture(theme: DiceTheme, result?: FaceLabel): THREE.CanvasTexture {
+    const texture = new THREE.CanvasTexture(faceAtlas(theme, result));
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
     return texture;
@@ -75,6 +75,60 @@ export function prepareDiceAssets(theme: DiceTheme): void {
     faceAtlas(theme);
     if (!spare && !activeRenderers) {
         try { keepRenderer(newRenderer(), () => {}); } catch { /* The roll itself handles unavailable WebGL. */ }
+    }
+}
+
+const dieImages = new Map<string, string>();
+
+/** Photograph the same 3D die used in the tray, without a table or a context per combatant. */
+export function renderDieImage(theme: DiceTheme, result: FaceLabel): string {
+    const key = `${theme}:${result.value}:${result.label}:${result.ink}`;
+    const image = dieImages.get(key);
+    if (image) return image;
+    if (spare?.renderer.getContext().isContextLost()) clearSpare();
+    const cached = spare; spare = undefined;
+    if (cached) clearTimeout(cached.timer);
+    const renderer = cached?.renderer ?? newRenderer();
+    const scene = new THREE.Scene();
+    let texture: THREE.Texture | undefined;
+    const release = () => {
+        scene.traverse(object => {
+            if (!(object instanceof THREE.Mesh)) return;
+            object.geometry.dispose();
+            const materials = Array.isArray(object.material) ? object.material : [object.material];
+            materials.forEach(material => material.dispose());
+        });
+        texture?.dispose();
+    };
+    try {
+        renderer.setPixelRatio(1);
+        renderer.setSize(192, 192);
+        renderer.setClearColor(0x000000, 0);
+        renderer.shadowMap.enabled = false;
+        const camera = new THREE.OrthographicCamera(-1.12, 1.12, 1.12, -1.12, .1, 50);
+        camera.position.set(0, 12, 6); camera.lookAt(0, 0, 0);
+        texture = faceTexture(theme, result);
+        const die = makeDie(theme, texture, result.value);
+        die.group.quaternion.copy(centeredDice([result.value], camera.quaternion).rotations[0]);
+        die.material.color.setScalar(.65);
+        // Keep modifier ink true to its color, even on ivory and other light dice.
+        die.highlight.color.setScalar(0);
+        die.highlight.emissiveIntensity = 1;
+        scene.add(die.group, new THREE.HemisphereLight('#e0edff', '#36434b', 1.4));
+        const light = new THREE.DirectionalLight('#fff1d5', 3.2);
+        light.position.copy(camera.position); scene.add(light);
+        renderer.render(scene, camera);
+        const snapshot = renderer.domElement.toDataURL('image/png');
+        if (renderer.getContext().isContextLost()) throw new Error('Die image context lost');
+        dieImages.set(key, snapshot);
+        if (dieImages.size > 128) dieImages.delete(dieImages.keys().next().value!);
+        cached?.release();
+        keepRenderer(renderer, release);
+        return snapshot;
+    } catch (error) {
+        release(); cached?.release();
+        renderer.dispose(); renderer.forceContextLoss();
+        throw error;
     }
 }
 
