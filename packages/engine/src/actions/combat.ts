@@ -11,7 +11,7 @@ import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
     advancePlayerTurn, autoStartCombat, beginCombat, canUseReaction, joinActiveCombat, markDodging, markHelped,
-    markReactionUsed, promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
+    markReactionUsed, missingAttackTarget, promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
 } from '../rules/combat';
 import { addCondition, hasCondition, isIncapacitated, removeCondition } from '../rules/effects';
 import { findNpcHere } from '../rules/npc';
@@ -127,13 +127,17 @@ export const startCombat = defineAction({
 export const unitAction = defineAction({
     name: 'unit_action',
     label: 'Unit Action',
-    description: 'A character takes an action: attack, cast a spell (with optional spell_level for upcasting), dodge, disengage, dash, help, hide, or stand_up. Bonus-action spells (e.g. Healing Word, Misty Step, Shield of Faith, Spiritual Weapon) and reaction spells (Shield, Counterspell) do not spend the main Action or end the turn. Attacking an enemy or NPC outside combat starts combat automatically.',
+    description: 'A character takes an action: attack, cast a spell, dodge, disengage, dash, help, hide, or stand_up. An attack REQUIRES target: the exact name chosen by the player (e.g. "Goblin 1"). Attacks use the equipped weapon; omit detail and spell_level. For cast, detail is the spell name and spell_level is only for upcasting. Bonus-action spells (e.g. Healing Word, Misty Step, Shield of Faith, Spiritual Weapon) and reaction spells (Shield, Counterspell) do not spend the main Action or end the turn. Attacking an enemy or NPC outside combat starts combat automatically.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character performing the action' }),
         action_type: Type.String({ description: 'Action type: "attack", "cast", "dodge", "disengage", "dash", "help", "hide", "stand_up"' }),
-        target: Type.Optional(Type.String({ description: 'Target name (enemy or character). Optional for non-targeted actions.' })),
-        detail: Type.Optional(Type.String({ description: 'Extra detail: spell name, etc.' })),
-        spell_level: Type.Optional(Type.Integer({ minimum: 1, maximum: 9, description: 'Optional spell slot level to use when upcasting a spell.' })),
+        target: Type.Optional(Type.String({ description: 'REQUIRED for attack: exact enemy, NPC, or character name from the game state, matching the player\'s intent. Also supply for targeted spells. Omit only for non-targeted actions.' })),
+        detail: Type.Optional(Type.String({ description: 'For cast: spell name. Omit for attack; the engine uses the equipped weapon.' })),
+        spell_level: Type.Optional(Type.Integer({ minimum: 1, maximum: 9, description: 'For cast only: optional spell slot level when upcasting. Omit for attacks and cantrips.' })),
+    }, {
+        // Keep a root object schema for hosts, but require a nonblank target for attacks.
+        if: Type.Object({ action_type: Type.String({ pattern: '^[Aa][Tt][Tt][Aa][Cc][Kk]$' }) }),
+        then: Type.Object({ target: Type.String({ minLength: 1, pattern: '\\S' }) }),
     }),
     async execute(ctx, params) {
         const { db, campaignId } = ctx;
@@ -164,6 +168,11 @@ export const unitAction = defineAction({
         }
 
         const actionType = params.action_type.toLowerCase().replace(/\s+/g, '_');
+
+        // Validate before combat startup/catch-up: a blank name must never pick the first enemy.
+        if (actionType === 'attack' && !params.target?.trim()) {
+            return textResult(missingAttackTarget(char.name, state));
+        }
 
         // If the model passes a class feature name (e.g. "rage", "second_wind", "turn_undead") to unit_action,
         // route it through use_feature so bonus-action / resource rules apply cleanly.

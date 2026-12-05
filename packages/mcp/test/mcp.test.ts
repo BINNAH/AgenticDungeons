@@ -201,6 +201,32 @@ describe('MCP server', () => {
         expect(r.text).toContain('Party: Aria 12/12 HP, Bram 8/8 HP.');
     });
 
+    it('requires an attack target over MCP without spending the action or requiring targets for dodge', async () => {
+        const { db, call } = await goblinCave();
+        const restore = setRandomSource(() => 0.6);
+        cleanups.push(restore);
+        await call('spawn_enemies', { enemies: [{ name: 'goblin' }] });
+        const campaignId = db.listCampaigns()[0].id;
+        const before = db.loadGameState(campaignId);
+        for (const target of [undefined, '', ' \t ']) {
+            const refused = await call('unit_action', {
+                character_name: 'Aria', action_type: 'attack', ...(target === undefined ? {} : { target }),
+            });
+            expect(refused.isError).toBe(true);
+            expect(db.loadGameState(campaignId)).toEqual(before);
+        }
+        const dodge = await call('unit_action', { character_name: 'Aria', action_type: 'dodge' });
+        expect(dodge.isError).toBe(false);
+        expect(dodge.text).toContain('Aria takes the Dodge action');
+        const attack = await call('unit_action', { character_name: 'Aria', action_type: 'attack', target: 'Goblin' });
+        expect(attack.isError).toBe(false);
+        expect(attack.text).toContain('COMBAT BEGINS');
+        // The goblin wins initiative; Aria chooses again after seeing its turn.
+        const resolved = await call('unit_action', { character_name: 'Aria', action_type: 'attack', target: 'Goblin' });
+        expect(resolved.isError).toBe(false);
+        expect(resolved.text).toContain('Aria attacks Goblin');
+    });
+
     it('returns readable combat summaries instead of the event JSON', async () => {
         const { call } = await goblinCave();
         const restore = setRandomSource(() => 0.6);

@@ -1686,6 +1686,13 @@ export function promoteNpcToEnemy(
     return { enemy };
 }
 
+/** Recover a malformed attack call without choosing a target on the player's behalf. */
+export function missingAttackTarget(actor: string, state: GameState): string {
+    const names = enemiesStanding(state).map(e => e.name);
+    const here = names.length ? ` Enemies still standing: ${names.join(', ')}.` : '';
+    return `Missing target for ${actor}'s attack. No attack was made and no action was spent. Retry unit_action now with target set to the exact name the player chose in their message or clear context; do not ask them to repeat an already clear target. If their choice is ambiguous, ask which target and stop.${here}`;
+}
+
 /**
  * Resolve a weapon attack (including Extra Attack, Improved Critical, Fighting Styles,
  * conditions, Bless, Sneak Attack, and monster traits). Returns false when nothing happened
@@ -1695,8 +1702,8 @@ export async function resolveAttack(
     attacker: CampaignCharacter, targetName: string | undefined,
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
 ): Promise<boolean> {
-    if (!targetName) {
-        collector.text(`${attacker.name} attacks... nothing? Specify a target.`);
+    if (!targetName?.trim()) {
+        collector.text(missingAttackTarget(attacker.name, state));
         return false;
     }
 
