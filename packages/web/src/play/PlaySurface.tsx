@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconChat, IconSword } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
@@ -43,6 +43,15 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
     const replay = replayState ? encounters.find(encounter => encounter.key === replayState.key) ?? null : null;
     const [watching, setWatching] = useState(false);
     const [diceHost, setDiceHost] = useState<HTMLDivElement | null>(null);
+    const diceHostRef = useRef<HTMLDivElement | null>(null);
+    // CombatEvents remounts between ready-up and each action. Move the same portal
+    // container into its new slot so an unfinished initiative throw never restarts.
+    const mountDiceHost = useCallback((slot: HTMLDivElement | null) => {
+        if (!slot) return;
+        const host = diceHostRef.current ??= document.createElement('div');
+        slot.appendChild(host);
+        setDiceHost(host);
+    }, []);
     const [menuOpen, setMenuOpen] = useState(false);
     const id = useId();
     const content = useRef<HTMLDivElement>(null);
@@ -129,7 +138,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                     onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
                                     className="play-content is-combat">
                                     <div className="play-battle" hidden={!battleView || !!replay}>
-                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={setDiceHost} onBack={backToStory} storyId={`${id}-story`} />}
+                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={mountDiceHost} onBack={backToStory} storyId={`${id}-story`} />}
                                     </div>
                                     {replay && replayState && <div className="play-battle" hidden={!battleView}>
                                         <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
