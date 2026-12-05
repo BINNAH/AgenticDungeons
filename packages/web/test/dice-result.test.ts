@@ -50,7 +50,10 @@ it('keeps the chat card and authoritative result after the floating roll is dism
 
 it('withholds the chat dice and outcome until the animation finishes', () => {
     const html = renderToStaticMarkup(createElement(DiceRollCard, { roll, holding: true }));
-    expect(html).toContain('Rolling in the dice tray');
+    expect(html).toContain('Rolling…');
+    expect(html).toContain('dice-roll-status');
+    expect(html).not.toContain('dice-tray-heading');
+    expect(html).not.toContain('dice-roll-card-table');
     expect(html).not.toContain('Rolled 4 and 20');
     expect(html).not.toContain('Failure');
     expect(html).not.toContain('Natural 20');

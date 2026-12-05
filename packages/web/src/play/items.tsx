@@ -560,7 +560,7 @@ function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const holding = useAnimations(s => s.queue.includes(item.key));
     const roll = skillRoll(item.result, item.diceAppearance);
     if (!roll) return <GenericTool item={item} />;
-    return <DiceRollCard roll={roll} holding={holding} />;
+    return <DiceRollCard roll={roll} holding={holding} toolCallId={item.key} />;
 }
 
 function FreeRoll({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
@@ -578,7 +578,7 @@ function SavingThrowCard({ item, holding }: { item: Extract<Item, { kind: 'tool'
         .map(e => e.content.replace(/\*\*/g, ''));
     return (
         <div className="space-y-1.5">
-            <DiceRollCard roll={roll} holding={holding} />
+            <DiceRollCard roll={roll} holding={holding} toolCallId={item.key} />
             {!holding && (consequences.length > 0 || conditionLines.length > 0) && (
                 <div className="border-l-2 border-gold/30 pl-3 py-0.5 space-y-1">
                     {consequences.map(line => (
@@ -703,7 +703,7 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
 }) {
     // Outcomes wait for their battlefield animation, just like the following DM text.
     const animating = useAnimations(s => s.queue.includes(item.key));
-    const pendingRoll = usePlay(s => item.result === null && s.playerRoll?.toolCallId === item.key && s.playerRoll.playerId !== socket.playerId ? s.playerRoll : null);
+    const pendingRoll = usePlay(s => item.result === null && s.playerRoll?.toolCallId === item.key ? s.playerRoll : null);
     const pendingAppearance = usePlay(s => pendingRoll ? s.party.find(c => c.id === pendingRoll.characterId)?.dice_appearance ?? undefined : undefined);
     if (pendingRoll) return <PendingRollCard prompt={pendingRoll} appearance={pendingAppearance} />;
     if (item.name === 'saving_throw' && !item.isError && item.result !== null && saveRoll(item.events, item.args)) {

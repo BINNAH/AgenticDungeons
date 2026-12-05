@@ -81,6 +81,8 @@ export function prepareDiceAssets(theme: DiceTheme): void {
 interface RendererOptions {
     values: number[]; kept: number; theme: DiceTheme; duration: number; centerDuration: number;
     background?: DiceBackground;
+    /** Session rolls share a CSS table with their ready prompt; render only dice and shadows over it. */
+    sharedTable?: boolean;
     gesture?: ThrowGesture;
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
@@ -125,9 +127,10 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const background = options.background ?? DEFAULT_DICE_APPEARANCE.background;
     const tray = diceBackgrounds[background];
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width + .3, .18, depth + .3),
-        new THREE.MeshStandardMaterial({ color: tray.floor, map: trayTexture(background), roughness: background === 'marble' ? .4 : .95 }));
+        options.sharedTable ? new THREE.ShadowMaterial({ opacity: .25 })
+            : new THREE.MeshStandardMaterial({ color: tray.floor, map: trayTexture(background), roughness: background === 'marble' ? .4 : .95 }));
     floor.position.y = -.09; floor.receiveShadow = true; scene.add(floor);
-    for (const [x, z, w, d] of [[0, -depth / 2 - .09, width + .35, .18], [0, depth / 2 + .09, width + .35, .18],
+    for (const [x, z, w, d] of options.sharedTable ? [] : [[0, -depth / 2 - .09, width + .35, .18], [0, depth / 2 + .09, width + .35, .18],
         [-width / 2 - .09, 0, .18, depth], [width / 2 + .09, 0, .18, depth]]) {
         const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .3, d), new THREE.MeshStandardMaterial({ color: tray.rail, roughness: .48, metalness: .4 }));
         rail.position.set(x, .05, z); rail.castShadow = true; rail.receiveShadow = true; scene.add(rail);

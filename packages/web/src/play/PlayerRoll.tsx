@@ -1,11 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
-import { IconChevronDown, IconSword } from '../components/icons';
+import { IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
-import { CheckTarget } from '../dice/CheckTarget';
+import { RollTrayFrame } from '../dice/RollTrayFrame';
 import type { ThrowGesture } from '../dice/gesture';
-import { initiativeThrowKey, reducedDiceMotion, rememberThrow, useDiceTray } from '../dice/presentation';
-import { diceAppearanceStyle } from '../dice/themes';
+import { initiativeThrowKey, reducedDiceMotion, rememberThrow, throwForTool, useDiceTray } from '../dice/presentation';
 import { ThrowSurface } from '../dice/ThrowSurface';
 import { socket } from '../lib/socket';
 import type { PlayerRollPrompt } from '../lib/types';
@@ -117,10 +116,11 @@ function RollPrompt({ name, label, dice, playerId, appearance, throwKey, onRoll,
     const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
     const [minimized, setMinimized] = useState(false);
-    const stageId = useId();
     const mine = !!playerId && playerId === socket.playerId;
     const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
     const rollMode = /\bdisadvantage\b/i.test(dice) ? 'disadvantage' : /\badvantage\b/i.test(dice) ? 'advantage' : undefined;
+    const frame = { name, label, dice, check, minimized, statusHint,
+        eyebrow: eyebrow ?? (rollMode ? `Your roll · ${rollMode}` : 'Your roll') };
 
     useEffect(() => {
         if (!showStage) return;
@@ -134,62 +134,26 @@ function RollPrompt({ name, label, dice, playerId, appearance, throwKey, onRoll,
     const triggerRoll = (gesture?: ThrowGesture) => {
         if (!mine || sent) return;
         setSent(true);
-        rememberThrow(throwKey, gesture);
+        rememberThrow(throwKey, gesture, frame);
         onRoll();
     };
 
     return (
-        <section
-            aria-label="Requested dice roll"
-            className={`dice-tray dice-tray-prompt${mine ? ' is-mine' : ' is-waiting'}${minimized ? ' is-minimized' : ''}`}
-            style={diceAppearanceStyle(appearance)}
-            data-dice-color={appearance.color}
-            data-dice-background={appearance.background}
-        >
-            <header className="dice-tray-heading">
-                <div>
-                    <span className="dice-tray-eyebrow">
-                        {eyebrow ?? (mine ? (rollMode ? `Your roll · ${rollMode}` : 'Your roll')
-                            : playerId ? 'Waiting for roll' : 'Player away')}
-                    </span>
-                    <p><strong>{name}</strong><span> · <span className="capitalize">{label}</span></span></p>
-                </div>
-                <div className="dice-tray-controls">
-                    {mine && (
-                        <button type="button" className="dice-tray-roll-btn" disabled={sent} onClick={() => triggerRoll()}>
-                            {sent ? 'Rolling…' : 'Roll dice'}
-                        </button>
-                    )}
-                    {showStage && (
-                        <button
-                            type="button"
-                            onClick={() => setMinimized(m => !m)}
-                            aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}
-                            aria-expanded={!minimized}
-                            aria-controls={stageId}
-                        >
-                            {minimized ? 'Expand' : 'Minimize'}
-                            <IconChevronDown size={14} className={minimized ? 'dice-tray-chevron is-up' : 'dice-tray-chevron'} />
-                        </button>
-                    )}
-                </div>
-            </header>
-            {!minimized && check && <CheckTarget {...check} />}
-            {showStage && (
-                <div id={stageId} className="dice-tray-stage has-throw" hidden={minimized}>
-                    <div className="dice-tray-prompt-bed" aria-hidden="true" />
-                    {sent
-                        ? <span className="dice-tray-rolling">Rolling…</span>
-                        : <ThrowSurface onThrow={triggerRoll} empty />}
-                </div>
-            )}
-            <div className="dice-tray-prompt-footer" role="status">
+        <RollTrayFrame prompt={frame} appearance={appearance} minimized={minimized} onMinimize={() => {
+            setMinimized(!minimized);
+            if (sent) rememberThrow(throwKey, throwForTool(throwKey), { ...frame, minimized: !minimized });
+        }}
+            prompting showStage={showStage} label="Requested dice roll"
+            action={<button type="button" className="dice-tray-roll-btn" disabled={sent} onClick={() => triggerRoll()}>
+                {sent ? 'Rolling…' : 'Roll dice'}
+            </button>}
+            footer={<div className="dice-tray-prompt-footer" role="status">
                 <span className="dice-tray-prompt-dice">{dice}</span>
                 <span className="dice-tray-prompt-status">
-                    {mine ? (sent ? 'Rolling…' : (statusHint ?? 'Your roll. The DM is waiting for you.'))
-                        : playerId ? `Waiting for ${name} to roll…` : `Waiting for ${name} to reconnect…`}
+                    {sent ? 'Rolling…' : (statusHint ?? 'Your roll. The DM is waiting for you.')}
                 </span>
-            </div>
-        </section>
+            </div>}>
+            {sent ? <span className="dice-tray-rolling">Rolling…</span> : <ThrowSurface onThrow={triggerRoll} empty />}
+        </RollTrayFrame>
     );
 }

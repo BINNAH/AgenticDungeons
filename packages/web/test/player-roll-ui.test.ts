@@ -114,6 +114,17 @@ it('does not pop up the floating modal for other players and renders an inline w
     expect(html).not.toContain('<button');
 });
 
+it('keeps only a compact waiting message in chat for the player with the open modal', () => {
+    state.playerRoll!.check = { dc: 15, modifier: 2 };
+    const html = renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }));
+    expect(html).toContain('Waiting for roll…');
+    expect(html).toContain('Aria');
+    expect(html).toContain('Perception check');
+    expect(html).not.toContain('dice-roll-card');
+    expect(html).not.toContain('Roll needed to pass');
+    expect(html).not.toContain('<button');
+});
+
 it('does not pop up the floating modal when a player is away and shows reconnect status inline', () => {
     state.playerRoll!.playerId = null;
     expect(renderToStaticMarkup(createElement(PlayerRoll))).toBe('');

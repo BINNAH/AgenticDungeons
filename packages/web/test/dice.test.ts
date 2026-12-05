@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
-import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, presentDice, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
+import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray } from '../src/dice/presentation';
 import { eventRoll, initiativeDiceRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
 
@@ -96,6 +96,27 @@ it('keeps throw input with its own presentation without modifying the roll', asy
     expect(b.gesture).toBeUndefined();
     resetDice();
     await Promise.all([first.done, second.done]);
+});
+
+it('carries the ready layout and minimized state across a button roll without leaking it to another tool', async () => {
+    const prompt = { name: 'Aria', label: 'Perception check', dice: '1d20 +2', check: { dc: 15, modifier: 2 }, eyebrow: 'Your roll', minimized: true };
+    rememberThrow('check', undefined, prompt);
+    expect(promptForTool('another-check')).toBeUndefined();
+    const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [16], kept: 0 }, throwForTool('check'), {
+        toolCallId: 'check', prompt: promptForTool('check'),
+    });
+    expect(useDiceTray.getState().minimized).toBe(true);
+    const job = useDiceTray.getState().queue[0];
+    expect(job.prompt).toBe(prompt);
+    finishDice(job.id);
+    await presentation.done;
+    clearThrow('check');
+    expect(promptForTool('check')).toBeUndefined();
+    expect(useDiceTray.getState().last?.prompt).toBe(prompt);
+    const next = presentDice({ who: 'Aria', label: 'Perception', values: [9], kept: 0 });
+    expect(useDiceTray.getState().last).toBeNull();
+    expect(useDiceTray.getState().minimized).toBe(false);
+    next.cancel();
 });
 
 it('lands all twenty authoritative results on the upper face without changing the die hull or numbering', () => {

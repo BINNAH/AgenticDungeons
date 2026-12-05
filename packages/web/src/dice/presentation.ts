@@ -2,16 +2,29 @@ import { create } from 'zustand';
 import type { DiceRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 
+/** Carry the ready layout through the server round trip without changing its copy or size. */
+export interface DicePrompt {
+    name: string;
+    label: string;
+    dice: string;
+    check?: { dc: number; modifier: number };
+    eyebrow: string;
+    statusHint?: string;
+    minimized: boolean;
+}
+
 export interface DicePresentation {
     id: number;
     roll: DiceRoll;
     gesture?: ThrowGesture;
     source?: 'initiative';
     characterId?: string;
+    toolCallId?: string;
+    prompt?: DicePrompt;
 }
 export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean }>(() => ({ queue: [], last: null, minimized: false }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
-let pendingThrow: { toolCallId: string; gesture: ThrowGesture } | null = null;
+let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt } | null = null;
 let serial = 0;
 
 /** Key used to pair a player's initiative flick gesture with their engine result. */
@@ -20,8 +33,12 @@ export function initiativeThrowKey(initiativeId: string, characterId: string): s
 }
 
 /** Remember a player's swipe/drag so the engine's resulting 3D dice throw uses it. */
-export function rememberThrow(toolCallId: string, gesture: ThrowGesture | undefined): void {
-    pendingThrow = gesture ? { toolCallId, gesture } : null;
+export function rememberThrow(toolCallId: string, gesture: ThrowGesture | undefined, prompt?: DicePrompt): void {
+    pendingThrow = { toolCallId, gesture, prompt };
+}
+
+export function promptForTool(toolCallId: string): DicePrompt | undefined {
+    return pendingThrow?.toolCallId === toolCallId ? pendingThrow.prompt : undefined;
 }
 
 /** Read the remembered swipe/drag for a matching tool call (StrictMode-safe until cleared). */
@@ -58,14 +75,14 @@ export function minimizeDice(minimized: boolean): void { useDiceTray.setState({ 
 export function presentDice(
     roll: DiceRoll,
     gesture?: ThrowGesture,
-    meta?: { source?: 'initiative'; characterId?: string },
+    meta?: Pick<DicePresentation, 'source' | 'characterId' | 'toolCallId' | 'prompt'>,
 ) {
     const id = ++serial;
     const done = new Promise<void>(resolve => {
         // A missing canvas or an unmounted view must never hold narration forever.
         pending.set(id, { resolve, timer: setTimeout(() => settleDice(id, false), 15_000) });
     });
-    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll, gesture, ...meta }], minimized: false }));
+    useDiceTray.setState(s => ({ queue: [...s.queue, { id, roll, gesture, ...meta }], last: null, minimized: meta?.prompt?.minimized ?? false }));
     return { done, cancel: () => settleDice(id, false) };
 }
 

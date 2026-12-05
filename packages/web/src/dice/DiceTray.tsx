@@ -5,7 +5,7 @@ import { finishAnimation, useAnimations } from '../store/animation';
 import { socket } from '../lib/socket';
 import { isMyCharacterName, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, presentDice, promptForTool, reducedDiceMotion, resetDice, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { DiceResult } from './DiceResult';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
@@ -13,6 +13,8 @@ import type { DiceRenderer } from './renderer';
 import { initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
+import { RollTrayFrame } from './RollTrayFrame';
+import { handoffDice } from './handoff';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
@@ -39,7 +41,7 @@ function ChatRollPlayback() {
             return;
         }
         let active = true;
-        const presentation = presentDice(roll, throwForTool(key));
+        const presentation = presentDice(roll, throwForTool(key), { toolCallId: key, prompt: promptForTool(key) });
         void presentation.done.then(() => { clearThrow(key); if (active) finishAnimation(key); });
         return () => { active = false; presentation.cancel(); };
     }, [key, item, party, players, inCombat, enabled]);
@@ -90,6 +92,7 @@ function InitiativeRollPlayback() {
             const presentation = presentDice(roll, throwForTool(key), {
                 source: 'initiative',
                 characterId: entry.characterId,
+                prompt: promptForTool(key),
             });
             void presentation.done.then(() => clearThrow(key));
         }
@@ -112,12 +115,6 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
         const token = idle ? requestIdleCallback(warm, { timeout: 1000 }) : window.setTimeout(warm, 150);
         return () => { active = false; if (idle) cancelIdleCallback(token); else clearTimeout(token); };
     }, [mode, theme]);
-    // Gameplay floats briefly; the interactive playground keeps its table ready.
-    useEffect(() => {
-        if (!playback || pending || !job) return;
-        const timer = setTimeout(() => dismissDice(job.id), 5000);
-        return () => clearTimeout(timer);
-    }, [playback, pending, job]);
     useEffect(() => {
         if (mode === 'off') resetDice();
     }, [mode]);
@@ -128,29 +125,41 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
         return () => { media.removeEventListener('change', update); resetDice(); };
     }, []);
     return <>{playback && <><ChatRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
-        ? <TrayRoll key={job.id} job={job} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
+        ? <TrayRoll key={job.id} job={job} playback={playback} settled={!pending} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
             <div className="dice-tray-stage has-throw"><ThrowSurface onThrow={onThrow} empty /></div>
         </section>)}</>;
 }
 
-function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
+function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DicePresentation; playback: boolean; settled: boolean; interactive: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode }] = useState(useSettings.getState);
     const appearance = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
     const theme = appearance.color, background = appearance.background;
     const canvas = useRef<HTMLDivElement>(null);
+    const tray = useRef<HTMLElement>(null);
     const skip = useRef<() => void>(() => {});
     const minimized = useDiceTray(s => s.minimized);
     const stageId = useId();
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const [skipped, setSkipped] = useState(false);
+    const [closing, setClosing] = useState(false);
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
     const dc = roll.target?.match(/^DC (-?\d+(?:\.\d+)?)$/)?.[1];
+    useEffect(() => {
+        if (!playback || !settled) return;
+        const timer = setTimeout(() => setClosing(true), 5000);
+        return () => clearTimeout(timer);
+    }, [playback, settled]);
+    useEffect(() => {
+        if (!closing) return;
+        if (!tray.current || reducedDiceMotion()) { dismissDice(job.id); return; }
+        return handoffDice(tray.current, job.toolCallId, () => dismissDice(job.id));
+    }, [closing, job]);
     useEffect(() => {
         let disposed = false, landed = false;
         let renderer: DiceRenderer | undefined;
@@ -187,11 +196,38 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
             if (disposed || landed || !canvas.current) return;
             renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
                 duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
-                gesture: job.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail });
+                gesture: job.gesture, sharedTable: playback, onImpact: playDiceImpact, onLanded: land, onError: fail });
         }).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
-    }, [job, mode, theme, background]);
+    }, [job, mode, theme, background, playback]);
     const revealed = phase !== 'rolling';
+    const stage = <>
+        <div className="dice-tray-canvas" ref={canvas} />
+        {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
+        {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
+            <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
+        <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={burstMs} />
+        {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
+    </>;
+    if (playback) {
+        const prompt = job.prompt ?? {
+            name: roll.who, label: roll.label, dice: roll.values.length > 1 ? '2d20' : '1d20', minimized: false,
+            eyebrow: job.source === 'initiative' ? 'Combat begins · Your roll' : roll.rollMode ? `Your roll · ${roll.rollMode}` : 'Your roll',
+            check: dc !== undefined && roll.modifier !== undefined ? { dc: Number(dc), modifier: roll.modifier } : undefined,
+        };
+        return <RollTrayFrame trayRef={tray} prompt={prompt} appearance={appearance} minimized={minimized}
+            onMinimize={() => minimizeDice(!minimized)} continuation={!!job.prompt} label={`${roll.who} · ${roll.label}`}
+            className={revealed && natural === 20 ? 'is-twenty' : revealed && natural === 1 ? 'is-one' : ''}
+            action={<button type="button" className="dice-tray-roll-btn" disabled={closing}
+                onClick={() => settled ? setClosing(true) : skip.current()} aria-label={settled ? 'Return roll to chat' : 'Skip dice animation'}>
+                {settled ? 'Close' : 'Skip'}
+            </button>}
+            footer={revealed ? <DiceResult roll={roll} phase={phase} /> : <div className="dice-tray-prompt-footer" role="status">
+                <span className="dice-tray-prompt-dice">{prompt.dice}</span><span className="dice-tray-prompt-status">Rolling…</span>
+            </div>}>
+            {stage}
+        </RollTrayFrame>;
+    }
     return (
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
             style={diceAppearanceStyle(appearance)} data-dice-color={theme} data-dice-background={background} aria-label={`${roll.who} · ${roll.label}`}>
@@ -207,12 +243,7 @@ function TrayRoll({ job, interactive, onThrow }: { job: DicePresentation; intera
             </header>
             {dc !== undefined && roll.modifier !== undefined && <CheckTarget dc={Number(dc)} modifier={roll.modifier} />}
             <div id={stageId} className={`dice-tray-stage${interactive ? ' has-throw' : ''}`} hidden={minimized}>
-                <div className="dice-tray-canvas" ref={canvas} />
-                {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
-                {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
-                    <span key={i} className={i === roll.kept ? 'is-kept' : ''}>{value}</span>)}</div>}
-                <DiceLandingEffects value={natural} landed={revealed && !skipped} duration={burstMs} />
-                {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} />}
+                {stage}
             </div>
             <DiceResult roll={roll} phase={phase} />
         </section>
