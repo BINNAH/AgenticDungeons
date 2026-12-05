@@ -146,18 +146,18 @@ export function Composer({ sessionId }: { sessionId: string }) {
     const speaking = dictation.phase === 'listening' || dictation.phase === 'stopping';
     useEffect(() => { activity.current?.speak(speaking); }, [speaking]);
 
-    // Grow with the text, up to a limit.
+    // Grow with the draft, never with a wrapping placeholder.
     useEffect(() => {
         const el = box.current;
         if (!el) return;
         const resize = () => {
             el.style.height = 'auto';
-            el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+            el.style.height = text ? `${Math.min(el.scrollHeight, 160)}px` : '44px';
         };
         resize();
         window.addEventListener('resize', resize);
         return () => window.removeEventListener('resize', resize);
-    }, [text, busy]);
+    }, [text, busy, ooc]);
 
     const send = () => {
         if (!draft.text || dictation.isActive()) return;
@@ -170,9 +170,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
         if (!voiceHelp) box.current?.focus();
     };
 
-    const placeholder = ooc ? 'Talk to the players — the DM won’t hear this…'
-        : myTurn ? `Your turn! What does ${current!.name} do?`
-        : me.length ? `What does ${me.map(c => c.name).join(' & ')} do?` : 'Say something to the table…';
+    const placeholder = ooc ? 'Players only…' : myTurn ? 'Your turn…' : 'Message DM…';
     const micLabel = dictation.phase === 'starting' ? 'Cancel microphone access'
         : dictation.phase === 'stopping' ? 'Finishing dictation'
             : dictation.active ? 'Stop dictation' : dictation.available ? 'Start dictation' : 'Voice input help';
@@ -183,15 +181,15 @@ export function Composer({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="play-composer shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
-            <div className="max-w-3xl mx-auto grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
+            <div className="max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
                 {dm && !dm.ready && !ooc && (
-                    <div className="col-span-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
+                    <div className="sm:col-span-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                         No DM model is set up, so nobody will answer. {dm.hint}
                     </div>
                 )}
-                {otherActivity && <div role="status" aria-live="polite" className="col-span-2 text-[11px] text-dim">{otherActivity}</div>}
-                {waitingOn && !ooc && <div className="col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
-                <div className="flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
+                {otherActivity && <div role="status" aria-live="polite" className="sm:col-span-2 text-[11px] text-dim">{otherActivity}</div>}
+                {waitingOn && !ooc && <div className="sm:col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
+                <div className="hidden sm:flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
                     {me.length ? (
                         me.map(c => (
                             <span key={c.id} title={c.name} role="img" aria-label={c.name}>
@@ -203,28 +201,22 @@ export function Composer({ sessionId }: { sessionId: string }) {
                     )}
                 </div>
                 <div className={cx(
-                    'min-w-0 rounded-2xl border bg-surface px-2 py-1.5 transition-colors',
+                    'min-w-0 rounded-2xl border bg-surface px-1 py-1 sm:px-2 sm:py-1.5 transition-colors',
                     ooc ? 'border-slate-400/40' : myTurn ? 'border-sky-400/60 turn-glow' : 'border-line focus-within:border-sky-400/40',
                 )}>
-                    <div className="flex flex-wrap items-center gap-2 px-2 pt-1 pb-0.5 text-[11px]">
-                        <div role="group" aria-label="Message destination" className="inline-flex rounded-full bg-bg p-0.5">
-                            {(['dm', 'table'] as const).map(value => (
-                                <button key={value} type="button" aria-pressed={ooc === (value === 'table')}
-                                    onClick={() => {
-                                        setMode(value);
-                                        if (value === 'dm' && chatDraft(text, 'dm').type === 'table_chat') setText(draft.text);
-                                        box.current?.focus();
-                                    }}
-                                    className={cx('rounded-full px-3 py-1.5 transition-colors', ooc === (value === 'table')
-                                        ? value === 'table' ? 'bg-slate-500/25 text-ink' : 'bg-sky-500/20 text-sky-200'
-                                        : 'text-dim hover:text-ink')}>
-                                    {value === 'dm' ? 'To DM' : 'Table OOC'}
-                                </button>
-                            ))}
-                        </div>
-                        <span className="text-dim">{ooc ? 'Players only · DM won’t hear this' : 'Actions & dialogue · // for table chat'}</span>
-                    </div>
-                    <div className="flex items-end gap-2">
+                    <div className="flex items-end gap-1 sm:gap-2">
+                        <button type="button" aria-label="Out-of-character (OOC) table chat" aria-pressed={ooc}
+                            title={ooc ? 'Players only · DM won’t hear this · Tap to switch to DM' : 'Send to DM · Tap for OOC table chat, or start with //'}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => {
+                                setMode(ooc ? 'dm' : 'table');
+                                if (ooc && chatDraft(text, 'dm').type === 'table_chat') setText(draft.text);
+                                box.current?.focus();
+                            }}
+                            className={cx('w-11 h-11 shrink-0 rounded-xl text-[11px] font-semibold transition-colors touch-manipulation',
+                                ooc ? 'bg-slate-500/25 text-ink ring-1 ring-inset ring-slate-400/40' : 'text-dim hover:text-ink hover:bg-surface2')}>
+                            OOC
+                        </button>
                         <textarea
                             ref={box}
                             value={text}
@@ -246,7 +238,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                             enterKeyHint="send"
                             placeholder={placeholder}
                             aria-label="Message"
-                            className="flex-1 min-w-0 resize-none bg-transparent px-2 py-2 text-base text-ink placeholder:text-dim/70 focus:outline-none focus-visible:outline-none max-h-40"
+                            className="flex-1 min-w-0 h-11 resize-none bg-transparent px-1 py-2.5 sm:px-2 text-base text-ink placeholder:text-dim/70 placeholder:truncate focus:outline-none focus-visible:outline-none max-h-40"
                         />
                         <button type="button" aria-label={micLabel} title={micLabel} aria-pressed={dictation.active}
                             disabled={dictation.phase === 'stopping'}
@@ -286,7 +278,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                     </div>
                 </div>
                 {(voiceHelp || voiceStatus) && (
-                    <div className="col-start-2 px-2 text-xs text-dim">
+                    <div className="sm:col-start-2 px-2 text-xs text-dim">
                         <div className="flex items-center gap-2">
                             <p role="status" className="flex-1 min-w-0">{dictation.hint ?? voiceStatus ?? (inputMode === 'auto' ? 'Tap the mic and speak; pause to send automatically.' : 'Tap to dictate, or hold the mic and release to review.')}{pushToTalkKey && !dictation.hint && ' Hold Space when not typing to talk.'}</p>
                             {dictation.active && <button type="button" onClick={dictation.cancel}
