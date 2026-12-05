@@ -215,10 +215,10 @@ describe('Combat ally_speech events', () => {
 describe('Proactive ally chattiness, cooldown, rotation, and spotlight heuristics', () => {
     it('enforces chattiness permissions and cooldowns across all 5 modes', () => {
         expect(ALLY_CHATTINESS_MODES).toEqual(['off', 'combat_only', 'addressed', 'balanced', 'lively']);
-        expect(DEFAULT_ALLY_CHATTINESS).toBe('balanced');
+        expect(DEFAULT_ALLY_CHATTINESS).toBe('addressed');
         expect(isAllyChattiness('balanced')).toBe(true);
         expect(isAllyChattiness('bogus')).toBe(false);
-        expect(effectiveAllyChattiness(null)).toBe('balanced');
+        expect(effectiveAllyChattiness(null)).toBe('addressed');
         expect(effectiveAllyChattiness({ allyChattiness: 'addressed' })).toBe('addressed');
 
         expect(allyCombatSpeechAllowed('off')).toBe(false);
@@ -226,16 +226,19 @@ describe('Proactive ally chattiness, cooldown, rotation, and spotlight heuristic
         expect(allyAddressedChatAllowed('off')).toBe(false);
         expect(allyAddressedChatAllowed('combat_only')).toBe(false);
         expect(allyAddressedChatAllowed('addressed')).toBe(true);
-        expect(allyProactiveChatAllowed('addressed')).toBe(false);
-        expect(allyProactiveChatAllowed('balanced')).toBe(true);
-        expect(allyProactiveChatAllowed('lively')).toBe(true);
+        expect(allyAddressedChatAllowed('balanced')).toBe(true);
+        expect(allyAddressedChatAllowed('lively')).toBe(true);
+        for (const mode of ALLY_CHATTINESS_MODES) {
+            expect(allyProactiveChatAllowed(mode)).toBe(false);
+            expect(isProactiveCooldownReady(mode, Number.POSITIVE_INFINITY)).toBe(false);
+        }
 
         expect(proactiveCooldownTurns('lively')).toBe(2);
         expect(proactiveCooldownTurns('balanced')).toBe(3);
         expect(isProactiveCooldownReady('lively', 1)).toBe(false);
-        expect(isProactiveCooldownReady('lively', 2)).toBe(true);
+        expect(isProactiveCooldownReady('lively', 2)).toBe(false);
         expect(isProactiveCooldownReady('balanced', 2)).toBe(false);
-        expect(isProactiveCooldownReady('balanced', 3)).toBe(true);
+        expect(isProactiveCooldownReady('balanced', 3)).toBe(false);
         expect(isProactiveCooldownReady('addressed', 99)).toBe(false);
     });
 

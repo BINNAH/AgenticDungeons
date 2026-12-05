@@ -207,8 +207,6 @@ const ALLY_CHATTINESS_OPTIONS: { value: AllyChattiness; label: string; hint: str
     { value: 'off', label: 'Off', hint: 'AI allies stay quiet both in and out of combat.' },
     { value: 'combat_only', label: 'Combat only', hint: 'AI allies call out their combat moves, but stay quiet out of combat.' },
     { value: 'addressed', label: 'When addressed', hint: 'AI allies call out combat moves and reply when you talk to them directly.' },
-    { value: 'balanced', label: 'Balanced', hint: 'AI allies reply when addressed and occasionally react after DM turns on standout moments.' },
-    { value: 'lively', label: 'Lively', hint: 'AI allies chime in more often after DM turns with short tabletop banter.' },
 ];
 
 export function CampaignAllySettings({ detail, onChange }: {
@@ -216,8 +214,10 @@ export function CampaignAllySettings({ detail, onChange }: {
     onChange: (gameState: GameState) => void;
 }) {
     const [saving, setSaving] = useState(false);
-    const current: AllyChattiness = detail.gameState.allyChattiness ?? 'balanced';
-    const currentOption = ALLY_CHATTINESS_OPTIONS.find(o => o.value === current) ?? ALLY_CHATTINESS_OPTIONS[3];
+    // Existing balanced/lively campaigns now behave like When addressed.
+    const saved = detail.gameState.allyChattiness;
+    const current: AllyChattiness = saved === 'off' || saved === 'combat_only' ? saved : 'addressed';
+    const currentOption = ALLY_CHATTINESS_OPTIONS.find(o => o.value === current)!;
 
     const update = async (next: AllyChattiness) => {
         if (saving || next === current) return;

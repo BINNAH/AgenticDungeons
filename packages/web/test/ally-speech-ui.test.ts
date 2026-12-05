@@ -73,17 +73,18 @@ describe('CampaignAllySettings chattiness selector', () => {
         tts: { enabled: true, dmVoice: null },
     };
 
-    it('renders all 5 chattiness modes and shows the selected mode hint', () => {
+    it.each([undefined, 'addressed', 'balanced', 'lively'] as const)('shows direct replies for %s without offering automatic DM reactions', chattiness => {
         const html = renderToStaticMarkup(createElement(CampaignAllySettings, {
-            detail: baseDetail,
+            detail: { ...baseDetail, gameState: { ...baseDetail.gameState, allyChattiness: chattiness } },
             onChange: () => {},
         }));
         expect(html).toContain('AI ally chattiness');
         expect(html).toContain('Off');
         expect(html).toContain('Combat only');
         expect(html).toContain('When addressed');
-        expect(html).toContain('Balanced');
-        expect(html).toContain('Lively');
-        expect(html).toContain('chime in more often after DM turns');
+        expect(html).toContain('<option value="addressed" selected="">When addressed</option>');
+        expect(html).not.toContain('Balanced');
+        expect(html).not.toContain('Lively');
+        expect(html).toContain('reply when you talk to them directly');
     });
 });

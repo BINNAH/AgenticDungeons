@@ -30,7 +30,7 @@ export const ALLY_CHATTINESS_MODES: readonly AllyChattiness[] = [
     'lively',
 ];
 
-export const DEFAULT_ALLY_CHATTINESS: AllyChattiness = 'balanced';
+export const DEFAULT_ALLY_CHATTINESS: AllyChattiness = 'addressed';
 
 export function isAllyChattiness(value: unknown): value is AllyChattiness {
     return typeof value === 'string' && (ALLY_CHATTINESS_MODES as readonly string[]).includes(value);
@@ -50,9 +50,9 @@ export function allyAddressedChatAllowed(mode: AllyChattiness): boolean {
     return mode === 'addressed' || mode === 'balanced' || mode === 'lively';
 }
 
-/** Whether AI allies may chime in unprompted after a DM turn (Milestone 3). */
-export function allyProactiveChatAllowed(mode: AllyChattiness): boolean {
-    return mode === 'balanced' || mode === 'lively';
+/** Automatic replies to DM narration are disabled, including for legacy campaign modes. */
+export function allyProactiveChatAllowed(_mode: AllyChattiness): boolean {
+    return false;
 }
 
 /**
