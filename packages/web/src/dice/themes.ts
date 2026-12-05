@@ -25,7 +25,7 @@ export const diceBackgrounds: Record<DiceBackground, { name: string; floor: stri
     slate: { name: 'Dungeon slate', floor: '#424c55', rail: '#78828c', surround: '#20262b', pattern: 'stone', preview: 'repeating-linear-gradient(0deg, transparent 0 25px, #232d35 26px 28px), repeating-linear-gradient(90deg, #4c5863 0 45px, #28333c 46px 48px)' },
     parchment: { name: 'Cartographer’s map', floor: '#ab8c59', rail: '#695035', surround: '#342d24', pattern: 'paper', preview: 'repeating-linear-gradient(0deg, transparent 0 19px, #806e4e55 20px 21px), repeating-linear-gradient(90deg, #b19a70 0 19px, #806e4e88 20px 21px)' },
     dragon: { name: 'Dragon scales', floor: '#773838', rail: '#ae7843', surround: '#351e23', pattern: 'scales', preview: 'repeating-radial-gradient(circle at 50% 0, #843e3f 0 9px, #b3715655 10px 12px, #612a31 13px 21px)' },
-    stars: { name: 'Starfield', floor: '#1c294c', rail: '#9593b8', surround: '#151c32', pattern: 'stars', preview: 'radial-gradient(circle at 20% 30%, #e8e5ff 0 1px, transparent 2px), radial-gradient(circle at 70% 65%, #e8e5ff 0 1px, transparent 2px), linear-gradient(135deg, #29365d, #141c37)' },
+    stars: { name: 'Starfield', floor: '#1c294c', rail: '#9593b8', surround: '#151c32', pattern: 'stars', preview: 'linear-gradient(135deg, #29365d, #141c37)' },
 };
 
 export function diceAppearanceStyle(appearance: DiceAppearance = DEFAULT_DICE_APPEARANCE): CSSProperties {

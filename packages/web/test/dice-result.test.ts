@@ -14,17 +14,23 @@ const roll = skillRoll('**Aria** — athletics check (DC 25)\nd20 advantage (Rag
 
 it('keeps server-supplied character styles in live and reloaded rolls, including instant result cards', () => {
     const appearance = { color: 'ruby', background: 'ocean' } as const;
-    const result = '**Aria** — perception check (DC 12)\nd20: 18 +1 = **19** vs DC 12\n**PASS**';
+    const result = '**Aria** — perception check (DC 12)\nd20: 18 +1 = **19** vs DC 12\n**PASS**\nAttempt: Look for tracks near the well.';
     const live = applyLive([], { type: 'tool_end', id: 'roll', name: 'skill_check', result, isError: false, diceAppearance: appearance });
     const saved = fromTranscript([{ kind: 'tool', name: 'skill_check', args: {}, result, isError: false, timestamp: 1, details: { diceAppearance: appearance } }]);
     for (const item of [live[0], saved[0]]) {
         if (item.kind !== 'tool') throw new Error('Expected a roll');
         const styled = skillRoll(item.result, item.diceAppearance)!;
         expect(styled.appearance).toEqual(appearance);
+        expect(styled.reason).toBe('Look for tracks near the well.');
         const html = renderToStaticMarkup(createElement(DiceRollCard, { roll: styled }));
         expect(html).toContain(`--dice-body:${diceThemes.ruby.body}`);
         expect(html).toContain(`--tray-rail:${diceBackgrounds.ocean.rail}`);
         expect(html).toContain('Rolled 18');
+        expect(html).toContain('<p class="dice-roll-reason">Look for tracks near the well.</p>');
+        expect(html).not.toContain('Let fate decide');
+        const compact = renderToStaticMarkup(createElement(DiceRollCard, { roll: styled, holding: true }));
+        expect(compact).toContain('Look for tracks near the well.');
+        expect(compact).not.toContain('Success');
     }
 });
 
@@ -83,6 +89,7 @@ it('parses disadvantage and Guidance skill checks into inline DiceRollCards', ()
         who: 'Bram', label: 'stealth check', values: [18, 5], kept: 1, modifier: 5, total: 10,
         target: 'DC 14', outcome: 'Failure', success: false, rollMode: 'disadvantage', advantage: 'Chain Mail',
     });
+    expect(dis?.reason).toBeUndefined(); // Older saved checks still render without invented context.
     const html = renderToStaticMarkup(createElement(DiceRollCard, { roll: dis! }));
     expect(html).toContain('disadvantage · Chain Mail');
     expect(html).toContain('Rolled 18 and 5; kept 5');

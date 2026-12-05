@@ -56,11 +56,13 @@ it('pauses perception for its owner, ignores forged dice, reconnects, and resume
     const { client: bob } = await seat('bob', bramId);
     const { client: spectator } = await seat('spectator');
     const { client: elsewhere } = await seat('elsewhere', undefined, game.store.createSession(campaignId, 'Elsewhere'));
-    replies.push({ toolCalls: [{ name: 'skill_check', args: { character_name: 'Aria', skill: 'perception', dc: 15 } }] });
+    const reason = 'Look for tracks in the mud near the well.';
+    replies.push({ toolCalls: [{ name: 'skill_check', args: { character_name: 'Aria', skill: 'perception', dc: 15, reason } }] });
     // The character being checked, not the sender of the DM turn, owns the dice.
     bob.send({ type: 'say', text: 'Does Aria see any tracks?' });
     const prompt = (await alice.waitFor('player_roll', m => !!m.prompt)).prompt!;
-    expect(prompt).toMatchObject({ characterId: ariaId, playerId: aliceId, label: 'perception check', dice: '1d20 +4', check: { dc: 15, modifier: 4 } });
+    expect(prompt).toMatchObject({ characterId: ariaId, playerId: aliceId, label: 'perception check', dice: '1d20 +4', check: { dc: 15, modifier: 4 }, reason });
+    expect((await spectator.waitFor('player_roll', m => !!m.prompt)).prompt?.reason).toBe(reason);
     expect(dice).not.toHaveBeenCalled();
     expect(llm.calls).toHaveLength(1);
     expect(alice.all('tool_end')).toHaveLength(0);
@@ -79,10 +81,14 @@ it('pauses perception for its owner, ignores forged dice, reconnects, and resume
     reconnected.send({ type: 'roll', rollId: prompt.id });
     const ended = await reconnected.waitFor('tool_end', m => m.name === 'skill_check');
     expect(ended.result).toContain('d20: 20 +4 = **24**');
+    expect(ended.result).toContain(`Attempt: ${reason}`);
     expect(ended.isError).toBe(false);
     await reconnected.waitFor('dm_done');
     expect(dice).toHaveBeenCalledOnce();
     expect(llm.calls).toHaveLength(2);
+    const base = ws.replace('ws://', 'http://').replace('/ws', '/api');
+    const history = await (await fetch(`${base}/sessions/${sessionId}`)).json() as { transcript: { kind: string; result?: string }[] };
+    expect(history.transcript.find(entry => entry.kind === 'tool')?.result).toContain(`Attempt: ${reason}`);
     expect((await seat('late')).client.all('table')[0].playerRoll).toBeNull();
     expect(elsewhere.all('player_roll')).toHaveLength(0);
 });

@@ -66,6 +66,7 @@ export function PlayerRoll() {
                 key={prompt.id}
                 name={prompt.name}
                 label={prompt.label}
+                reason={prompt.reason}
                 dice={prompt.dice}
                 check={prompt.check}
                 playerId={prompt.playerId}
@@ -102,6 +103,7 @@ export function PlayerRoll() {
 interface RollPromptProps {
     name: string;
     label: string;
+    reason?: string;
     dice: string;
     playerId: string | null;
     appearance: DiceAppearance;
@@ -112,14 +114,14 @@ interface RollPromptProps {
     statusHint?: string;
 }
 
-function RollPrompt({ name, label, dice, playerId, appearance, throwKey, onRoll, check, eyebrow, statusHint }: RollPromptProps) {
+function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey, onRoll, check, eyebrow, statusHint }: RollPromptProps) {
     const diceMode = useSettings(s => s.dice);
     const [sent, setSent] = useState(false);
     const [minimized, setMinimized] = useState(false);
     const mine = !!playerId && playerId === socket.playerId;
     const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
     const rollMode = /\bdisadvantage\b/i.test(dice) ? 'disadvantage' : /\badvantage\b/i.test(dice) ? 'advantage' : undefined;
-    const frame = { name, label, dice, check, minimized, statusHint,
+    const frame = { name, label, reason, dice, check, minimized, statusHint,
         eyebrow: eyebrow ?? (rollMode ? `Your roll · ${rollMode}` : 'Your roll') };
 
     useEffect(() => {

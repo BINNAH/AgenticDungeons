@@ -99,7 +99,7 @@ it('keeps throw input with its own presentation without modifying the roll', asy
 });
 
 it('carries the ready layout and minimized state across a button roll without leaking it to another tool', async () => {
-    const prompt = { name: 'Aria', label: 'Perception check', dice: '1d20 +2', check: { dc: 15, modifier: 2 }, eyebrow: 'Your roll', minimized: true };
+    const prompt = { name: 'Aria', label: 'Perception check', reason: 'Look for tracks near the well.', dice: '1d20 +2', check: { dc: 15, modifier: 2 }, eyebrow: 'Your roll', minimized: true };
     rememberThrow('check', undefined, prompt);
     expect(promptForTool('another-check')).toBeUndefined();
     const presentation = presentDice({ who: 'Aria', label: 'Perception', values: [16], kept: 0 }, throwForTool('check'), {

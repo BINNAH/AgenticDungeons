@@ -6,6 +6,7 @@ import type { ThrowGesture } from './gesture';
 export interface DicePrompt {
     name: string;
     label: string;
+    reason?: string;
     dice: string;
     check?: { dc: number; modifier: number };
     eyebrow: string;

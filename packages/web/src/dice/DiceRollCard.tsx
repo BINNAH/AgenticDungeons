@@ -31,15 +31,17 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
     }, [compact]);
     return <div ref={slot} className="dice-roll-slot" data-dice-roll={toolCallId}>
         {compact ? <RollStatus name={roll.who} label={roll.label}
+            reason={roll.reason}
             status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
             appearance={roll.appearance} /> : <RollCardResult roll={roll} />}
     </div>;
 }
 
-function RollStatus({ name, label, status, appearance }: { name: string; label: string; status: string; appearance?: DiceAppearance }) {
+function RollStatus({ name, label, reason, status, appearance }: { name: string; label: string; reason?: string; status: string; appearance?: DiceAppearance }) {
     return <div className="dice-roll-status" style={diceAppearanceStyle(appearance)} role="status">
         <svg viewBox="0 0 24 26" aria-hidden="true"><path d="m12 1 11 6v12l-11 6L1 19V7Zm0 0L6 9l6 10 6-10Zm-11 6 5 2h12l5-2M1 19h11l11 0M12 19v6" /></svg>
-        <span className="dice-roll-status-context"><strong>{name}</strong><span> · {label}</span></span>
+        <span className="dice-roll-status-context"><strong>{name}</strong><span> · {label}</span>
+            {reason && <span className="dice-roll-reason">{reason}</span>}</span>
         <span className="dice-roll-status-text">{status}</span>
     </div>;
 }
@@ -55,8 +57,9 @@ function RollCardResult({ roll }: { roll: DiceRoll }) {
     return <section className={`dice-tray dice-roll-card${singleD20 && natural === 20 ? ' is-twenty' : ''}${singleD20 && natural === 1 ? ' is-one' : ''}`}
         style={diceAppearanceStyle(roll.appearance)} aria-label={`${roll.who} · ${roll.label}`}>
         <header className="dice-tray-heading">
-            <div><span className="dice-tray-eyebrow">{roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
-                <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>
+            <div>{roll.rollMode && <span className="dice-tray-eyebrow">{roll.rollMode}{roll.advantage && ` · ${roll.advantage}`}</span>}
+                <p><strong>{roll.who}</strong><span> · <span className="capitalize">{roll.label}</span></span></p>
+                {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
         </header>
         <div className="dice-roll-card-table" aria-label={tableLabel}>
             {roll.values.map((value, i) => {
@@ -80,7 +83,7 @@ function RollCardResult({ roll }: { roll: DiceRoll }) {
 /** Inline waiting card shown in the transcript while another player rolls their dice. */
 export function PendingRollCard({ prompt, appearance }: { prompt: PlayerRollPrompt; appearance?: DiceAppearance }) {
     if (prompt.playerId && prompt.playerId === socket.playerId) {
-        return <RollStatus name={prompt.name} label={prompt.label} status="Waiting for roll…" appearance={appearance} />;
+        return <RollStatus name={prompt.name} label={prompt.label} reason={prompt.reason} status="Waiting for roll…" appearance={appearance} />;
     }
     return (
         <section
@@ -92,6 +95,7 @@ export function PendingRollCard({ prompt, appearance }: { prompt: PlayerRollProm
                 <div>
                     <span className="dice-tray-eyebrow">{prompt.playerId ? 'Waiting for roll' : 'Player away'}</span>
                     <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
+                    {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}
                 </div>
             </header>
             {prompt.check && <CheckTarget {...prompt.check} />}

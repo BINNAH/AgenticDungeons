@@ -29,7 +29,8 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
         style={diceAppearanceStyle(appearance)} data-dice-color={appearance.color} data-dice-background={appearance.background}>
         <header className="dice-tray-heading">
             <div><span className="dice-tray-eyebrow">{prompt.eyebrow}</span>
-                <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p></div>
+                <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
+                {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}</div>
             <div className="dice-tray-controls">
                 {action}
                 {showStage && <button type="button" onClick={onMinimize}

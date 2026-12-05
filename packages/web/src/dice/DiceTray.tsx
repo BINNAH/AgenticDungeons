@@ -211,7 +211,7 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
     </>;
     if (playback) {
         const prompt = job.prompt ?? {
-            name: roll.who, label: roll.label, dice: roll.values.length > 1 ? '2d20' : '1d20', minimized: false,
+            name: roll.who, label: roll.label, reason: roll.reason, dice: roll.values.length > 1 ? '2d20' : '1d20', minimized: false,
             eyebrow: job.source === 'initiative' ? 'Combat begins · Your roll' : roll.rollMode ? `Your roll · ${roll.rollMode}` : 'Your roll',
             check: dc !== undefined && roll.modifier !== undefined ? { dc: Number(dc), modifier: roll.modifier } : undefined,
         };
@@ -232,8 +232,9 @@ function TrayRoll({ job, playback, settled, interactive, onThrow }: { job: DiceP
         <section className={`dice-tray${minimized ? ' is-minimized' : ''}${revealed && natural === 20 ? ' is-twenty' : ''}${revealed && natural === 1 ? ' is-one' : ''}`}
             style={diceAppearanceStyle(appearance)} data-dice-color={theme} data-dice-background={background} aria-label={`${roll.who} · ${roll.label}`}>
             <header className="dice-tray-heading">
-                <div><span className="dice-tray-eyebrow">{job.source === 'initiative' ? 'Combat begins' : roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : 'Let fate decide'}</span>
-                    <p><strong>{roll.who}</strong><span> · {roll.label}</span></p></div>
+                <div>{(job.source === 'initiative' || roll.rollMode) && <span className="dice-tray-eyebrow">{job.source === 'initiative' ? 'Combat begins' : `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}`}</span>}
+                    <p><strong>{roll.who}</strong><span> · {roll.label}</span></p>
+                    {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
                 <div className="dice-tray-controls">
                     {phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
                     <button type="button" onClick={() => minimizeDice(!minimized)} aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}

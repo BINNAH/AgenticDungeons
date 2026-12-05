@@ -6,6 +6,7 @@ export interface DiceRoll {
     appearance?: DiceAppearance;
     who: string;
     label: string;
+    reason?: string;
     values: number[];
     kept: number;
     /** Indices of all kept dice when more than one die is kept (e.g. 2d6 or 4d6kh3). Defaults to `[kept]`. */
@@ -32,7 +33,9 @@ export function skillRoll(result: string | null, appearance?: DiceAppearance): D
     const kept = values.indexOf(Number(natural));
     if (!values.every(validFace) || values.length > 2 || kept < 0) return null;
     const modifier = Number(mod) + (guidance ? Number(guidance) : 0);
+    const attempt = /^Attempt: (.+)$/m.exec(result!)?.[1].trim();
     return { who, label: `${skill} check`, values, kept, modifier, total: Number(total), ...(appearance && { appearance }),
+        ...(attempt && { reason: attempt }),
         target: `DC ${dc}`, outcome: outcome === 'PASS' ? 'Success' : 'Failure', success: outcome === 'PASS',
         ...(reason && { advantage: reason }),
         ...(mode && { rollMode: mode as 'advantage' | 'disadvantage' }) };

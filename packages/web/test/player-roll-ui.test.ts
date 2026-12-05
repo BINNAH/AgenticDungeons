@@ -30,7 +30,7 @@ import { PendingRollCard } from '../src/dice/DiceRollCard';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 
 beforeEach(() => {
-    state.playerRoll = { id: 'check', toolCallId: 'tool', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
+    state.playerRoll = { id: 'check', toolCallId: 'tool', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', reason: 'Look for tracks near the well.', dice: '1d20 +2' };
     state.initiative = null;
     state.party = [{ id: 'a', dice_appearance: { color: 'emerald', background: 'forest' } }];
     state.dice = 'full';
@@ -62,6 +62,7 @@ it('opens the swipeable dice modal with character style and an accessible roll b
     expect(html).toContain(`--tray-rail:${diceBackgrounds.forest.rail}`);
     expect(html).toContain('dice-throw-surface');
     expect(html).toContain('Perception check');
+    expect(html).toContain('<p class="dice-roll-reason">Look for tracks near the well.</p>');
     expect(html).toContain('1d20 +2');
     expect(html).toContain('Your roll. The DM is waiting for you.');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
@@ -110,6 +111,7 @@ it('does not pop up the floating modal for other players and renders an inline w
     expect(html).toContain('dice-roll-card');
     expect(html).toContain(`--dice-body:${diceThemes.emerald.body}`);
     expect(html).toContain('Waiting for Aria to roll');
+    expect(html).toContain('Look for tracks near the well.');
     expect(html).not.toContain('dice-throw-surface');
     expect(html).not.toContain('<button');
 });
@@ -118,6 +120,7 @@ it('keeps only a compact waiting message in chat for the player with the open mo
     state.playerRoll!.check = { dc: 15, modifier: 2 };
     const html = renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }));
     expect(html).toContain('Waiting for roll…');
+    expect(html).toContain('Look for tracks near the well.');
     expect(html).toContain('Aria');
     expect(html).toContain('Perception check');
     expect(html).not.toContain('dice-roll-card');

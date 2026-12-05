@@ -22,11 +22,15 @@ it('waits before drawing perception dice and still applies proficiency', async (
     const { db, ctx, campaignId } = setup();
     const char = addCharacter(db, campaignId, FIGHTER);
     const gate = pendingRoll();
-    const check = run(skillCheck, { ...ctx, onPlayerRoll: gate.onPlayerRoll }, { character_name: char.name, skill: 'perception', dc: 15 });
-    expect(gate.requests[0]).toMatchObject({ characterId: char.id, dice: '1d20 +2', check: { dc: 15, modifier: 2 } });
+    const check = run(skillCheck, { ...ctx, onPlayerRoll: gate.onPlayerRoll }, {
+        character_name: char.name, skill: 'perception', dc: 15, reason: '  Look for tracks\n near the well.  ',
+    });
+    expect(gate.requests[0]).toMatchObject({ characterId: char.id, dice: '1d20 +2', check: { dc: 15, modifier: 2 }, reason: 'Look for tracks near the well.' });
     expect(gate.random).not.toHaveBeenCalled();
     gate.release();
-    expect((await check).text).toContain('d20: 20 +2 = **22**');
+    const result = await check;
+    expect(result.text).toContain('d20: 20 +2 = **22**');
+    expect(result.text).toContain('Attempt: Look for tracks near the well.');
     expect(gate.random).toHaveBeenCalledOnce();
     db.close();
 });
