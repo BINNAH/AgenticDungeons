@@ -1,5 +1,5 @@
 /** Manual integration fixture: /test/fixtures/roll-modal.html with dev:web.
- * Check ready/rolling geometry, minimize/expand, skip, result auto-close,
+ * Check ready/rolling geometry across separate acknowledgement/result messages, minimize/expand, skip, result auto-close,
  * consecutive rolls, compact chat placeholders, and reduced motion.
  */
 import { StrictMode } from 'react';
@@ -38,18 +38,22 @@ function roll(advantage = false, ally = false) {
         : `**${who}** — perception check (DC 12)\nd20: 7 +1 = **8** vs DC 12\n**FAIL**`;
     const finish = () => {
         if (!ally) enqueueAnimation(key);
-        usePlay.setState(s => ({ playerRoll: null, items: [
+        usePlay.setState(s => ({ playerRoll: null, dmActive: false, items: [
             ...s.items.map(item => item.key === key && item.kind === 'tool' ? { ...item, result } : item),
             { kind: 'dm', key: `${key}-dm`, text: 'The story continues after the dice settle.', thinking: '', streaming: false, timestamp: Date.now() },
         ] }));
     };
-    usePlay.setState(s => ({ items: [...s.items,
+    usePlay.setState(s => ({ dmActive: true, items: [...s.items,
         { kind: 'tool', key, name: 'skill_check', args: {}, result: null, isError: false, events: [], live: true, timestamp: Date.now() },
     ], playerRoll: ally ? null : {
         id: key, toolCallId: key, characterId: 'aria', name: who, playerId: socket.playerId,
         label: 'Perception check', reason: 'Scanning the square for anything notable nearby.',
         dice: advantage ? '1d20 +1 advantage' : '1d20 +1', check: { dc: 12, modifier: 1 },
-    }, roll: () => { window.setTimeout(finish, 350); } }));
+    }, roll: () => {
+        // The server acknowledges the click before publishing the engine result.
+        window.setTimeout(() => usePlay.setState({ playerRoll: null }), 100);
+        window.setTimeout(finish, 350);
+    } }));
     if (ally) finish();
 }
 

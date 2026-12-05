@@ -65,7 +65,16 @@ export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } 
 
 /** Opens the floating dice modal directly so the player can swipe or drag to roll. */
 export function PlayerRoll() {
-    const prompt = usePlay(s => s.playerRoll);
+    const request = usePlay(s => s.playerRoll);
+    const [submitted, setSubmitted] = useState<PlayerRollPrompt | null>(null);
+    // The server clears player_roll before tool_end. Keep the submitted frame
+    // mounted through that gap, but release it on completion, cancellation, or reset.
+    const awaitingResult = usePlay(s => !!submitted && s.dmActive && s.items.some(item =>
+        item.kind === 'tool' && item.key === submitted.toolCallId && item.result === null && !item.isError));
+    const prompt = request ?? (awaitingResult ? submitted : null);
+    useEffect(() => {
+        if (submitted && (!awaitingResult || (request && request.id !== submitted.id))) setSubmitted(null);
+    }, [submitted, awaitingResult, request]);
     const initiative = usePlay(s => s.initiative);
     const party = usePlay(s => s.party);
     const roll = usePlay(s => s.roll);
@@ -90,7 +99,7 @@ export function PlayerRoll() {
                 playerId={prompt.playerId}
                 appearance={appearance}
                 throwKey={prompt.toolCallId}
-                onRoll={() => roll(prompt.id)}
+                onRoll={() => { setSubmitted(prompt); roll(prompt.id); }}
             />
         );
     }
