@@ -33,12 +33,24 @@ export const useNarration = create<NarrationState>(() => ({ key: null, playing: 
 export const browserPlayer = createBrowserPlayer();
 let dictationActive = false;
 let synthesisDone = false;
+const synthesizedTools = new Set<string>();
 function updateDmReveal(): void {
     const { dmReveal, items } = usePlay.getState();
     if (!dmReveal) return;
-    if (synthesisDone && narration.idle && !liveNarration.pending) {
-        usePlay.setState({ dmReveal: null });
-        return;
+    if (narration.idle && !liveNarration.pending) {
+        if (synthesisDone) {
+            usePlay.setState({ dmReveal: null });
+            return;
+        }
+        const reached = dmReveal.pendingTools?.filter(key => synthesizedTools.has(key)) ?? [];
+        if (reached.length) {
+            const throughTool = [...items].reverse().find(item => item.key === dmReveal.throughTool || reached.includes(item.key))?.key;
+            usePlay.setState({ dmReveal: {
+                ...dmReveal, key: null, speech: null, throughTool,
+                pendingTools: dmReveal.pendingTools?.filter(key => !synthesizedTools.has(key)),
+            } });
+            return;
+        }
     }
     const { key, speech } = narration.state;
     if (speech && items.some((item, index) => index >= dmReveal.from && item.kind === 'dm' && item.key === key)) {
@@ -423,6 +435,7 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'dm_start':
                 set({ dmReveal: null });
                 synthesisDone = false;
+                synthesizedTools.clear();
                 liveTurnId = msg.turnId ?? 'legacy';
                 {
                     const settings = useSettings.getState();
@@ -453,7 +466,12 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'tool_start':
                 runningTool = msg.id;
-                set({ items: applyLive(state.items, msg) });
+                set({
+                    items: applyLive(state.items, msg),
+                    dmReveal: state.dmReveal && msg.narration ? {
+                        ...state.dmReveal, pendingTools: [...(state.dmReveal.pendingTools ?? []), msg.id],
+                    } : state.dmReveal,
+                });
                 return;
             case 'tool_end': {
                 // Combat cards and our own chat rolls animate one at a time; ally/DM/other-player
@@ -539,6 +557,11 @@ export const usePlay = create<PlayState>((set, get) => {
                     key: segmentKey(state.items, msg.segment, state.dmReveal?.from), speed: msg.speed,
                     text: msg.text, speaker: msg.speaker,
                 });
+                return;
+            case 'tts_pause':
+                if (msg.turnId !== liveTurnId) return;
+                synthesizedTools.add(msg.toolCallId);
+                updateDmReveal();
                 return;
             case 'tts_done':
                 if (msg.turnId !== liveTurnId) return;

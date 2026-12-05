@@ -173,9 +173,11 @@ export type ServerMessage =
     | { type: 'dm_start'; turnId?: string; narration?: boolean }
     /** All voice clips for this turn have been delivered, including synthesis failures. */
     | { type: 'tts_done'; turnId: string }
+    /** All narration before this tool has been delivered, including synthesis failures. */
+    | { type: 'tts_pause'; turnId: string; toolCallId: string }
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
-    | { type: 'tool_start'; id: string; name: string; args: unknown }
+    | { type: 'tool_start'; id: string; name: string; args: unknown; narration?: boolean }
     | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance }
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
     | { type: 'dm_error'; error: string }

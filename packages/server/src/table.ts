@@ -1217,8 +1217,8 @@ export class Table {
                     state: this.deps.db.loadGameState(this.campaignId),
                     party: this.deps.db.getCampaignCharacters(this.campaignId),
                 };
-                narration?.toolCall();
-                this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args });
+                narration?.toolCall(event.toolCallId);
+                this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args, narration: !!narration });
                 break;
             case 'tool_execution_end': {
                 if (this.initiative?.toolCallId === event.toolCallId) this.initiative = null;
@@ -1319,8 +1319,11 @@ export class Table {
         }, tts.synthesizeStream ? 'paragraph' : 'sentence');
         return {
             push: delta => chunker.push(delta),
-            toolCall: () => {
+            toolCall: toolCallId => {
                 chunker.resetSegment(); // a tool call is a natural pause in the narration
+                // The client waits for delivery AND playback before opening a roll prompt.
+                // Capture this chain now: later narration may depend on the player rolling.
+                void chain.then(() => this.broadcast({ type: 'tts_pause', turnId, toolCallId }));
                 segment++;
             },
             flush: () => {
@@ -1336,7 +1339,7 @@ export class Table {
 interface TurnNarration {
     push(delta: string): void;
     /** Speak what's buffered; text after the tool call is the turn's next segment. */
-    toolCall(): void;
+    toolCall(toolCallId: string): void;
     /** End of the turn: speak what's left. */
     flush(): void;
     /** Total DM clips queued for this turn (exact once `flush()` has been called). */

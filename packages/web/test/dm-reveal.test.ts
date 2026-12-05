@@ -39,6 +39,7 @@ import { useSettings } from '../src/store/settings';
 import { revealDmItems } from '../src/play/dm-reveal';
 import { DmMessage } from '../src/play/items';
 import { NarrationControl } from '../src/play/NarrationControl';
+import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 import { enqueueAnimation, finishAnimation } from '../src/store/animation';
 
 beforeEach(async () => {
@@ -65,6 +66,90 @@ function html() {
         renderToStaticMarkup(createElement(DmMessage, { item, reveal: dmReveal?.key === item.key ? dmReveal.speech : undefined })),
     ).join('');
 }
+
+function requestRoll(id = 'check') {
+    mocks.receive({ type: 'tool_start', id, name: 'skill_check', args: {}, narration: true });
+    mocks.receive({ type: 'player_roll', prompt: {
+        id, toolCallId: id, characterId: 'aria', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20',
+    } });
+}
+const rollHtml = () => renderToStaticMarkup(createElement(PlayerRoll));
+
+it.each(['before', 'after'] as const)('waits for every pre-roll chunk when synthesis finishes %s playback', delivery => {
+    start('Welcome to Millhaven. Take a look around. Roll it.');
+    requestRoll();
+    expect(rollHtml()).toBe('');
+    expect(revealDmItems(usePlay.getState().items, usePlay.getState().dmReveal).some(item => item.kind === 'tool')).toBe(false);
+    clip(0, 'Welcome to Millhaven.'); mocks.clips[0].start();
+    expect(html()).toContain('Welcome to Millhaven.');
+    expect(rollHtml()).toBe('');
+    mocks.clips[0].finish();
+    expect(rollHtml()).toBe(''); // Silence between chunks is not the roll cue.
+    clip(1, 'Take a look around. Roll it.'); mocks.clips[1].start();
+    if (delivery === 'before') mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'check' });
+    expect(rollHtml()).toBe('');
+    mocks.clips[1].finish();
+    if (delivery === 'after') {
+        expect(rollHtml()).toBe('');
+        mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'check' });
+    }
+    expect(rollHtml()).toContain('Roll dice');
+    expect(html()).toContain('Roll it.');
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    mocks.receive({ type: 'player_roll', prompt: null });
+    mocks.receive({ type: 'tool_end', id: 'check', name: 'skill_check', result: 'Success.', isError: false });
+    mocks.receive({ type: 'text_delta', delta: 'You see tracks. Follow them. Roll again.' });
+    requestRoll('next-check');
+    mocks.receive({ type: 'tts_pause', turnId: 'old-turn', toolCallId: 'next-check' });
+    expect(rollHtml()).toBe('');
+    expect(html()).not.toContain('You see tracks.');
+    clip(2, 'You see tracks. Follow them. Roll again.', undefined, 1); mocks.clips[2].start();
+    expect(html()).toContain('You see tracks.');
+    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'next-check' });
+    expect(rollHtml()).toBe('');
+    mocks.clips[2].finish();
+    expect(rollHtml()).toContain('Roll dice');
+});
+
+it('holds both initiative controls until the combat introduction has finished playing', () => {
+    start('Wolves emerge. Roll initiative.');
+    mocks.receive({ type: 'tool_start', id: 'fight', name: 'start_combat', args: {}, narration: true });
+    mocks.receive({ type: 'initiative', prompt: { id: 'initiative', toolCallId: 'fight', opening: [], entries: [
+        { characterId: 'aria', name: 'Aria', characterType: 'pc', playerId: 'alice' },
+    ] } });
+    clip(0, 'Wolves emerge. Roll initiative.'); mocks.clips[0].start();
+    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'fight' });
+    expect(rollHtml()).toBe('');
+    expect(renderToStaticMarkup(createElement(InitiativeReady))).toBe('');
+    mocks.clips[0].finish();
+    expect(rollHtml()).toContain('Roll dice');
+    expect(renderToStaticMarkup(createElement(InitiativeReady))).toContain('Roll initiative for Aria');
+});
+
+it.each(['skip', 'mute', 'disabled', 'synthesis failure', 'playback failure', 'reconnect'] as const)(
+    'keeps pending rolls usable after %s', mode => {
+        if (mode === 'disabled') useSettings.setState({ voice: false });
+        start('Look around. Roll it.');
+        requestRoll();
+        if (mode === 'skip') usePlay.getState().stopNarration();
+        if (mode === 'mute') useSettings.setState({ voice: false });
+        if (mode === 'synthesis failure') {
+            mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'check' });
+        }
+        if (mode === 'playback failure') {
+            clip(0, 'Look around. Roll it.');
+            mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'check' });
+            mocks.clips[0].finish(); // Browser rejects playback without ever starting it.
+        }
+        if (mode === 'reconnect') {
+            mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
+                gameState: { combat: null, enemies: [] }, scene: null, turnId: 'turn', playerRoll: usePlay.getState().playerRoll });
+        }
+        expect(rollHtml()).toContain('Roll dice');
+        expect(html()).toContain('Look around. Roll it.');
+    },
+);
 
 it('reveals audible chunks in order, preserving Markdown and hiding later NPC beats and narration', () => {
     start();
@@ -170,7 +255,7 @@ it('keeps required tool cards available and still holds post-combat audio behind
     expect(html()).toContain('After combat.');
 });
 
-it('waits for a slow player preface even when all DM clips have arrived', async () => {
+it.each(['turn completion', 'roll cue'] as const)('waits for a slow player preface before %s even when all DM clips have arrived', async boundary => {
     useSettings.setState({ playerVoice: true, hearSelf: true });
     let emit!: (clip: NarrationClip) => void;
     let finish!: () => void;
@@ -183,7 +268,12 @@ it('waits for a slow player preface even when all DM clips have arrived', async 
     mocks.receive({ type: 'dm_start', turnId: 'turn', narration: true });
     mocks.receive({ type: 'text_delta', delta: 'Welcome.' });
     clip(0, 'Welcome.');
-    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    if (boundary === 'turn completion') mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    else {
+        requestRoll();
+        mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'check' });
+        expect(rollHtml()).toBe('');
+    }
     expect(html()).toBe('');
     await Promise.resolve();
     emit({ index: 0, text: 'Hello', url: 'player' }); finish();
@@ -192,8 +282,10 @@ it('waits for a slow player preface even when all DM clips have arrived', async 
     expect(html()).toBe('');
     mocks.clips[0].finish(); mocks.clips[1].start();
     expect(html()).toContain('Welcome.');
+    if (boundary === 'roll cue') expect(rollHtml()).toBe('');
     mocks.clips[1].finish();
-    expect(usePlay.getState().dmReveal).toBeNull();
+    if (boundary === 'turn completion') expect(usePlay.getState().dmReveal).toBeNull();
+    else expect(rollHtml()).toContain('Roll dice');
 });
 
 it('distinguishes repeated chunks and never exposes a later repeated sentence early', () => {

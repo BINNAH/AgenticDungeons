@@ -22,8 +22,9 @@ function formatInitiativeDice(modifier: number | undefined): string {
 export function InitiativeReady({ onOpenBattle }: { onOpenBattle?: () => void } = {}) {
     const prompt = usePlay(s => s.initiative);
     const rollInitiative = usePlay(s => s.rollInitiative);
+    const narrationPending = usePlay(s => !!s.initiative && !!s.dmReveal?.pendingTools?.includes(s.initiative.toolCallId));
     const trayQueue = useDiceTray(s => s.queue);
-    if (!prompt) return null;
+    if (!prompt || narrationPending) return null;
     return <section aria-label="Roll initiative" className="shrink-0 max-h-48 overflow-y-auto border-t border-gold/30 bg-gold/10 px-3 py-3">
         <div className="max-w-3xl mx-auto">
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -53,9 +54,10 @@ export function PlayerRoll() {
     const party = usePlay(s => s.party);
     const roll = usePlay(s => s.roll);
     const rollInitiative = usePlay(s => s.rollInitiative);
+    const narrationPending = usePlay(s => !!s.dmReveal?.pendingTools?.includes(s.playerRoll?.toolCallId ?? s.initiative?.toolCallId ?? ''));
     const trayBusy = useDiceTray(s => s.queue.length > 0);
     const animBusy = useAnimations(s => s.queue.length > 0);
-    if (trayBusy || animBusy) return null;
+    if (trayBusy || animBusy || narrationPending) return null;
 
     if (prompt) {
         // Only open the floating center dice modal for our own action; other players' waiting rolls show inline in chat.

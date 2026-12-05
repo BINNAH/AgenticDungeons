@@ -172,6 +172,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
     const openingPicture = openingLocation ? pictures[openingLocation.name] ?? null : null;
     const orphanPendingRoll = playerRoll
+        && !dmReveal?.pendingTools?.includes(playerRoll.toolCallId)
         && !revealed.some(item => item.kind === 'tool' && item.key === playerRoll.toolCallId)
         ? playerRoll
         : null;

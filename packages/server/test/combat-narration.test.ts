@@ -42,6 +42,12 @@ it.each(['buffered', 'streaming', 'failed'] as const)('finishes %s narration aro
         client.send({ type: 'join', sessionId, characterId: pc.id }); await client.waitFor('table');
         client.send({ type: 'say', text: 'I strike the wolf.' });
         const initiative = (await client.waitFor('initiative', m => !!m.prompt)).prompt!;
+        // Delivery must finish while the tool is waiting for the player, even if voice fails.
+        const pause = await client.waitFor('tts_pause');
+        expect(pause).toMatchObject({ turnId: client.all('dm_start')[0].turnId, toolCallId: initiative.toolCallId });
+        expect(client.all('tool_start')[0].narration).toBe(true);
+        expect(client.all('tts')).toHaveLength(mode === 'failed' ? 0 : 1);
+        expect(client.all('tool_end')).toHaveLength(0);
         client.send({ type: 'roll_initiative', initiativeId: initiative.id, characterId: pc.id });
         const roll = (await client.waitFor('player_roll', m => !!m.prompt)).prompt!;
         client.send({ type: 'roll', rollId: roll.id });
