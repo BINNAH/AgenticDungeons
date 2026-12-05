@@ -60,6 +60,7 @@ export interface CampaignTemplate {
 }
 
 export interface ServerStatus {
+    stt?: { enabled: true; provider: string } | { enabled: false };
     dm: { ready: true; model: string } | { ready: false; hint: string };
     tts: { enabled: true; provider: string; defaultVoice: string } | { enabled: false };
     images: { enabled: true; provider: string } | { enabled: false; hint: string };

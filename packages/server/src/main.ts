@@ -27,6 +27,8 @@ import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 import { createKokoroGpuTts } from './tts/kokoro-gpu';
 import { createOpenAiTts } from './tts/openai';
 import { createQwenTtsGpu } from './tts/qwen-gpu';
+import { createOpenAiStt, type SttProvider } from './stt';
+import { createWhisperGpuStt, type WhisperGpuStt } from './stt/whisper-gpu';
 import { attachViteDev, type ViteDevHandle } from './vite-dev';
 
 try { process.loadEnvFile(); } catch { /* no .env file: use the environment as is */ }
@@ -71,6 +73,14 @@ if (settings.tts.provider === 'kokoro') {
     tts = createOpenAiTts(settings.tts);
 }
 
+let stt: SttProvider | null = null;
+let gpuStt: WhisperGpuStt | null = null;
+if (settings.stt.provider === 'whisper-gpu') {
+    gpuStt = createWhisperGpuStt(settings.stt);
+    stt = gpuStt;
+    void gpuStt.ready().catch(error => console.warn(`! Whisper startup failed: ${(error as Error).message}`));
+} else if (settings.stt.provider === 'openai-compatible') stt = createOpenAiStt(settings.stt);
+
 let images: ImageProvider | null = null;
 let closeImages: (() => void) | null = null;
 let imageSummary: string | null = null;
@@ -112,6 +122,7 @@ const game = createGameServer({
     dataDir: settings.dataDir,
     llm,
     tts,
+    stt,
     images,
     combatPictures: settings.combatPictures,
     arenaBackgrounds: settings.arenaBackgrounds,
@@ -170,6 +181,7 @@ if (devMode) {
     } catch (error) {
         console.error(`✖ Vite dev server failed to start: ${(error as Error).message}`);
         gpuTts?.close();
+        gpuStt?.close();
         closeImages?.();
         game.close();
         process.exit(1);
@@ -193,6 +205,7 @@ function reportReady() {
         settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,
+        `  Speech   : ${stt?.name ?? 'browser dictation'}`,
         `  Pictures : ${imageSummary ?? 'off (IMAGE_PROVIDER=local-gpu or COMFYUI_URL)'}`,
         `  Data     : ${settings.dataDir}`,
         !devMode && !existsSync(webDist) ? '  (Web UI not built yet; run `npm run build` for production, or `npm start` for dev mode.)' : '',
@@ -207,6 +220,7 @@ const shutdown = (reason?: string, exitCode = 0) => {
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
+    gpuStt?.close();
     closeImages?.();
     game.close();
     let remaining = listeners.length;
@@ -237,6 +251,7 @@ if (supervised) {
 process.on('exit', () => {
     clearInstance(settings.dataDir, process.pid);
     gpuTts?.close();
+    gpuStt?.close();
     closeImages?.();
 });
 

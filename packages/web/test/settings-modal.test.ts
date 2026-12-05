@@ -93,6 +93,10 @@ describe('SettingsModal sections', () => {
         expect(html).toContain('Player voices');
         expect(html).toContain('Hear my character');
         expect(html).toContain('Sound effects');
+        expect(html).toContain('Voice input mode');
+        expect(html).toContain('Review before sending');
+        expect(html).toContain('Send automatically after speaking');
+        expect(html).toContain('Spacebar push-to-talk');
     });
 
     it('falls back to Audio when section is campaign outside a campaign', () => {

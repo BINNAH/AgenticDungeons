@@ -10,6 +10,7 @@ export type DiceMode = 'full' | 'quick' | 'off';
 export type BattleRollAdvance = 'confirm' | 'auto';
 /** hidden: omit DM thinking; collapsed: show Thought toggle in footer; expanded: open by default. */
 export type DmThinkingMode = 'hidden' | 'collapsed' | 'expanded';
+export type VoiceInputMode = 'review' | 'auto';
 
 interface Settings {
     /** Play the DM's narration on this device. */
@@ -17,6 +18,8 @@ interface Settings {
     /** Play player messages in their character's voice on this device. */
     playerVoice: boolean;
     hearSelf: boolean;
+    voiceInputMode: VoiceInputMode;
+    pushToTalkKey: boolean;
     /** Synthesized sound effects (dice, hits, victory). */
     sfx: boolean;
     dice: DiceMode;
@@ -28,12 +31,14 @@ interface Settings {
 }
 
 const KEY = 'agentic-dungeons.settings';
-const defaults = { voice: true, playerVoice: true, hearSelf: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, dmThinking: 'hidden' as DmThinkingMode, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
+const defaults = { voice: true, playerVoice: true, hearSelf: true, voiceInputMode: 'review' as VoiceInputMode, pushToTalkKey: true, sfx: true, dice: 'full' as DiceMode, battleRollAdvance: 'confirm' as BattleRollAdvance, dmThinking: 'hidden' as DmThinkingMode, diceTheme: 'obsidian' as DiceTheme, sidebarCollapsed: false };
 
 function load(): typeof defaults {
     try {
         const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
         return { ...defaults, ...saved,
+            voiceInputMode: saved.voiceInputMode === 'auto' ? 'auto' : 'review',
+            pushToTalkKey: typeof saved.pushToTalkKey === 'boolean' ? saved.pushToTalkKey : true,
             diceTheme: Object.hasOwn(diceThemes, saved.diceTheme) ? saved.diceTheme : 'obsidian',
             battleRollAdvance: ['confirm', 'auto'].includes(saved.battleRollAdvance) ? saved.battleRollAdvance : 'confirm',
             dmThinking: ['hidden', 'collapsed', 'expanded'].includes(saved.dmThinking) ? saved.dmThinking : 'hidden',
@@ -48,7 +53,7 @@ export const useSettings = create<Settings>((set, get) => ({
     ...load(),
     set(patch) {
         set(patch);
-        const { voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed } = get();
-        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
+        const { voice, playerVoice, hearSelf, voiceInputMode, pushToTalkKey, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed } = get();
+        try { localStorage.setItem(KEY, JSON.stringify({ voice, playerVoice, hearSelf, voiceInputMode, pushToTalkKey, sfx, dice, battleRollAdvance, dmThinking, diceTheme, sidebarCollapsed })); } catch { /* ignore */ }
     },
 }));

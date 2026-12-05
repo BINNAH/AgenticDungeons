@@ -20,6 +20,8 @@ import { describeScene, describeStartLocation, type CampaignAssetUrl, type Pictu
 import type { SessionStore } from './store';
 import { buildWavHeader, parseWavPcm, SentenceChunker, voicedChunks, type AudioCache, type TtsProvider, type VoicedChunk } from './tts';
 import { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster } from './tts/voices';
+import type { SttProvider } from './stt';
+import { transcriptionPrompt } from './stt/prompt';
 
 export interface RouteDeps {
     db: GameDB;
@@ -27,6 +29,7 @@ export interface RouteDeps {
     hub: Hub;
     portraits: PortraitService;
     tts: TtsProvider | null;
+    stt?: SttProvider | null;
     audio: AudioCache;
     audioUrl(file: string): string;
     portraitDir: string;
@@ -407,6 +410,28 @@ export function createRoutes(deps: RouteDeps): Router {
 
     // ── Sessions ─────────────────────────────────────────────────
 
+    router.post('/sessions/:id/transcribe', express.raw({ type: ['audio/webm', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mp4'], limit: '16mb' }), async (req, res) => {
+        const session = store.getSession(req.params.id);
+        if (!session?.campaign_id) throw new HttpError(404, 'Session or campaign not found. Reopen your campaign.');
+        campaignOr404(session.campaign_id);
+        if (!deps.stt) throw new HttpError(503, 'Server transcription is off. Set STT_PROVIDER, or reload to use browser dictation.');
+        const mimeType = req.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+        if (!['audio/webm', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mp4'].includes(mimeType)) {
+            throw new HttpError(415, 'Send audio/webm or audio/wav recording bytes (OGG and MP4 are also supported).');
+        }
+        if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'No audio received. Record a message and try again.');
+        const abort = new AbortController();
+        const disconnected = () => { if (!res.writableEnded) abort.abort(); };
+        res.on('close', disconnected);
+        try {
+            const text = await deps.stt.transcribe({ audio: req.body, mimeType, prompt: transcriptionPrompt(db, session.campaign_id), signal: abort.signal });
+            res.set('Cache-Control', 'no-store').json({ text });
+        } catch (error) {
+            if (abort.signal.aborted) return;
+            throw new HttpError(502, `Transcription failed. ${(error as Error).message} Try the mic again or type your message.`);
+        } finally { res.off('close', disconnected); }
+    });
+
     router.get('/campaigns/:id/sessions', (req, res) => {
         campaignOr404(req.params.id);
         res.json({ sessions: sessionsOf(req.params.id) });
@@ -729,7 +754,7 @@ export function createRoutes(deps: RouteDeps): Router {
     });
 
     router.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-        const status = err instanceof HttpError ? err.status : err instanceof PartyMembershipError ? 409 : 500;
+        const status = (err as Error & { type?: string }).type === 'entity.too.large' ? 413 : err instanceof HttpError ? err.status : err instanceof PartyMembershipError ? 409 : 500;
         if (status === 500) console.error('[api]', err);
         res.status(status).json({ error: err.message });
     });

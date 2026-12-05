@@ -11,7 +11,7 @@ import type { CampaignDetail, PartyMember } from '../lib/types';
 import { navigate } from '../router';
 import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
-import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode } from '../store/settings';
+import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode, type VoiceInputMode } from '../store/settings';
 import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
 import { IconDice, IconEdit, IconLayers, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { ProviderConfigSection, ProviderSetupWizardModal, useProviderConfigAvailable } from './ProviderSetup';
@@ -86,9 +86,21 @@ function AudioSection() {
         <div className="settings-section">
             <div className="settings-section-header">
                 <h3>Audio</h3>
-                <p>Voice narration and sound effects on this device.</p>
+                <p>Voice input, narration, and sound effects on this device.</p>
             </div>
             <div>
+                <div className="py-3 border-b border-line">
+                    <label htmlFor="voice-input-mode" className="block text-sm text-ink">Voice input mode</label>
+                    <p className="text-[11px] text-dim mt-0.5">Tap the mic to speak, or hold it and release to finish.</p>
+                    <select id="voice-input-mode" value={s.voiceInputMode}
+                        onChange={e => s.set({ voiceInputMode: e.target.value as VoiceInputMode })}
+                        className="mt-2 max-w-full bg-bg border border-line rounded-lg px-2.5 py-1.5 text-sm text-ink">
+                        <option value="review">Review before sending</option>
+                        <option value="auto">Send automatically after speaking</option>
+                    </select>
+                </div>
+                <SettingRow label="Spacebar push-to-talk" hint="Hold Space to speak when you aren’t typing or using another control. Release to finish."
+                    control={<Toggle label="Spacebar push-to-talk" checked={s.pushToTalkKey} onChange={v => s.set({ pushToTalkKey: v })} />} />
                 <SettingRow
                     label="DM and NPC voices"
                     hint={dmVoiceHint}

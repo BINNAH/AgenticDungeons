@@ -108,16 +108,54 @@ invents dialogue. Saved speech stays tied to the seated character and survives r
 
 ### Voice input
 
-Tap the mic beside the message box to dictate your turn, then tap it again to
-stop. Your words appear as a draft: review or edit them and tap **Send** when
-ready. Nothing is sent automatically. **Cancel** restores the draft from before
-you started. Narration stays quiet while the mic is active; leaving the page
-stops the mic, and a recording stops after two minutes at most.
+Tap the mic beside the message box to dictate, then tap again to finish. On
+phones you can also **hold the mic** (a quarter-second press) and release to
+finish. On desktop, **hold Space** when you aren't typing or using another
+control; release to finish. Disable that shortcut in **Settings → Audio**.
 
-This uses your browser’s speech recognition, independently of the server’s
-narrator voice. No extra API key or server is needed. Browser support varies,
-and the browser may send audio to its online speech service; offline operation
-is not guaranteed. Only the text you send goes to the game server.
+**Voice input mode** defaults to **Review before sending**: edit the draft and
+tap Send. Choose **Send automatically after speaking** to send a completed
+utterance after a speech pause (about 1.5 seconds with server transcription),
+or when you release push-to-talk. Tap the mic again for the next utterance.
+Empty results, errors, cancelled recordings, and unfinished browser guesses
+never auto-send. **Cancel** restores the draft from before recording. Narration
+stays quiet while dictating; leaving the page stops the mic. Recordings are
+limited to two minutes and 16 MiB.
+
+With `STT_PROVIDER=none` (default), this uses browser SpeechRecognition,
+independently of narration. No extra API key is needed; browser support varies
+and its speech service may require internet access. With server STT enabled,
+the mic uses MediaRecorder instead, including in Firefox. Audio goes to the
+game server's configured transcription provider. The app does not save recordings.
+
+For local recognition, install [uv](https://docs.astral.sh/uv/) and the
+[faster-whisper GPU prerequisites](https://github.com/SYSTRAN/faster-whisper#gpu)
+(CUDA 12 cuBLAS and cuDNN 9, available on PATH on Windows), then set:
+
+```dotenv
+STT_PROVIDER=whisper-gpu
+STT_MODEL=distil-large-v3
+STT_GPU_PORT=3504
+```
+
+Use `STT_MODEL=small.en` for a smaller English model. The server runs
+`uv run --project packages/server/stt-gpu server.py --exit-with-stdin` on
+loopback, reuses a matching service/model, and closes its own child on exit.
+The first start installs dependencies into that folder's `.venv` and downloads
+the model; subsequent play works offline over LAN HTTPS with cached files.
+GPU libraries must be installed separately; this uses CTranslate2, not PyTorch.
+The app retries startup on the next transcription if it fails; check the server
+log or use `STT_PROVIDER=none` to return to browser recognition.
+
+Alternatively, set `STT_PROVIDER=openai-compatible`, `STT_BASE_URL` to a `/v1`
+URL, and optionally `STT_API_KEY` and `STT_MODEL` (default `whisper-1`). The
+server posts multipart audio to `/audio/transcriptions`; keys stay server-side.
+`GET /api/status` advertises `stt.enabled`. The web client posts raw WebM/WAV
+recording bytes to `POST /api/sessions/:id/transcribe` (OGG/MP4 also accepted).
+Each request builds a bounded glossary of party names, NPC names, location
+names, prepared spells, and cantrips from the current campaign. This becomes
+Whisper's `initial_prompt` (the compatible API's `prompt` field), helping with
+fantasy vocabulary without changing game state.
 
 The in-app mic requires **HTTPS** (or localhost on the same device). A phone
 opening a plain `http://` LAN address needs an HTTPS address for the game, or

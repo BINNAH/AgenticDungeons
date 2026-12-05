@@ -38,6 +38,11 @@ export type TtsSettings =
     /** Any OpenAI-style /audio/speech endpoint: Kokoro-FastAPI, OpenAI, ... */
     | { provider: 'openai-compatible'; baseUrl: string; apiKey?: string; model?: string; voice?: string; voices?: string[] };
 
+export type SttSettings =
+    | { provider: 'none' }
+    | { provider: 'whisper-gpu'; port: number; model: string }
+    | { provider: 'openai-compatible'; baseUrl: string; apiKey?: string; model: string };
+
 export type ImageOffloadSetting = 'auto' | 'none' | 'model';
 
 export type ImageSettings =
@@ -89,6 +94,7 @@ export interface ServerSettings {
     https: HttpsSettings | null;
     llm: LlmSettings | null;
     tts: TtsSettings;
+    stt: SttSettings;
     images: ImageSettings;
     /** Generate combat illustrations when an image provider is configured. */
     combatPictures: boolean;
@@ -172,6 +178,19 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         throw new Error(`Unknown TTS_PROVIDER "${ttsProvider}". Use kokoro, kokoro-gpu, qwen3-tts, openai-compatible, or none.`);
     }
 
+    const sttProvider = env.STT_PROVIDER?.trim() || 'none';
+    let stt: SttSettings;
+    if (sttProvider === 'none') stt = { provider: 'none' };
+    else if (sttProvider === 'whisper-gpu') {
+        const sttPort = env.STT_GPU_PORT ? Number(env.STT_GPU_PORT) : 3504;
+        if (!Number.isInteger(sttPort) || sttPort < 1 || sttPort > 65535) throw new Error('STT_GPU_PORT must be a port from 1 to 65535.');
+        stt = { provider: 'whisper-gpu', port: sttPort, model: env.STT_MODEL?.trim() || 'distil-large-v3' };
+    } else if (sttProvider === 'openai-compatible') {
+        const baseUrl = env.STT_BASE_URL?.trim();
+        if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) throw new Error('STT_PROVIDER=openai-compatible needs STT_BASE_URL (e.g. http://localhost:3504/v1).');
+        stt = { provider: 'openai-compatible', baseUrl, model: env.STT_MODEL?.trim() || 'whisper-1', apiKey: env.STT_API_KEY?.trim() || undefined };
+    } else throw new Error(`Unknown STT_PROVIDER "${sttProvider}". Use none, whisper-gpu, or openai-compatible.`);
+
     const comfyUrl = env.COMFYUI_URL?.trim().replace(/\/+$/, '');
     const rawImageProvider = env.IMAGE_PROVIDER?.trim().toLowerCase();
     const imageProvider = rawImageProvider || (comfyUrl ? 'comfyui' : 'none');
@@ -213,6 +232,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ServerSettin
         https,
         llm,
         tts,
+        stt,
         images,
         combatPictures: bool(env.COMBAT_PICTURES) ?? true,
         arenaBackgrounds: bool(env.ARENA_BACKGROUNDS) ?? true,

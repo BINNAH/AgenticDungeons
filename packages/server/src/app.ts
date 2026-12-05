@@ -29,6 +29,7 @@ import { createLlmNpcBrain } from './npc-brain';
 import { createRoutes } from './routes';
 import { SessionStore } from './store';
 import { AudioCache, type TtsProvider } from './tts';
+import type { SttProvider } from './stt';
 
 export interface GameServerOptions {
     /** Folder for the database, portraits, location pictures, and cached audio. */
@@ -40,6 +41,7 @@ export interface GameServerOptions {
     /** Who decides NPC turns. Defaults to the DM's model; pass null for the built-in fallback only. */
     npcBrain?: NpcBrain | null;
     tts?: TtsProvider | null;
+    stt?: SttProvider | null;
     images?: ImageProvider | null;
     /** Called around each batch of pictures, e.g. to free a shared GPU for the image model. */
     imageHooks?: ImageHooks;
@@ -159,12 +161,14 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     });
 
     const router = createRoutes({
+        stt: opts.stt ?? null,
         db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir, arenaDir,
         pictureUrl: locationPictures?.url,
         campaignAssetUrl,
         status: () => ({
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
+            stt: opts.stt ? { enabled: true, provider: opts.stt.name } : { enabled: false },
             images: opts.images ? { enabled: true, provider: opts.describe?.images ?? opts.images.name } : { enabled: false, hint: 'Set IMAGE_PROVIDER=local-gpu (or COMFYUI_URL) to enable portraits, location pictures, combat art, and DM scene illustrations.' },
             lan: buildLanStatus(opts.lan),
         }),

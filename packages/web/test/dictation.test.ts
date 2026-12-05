@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dictation, dictationSupport, type DictationState, type SpeechRecognizer } from '../src/audio/dictation';
+import { bindPushToTalk, Dictation, dictationSupport, MicPress, type DictationState, type SpeechRecognizer } from '../src/audio/dictation';
 
 class FakeRecognition implements SpeechRecognizer {
     lang = '';
@@ -43,6 +43,35 @@ describe('browser dictation support', () => {
 });
 
 describe('Dictation', () => {
+    it('completes once, only after final words and end, and can request silence detection', () => {
+        const r = new FakeRecognition();
+        const complete = vi.fn();
+        const d = new Dictation({ create: () => r, lang: 'en', onChange: vi.fn(), onActiveChange: vi.fn(), onComplete: complete });
+        d.start('I prepare.', true);
+        expect(r.continuous).toBe(false);
+        r.result(['Shillelagh', false]);
+        expect(complete).not.toHaveBeenCalled();
+        d.stop();
+        r.result(['Shillelagh.', true]);
+        const end = r.onend;
+        end?.(); end?.();
+        expect(complete.mock.calls).toEqual([['I prepare. Shillelagh.']]);
+    });
+
+    it.each(['interim', 'silence', 'cancel', 'interrupt', 'error', 'timeout', 'dispose'])('never completes on %s', mode => {
+        const r = new FakeRecognition();
+        const complete = vi.fn();
+        const d = new Dictation({ create: () => r, lang: 'en', onChange: vi.fn(), onActiveChange: vi.fn(), onComplete: complete });
+        d.start('Existing draft', true);
+        if (mode !== 'silence') r.result(['new words', mode !== 'interim']);
+        if (mode === 'cancel') d.cancel();
+        else if (mode === 'interrupt') d.interrupt();
+        else if (mode === 'dispose') d.dispose();
+        else if (mode === 'error') r.onerror?.({ error: 'network' });
+        else if (mode === 'timeout') { d.stop(); vi.advanceTimersByTime(5000); }
+        else r.onend?.();
+        expect(complete).not.toHaveBeenCalled();
+    });
     it('replaces interim hypotheses without duplicating cumulative results or the existing draft', () => {
         const { dictation: d, recognizers } = setup();
         d.start('I draw my bow.');
@@ -197,5 +226,73 @@ describe('Dictation', () => {
         expect(states).toHaveLength(count);
         expect(active).toHaveBeenLastCalledWith(false);
         expect(r.onresult).toBeNull();
+    });
+});
+
+describe('Space push-to-talk', () => {
+    it('starts once per hold, suppresses repeat scrolling, stops on release and cancels on blur/cleanup', () => {
+        const target = new EventTarget();
+        const opts = { start: vi.fn(), stop: vi.fn(), cancel: vi.fn(), canStart: () => true };
+        const off = bindPushToTalk(target as unknown as Window, opts);
+        const key = (type: string, props = {}) => {
+            const event = Object.assign(new Event(type, { cancelable: true }), { code: 'Space', ...props });
+            target.dispatchEvent(event); return event;
+        };
+        expect(key('keydown').defaultPrevented).toBe(true);
+        expect(key('keydown', { repeat: true }).defaultPrevented).toBe(true);
+        expect(opts.start).toHaveBeenCalledOnce();
+        key('keyup'); key('keyup');
+        expect(opts.stop).toHaveBeenCalledOnce();
+        key('keydown'); target.dispatchEvent(new Event('blur')); key('keyup');
+        expect(opts.cancel).toHaveBeenCalledOnce();
+        key('keydown'); off();
+        expect(opts.cancel).toHaveBeenCalledTimes(2);
+        key('keydown');
+        expect(opts.start).toHaveBeenCalledTimes(3);
+    });
+
+    it('ignores typing/controls, modifiers, composition, unavailable microphones and modal gates', () => {
+        const target = new EventTarget();
+        const start = vi.fn();
+        let allowed = true;
+        const off = bindPushToTalk(target as unknown as Window, { start, stop: vi.fn(), cancel: vi.fn(), canStart: () => allowed });
+        for (const props of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { code: 'Enter' }, { repeat: true }]) {
+            target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Space', ...props }));
+        }
+        const typing = Object.assign(new Event('keydown'), { code: 'Space' });
+        Object.defineProperty(typing, 'target', { value: { closest: () => ({}) } });
+        target.dispatchEvent(typing);
+        allowed = false;
+        target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Space' }));
+        expect(start).not.toHaveBeenCalled(); off();
+    });
+});
+
+describe('mic touch gestures', () => {
+    it('leaves short taps to the toggle and stops a hold on release without toggling again', () => {
+        const opts = { start: vi.fn(), stop: vi.fn(), cancel: vi.fn() };
+        const press = new MicPress(opts);
+        press.down(); vi.advanceTimersByTime(100); press.up(); press.cancel();
+        expect(press.consumeClick()).toBe(false);
+        expect(opts.start).not.toHaveBeenCalled();
+        press.down(); vi.advanceTimersByTime(250);
+        expect(opts.start).toHaveBeenCalledOnce();
+        press.up(); press.cancel();
+        expect(opts.stop).toHaveBeenCalledOnce();
+        expect(press.consumeClick()).toBe(true);
+        expect(press.consumeClick()).toBe(false);
+        expect(opts.cancel).not.toHaveBeenCalled();
+    });
+
+    it('cancels pending/held touches on pointer loss, backgrounding or unmount', () => {
+        const opts = { start: vi.fn(), stop: vi.fn(), cancel: vi.fn() };
+        const press = new MicPress(opts);
+        press.down(); press.cancel(); vi.advanceTimersByTime(300);
+        expect(opts.start).not.toHaveBeenCalled();
+        expect(press.consumeClick()).toBe(true);
+        press.down(); vi.advanceTimersByTime(250); press.cancel(); press.up();
+        expect(opts.cancel).toHaveBeenCalledOnce();
+        expect(opts.stop).not.toHaveBeenCalled();
+        expect(press.consumeClick()).toBe(true);
     });
 });
