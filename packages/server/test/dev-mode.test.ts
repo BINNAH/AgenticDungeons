@@ -1,13 +1,14 @@
 /**
  * End-to-end verification of `npm start` (`packages/server/bin/dev.mjs`):
  * Vite dev middleware (HMR client, Tailwind CSS, SPA routing without swallowing /api),
- * live WebSocket coexistence, `.env` auto-reload, crash recovery, and clean shutdown.
+ * live WebSocket coexistence, manual restarts, opt-in auto-reload, and clean shutdown.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -36,7 +37,7 @@ async function freePort(): Promise<number> {
     return port;
 }
 
-function startDev(dataDir: string, port: number) {
+function startDev(dataDir: string, port: number, watchBackend = false) {
     const env: NodeJS.ProcessEnv = {
         ...process.env,
         AGENTIC_DUNGEONS_DATA: dataDir,
@@ -46,6 +47,7 @@ function startDev(dataDir: string, port: number) {
         LLM_BASE_URL: undefined,
         LLM_MODEL: undefined,
         TTS_PROVIDER: undefined,
+        STT_PROVIDER: 'none',
         IMAGE_PROVIDER: 'none',
         COMFYUI_URL: '',
         COMFYUI_DIR: '',
@@ -55,7 +57,7 @@ function startDev(dataDir: string, port: number) {
         HTTPS_KEY_FILE: '',
         HTTPS_CA_FILE: '',
     };
-    const child = spawn(process.execPath, [DEV_LAUNCHER], {
+    const child = spawn(process.execPath, [DEV_LAUNCHER, ...(watchBackend ? ['--watch-backend'] : [])], {
         cwd: dataDir,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -97,7 +99,10 @@ afterEach(async () => {
 });
 
 describe('dev launcher (npm start)', () => {
-    it('serves Vite HMR dev UI, API, and /ws together, auto-reloads on .env changes, and recovers from crashes', async () => {
+    it.each([
+        { mode: 'manual backend restarts by default', watchBackend: false },
+        { mode: 'opt-in backend auto-reload', watchBackend: true },
+    ])('$mode: serves frontend HMR, API, and /ws, applies config changes, and shuts down cleanly', async ({ watchBackend }) => {
         const dir = makeTempDir();
         const port = await freePort();
         const origin = `http://127.0.0.1:${port}`;
@@ -105,9 +110,9 @@ describe('dev launcher (npm start)', () => {
 
         writeEnv('TTS_PROVIDER=none\nLLM_PROVIDER=openai-compatible\nLLM_BASE_URL=http://127.0.0.1:9/v1\nLLM_MODEL=initial-dev-model\n');
 
-        const dev = startDev(dir, port);
+        const dev = startDev(dir, port, watchBackend);
         await dev.ready;
-        expect(dev.stdout()).toContain('dev mode: Vite HMR + auto-reload');
+        expect(dev.stdout()).toContain(`dev mode: Vite HMR + ${watchBackend ? 'backend auto-reload' : 'manual backend restarts'}`);
 
         // 1. Vite serves transformed index.html with HMR client + React entry, and dev assets.
         const htmlRes = await fetch(`${origin}/`);
@@ -140,29 +145,66 @@ describe('dev launcher (npm start)', () => {
             ws.once('error', reject);
         });
 
-        // 4. Editing .env triggers automatic graceful restart and picks up the new model.
+        // 4. By default, .env edits leave the backend alive until an explicit restart.
         const firstPid = readInstance(dir)?.pid;
+        expect(firstPid).toBeTruthy();
         writeEnv('TTS_PROVIDER=none\nLLM_PROVIDER=openai-compatible\nLLM_BASE_URL=http://127.0.0.1:9/v1\nLLM_MODEL=reloaded-dev-model\n');
+        if (!watchBackend) {
+            // Observe beyond the watcher's debounce instead of asserting immediately after writing.
+            for (let i = 0; i < 5; i++) {
+                await delay(200);
+                expect(readInstance(dir)?.pid).toBe(firstPid);
+                const unchanged = await (await fetch(`${origin}/api/status`)).json() as Status;
+                expect(unchanged.dm.model).toBe('openai-compatible / initial-dev-model');
+            }
+            expect(dev.stdout()).not.toContain('[dev] Changed');
+            const restarted = await fetch(`${origin}/api/server-control/restart`, {
+                method: 'POST', headers: { 'x-restart-token': control.restartToken! },
+            });
+            expect(restarted.status).toBe(202);
+        }
         await expect.poll(async () => {
             try { return (await (await fetch(`${origin}/api/status`)).json() as Status).dm.model; }
             catch { return null; }
         }, { timeout: 15_000 }).toBe('openai-compatible / reloaded-dev-model');
         expect(readInstance(dir)?.pid).not.toBe(firstPid);
 
-        // 5. A broken config crashes the server, but dev.mjs stays alive and recovers when fixed.
-        writeEnv('TTS_PROVIDER=invalid-test-provider\n');
-        await expect.poll(() => dev.stderr(), { timeout: 15_000 }).toContain('Waiting for file changes to restart');
-        expect(dev.child.exitCode).toBeNull();
+        // 5. Watch mode also stays alive after a bad config and recovers when fixed.
+        if (watchBackend) {
+            writeEnv('TTS_PROVIDER=invalid-test-provider\n');
+            await expect.poll(() => dev.stderr(), { timeout: 15_000 }).toContain('Waiting for file changes to restart');
+            expect(dev.child.exitCode).toBeNull();
 
-        writeEnv('TTS_PROVIDER=none\nLLM_PROVIDER=openai-compatible\nLLM_BASE_URL=http://127.0.0.1:9/v1\nLLM_MODEL=recovered-dev-model\n');
-        await expect.poll(async () => {
-            try { return (await (await fetch(`${origin}/api/status`)).json() as Status).dm.model; }
-            catch { return null; }
-        }, { timeout: 15_000 }).toBe('openai-compatible / recovered-dev-model');
+            writeEnv('TTS_PROVIDER=none\nLLM_PROVIDER=openai-compatible\nLLM_BASE_URL=http://127.0.0.1:9/v1\nLLM_MODEL=recovered-dev-model\n');
+            await expect.poll(async () => {
+                try { return (await (await fetch(`${origin}/api/status`)).json() as Status).dm.model; }
+                catch { return null; }
+            }, { timeout: 15_000 }).toBe('openai-compatible / recovered-dev-model');
+        }
 
         // 6. Clean single-instance stop shuts down both child and dev launcher cleanly.
         expect(await stopPreviousInstance(dir, { log: () => {} })).toBe(true);
         expect(await dev.exited).toBe(0);
         expect(existsSync(pidFilePath(dir))).toBe(false);
     }, 45_000);
+
+    it('exits with actionable output when a manual restart encounters a bad config', async () => {
+        const dir = makeTempDir();
+        const port = await freePort();
+        const origin = `http://127.0.0.1:${port}`;
+        writeFileSync(join(dir, '.env'), 'TTS_PROVIDER=none\n');
+        const dev = startDev(dir, port);
+        await dev.ready;
+        const control = await (await fetch(`${origin}/api/server-control`)).json() as Control;
+
+        writeFileSync(join(dir, '.env'), 'TTS_PROVIDER=invalid-test-provider\n');
+        const restarted = await fetch(`${origin}/api/server-control/restart`, {
+            method: 'POST', headers: { 'x-restart-token': control.restartToken! },
+        });
+        expect(restarted.status).toBe(202);
+        expect(await dev.exited).toBe(1);
+        expect(dev.stderr()).toContain('Unknown TTS_PROVIDER');
+        expect(dev.stderr()).toContain('run npm start again');
+        expect(existsSync(pidFilePath(dir))).toBe(false);
+    }, 30_000);
 });

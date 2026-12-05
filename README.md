@@ -45,7 +45,7 @@ Requires Node 22+.
 ```bash
 npm install
 cp .env.example .env     # then set LLM_PROVIDER and LLM_MODEL (and an API key for cloud models)
-npm start                # http://localhost:3500 — dev mode with Vite HMR + server auto-reload
+npm start                # http://localhost:3500 — frontend HMR + manual backend restarts
 ```
 
 For a production build serving static files from `packages/web/dist`:
@@ -64,10 +64,16 @@ tables. Saved campaigns and characters remain in place. Finish or stop an
 active DM turn before restarting, and save any unfinished form edits.
 
 Start with `npm start` (or `npm run start:prod`) to enable this button. In dev
-mode (`npm start`), frontend edits hot-reload via Vite and backend/`.env` edits
-restart the server automatically; in production mode (`npm run start:prod`),
-frontend source changes need `npm run build` first. Dependency changes still
-need `npm install`. If a restart fails, its error appears in the original terminal.
+mode (`npm start` or `npm run dev`), frontend edits hot-reload via Vite. Backend,
+engine, workflow, and `.env` edits take effect when you click **Restart server**
+or stop and rerun the command. This keeps games and local models running while
+code is being edited. Changes to `vite.config.ts` may restart Vite itself;
+restart the server to fully apply configuration changes.
+Use `npm run dev:watch` (or `npm start -- --watch-backend`) to opt into automatic
+backend restarts. In production mode (`npm run start:prod`), frontend source
+changes need `npm run build` first. Dependency changes still need `npm install`.
+If a restart fails, its error appears in the original terminal; fix it and run
+`npm start` again.
 
 | Feature | Default | To change |
 |---|---|---|
@@ -424,7 +430,8 @@ pass `arenaBackgrounds: false` to `createGameServer`) to disable this separately
 ## Development
 
 ```bash
-npm start           # dev mode on :3500 (Vite HMR + backend/engine/.env auto-reload)
+npm start           # dev mode on :3500 (frontend HMR + manual backend restarts)
+npm run dev:watch   # opt into backend/engine/workflow/.env auto-reload, plus frontend HMR
 npm run build       # build the web UI for production (packages/web/dist)
 npm run start:prod  # production server on :3500 serving packages/web/dist
 npm test            # vitest: engine rules + server end-to-end with a scripted model

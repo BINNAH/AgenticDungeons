@@ -1,9 +1,10 @@
 /**
  * Development launcher (`npm start` / `npm run dev`):
  * - Runs the standalone server with Vite HMR middleware mounted directly on PORT (and HTTPS_PORT).
- * - Supervises the child so the in-app "Restart server" button and `.env` reloads work.
- * - Watches server/engine source, workflows, vite.config.ts, and .env for automatic restarts,
- *   while leaving frontend edits in packages/web/src to Vite's instant HMR.
+ * - Keeps backend restarts manual so code edits don't interrupt games or reload models.
+ * - Supervises the child so the in-app "Restart server" button reloads code and `.env`.
+ * - With --watch-backend, watches server/engine source, workflows, vite.config.ts, and .env
+ *   for automatic restarts. Frontend edits always use Vite's instant HMR.
  */
 import { fork } from 'node:child_process';
 import { existsSync, watch } from 'node:fs';
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const entry = new URL('../src/main.ts', import.meta.url);
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const DEBOUNCE_MS = 200;
+const watchBackend = process.argv.includes('--watch-backend');
 
 let child = null;
 let stopping = false;
@@ -57,7 +59,12 @@ function start() {
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
         windowsHide: true,
         // Never load .env in the launcher: every child reads the current file.
-        env: { ...process.env, AGENTIC_DUNGEONS_SUPERVISED: '1', AGENTIC_DUNGEONS_DEV: '1' },
+        env: {
+            ...process.env,
+            AGENTIC_DUNGEONS_SUPERVISED: '1',
+            AGENTIC_DUNGEONS_DEV: '1',
+            AGENTIC_DUNGEONS_WATCH_BACKEND: watchBackend ? '1' : '0',
+        },
     });
     const current = child;
     current.on('message', message => {
@@ -87,7 +94,12 @@ function start() {
             process.exitCode = 0;
             return;
         }
-        console.error(`[dev] Server stopped (${signal ?? `exit code ${code}`}). Waiting for file changes to restart...`);
+        if (watchBackend) {
+            console.error(`[dev] Server stopped (${signal ?? `exit code ${code}`}). Waiting for file changes to restart...`);
+        } else {
+            console.error(`[dev] Server stopped (${signal ?? `exit code ${code}`}). Fix the error above, then run npm start again.`);
+            process.exitCode = code ?? 1;
+        }
     });
 }
 
@@ -182,11 +194,13 @@ function stop(signal) {
     forceKillTimer.unref();
 }
 
-watchDir(join(repoRoot, 'packages', 'server', 'src'));
-watchDir(join(repoRoot, 'packages', 'server', 'workflows'));
-watchDir(join(repoRoot, 'packages', 'engine', 'src'));
-watchSingleFile(join(repoRoot, 'packages', 'web', 'vite.config.ts'), 'packages/web/vite.config.ts');
-watchSingleFile(join(process.cwd(), '.env'), '.env');
+if (watchBackend) {
+    watchDir(join(repoRoot, 'packages', 'server', 'src'));
+    watchDir(join(repoRoot, 'packages', 'server', 'workflows'));
+    watchDir(join(repoRoot, 'packages', 'engine', 'src'));
+    watchSingleFile(join(repoRoot, 'packages', 'web', 'vite.config.ts'), 'packages/web/vite.config.ts');
+    watchSingleFile(join(process.cwd(), '.env'), '.env');
+}
 
 process.on('SIGINT', () => stop('SIGINT'));
 process.on('SIGTERM', () => stop('SIGTERM'));

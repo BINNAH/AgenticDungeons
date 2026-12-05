@@ -54,9 +54,10 @@ npm install          # workspaces: packages/*
 npm test             # vitest, all packages
 npm run typecheck    # strict tsc for every package (must stay clean)
 npm run build        # build the web UI for production (packages/web/dist)
-npm start            # dev server on :3500 with Vite HMR + backend/engine/.env auto-reload
+npm start            # dev server on :3500 with frontend HMR + manual backend restarts
 npm run start:prod   # production server on :3500 serving built packages/web/dist
 npm run dev          # alias for npm start
+npm run dev:watch    # opt into backend/engine/workflow/.env auto-reload, plus frontend HMR
 npm run dev:server   # backend-only watcher (tsx watch) without Vite middleware
 npm run dev:web      # standalone Vite web UI on :5173, proxying to the server
 npm run mcp          # MCP server on stdio (.mcp.json registers it for Claude Code)

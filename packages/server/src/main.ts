@@ -1,5 +1,5 @@
 /**
- * Standalone server: `npm start` (dev mode with Vite HMR + auto-reload) or
+ * Standalone server: `npm start` (Vite HMR + manual backend restarts) or
  * `npm run start:prod` (production build serving packages/web/dist).
  * Reads settings from the environment / .env, serves the API under /api,
  * the WebSocket on /ws, and the web UI.
@@ -166,6 +166,7 @@ app.post(SHUTDOWN_PATH, (req, res) => {
 });
 
 const devMode = /^(1|true|yes|on)$/i.test(process.env.AGENTIC_DUNGEONS_DEV ?? '');
+const backendAutoReload = process.env.AGENTIC_DUNGEONS_WATCH_BACKEND === '1';
 const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 const server = createServer(app);
@@ -201,7 +202,8 @@ function reportReady() {
         token: shutdownToken,
     });
     const lines = [
-        `AgenticDungeons running at http://localhost:${boundPort}${devMode ? ' (dev mode: Vite HMR + auto-reload)' : ''}`,
+        `AgenticDungeons running at http://localhost:${boundPort}${devMode ? ` (dev mode: Vite HMR + ${backendAutoReload ? 'backend auto-reload' : 'manual backend restarts'})` : ''}`,
+        devMode && !backendAutoReload ? '  Reload   : frontend edits are live; use Restart server to apply backend or .env changes.' : '',
         settings.https ? `  HTTPS    : https://localhost:${settings.https.port} (phone setup: http://<your LAN IP>:${boundPort}/local-https)` : '',
         `  DM model : ${settings.llm ? `${settings.llm.provider} / ${settings.llm.model}` : 'not set (LLM_PROVIDER, LLM_MODEL)'}`,
         `  Voice    : ${tts ? `${tts.name} (voice ${tts.defaultVoice})` : 'off'}`,

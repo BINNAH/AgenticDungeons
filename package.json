@@ -19,6 +19,7 @@
     "start:prod": "node packages/server/bin/start.mjs",
     "https:setup": "tsx packages/server/src/setup-https.ts",
     "dev": "node packages/server/bin/dev.mjs",
+    "dev:watch": "node packages/server/bin/dev.mjs --watch-backend",
     "dev:server": "tsx watch packages/server/src/main.ts",
     "dev:web": "npm run dev -w @agentic-dungeons/web",
     "mcp": "node packages/mcp/bin/agentic-dungeons-mcp.mjs",
