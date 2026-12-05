@@ -1,0 +1,77 @@
+import { memo, useId, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { IconAlert, IconBook, IconChevronDown, IconDice, IconHeart, IconNote, IconPin, IconScroll, IconShield, IconSparkle, IconSword, IconUser } from '../components/icons';
+import { Spinner } from '../components/ui';
+import { useCast } from './cast';
+import { DISPOSITIONS, readableToolResult, storyTile, type ToolItem } from './story-tiles';
+import './story-tiles.css';
+
+function TileIcon({ item, mood }: { item: ToolItem; mood?: string }) {
+    if (item.result === null) return <Spinner size={22} />;
+    if (item.isError) return <IconAlert size={25} />;
+    if (mood) return <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" /><path d="M8 9h.01M16 9h.01" strokeWidth="3" />
+        <path d={mood === 'hostile' || mood === 'unfriendly' ? 'M8 17q4-5 8 0' : mood === 'neutral' ? 'M8 16h8' : 'M8 14q4 5 8 0'} />
+    </svg>;
+    const Icon = item.name === 'set_npc_disposition' ? IconUser
+        : ['award_xp', 'level_up'].includes(item.name) ? IconSparkle
+        : item.name === 'update_quest' ? IconScroll
+        : ['equip_item', 'take_item', 'give_item', 'drop_item', 'trade_with_npc'].includes(item.name) ? IconShield
+        : ['rest', 'stabilize', 'use_consumable'].includes(item.name) ? IconHeart
+        : item.name === 'read_character' ? IconBook
+        : ['unit_action', 'use_feature', 'start_combat'].includes(item.name) ? IconSword
+        : ['skill_check', 'roll_dice', 'saving_throw'].includes(item.name) ? IconDice : IconNote;
+    return <Icon size={25} />;
+}
+
+export const StoryTiles = memo(function StoryTiles({ items }: { items: ToolItem[] }) {
+    const [expanded, setExpanded] = useState<string | null>(null);
+    const id = useId();
+    const cast = useCast();
+    const selected = items.find(item => item.key === expanded);
+    return (
+        <div className="story-tiles" role="group" aria-label="Story outcomes">
+            <div className="story-tiles-grid">
+                {items.map((item, index) => {
+                    const model = storyTile(item);
+                    const portrait = model.portrait ? cast.portrait(model.portrait) : null;
+                    const open = selected?.key === item.key;
+                    const change = model.disposition;
+                    return (
+                        <button key={item.key} type="button" className={`story-tile story-tone-${model.tone}`}
+                            id={`${id}-tile-${index}`} aria-expanded={open} aria-controls={`${id}-details`}
+                            disabled={model.pending} onClick={() => setExpanded(open ? null : item.key)}>
+                            <span className="story-tile-emblem" aria-hidden="true">
+                                {portrait ? <img src={portrait} alt="" draggable={false} /> : <TileIcon item={item} mood={change?.after} />}
+                            </span>
+                            <span className="story-tile-copy">
+                                <span className="story-tile-title">{model.title}</span>
+                                <span className="story-tile-outcome">
+                                    {change && change.before !== change.after && <><span>{change.before}</span><span aria-hidden="true">→</span><span className="sr-only">to</span></>}
+                                    <strong>{change && change.before === change.after ? `Still ${model.subtitle}` : model.subtitle}</strong>
+                                </span>
+                                {change && <span className="story-tile-scale" aria-hidden="true">
+                                    {DISPOSITIONS.map(value => <span key={value} className={value === change.after ? 'is-current' : value === change.before ? 'is-previous' : undefined} />)}
+                                </span>}
+                                {model.context && <span className="story-tile-context"><IconPin size={11} />{model.context}</span>}
+                            </span>
+                            {!model.pending && <IconChevronDown size={13} className="story-tile-chevron" />}
+                        </button>
+                    );
+                })}
+            </div>
+            <div id={`${id}-details`} hidden={!selected} className="story-tile-details" role="region"
+                aria-labelledby={selected ? `${id}-tile-${items.indexOf(selected)}` : undefined}>
+                {selected && <>
+                    <div className="prose-dm"><Markdown remarkPlugins={[remarkGfm]} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>{readableToolResult(selected.result ?? '')}</Markdown></div>
+                    <details className="story-tile-technical">
+                        <summary>Tool details</summary>
+                        <span>{selected.name}</span>
+                        {selected.args !== undefined && <pre>{JSON.stringify(selected.args, null, 2)}</pre>}
+                    </details>
+                </>}
+            </div>
+        </div>
+    );
+});

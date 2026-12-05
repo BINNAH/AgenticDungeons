@@ -18,9 +18,11 @@ import { useCast } from './cast';
 import { activeCombatToolKey, completedEncounters, type Encounter } from './encounters';
 import { DmMessage, Notice, PlayerLine, StartLocationCard, TableChatLine, ToolCard, type CombatBattleAction } from './items';
 import { withTableChat } from './table-chat';
-import { holdIndex, splitThink, type Item } from './transcript';
+import { holdIndex, splitThink } from './transcript';
 import { revealDmItems } from './dm-reveal';
 import { MinimizedInitiativeRoll } from './PlayerRoll';
+import { StoryTiles } from './StoryTiles';
+import { groupStoryTiles, type StoryRow } from './story-tiles';
 import './session-intro.css';
 
 interface ListContext {
@@ -116,13 +118,14 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
     const revealedGame = useMemo(() => {
-        const slice = revealDmItems(holdAt === -1 ? items : items.slice(0, holdAt + 1), dmReveal);
+        const slice = revealDmItems(holdAt === -1 ? items : items.slice(0, holdAt + 1), dmReveal, queue);
         if (dmThinking !== 'hidden') return slice;
         // Thinking-only DM segments (e.g. before a tool call or before visible reply text arrives)
         // are omitted when thinking is hidden so they don't leave empty rows in the transcript.
         return slice.filter(item => item.kind !== 'dm' || splitThink(item.text).text.trim().length > 0);
-    }, [items, holdAt, dmThinking, dmReveal]);
+    }, [items, holdAt, dmThinking, dmReveal, queue]);
     const revealed = useMemo(() => withTableChat(revealedGame, tableChat), [revealedGame, tableChat]);
+    const rows = useMemo(() => groupStoryTiles(revealed), [revealed]);
     const encounterByTool = useMemo(
         () => new Map(completedEncounters(revealedGame, queue).map(encounter => [encounter.endToolKey, encounter])),
         [revealedGame, queue],
@@ -189,8 +192,9 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
         startPicture: openingPicture,
     };
 
-    const render = (item: Item) => {
+    const render = (item: StoryRow) => {
         switch (item.kind) {
+            case 'story_tiles': return <StoryTiles items={item.items} />;
             case 'table_chat': return <TableChatLine item={item} />;
             case 'player': {
                 const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');
@@ -236,7 +240,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
             <Virtuoso
                 ref={list}
                 className="flex-1 min-h-0 overscroll-contain"
-                data={revealed}
+                data={rows}
                 context={context}
                 computeItemKey={(_, item) => item.key}
                 initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}

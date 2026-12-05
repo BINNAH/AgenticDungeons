@@ -80,6 +80,62 @@ function requestRoll(id = 'check') {
 }
 const rollHtml = () => renderToStaticMarkup(createElement(PlayerRoll));
 
+const visibleToolKeys = (animating: string[] = []) => {
+    const { items, dmReveal } = usePlay.getState();
+    return revealDmItems(items, dmReveal, animating).filter(item => item.kind === 'tool').map(item => item.key);
+};
+
+function completeNote(id = 'note') {
+    mocks.receive({ type: 'tool_start', id, name: 'scene_note', args: {}, narration: true });
+    mocks.receive({ type: 'tool_end', id, name: 'scene_note', result: 'Noted #1 (here, at Millhaven): The well is fouled.', isError: false });
+}
+
+it('keeps completed story tiles hidden until their preceding narration has finished', () => {
+    start('Maren frowns. The well is fouled.');
+    clip(0, 'Maren frowns.'); mocks.clips[0].start();
+    completeNote();
+    expect(visibleToolKeys()).toEqual([]);
+    mocks.clips[0].finish();
+    expect(visibleToolKeys()).toEqual([]); // A gap between clips is not a story boundary.
+    clip(1, 'The well is fouled.'); mocks.clips[1].start();
+    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'note' });
+    expect(visibleToolKeys()).toEqual([]);
+    mocks.clips[1].finish();
+    expect(visibleToolKeys()).toEqual(['note']);
+});
+
+it('reveals earlier tiles as playback moves into the next segment without revealing future tiles', () => {
+    start('Before the note.');
+    clip(0, 'Before the note.'); mocks.clips[0].start();
+    completeNote('first');
+    mocks.receive({ type: 'text_delta', delta: 'After the note.' });
+    clip(1, 'After the note.', undefined, 1);
+    completeNote('second');
+    expect(visibleToolKeys()).toEqual([]);
+    mocks.clips[0].finish(); mocks.clips[1].start();
+    expect(visibleToolKeys()).toEqual(['first']);
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    mocks.clips[1].finish();
+    expect(visibleToolKeys()).toEqual(['first', 'second']);
+});
+
+it.each(['skip', 'mute', 'failure'] as const)('releases completed tiles after narration %s', mode => {
+    start('Before the note.'); completeNote();
+    expect(visibleToolKeys()).toEqual([]);
+    if (mode === 'skip') usePlay.getState().stopNarration();
+    else if (mode === 'mute') useSettings.setState({ voice: false });
+    else mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(visibleToolKeys()).toEqual(['note']);
+});
+
+it('mounts animation owners even while preceding narration is still playing', () => {
+    start('Before the roll.'); clip(0, 'Before the roll.'); mocks.clips[0].start();
+    mocks.receive({ type: 'tool_start', id: 'dice', name: 'skill_check', args: {}, narration: true });
+    mocks.receive({ type: 'tool_end', id: 'dice', name: 'skill_check', result: 'Success.', isError: false });
+    expect(visibleToolKeys()).toEqual([]);
+    expect(visibleToolKeys(['dice'])).toEqual(['dice']);
+});
+
 it.each(['check', 'initiative'] as const)('resumes spoken results only after a %s collapses back into chat', kind => {
     const toolId = `resume-${kind}`;
     start('Look around. Roll it.');

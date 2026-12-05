@@ -12,12 +12,13 @@ export interface DmReveal {
     throughTool?: string;
 }
 
-/** Pending tools follow their narration; completed cards remain available to play their animations. */
-export function revealDmItems(items: Item[], reveal: DmReveal | null): Item[] {
+/** Tool results wait for preceding speech. Animation owners remain mounted to release the queue. */
+export function revealDmItems(items: Item[], reveal: DmReveal | null, animating: readonly string[] = []): Item[] {
     if (!reveal) return items;
     const through = Math.max(items.findIndex(item => item.key === reveal.key), items.findIndex(item => item.key === reveal.throughTool));
     return items.filter((item, index) => {
-        if (item.kind === 'tool' && item.result === null && reveal.pendingTools?.includes(item.key)) return false;
+        if (item.kind === 'tool' && index > through && reveal.pendingTools?.includes(item.key)
+            && !animating.includes(item.key)) return false;
         return item.kind !== 'dm' || index < reveal.from || index <= through;
     });
 }

@@ -24,6 +24,8 @@ import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
+import { StoryTiles } from './StoryTiles';
+import { isStoryTile } from './story-tiles';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
 import { SpokenPlainText, useSpeaking } from './Speaking';
@@ -714,6 +716,7 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
     const pendingRoll = usePlay(s => item.result === null && s.playerRoll?.toolCallId === item.key ? s.playerRoll : null);
     const pendingAppearance = usePlay(s => pendingRoll ? s.party.find(c => c.id === pendingRoll.characterId)?.dice_appearance ?? undefined : undefined);
     if (pendingRoll) return <PendingRollCard prompt={pendingRoll} appearance={pendingAppearance} />;
+    if (isStoryTile(item)) return <StoryTiles items={[item]} />;
     if (item.name === 'saving_throw' && !item.isError && item.result !== null && saveRoll(item.events, item.args)) {
         return <SavingThrowCard item={item} holding={animating} />;
     }
