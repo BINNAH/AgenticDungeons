@@ -9,7 +9,7 @@
  */
 import { create } from 'zustand';
 import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
-import { TurnNarration } from '../audio/turn-narration';
+import { TurnNarration, type PlayerPreface } from '../audio/turn-narration';
 import { playSfx, unlockSfx } from '../audio/sfx';
 import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
 import { saveRoll, skillRoll } from '../dice/rolls';
@@ -246,6 +246,23 @@ export function isMyCharacterName(name: string, party: readonly PartyMember[], p
 }
 
 export const usePlay = create<PlayState>((set, get) => {
+    // Live speech announced since the last voice turn. An addressed ally can
+    // follow a human message before dm_start (or reply without a DM turn at all).
+    const pendingSpeech = new Map<string, PlayerSpeech>();
+    function takePlayerPrefaces(turnId: string): PlayerPreface[] {
+        const speeches = pendingSpeech.has(turnId) ? [...pendingSpeech.values()] : [];
+        pendingSpeech.clear();
+        const { items, ttsEnabled, campaignId } = get();
+        const settings = useSettings.getState();
+        if (!ttsEnabled || !campaignId || !settings.playerVoice) return [];
+        return speeches.flatMap(speech => {
+            const item = items.find(item => item.kind === 'player' && item.key === speech.id);
+            if (!settings.hearSelf && item?.kind === 'player' && item.playerId === socket.playerId) return [];
+            const speechId = speech.id;
+            return [{ key: speechId, read: (onClip, signal) => api.narratePlayer(campaignId, speechId, onClip, signal) }];
+        });
+    }
+
     const presenceTimers = new Map<string, ReturnType<typeof setTimeout>>();
     function clearPresence(): void {
         for (const timer of presenceTimers.values()) clearTimeout(timer);
@@ -347,6 +364,7 @@ export const usePlay = create<PlayState>((set, get) => {
         switch (msg.type) {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
+                pendingSpeech.clear();
                 set({ dmReveal: null });
                 clearPresence();
                 for (const p of msg.presence ?? []) receivePresence(p);
@@ -386,6 +404,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 set({ checkpoints: msg.checkpoints });
                 return;
             case 'restored': {
+                pendingSpeech.clear();
                 resyncAfterTurn = false;
                 set({ dmReveal: null });
                 narration.stop();
@@ -445,6 +464,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             case 'busy':
+                if (!msg.busy) pendingSpeech.clear();
                 set({ busy: msg.busy });
                 // Rejoining during initiative must not let the history refresh skip
                 // the first attack or reveal its HP/narration before impact.
@@ -455,19 +475,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 synthesisDone = false;
                 synthesizedTools.clear();
                 liveTurnId = msg.turnId ?? 'legacy';
-                {
-                    const settings = useSettings.getState();
-                    const player = [...state.items].reverse().find(item => item.kind === 'player');
-                    const speech = player?.kind === 'player' ? player.speech : undefined;
-                    const mine = player?.kind === 'player' && player.playerId === socket.playerId;
-                    const shouldSpeak = state.ttsEnabled && speech && speech.id === liveTurnId
-                        && settings.playerVoice && (settings.hearSelf || !mine);
-                    const campaignId = state.campaignId;
-                    liveNarration.start(liveTurnId, shouldSpeak && campaignId ? {
-                        key: speech.id,
-                        read: (onClip, signal) => api.narratePlayer(campaignId, speech.id, onClip, signal),
-                    } : undefined);
-                }
+                liveNarration.start(liveTurnId, takePlayerPrefaces(liveTurnId));
                 // Older servers don't send tts_done, so only pace explicitly announced narration.
                 set({ dmActive: true, dmReveal: msg.narration === true && useSettings.getState().voice && !dictationActive
                     ? { from: state.items.length, key: null, speech: null } : null });
@@ -478,6 +486,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 releaseHeld();
                 return;
             case 'dm_error':
+                pendingSpeech.clear();
                 set({ dmActive: false, dmReveal: null, initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
@@ -517,12 +526,10 @@ export const usePlay = create<PlayState>((set, get) => {
             }
             case 'player_speech': {
                 set({ items: applyLive(state.items, msg) });
-                if (msg.autoPlay && state.ttsEnabled && useSettings.getState().playerVoice && state.campaignId) {
-                    const campaignId = state.campaignId;
-                    const reader = {
-                        key: msg.speech.id,
-                        read: (onClip: Parameters<typeof api.narratePlayer>[2], signal: AbortSignal) => api.narratePlayer(campaignId, msg.speech.id, onClip, signal),
-                    };
+                pendingSpeech.set(msg.speech.id, msg.speech);
+                if (!msg.autoPlay) return;
+                const prefixes = takePlayerPrefaces(msg.speech.id);
+                if (prefixes.length) {
                     if (
                         msg.afterTurnId
                         && msg.afterClips
@@ -531,11 +538,12 @@ export const usePlay = create<PlayState>((set, get) => {
                         && liveTurnId === msg.afterTurnId
                         && liveNarration.turnId === msg.afterTurnId
                     ) {
-                        liveNarration.append(msg.afterTurnId, msg.afterClips, reader);
+                        // Post-DM chime-ins have only the ally left to read.
+                        liveNarration.append(msg.afterTurnId, msg.afterClips, prefixes[prefixes.length - 1]);
                     } else {
                         set({ dmReveal: null });
                         liveTurnId = msg.speech.id;
-                        liveNarration.start(msg.speech.id, reader);
+                        liveNarration.start(msg.speech.id, prefixes);
                     }
                 }
                 return;
@@ -599,6 +607,7 @@ export const usePlay = create<PlayState>((set, get) => {
 
         async open(sessionId) {
             if (get().sessionId === sessionId) return;
+            pendingSpeech.clear();
             clearPresence();
             resyncAfterTurn = false;
             narration.stop();
@@ -619,6 +628,7 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         close() {
+            pendingSpeech.clear();
             clearPresence();
             resyncAfterTurn = false;
             socket.leave();

@@ -51,6 +51,39 @@ it('lets the DM continue after timeout and rejects late player clips', async () 
     expect(s.played).toEqual(['dm']);
 });
 
+it('holds the DM behind every player voice, even when the human finishes before the ally is ready', async () => {
+    vi.useFakeTimers();
+    const s = setup();
+    s.live.start('turn', [{
+        key: 'human', read: async onClip => { onClip({ index: 0, text: 'Your turn!', url: 'human' }); },
+    }, s.prefix]);
+    s.live.accept('turn', { index: 0, url: 'dm', key: 'dm' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.played).toEqual(['human']);
+    s.completions[0]();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.played).toEqual(['human']);
+    s.emit()({ index: 0, text: 'Ready!', url: 'ally' });
+    expect(s.played).toEqual(['human', 'ally']);
+    s.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    s.completions[1]();
+    expect(s.played).toEqual(['human', 'ally', 'dm']);
+});
+
+it('continues with the ally and DM if synthesizing the human voice fails', async () => {
+    vi.useFakeTimers();
+    const s = setup();
+    s.live.start('turn', [{ key: 'human', read: async () => { throw new Error('TTS failed'); } }, s.prefix]);
+    s.live.accept('turn', { index: 0, url: 'dm', key: 'dm' });
+    await vi.advanceTimersByTimeAsync(0);
+    s.emit()({ index: 0, text: 'Ready!', url: 'ally' });
+    s.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    s.completions[0]();
+    expect(s.played).toEqual(['ally', 'dm']);
+});
+
 it('rejects stale turns, cancels requests on replay/stop, and never revives stopped live audio', async () => {
     const s = setup();
     s.live.start('old', s.prefix);

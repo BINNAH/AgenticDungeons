@@ -28,12 +28,13 @@ export class TurnNarration {
     get turnId(): string | null { return this.run?.id ?? null; }
     get pending(): boolean { return !!this.run?.pending || !!this.run?.dm.length; }
 
-    start(id: string, prefix?: PlayerPreface, from = 0): void {
+    start(id: string, prefix?: PlayerPreface | PlayerPreface[], from = 0): void {
+        const prefixes = prefix ? (Array.isArray(prefix) ? prefix : [prefix]) : [];
         const request = new AbortController();
         const ticket = this.narration.start({ from, onCancel: () => request.abort() });
-        const run: Run = { id, ticket, request, pending: !!prefix, offset: 0, dm: [], finishPrefix: () => {} };
+        const run: Run = { id, ticket, request, pending: prefixes.length > 0, offset: 0, dm: [], finishPrefix: () => {} };
         this.run = run;
-        if (!prefix) return;
+        if (!prefixes.length) return;
         let timer: ReturnType<typeof setTimeout>;
         const finish = () => {
             clearTimeout(timer);
@@ -53,13 +54,26 @@ export class TurnNarration {
         run.finishPrefix = finish;
         const timeout = () => { finish(); request.abort(); };
         timer = setTimeout(timeout, 20_000);
-        void Promise.resolve().then(() => prefix.read(clip => {
-            if (!run.pending || request.signal.aborted || this.run !== run) return;
-            clearTimeout(timer);
-            timer = setTimeout(timeout, 20_000);
-            // The response arrives in order. Compact successful clips, including after a provider failure.
-            this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed, clip);
-        }, request.signal)).catch(() => {}).finally(finish);
+        void Promise.resolve().then(async () => {
+            // An addressed ally may reply before the DM starts. Read both the
+            // human and ally, keeping each message's key and one shared clip order.
+            for (const prefix of prefixes) {
+                if (!run.pending || request.signal.aborted || this.run !== run) break;
+                clearTimeout(timer);
+                timer = setTimeout(timeout, 20_000);
+                let reading = true;
+                try {
+                    await prefix.read(clip => {
+                        if (!reading || !run.pending || request.signal.aborted || this.run !== run) return;
+                        clearTimeout(timer);
+                        timer = setTimeout(timeout, 20_000);
+                        // Compact successful clips, including after a provider failure.
+                        this.narration.push(ticket, run.offset++, clip.url, prefix.key, clip.speed, clip);
+                    }, request.signal);
+                } catch { /* A failed voice must not skip the following speaker. */ }
+                finally { reading = false; }
+            }
+        }).finally(finish);
         request.signal.addEventListener('abort', finish, { once: true });
     }
 

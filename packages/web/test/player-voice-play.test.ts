@@ -45,6 +45,74 @@ function turn(id = 'turn', playerId = 'alice', speech: Partial<PlayerSpeech> = {
 
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
+function addressedAllyTurn(withDm: boolean) {
+    mocks.narratePlayer.mockImplementation(async (_campaign, speechId: string, emit: (clip: NarrationClip) => void) => {
+        emit({ index: 0, text: speechId === 'human' ? 'Mira, you do the talking!' : 'I will handle it.',
+            speaker: speechId === 'human' ? 'Aria' : 'Mira', url: speechId });
+    });
+    mocks.receive({ type: 'player_message', messageId: 'human', playerId: 'alice', speaker: 'Aria',
+        text: 'Mira, you do the talking!', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'human', characterId: 'aria' } });
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:mira', speaker: 'Mira',
+        text: 'I will handle it.', portraitUrl: null, timestamp: 2 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'mira' }, autoPlay: !withDm });
+    if (withDm) {
+        mocks.receive({ type: 'dm_start', turnId: 'ally', narration: true });
+        mocks.receive({ type: 'text_delta', delta: 'The guard nods.' });
+        mocks.receive({ type: 'tts', turnId: 'ally', index: 0, segment: 0, text: 'The guard nods.', url: 'dm' });
+    }
+}
+
+it.each([true, false])('voices the human before the addressed ally, with DM handoff %s', async withDm => {
+    addressedAllyTurn(withDm);
+    await settle();
+    expect(mocks.narratePlayer.mock.calls.map(call => call[1])).toEqual(['human', 'ally']);
+    expect(mocks.played).toEqual(['human']);
+    expect(useNarration.getState()).toMatchObject({ key: 'human', speech: { speaker: 'Aria' } });
+    mocks.finish[0]();
+    expect(mocks.played).toEqual(['human', 'ally']);
+    expect(useNarration.getState()).toMatchObject({ key: 'ally', speech: { speaker: 'Mira', previous: [] } });
+    mocks.finish[1]();
+    expect(mocks.played).toEqual(withDm ? ['human', 'ally', 'dm'] : ['human', 'ally']);
+    if (withDm) mocks.finish[2]();
+    expect(useNarration.getState().speech).toBeNull();
+
+    turn('next');
+    await settle();
+    expect(mocks.narratePlayer.mock.calls.map(call => call[1])).toEqual(['human', 'ally', 'next']);
+});
+
+it.each([true, false])('honors hear-self when an ally replies, with DM handoff %s', async withDm => {
+    useSettings.setState({ hearSelf: false });
+    addressedAllyTurn(withDm);
+    await settle();
+    expect(mocks.narratePlayer.mock.calls.map(call => call[1])).toEqual(['ally']);
+    expect(mocks.played).toEqual(['ally']);
+});
+
+it.each([true, false])('keeps both character voices when the DM is muted, with DM handoff %s', async withDm => {
+    useSettings.setState({ voice: false });
+    addressedAllyTurn(withDm);
+    await settle();
+    mocks.finish[0]();
+    mocks.finish[1]();
+    expect(mocks.played).toEqual(['human', 'ally']);
+});
+
+it.each(['busy', 'dm_error', 'table', 'close'] as const)('drops unstarted speech after %s instead of reading it on the next turn', async boundary => {
+    mocks.receive({ type: 'player_message', messageId: 'abandoned', playerId: 'alice', speaker: 'Aria',
+        text: 'Mira?', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'abandoned', characterId: 'aria' } });
+    if (boundary === 'busy') mocks.receive({ type: 'busy', busy: false });
+    else if (boundary === 'dm_error') mocks.receive({ type: 'dm_error', error: 'Interrupted' });
+    else if (boundary === 'table') mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
+        gameState: { combat: null, enemies: [] }, scene: null });
+    else { usePlay.getState().close(); await usePlay.getState().open('session'); }
+    turn('fresh');
+    await settle();
+    expect(mocks.narratePlayer.mock.calls.map(call => call[1])).toEqual(['fresh']);
+});
+
 it('plays the player message before the DM and stores replay metadata in the transcript', async () => {
     turn(); await settle();
     expect(mocks.narratePlayer).toHaveBeenCalledWith('camp', 'turn', expect.any(Function), expect.any(AbortSignal));
