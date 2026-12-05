@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     receive: (_message: ServerMessage) => {},
     send: vi.fn(), stop: vi.fn(), session: vi.fn(), campaign: vi.fn(), narratePlayer: vi.fn(),
     clips: [] as { url: string; start: () => void; finish: () => void }[],
+    audioSuspended: false,
 }));
 vi.mock('../src/lib/socket', () => ({ socket: {
     playerId: 'alice', send: mocks.send, join: vi.fn(), leave: vi.fn(),
@@ -20,8 +21,11 @@ vi.mock('../src/store/app', () => ({
 vi.mock('../src/audio/narration', async original => ({
     ...await original<typeof import('../src/audio/narration')>(),
     createBrowserPlayer: () => ({
-        play: (url: string, finish: () => void, _speed?: number, start = () => {}) => { mocks.clips.push({ url, finish, start }); },
-        stop: mocks.stop, unlock: vi.fn(),
+        play: (url: string, finish: () => void, _speed?: number, start = () => {}) => {
+            if (mocks.audioSuspended) { finish(); return; }
+            mocks.clips.push({ url, finish, start });
+        },
+        stop: mocks.stop, unlock: () => { mocks.audioSuspended = false; },
     }),
 }));
 // SSR normally reads Zustand's initial snapshot; render the live test state instead.
@@ -43,7 +47,7 @@ import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 import { enqueueAnimation, finishAnimation } from '../src/store/animation';
 
 beforeEach(async () => {
-    vi.clearAllMocks(); mocks.clips.length = 0;
+    vi.clearAllMocks(); mocks.clips.length = 0; mocks.audioSuspended = false;
     mocks.session.mockResolvedValue({ session: { campaign_id: 'camp', title: 'Voices' }, transcript: [], busy: false });
     mocks.campaign.mockResolvedValue({ campaign: { name: 'Campaign' }, characters: [], gameState: { combat: null, enemies: [] }, scene: null, tts: { enabled: true } });
     useSettings.setState({ voice: true, playerVoice: false, dmThinking: 'hidden', dice: 'off', sfx: false });
@@ -74,6 +78,42 @@ function requestRoll(id = 'check') {
     } });
 }
 const rollHtml = () => renderToStaticMarkup(createElement(PlayerRoll));
+
+it.each(['check', 'initiative'] as const)('resumes spoken results after a %s when audio became suspended at the roll prompt', kind => {
+    const toolId = `resume-${kind}`;
+    start('Look around. Roll it.');
+    if (kind === 'check') requestRoll(toolId);
+    else {
+        mocks.receive({ type: 'tool_start', id: toolId, name: 'start_combat', args: {}, narration: true });
+        mocks.receive({ type: 'initiative', prompt: { id: 'initiative', toolCallId: toolId, opening: [], entries: [
+            { characterId: 'aria', name: 'Aria', characterType: 'pc', playerId: 'alice' },
+        ] } });
+    }
+    clip(0, 'Look around. Roll it.'); mocks.clips[0].start();
+    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: toolId });
+    mocks.clips[0].finish();
+    expect(rollHtml()).toContain('Roll dice');
+    mocks.audioSuspended = true;
+    if (kind === 'initiative') usePlay.getState().rollInitiative('initiative', 'aria');
+    else usePlay.getState().roll(toolId);
+    mocks.receive({ type: 'player_roll', prompt: null });
+    mocks.receive({ type: 'tool_end', id: toolId, name: kind === 'check' ? 'skill_check' : 'start_combat', result: 'Success.', isError: false });
+    enqueueAnimation(toolId);
+    mocks.receive({ type: 'text_delta', delta: 'You see tracks. They lead into the forest.' });
+    clip(1, 'You see tracks.', undefined, 1);
+    clip(2, 'They lead into the forest.', undefined, 1);
+    mocks.receive({ type: 'dm_done', contextTokens: 0, contextWindow: 1000 });
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(mocks.clips).toHaveLength(1); // Both result clips wait for the dice.
+    finishAnimation(toolId);
+    expect(mocks.clips).toHaveLength(2);
+    mocks.clips[1].start();
+    expect(html()).toContain('You see tracks.');
+    expect(html()).not.toContain('They lead into the forest.');
+    mocks.clips[1].finish(); mocks.clips[2].start(); mocks.clips[2].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+    expect(html()).toContain('They lead into the forest.');
+});
 
 it.each(['before', 'after'] as const)('waits for every pre-roll chunk when synthesis finishes %s playback', delivery => {
     start('Welcome to Millhaven. Take a look around. Roll it.');

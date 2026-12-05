@@ -10,6 +10,10 @@ vi.mock('../src/lib/socket', () => ({ socket: {
     subscribe: (listener: (message: ServerMessage) => void) => { mocks.receive = listener; },
 } }));
 vi.mock('../src/lib/api', () => ({ api: { session: mocks.session, campaign: mocks.campaign } }));
+vi.mock('../src/audio/narration', async original => ({
+    ...await original<typeof import('../src/audio/narration')>(),
+    createBrowserPlayer: () => ({ play: vi.fn(), stop: vi.fn(), unlock: vi.fn() }),
+}));
 
 import { usePlay } from '../src/store/play';
 import { useSettings } from '../src/store/settings';

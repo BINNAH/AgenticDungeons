@@ -295,7 +295,7 @@ function appendWavFormat(url: string): string {
  * Browser playback through one reused <audio> element (plus Web Audio API for
  * low-latency live PCM streams). Phones only let a page play sound after a tap,
  * and iOS ties that permission to the element/context, so `unlock()` primes both
- * on the first tap.
+ * on each tap, including returning from a dice prompt.
  */
 export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     let audio: HTMLAudioElement | null = null;
@@ -363,7 +363,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
 
         void (async () => {
             try {
-                if (ac.state === 'suspended') {
+                if (ac.state !== 'running' && ac.state !== 'closed') {
                     await ac.resume().catch(() => {});
                 }
                 if (stopped || current !== end) return;
@@ -463,13 +463,17 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
         },
         unlock() {
             const a = el();
-            if (!a.src) {
-                // A tiny silent WAV.
-                a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+            if (!current) {
+                // Re-prime an idle element without replaying its previous narration or
+                // interrupting a live clip. Include a PCM frame so the WAV is playable.
+                a.onended = null;
+                a.onerror = null;
+                a.onplaying = null;
+                a.src = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
                 a.play().catch(() => {});
             }
             const ac = ctx();
-            if (ac && ac.state === 'suspended') {
+            if (ac && ac.state !== 'running' && ac.state !== 'closed') {
                 ac.resume().catch(() => {});
             }
         },

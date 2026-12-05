@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { isLiveAudioUrl, Narration, takePcm16Frames, type ClipPlayer, type NarrationState } from '../src/audio/narration';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBrowserPlayer, isLiveAudioUrl, Narration, takePcm16Frames, type ClipPlayer, type NarrationState } from '../src/audio/narration';
 
 /** A fake player: records what's played; `finish()` ends the current clip. */
 function fakePlayer() {
@@ -238,6 +238,63 @@ describe('Narration', () => {
         p.finish();
         expect(p.played).toEqual(['dm', 'npc']);
         expect(p.speeds).toEqual([1.25, 0.9]);
+    });
+});
+
+describe('browser narration after a roll', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    function browser(state = 'suspended') {
+        const played: string[] = [];
+        const element = {
+            src: '', defaultPlaybackRate: 1, playbackRate: 1,
+            onended: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            onplaying: null as (() => void) | null,
+            play: async () => { played.push(element.src); }, pause: vi.fn(),
+        };
+        const context = { state, resume: vi.fn(async () => { context.state = 'running'; }) };
+        vi.stubGlobal('Audio', function () { return element; });
+        vi.stubGlobal('AudioContext', function () { return context; });
+        return { player: createBrowserPlayer(), element, played, context };
+    }
+
+    it('re-primes idle audio after the introduction without replaying it or firing its callbacks again', () => {
+        const { player, element, played } = browser();
+        const done = vi.fn();
+        player.play('/intro.wav', done);
+        element.onended?.();
+        player.unlock();
+        expect(played).toHaveLength(2);
+        expect(played[1]).toMatch(/^data:audio\/wav;base64,/);
+        const wav = Buffer.from(played[1].split(',')[1], 'base64');
+        expect(wav.length).toBe(44 + wav.readUInt32LE(40));
+        expect(wav.readUInt32LE(40)).toBeGreaterThan(0);
+        expect(element.onended).toBeNull();
+        expect(element.onerror).toBeNull();
+        expect(element.onplaying).toBeNull();
+        expect(done).toHaveBeenCalledOnce();
+        player.play('/result.wav', vi.fn());
+        expect(played.at(-1)).toBe('/result.wav');
+    });
+
+    it('preserves a clip that is already playing when another roll wakes audio', () => {
+        const { player, element, played } = browser();
+        const done = vi.fn();
+        player.play('/intro.wav', done);
+        player.unlock();
+        expect(played).toEqual(['/intro.wav']);
+        element.onended?.();
+        expect(done).toHaveBeenCalledOnce();
+    });
+
+    it.each(['suspended', 'interrupted'])('resumes a %s narration context from the roll gesture', state => {
+        const { player, context } = browser(state);
+        player.unlock();
+        expect(context.state).toBe('running');
+        expect(context.resume).toHaveBeenCalledOnce();
+        player.unlock();
+        expect(context.resume).toHaveBeenCalledOnce();
     });
 });
 

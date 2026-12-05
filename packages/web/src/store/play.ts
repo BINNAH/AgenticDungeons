@@ -629,10 +629,12 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         rollInitiative(initiativeId, characterId) {
+            browserPlayer.unlock();
             unlockSfx();
             socket.send({ type: 'roll_initiative', initiativeId, characterId });
         },
         roll(rollId) {
+            browserPlayer.unlock();
             unlockSfx();
             socket.send({ type: 'roll', rollId });
         },
