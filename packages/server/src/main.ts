@@ -13,7 +13,7 @@ import express from 'express';
 import { createGameServer } from './app';
 import { createProviderConfigRouter } from './config-env';
 import { createComfyUi, type ImageProvider } from './images/comfyui';
-import { createLocalGpuImages } from './images/local-gpu';
+import { createLocalGpuImages, DEFAULT_IMAGE_GPU_MODEL } from './images/local-gpu';
 import {
     clearInstance, createShutdownToken, isLoopback, loopbackHostFor, SHUTDOWN_HEADER, SHUTDOWN_PATH,
     stopPreviousInstance, verifyShutdownToken, writeInstance,
@@ -22,11 +22,12 @@ import { bindingFromSettings, type LlmBinding } from './llm';
 import { createHttpsSetupRouter, loadHttpsMaterial } from './local-https';
 import { loadSettings } from './settings';
 import { createServerControl } from './server-control';
+import { ModelStartup } from './startup';
 import type { TtsProvider } from './tts';
 import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 import { createKokoroGpuTts } from './tts/kokoro-gpu';
 import { createOpenAiTts } from './tts/openai';
-import { createQwenTtsGpu } from './tts/qwen-gpu';
+import { createQwenTtsGpu, DEFAULT_QWEN_TTS_MODEL } from './tts/qwen-gpu';
 import { createOpenAiStt, type SttProvider } from './stt';
 import { createWhisperGpuStt, type WhisperGpuStt } from './stt/whisper-gpu';
 import { attachViteDev, type ViteDevHandle } from './vite-dev';
@@ -47,17 +48,29 @@ if (settings.llm) {
     }
 }
 
+const startup = new ModelStartup();
+const voiceFailure = 'Voice could not load. Check the server log, then update the voice provider in Settings and restart the server.';
 let tts: TtsProvider | null = null;
 let gpuTts: { ready(): Promise<'gpu' | 'fallback'>; close(): void } | null = null;
 if (settings.tts.provider === 'kokoro') {
-    if (await isKokoroAvailable()) tts = createKokoroTts({ voice: settings.tts.voice });
-    else console.warn('! kokoro-js is not installed, so voice is off. `npm install kokoro-js` or set TTS_PROVIDER.');
+    const kokoro = await isKokoroAvailable() ? createKokoroTts({ voice: settings.tts.voice }) : null;
+    tts = kokoro;
+    void startup.track({ id: 'tts', label: 'Narration', model: 'Kokoro (CPU)' }, async () => {
+        if (!kokoro) throw new Error('kokoro-js is not installed. Install kokoro-js or change TTS_PROVIDER.');
+        await kokoro.ready();
+    }, voiceFailure);
 } else if (settings.tts.provider === 'kokoro-gpu') {
     const fallback = (await isKokoroAvailable()) ? createKokoroTts({ voice: settings.tts.voice }) : null;
     const gpu = createKokoroGpuTts({ port: settings.tts.port, voice: settings.tts.voice, fallback });
     tts = gpu;
     gpuTts = gpu;
-    void gpuTts.ready().catch(() => {}); // start it now so it's warm by the first player message
+    void startup.track({ id: 'tts', label: 'Narration', model: 'Kokoro (GPU)' }, async update => {
+        if (await gpu.ready() === 'fallback') {
+            update('Loading the fallback voice…');
+            await fallback!.ready();
+            return 'Ready · using Kokoro on CPU';
+        }
+    }, voiceFailure);
 } else if (settings.tts.provider === 'qwen3-tts') {
     const fallback = (await isKokoroAvailable()) ? createKokoroTts() : null;
     const gpu = createQwenTtsGpu({
@@ -68,7 +81,13 @@ if (settings.tts.provider === 'kokoro') {
     });
     tts = gpu;
     gpuTts = gpu;
-    void gpuTts.ready().catch(() => {}); // start it now so it's warm by the first player message
+    void startup.track({ id: 'tts', label: 'Narration', model: settings.tts.model ?? DEFAULT_QWEN_TTS_MODEL }, async update => {
+        if (await gpu.ready() === 'fallback') {
+            update('Loading the fallback voice…');
+            await fallback!.ready();
+            return 'Ready · using Kokoro on CPU';
+        }
+    }, voiceFailure);
 } else if (settings.tts.provider === 'openai-compatible') {
     tts = createOpenAiTts(settings.tts);
 }
@@ -78,7 +97,9 @@ let gpuStt: WhisperGpuStt | null = null;
 if (settings.stt.provider === 'whisper-gpu') {
     gpuStt = createWhisperGpuStt(settings.stt);
     stt = gpuStt;
-    void gpuStt.ready().catch(error => console.warn(`! Whisper startup failed: ${(error as Error).message}`));
+    const whisper = gpuStt;
+    void startup.track({ id: 'stt', label: 'Speech recognition', model: settings.stt.model }, () => whisper.ready(),
+        'Speech recognition could not load. Check the server log, then update the speech provider in Settings and restart the server.');
 } else if (settings.stt.provider === 'openai-compatible') stt = createOpenAiStt(settings.stt);
 
 let images: ImageProvider | null = null;
@@ -92,9 +113,9 @@ if (settings.images.provider === 'local-gpu') {
     closeImages = () => localGpu.close();
     imageSummary = `${localGpu.name} (${settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'})`;
     imageDescribe = `Local GPU (${settings.images.model ?? 'z-image-turbo'})`;
-    void localGpu.ready().catch(err => {
-        console.warn(`! Local GPU image startup failed: ${(err as Error).message} Pictures will try again when they're needed.`);
-    });
+    void startup.track({ id: 'images', label: 'Illustrations', model: settings.images.model ?? DEFAULT_IMAGE_GPU_MODEL }, async update => {
+        await localGpu.ready(progress => update(progress.status));
+    }, 'The image model could not load. Check the server log, then update the image provider in Settings and restart the server.');
 } else if (settings.images.provider === 'comfyui') {
     const comfy = createComfyUi({ ...settings.images, logFile: join(settings.dataDir, 'comfyui.log') });
     images = comfy;
@@ -102,17 +123,22 @@ if (settings.images.provider === 'local-gpu') {
     imageSummary = `${comfy.name} (${settings.images.freeAfter ? 'freed after each batch' : 'kept loaded'}${comfy.autoStart ? ', auto-start' : ''})`;
     imageDescribe = `ComfyUI at ${settings.images.url}`;
     const warmUp = !settings.images.freeAfter;
-    void comfy.ready().then(async () => {
+    void startup.track({ id: 'images', label: 'Illustrations', model: settings.images.checkpoint ?? 'ComfyUI workflow' }, async update => {
+        update('Starting ComfyUI…');
+        await comfy.ready();
         if (!warmUp) return;
         // The GPU is ours (the DM model runs elsewhere): load the image model now and
         // keep it loaded, so the first portrait or location picture comes quickly.
         const started = Date.now();
-        await comfy.generate({ prompt: 'a brass lantern on a wooden tavern table, fantasy painting', width: 512, height: 512 });
+        update('Loading and warming up the image model…');
+        await comfy.generate({
+            prompt: 'a brass lantern on a wooden tavern table, fantasy painting', width: 512, height: 512,
+            onProgress: progress => update(progress.totalSteps
+                ? `Warming up the image model · ${progress.step ?? 0} / ${progress.totalSteps} steps`
+                : progress.status),
+        });
         console.log(`[images] image model loaded and warm (${((Date.now() - started) / 1000).toFixed(1)}s)`);
-    }).catch(err => {
-        const label = comfy.autoStart ? 'ComfyUI startup' : (warmUp ? 'ComfyUI warm-up' : 'ComfyUI check');
-        console.warn(`! ${label} failed: ${(err as Error).message} Pictures will try again when they're needed.`);
-    });
+    }, 'ComfyUI could not get ready. Check the server log and image provider settings, then restart the server.');
 }
 
 let boundHttpPort = settings.port;
@@ -120,6 +146,7 @@ let boundHttpsPort = settings.https?.port;
 
 const game = createGameServer({
     dataDir: settings.dataDir,
+    startup: startup.snapshot,
     llm,
     tts,
     stt,

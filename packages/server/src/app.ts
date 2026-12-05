@@ -30,6 +30,7 @@ import { createRoutes } from './routes';
 import { SessionStore } from './store';
 import { AudioCache, type TtsProvider } from './tts';
 import type { SttProvider } from './stt';
+import type { StartupStatus } from './startup';
 
 export interface GameServerOptions {
     /** Folder for the database, portraits, location pictures, and cached audio. */
@@ -67,6 +68,8 @@ export interface GameServerOptions {
     mountPath?: string;
     /** Shown by GET /status. */
     describe?: { llm?: string; tts?: string; images?: string };
+    /** Models being loaded by the host. Omit when the host has no startup work. */
+    startup?: () => StartupStatus;
     /** Network ports/interfaces advertised in GET /status for LAN invite QR codes. */
     lan?: LanNetworkOptions;
 }
@@ -166,6 +169,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         pictureUrl: locationPictures?.url,
         campaignAssetUrl,
         status: () => ({
+            startup: opts.startup?.() ?? { ready: true, models: [] },
             dm: llm ? { ready: true, model: opts.describe?.llm ?? llm.getModel().id } : { ready: false, hint: 'Set LLM_PROVIDER and LLM_MODEL to enable the DM.' },
             tts: tts ? { enabled: true, provider: opts.describe?.tts ?? tts.name, defaultVoice: tts.defaultVoice } : { enabled: false },
             stt: opts.stt ? { enabled: true, provider: opts.stt.name } : { enabled: false },

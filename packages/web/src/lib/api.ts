@@ -81,7 +81,10 @@ export interface CharacterInput {
 export const api = {
     setDiceAppearance: (id: string, appearance: DiceAppearance) =>
         request<{ character: CharacterView }>('PUT', `/characters/${id}/dice-appearance`, appearance).then(r => r.character),
-    status: () => request<ServerStatus>('GET', '/status'),
+    status: async (signal?: AbortSignal): Promise<ServerStatus> => {
+        const res = await send('GET', '/status', undefined, signal);
+        return res.json();
+    },
     srd: () => request<SrdData>('GET', '/srd'),
     templates: () => request<{ templates: CampaignTemplate[] }>('GET', '/campaign-templates').then(r => r.templates),
     voices: () => request<{ voices: TtsVoice[]; enabled: boolean; defaultVoice?: string }>('GET', '/voices'),

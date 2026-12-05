@@ -6,6 +6,7 @@
  *   // WebSocket upgrades on your chosen path → game.handleWebSocket(ws)
  */
 export { createGameServer, type GameServer, type GameServerOptions } from './app';
+export { ModelStartup, type StartupModel, type StartupStatus } from './startup';
 export { buildLanStatus, detectLanAddresses, type LanNetworkOptions, type LanStatus } from './lan';
 export { bindingFromSettings, resolveApiKey, resolveModel, OPENAI_COMPATIBLE, type LlmBinding } from './llm';
 export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings, type ImageOffloadSetting } from './settings';

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { AppShell, Toasts } from './components/shell';
 import { ServerControlHost } from './components/ServerControl';
 import { SettingsHost } from './components/SettingsModal';
+import { StartupGate } from './components/StartupScreen';
 import { ConfirmHost, Spinner } from './components/ui';
 import { socket } from './lib/socket';
 import { CampaignPage } from './pages/CampaignPage';
@@ -43,10 +44,9 @@ function Routes() {
     return <AppShell>{screen}</AppShell>;
 }
 
-export function App() {
+function ReadyApp() {
     const { path } = useLocation();
     const playground = !!match('/diceroll', path);
-    const loadStatus = useApp(s => s.loadStatus);
     const loadMe = useApp(s => s.loadMe);
     const loadCampaigns = useApp(s => s.loadCampaigns);
 
@@ -54,7 +54,6 @@ export function App() {
         // A directly opened dice playground needs no server or player connection.
         if (playground) return;
         socket.connect();
-        void loadStatus();
         void loadMe();
         void loadCampaigns();
         // Phones only allow sound after a tap; use the first one to unlock narration playback.
@@ -65,7 +64,7 @@ export function App() {
             window.removeEventListener('pointerdown', unlock);
             window.removeEventListener('keydown', unlock);
         };
-    }, [loadStatus, loadMe, loadCampaigns, playground]);
+    }, [loadMe, loadCampaigns, playground]);
 
     return (
         <>
@@ -76,4 +75,10 @@ export function App() {
             {!playground && <ServerControlHost />}
         </>
     );
+}
+
+export function App() {
+    const { path } = useLocation();
+    if (match('/diceroll', path)) return <ReadyApp />;
+    return <StartupGate><ReadyApp /></StartupGate>;
 }

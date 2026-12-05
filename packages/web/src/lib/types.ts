@@ -9,6 +9,8 @@ import type {
 } from '@agentic-dungeons/engine';
 import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, LanStatus, PlayerRollPrompt, NarrationClip, PlayerInfo, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
+import type { StartupStatus } from '@agentic-dungeons/server';
+export type { StartupModel, StartupStatus } from '@agentic-dungeons/server';
 
 export type SceneMapView = NonNullable<SceneView['map']>;
 export type SceneMapLocation = SceneMapView['locations'][number];
@@ -60,6 +62,7 @@ export interface CampaignTemplate {
 }
 
 export interface ServerStatus {
+    startup?: StartupStatus;
     stt?: { enabled: true; provider: string } | { enabled: false };
     dm: { ready: true; model: string } | { ready: false; hint: string };
     tts: { enabled: true; provider: string; defaultVoice: string } | { enabled: false };

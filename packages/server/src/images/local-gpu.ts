@@ -44,7 +44,7 @@ export interface LocalGpuImageOptions {
 
 export interface LocalGpuImageProvider extends ImageProvider {
     /** Resolves once the local GPU image server is loaded and answering. */
-    ready(): Promise<'gpu'>;
+    ready(onProgress?: (progress: ImageProgress) => void): Promise<'gpu'>;
     /** Stop the server if this process started it. */
     close(): void;
 }
@@ -309,7 +309,10 @@ export function createLocalGpuImages(opts: LocalGpuImageOptions = {}): LocalGpuI
             return editCapable;
         },
 
-        ready: ensure,
+        async ready(onProgress) {
+            await waitUntilReady(onProgress);
+            return 'gpu';
+        },
 
         async generate(req) {
             await waitUntilReady(req.onProgress);

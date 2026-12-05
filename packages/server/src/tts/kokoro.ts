@@ -29,7 +29,7 @@ export async function isKokoroAvailable(): Promise<boolean> {
     }
 }
 
-export function createKokoroTts(opts: { voice?: string } = {}): TtsProvider {
+export function createKokoroTts(opts: { voice?: string } = {}): TtsProvider & { ready(): Promise<void> } {
     const defaultVoice = opts.voice ?? 'af_heart';
     let loading: Promise<KokoroInstance> | null = null;
     // One synthesis at a time: CPU inference doesn't speed up by overlapping.
@@ -57,6 +57,7 @@ export function createKokoroTts(opts: { voice?: string } = {}): TtsProvider {
     return {
         name: 'kokoro',
         defaultVoice,
+        async ready() { await load(); },
 
         async listVoices(): Promise<TtsVoice[]> {
             const tts = await load();
