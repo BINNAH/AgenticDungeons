@@ -44,6 +44,7 @@ import { revealDmItems } from '../src/play/dm-reveal';
 import { DmMessage } from '../src/play/items';
 import { NarrationControl } from '../src/play/NarrationControl';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
+import { BattlePanel, useBattlePresentation } from '../src/play/BattlePanel';
 import { enqueueAnimation, finishAnimation } from '../src/store/animation';
 import { dismissDice, finishDice, presentDice, resetDice, startDiceHandoff, useDiceTray } from '../src/dice/presentation';
 
@@ -79,6 +80,18 @@ function requestRoll(id = 'check') {
     } });
 }
 const rollHtml = () => renderToStaticMarkup(createElement(PlayerRoll));
+function LiveBattle() {
+    const battle = useBattlePresentation();
+    return battle ? createElement(BattlePanel, { battle, watching: true }) : null;
+}
+const battleHtml = () => renderToStaticMarkup(createElement(LiveBattle));
+
+function requestInitiative() {
+    mocks.receive({ type: 'tool_start', id: 'fight', name: 'start_combat', args: {}, narration: true });
+    mocks.receive({ type: 'initiative', prompt: { id: 'initiative', toolCallId: 'fight', opening: [], entries: [
+        { characterId: 'aria', name: 'Aria', characterType: 'pc', playerId: 'alice' },
+    ] } });
+}
 
 const visibleToolKeys = (animating: string[] = []) => {
     const { items, dmReveal } = usePlay.getState();
@@ -232,19 +245,50 @@ it.each(['before', 'after'] as const)('waits for every pre-roll chunk when synth
     expect(rollHtml()).toContain('Roll dice');
 });
 
-it('holds both initiative controls until the combat introduction has finished playing', () => {
-    start('Wolves emerge. Roll initiative.');
-    mocks.receive({ type: 'tool_start', id: 'fight', name: 'start_combat', args: {}, narration: true });
-    mocks.receive({ type: 'initiative', prompt: { id: 'initiative', toolCallId: 'fight', opening: [], entries: [
-        { characterId: 'aria', name: 'Aria', characterType: 'pc', playerId: 'alice' },
-    ] } });
-    clip(0, 'Wolves emerge. Roll initiative.'); mocks.clips[0].start();
-    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'fight' });
+it.each(['before', 'after'] as const)('waits to open battle until DM and NPC speech finishes, with synthesis done %s playback', delivery => {
+    start('Brin raises his hammer.\n\n**Brin**: "You will regret that!"');
+    requestInitiative();
+    expect(battleHtml()).toBe(''); // Ready-up can arrive before the first audio clip.
+    clip(0, 'Brin raises his hammer.'); mocks.clips[0].start();
+    expect(battleHtml()).toBe('');
+    mocks.clips[0].finish();
+    expect(battleHtml()).toBe(''); // Silence between the DM and Brin is not the combat cue.
+    clip(1, 'You will regret that!', 'Brin'); mocks.clips[1].start();
+    if (delivery === 'before') mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'fight' });
+    expect(battleHtml()).toBe('');
     expect(rollHtml()).toBe('');
     expect(renderToStaticMarkup(createElement(InitiativeReady))).toBe('');
-    mocks.clips[0].finish();
+    mocks.clips[1].finish();
+    if (delivery === 'after') {
+        expect(battleHtml()).toBe('');
+        mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'fight' });
+    }
+    expect(battleHtml()).toContain('Roll initiative · 1 still to roll');
     expect(rollHtml()).toContain('Roll dice');
     expect(renderToStaticMarkup(createElement(InitiativeReady))).toContain('Roll initiative for Aria');
+    expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it.each(['skip', 'mute', 'disabled', 'synthesis failure', 'playback failure', 'reconnect'] as const)('opens battle without stranding ready-up after %s', mode => {
+    if (mode === 'disabled') useSettings.setState({ voice: false });
+    start('Brin raises his hammer.');
+    requestInitiative();
+    if (mode === 'skip' || mode === 'mute' || mode === 'playback failure') {
+        clip(0, 'Brin raises his hammer.');
+        expect(battleHtml()).toBe('');
+    }
+    if (mode === 'skip') usePlay.getState().stopNarration();
+    if (mode === 'mute') useSettings.setState({ voice: false });
+    if (mode === 'synthesis failure' || mode === 'playback failure') {
+        mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'fight' });
+        if (mode === 'playback failure') mocks.clips[0].finish();
+    }
+    if (mode === 'reconnect') {
+        mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
+            gameState: { combat: null, enemies: [] }, scene: null, turnId: 'turn', initiative: usePlay.getState().initiative });
+    }
+    expect(battleHtml()).toContain('Roll initiative · 1 still to roll');
+    expect(rollHtml()).toContain('Roll dice');
 });
 
 it.each(['skip', 'mute', 'disabled', 'synthesis failure', 'playback failure', 'reconnect'] as const)(

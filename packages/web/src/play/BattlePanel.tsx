@@ -16,6 +16,7 @@ export function useBattlePresentation() {
     const party = usePlay(s => s.party);
     const revealHp = usePlay(s => s.revealHp);
     const initiative = usePlay(s => s.initiative);
+    const narrationPending = usePlay(s => !!s.initiative && !!s.dmReveal?.pendingTools?.includes(s.initiative.toolCallId));
     const revealedInitiatives = usePlay(s => s.revealedInitiatives);
     const rollInitiative = usePlay(s => s.rollInitiative);
     const frontKey = useAnimations(s => s.queue[0]);
@@ -31,7 +32,8 @@ export function useBattlePresentation() {
     const initial = useMemo(() => selected?.hasOpening
         ? applyBattleEvents(prepareBattle(emptyBattle(), selected.before, cast.side), selected.before)
         : table, [selected, cast, table]);
-    const ready = initiative && !frontKey ? initiative : null;
+    // The battlefield opens with ready-up, after its DM/NPC introduction is heard or skipped.
+    const ready = initiative && !frontKey && !narrationPending ? initiative : null;
     const readyState = useMemo(() => ready ? initiativeBattle(ready) : null, [ready]);
     if (!ready && !activeKey && !game?.combat?.active) return null;
     const backgroundUrl = ready ? null : encounterBackground(items, backgrounds, selected?.item.key);
