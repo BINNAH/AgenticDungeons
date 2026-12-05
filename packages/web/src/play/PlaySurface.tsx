@@ -89,15 +89,40 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         ? panel({ encounters, openEncounter: openBattle, openLiveBattle })
         : panel;
     const hasPanel = !!renderedPanel;
+    // On phones, the existing Battle tab restores the combined battle/chat view.
+    const sidebarItems: SessionPanelItem[] = [
+        {
+            id: 'chat',
+            label: 'Chat',
+            icon: <IconChat size={17} />,
+            active: battleView && !hasPanel,
+            disabled: !battleView,
+            controlsId: `${id}-story`,
+            ariaLabel: battleView ? 'Open battle chat' : 'Chat (available in battle view)',
+            onSelect: () => {
+                onClosePanel?.();
+                setMenuOpen(false);
+                requestAnimationFrame(() => story.current?.focus());
+            },
+        },
+        ...(panelItems ?? []),
+    ];
 
     return (
         <div className="play-layout">
-            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={panelItems} characterNavigation={characterNavigation} />
+            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={sidebarItems} characterNavigation={characterNavigation} />
             <div className="play-main" inert={menuOpen}>
                 <div className={cx('play-body', hasPanel && 'has-panel')}>
                     {renderedPanel}
                     <main className="play-surface">
                         <div className={cx('play-workspace', battleView && 'is-battle')}>
+                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
+                                <div className="play-chat">
+                                    {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
+                                        : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
+                                            : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
+                                </div>
+                            </section>
                             <div className="play-stage" hidden={!battleView}>
                                 <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
                                     onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
@@ -110,13 +135,6 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                                     </div>}
                                 </div>
                             </div>
-                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
-                                <div className="play-chat">
-                                    {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
-                                        : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
-                                            : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
-                                </div>
-                            </section>
                         </div>
                         <DiceTray />
                         {!replay && <>

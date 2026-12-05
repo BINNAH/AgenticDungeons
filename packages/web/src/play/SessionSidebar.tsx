@@ -51,6 +51,7 @@ export interface SessionPanelItem {
     icon: ReactNode;
     badge?: number;
     active: boolean;
+    disabled?: boolean;
     controlsId?: string;
     ariaLabel: string;
     onSelect: (launcher: HTMLButtonElement) => void;
@@ -120,6 +121,7 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
                 <nav className="session-sidebar-panels" aria-label="Session views">
                     {sidebarPanels.map(item => (
                         <SidebarButton key={item.id} label={item.ariaLabel} icon={item.icon} badge={item.badge}
+                            disabled={item.disabled}
                             aria-controls={item.active ? item.controlsId : undefined} aria-expanded={item.active}
                             onClick={event => item.onSelect(event.currentTarget)}>
                             {item.label}
