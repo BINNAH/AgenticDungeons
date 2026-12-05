@@ -1025,7 +1025,7 @@ export class Table {
         this.turn = opts.playerTurn;
         this.illustratedThisTurn = false;
         this.turnHighlights = [];
-        this.broadcast({ type: 'dm_start', turnId: opts.turnId });
+        this.broadcast({ type: 'dm_start', turnId: opts.turnId, narration: !!narration });
 
         let threw = false;
         let highlights: string[] = [];
@@ -1323,7 +1323,10 @@ export class Table {
                 chunker.resetSegment(); // a tool call is a natural pause in the narration
                 segment++;
             },
-            flush: () => chunker.flush(),
+            flush: () => {
+                chunker.flush();
+                void chain.then(() => this.broadcast({ type: 'tts_done', turnId }));
+            },
             clipCount: () => index,
         };
     }

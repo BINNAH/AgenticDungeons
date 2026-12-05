@@ -5,6 +5,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { ActiveSpeech } from '../audio/narration';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
@@ -26,12 +27,12 @@ import { SceneArtwork } from './SceneArtwork';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
 import { SpeakingIndicator, SpokenPlainText, useSpeaking } from './Speaking';
-import { rehypeSpokenHighlight, spokenPassage, type SpokenHighlight } from './spoken-text';
+import { rehypeSpokenHighlight, rehypeSpokenReveal, spokenPassage, type SpokenHighlight } from './spoken-text';
 
-export function MarkdownText({ text, className, highlight }: { text: string; className?: string; highlight?: SpokenHighlight }) {
+export function MarkdownText({ text, className, highlight, through }: { text: string; className?: string; highlight?: SpokenHighlight; through?: SpokenHighlight }) {
     return (
         <div className={cx('prose-dm', className)}>
-            <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={highlight ? [[rehypeSpokenHighlight, highlight]] : []} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>
+            <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={highlight ? [[rehypeSpokenReveal, through], [rehypeSpokenHighlight, highlight]] : [[rehypeSpokenReveal, through]]} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" className="text-accent underline" /> }}>
                 {text}
             </Markdown>
         </div>
@@ -275,7 +276,7 @@ function VoiceButton({ itemKey, text, streaming, idleLabel = 'Read aloud', class
     );
 }
 
-function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, activeBeat, highlight }: {
+function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, activeBeat, highlight, through }: {
     speaker: string;
     beats: DialogueBeat[];
     portraitUrl: string | null;
@@ -284,6 +285,7 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     voiceText: string;
     activeBeat?: number;
     highlight?: SpokenHighlight;
+    through?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
@@ -328,6 +330,7 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
                                     )}
                                     <MarkdownText
                                         text={beat.text}
+                                        through={idx === beats.length - 1 ? through : undefined}
                                         highlight={activeBeat === idx ? highlight : undefined}
                                         className={cx('text-[15px] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
                                     />
@@ -344,10 +347,11 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     );
 }
 
-export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }: {
+export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, reveal }: {
     item: Extract<Item, { kind: 'dm' }>;
     portrait?: (name: string) => string | null;
     turnActions?: TurnActions;
+    reveal?: ActiveSpeech | null;
 }) {
     const dmThinking = useSettings(s => s.dmThinking);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
@@ -363,6 +367,8 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
     const blocks = splitDialogueBlocks(text);
     const { speech, block: replayBlock } = useSpeaking(item.key);
     const passage = spokenPassage(blocks, speech, replayBlock);
+    const through = spokenPassage(blocks, reveal ?? null);
+    const visibleBlocks = reveal === undefined ? blocks : through ? blocks.slice(0, through.block + 1) : [];
 
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
     const firstNarrationIdx = blocks.findIndex(block => block.kind === 'narration');
@@ -373,7 +379,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
     const thinkingOpen = showThinking && (thinkingToggle?.mode === dmThinking ? thinkingToggle.open : dmThinking === 'expanded');
     const toggleThinking = () => setThinkingToggle({ mode: dmThinking, open: !thinkingOpen });
 
-    const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && (!item.streaming || voiceActive);
+    const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && ((!item.streaming && reveal === undefined) || voiceActive);
     const hasTurnVoiceSettings = !singleDialogue && blocks.length > 0 && serverVoice && !!campaignId;
     const hasTurnActions = hasTurnVoicePlay || hasTurnVoiceSettings;
 
@@ -412,7 +418,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
 
     return (
         <div className={cx('group/dm', (startsWithNarration || showThinking) && 'pt-1')}>
-            {startsWithNarration ? (
+            {startsWithNarration && visibleBlocks.length > 0 ? (
                 <>
                     {renderDmHeader(true)}
                     {thinkingBody}
@@ -425,16 +431,18 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
                     {thinkingBody}
                 </>
             )}
-            {blocks.length > 0 ? (
+            {visibleBlocks.length > 0 ? (
                 <div className="space-y-3">
-                    {blocks.map((block, idx) => {
-                        const isLastStreaming = item.streaming && idx === blocks.length - 1;
+                    {visibleBlocks.map((block, idx) => {
+                        const isLastStreaming = (item.streaming || reveal !== undefined) && idx === visibleBlocks.length - 1;
+                        const limit = through?.block === idx ? through : undefined;
                         if (block.kind === 'dialogue') {
                             return (
                                 <DialogueCard
                                     key={idx}
                                     speaker={block.speaker}
-                                    beats={block.beats}
+                                    beats={limit ? block.beats.slice(0, (limit.beat ?? 0) + 1) : block.beats}
+                                    through={limit?.highlight}
                                     portraitUrl={portrait?.(block.speaker) ?? null}
                                     streaming={isLastStreaming}
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
@@ -447,6 +455,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
                         const prose = (
                             <MarkdownText
                                 text={block.text}
+                                through={limit?.highlight}
                                 highlight={passage?.block === idx ? passage.highlight : undefined}
                                 className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
                             />
@@ -465,7 +474,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions }
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
             )}
-            {turnActions && !item.streaming && (
+            {turnActions && !item.streaming && reveal === undefined && (
                 <div className="dm-turn-actions mt-1.5 px-1 flex items-center gap-1 opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100 transition-opacity">
                     <TurnActionButtons actions={turnActions} />
                 </div>

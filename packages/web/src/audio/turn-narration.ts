@@ -23,9 +23,10 @@ export interface PlayerPreface {
  */
 export class TurnNarration {
     private run: Run | null = null;
-    constructor(private readonly narration: Narration) {}
+    constructor(private readonly narration: Narration, private readonly onReady?: () => void) {}
 
     get turnId(): string | null { return this.run?.id ?? null; }
+    get pending(): boolean { return !!this.run?.pending || !!this.run?.dm.length; }
 
     start(id: string, prefix?: PlayerPreface, from = 0): void {
         const request = new AbortController();
@@ -47,6 +48,7 @@ export class TurnNarration {
                 }
             }
             run.dm = [];
+            this.onReady?.();
         };
         run.finishPrefix = finish;
         const timeout = () => { finish(); request.abort(); };

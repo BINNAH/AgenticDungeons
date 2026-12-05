@@ -9,7 +9,7 @@ import { setRandomSource } from '@agentic-dungeons/engine';
 import { createGameServer } from '../src/app';
 import { scriptedLlm, TestClient, type Reply } from './helpers';
 
-it.each(['buffered', 'streaming'] as const)('speaks only DM prose around combat with %s speech and preserves full tool details', async mode => {
+it.each(['buffered', 'streaming', 'failed'] as const)('finishes %s narration around combat and preserves full tool details', async mode => {
     const dir = mkdtempSync(join(tmpdir(), 'agentic-combat-voice-'));
     const restoreDice = setRandomSource(() => 0.999999);
     const replies: Reply[] = [
@@ -19,6 +19,7 @@ it.each(['buffered', 'streaming'] as const)('speaks only DM prose around combat 
     const llm = scriptedLlm(ctx => ctx.systemPrompt?.startsWith("You interpret a player's")
         ? { text: '{"outOfCharacter":false,"dialogue":[]}' } : replies.shift() ?? { text: 'Done.' });
     const synthesize = vi.fn(async (text: string, _voice: string) => ({ data: Buffer.from(text), extension: 'wav' as const }));
+    if (mode === 'failed') synthesize.mockRejectedValue(new Error('Voice unavailable'));
     const synthesizeStream = vi.fn(async (_text: string, _voice: string) => ({
         sampleRate: 24000, channels: 1, chunks: (async function* () { yield Buffer.alloc(8); })(),
     }));
@@ -45,11 +46,15 @@ it.each(['buffered', 'streaming'] as const)('speaks only DM prose around combat 
         const roll = (await client.waitFor('player_roll', m => !!m.prompt)).prompt!;
         client.send({ type: 'roll', rollId: roll.id });
         const result = await client.waitFor('tool_end');
-        await client.waitFor('tts', clip => clip.text === 'Silence returns.');
+        const done = await client.waitFor('tts_done');
         const clips = client.all('tts');
-        expect(clips).toHaveLength(2);
-        expect(clips[0]).toMatchObject({ index: 0, segment: 0, text: 'Steel flashes.' });
-        expect(clips[1]).toMatchObject({ index: 1, segment: 1, text: 'Silence returns.' });
+        expect(done.turnId).toBe(client.all('dm_start')[0].turnId);
+        expect(client.all('dm_start')[0].narration).toBe(true);
+        expect(clips).toHaveLength(mode === 'failed' ? 0 : 2);
+        if (mode !== 'failed') {
+            expect(clips[0]).toMatchObject({ index: 0, segment: 0, text: 'Steel flashes.' });
+            expect(clips[1]).toMatchObject({ index: 1, segment: 1, text: 'Silence returns.' });
+        }
         const synthesis = mode === 'streaming' ? synthesizeStream : synthesize;
         expect(synthesis.mock.calls.map(([text]) => text)).toEqual(['Steel flashes.', 'Silence returns.']);
         expect(synthesis.mock.calls.every(([, voice]) => voice === 'dm')).toBe(true);

@@ -103,6 +103,43 @@ export function spokenRange(text: string, highlight: SpokenHighlight): { start: 
     return { start, end };
 }
 
+/** Remove later text from the rendered tree, retaining the current chunk's Markdown. */
+export function rehypeSpokenReveal(through?: SpokenHighlight) {
+    return (tree: Root) => {
+        if (!through) return;
+        let text = '';
+        const collect = (parent: Root | Element) => {
+            for (const node of parent.children) {
+                if (node.type === 'text') text += node.value;
+                else if (node.type === 'element' && node.tagName !== 'pre') {
+                    if (node.tagName === 'br') text += '\n';
+                    collect(node);
+                }
+            }
+        };
+        collect(tree);
+        const range = spokenRange(text, through);
+        if (!range) return; // Unusual formatting must never make spoken text unreadable.
+        let remaining = range.end;
+        while (/["”’')\]]/.test(text[remaining] ?? '') && remaining < text.length) remaining++;
+        const trim = (parent: Root | Element) => {
+            parent.children = parent.children.filter(node => {
+                if (remaining <= 0) return false;
+                if (node.type === 'text') {
+                    const length = node.value.length;
+                    node.value = node.value.slice(0, remaining);
+                    remaining -= length;
+                } else if (node.type === 'element' && node.tagName !== 'pre') {
+                    if (node.tagName === 'br') remaining--;
+                    trim(node);
+                }
+                return true;
+            });
+        };
+        trim(tree);
+    };
+}
+
 /** Mark rendered text nodes, preserving links, emphasis, and all other Markdown structure. */
 export function rehypeSpokenHighlight(highlight: SpokenHighlight) {
     return (tree: Root) => {

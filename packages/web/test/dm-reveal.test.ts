@@ -1,0 +1,232 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { NarrationClip, ServerMessage } from '../src/lib/types';
+
+const mocks = vi.hoisted(() => ({
+    receive: (_message: ServerMessage) => {},
+    send: vi.fn(), stop: vi.fn(), session: vi.fn(), campaign: vi.fn(), narratePlayer: vi.fn(),
+    clips: [] as { url: string; start: () => void; finish: () => void }[],
+}));
+vi.mock('../src/lib/socket', () => ({ socket: {
+    playerId: 'alice', send: mocks.send, join: vi.fn(), leave: vi.fn(),
+    subscribe: (listener: (message: ServerMessage) => void) => { mocks.receive = listener; },
+} }));
+vi.mock('../src/lib/api', () => ({ api: { session: mocks.session, campaign: mocks.campaign, narratePlayer: mocks.narratePlayer } }));
+vi.mock('../src/store/app', () => ({
+    useApp: (select: (state: { status: { tts: { enabled: boolean } }; toast: () => void }) => unknown) =>
+        select({ status: { tts: { enabled: true } }, toast: () => {} }),
+}));
+vi.mock('../src/audio/narration', async original => ({
+    ...await original<typeof import('../src/audio/narration')>(),
+    createBrowserPlayer: () => ({
+        play: (url: string, finish: () => void, _speed?: number, start = () => {}) => { mocks.clips.push({ url, finish, start }); },
+        stop: mocks.stop, unlock: vi.fn(),
+    }),
+}));
+// SSR normally reads Zustand's initial snapshot; render the live test state instead.
+vi.mock('../src/store/play', async original => {
+    const actual = await original<typeof import('../src/store/play')>();
+    return {
+        ...actual,
+        usePlay: Object.assign((select: (state: ReturnType<typeof actual.usePlay.getState>) => unknown) => select(actual.usePlay.getState()), actual.usePlay),
+        useNarration: Object.assign((select: (state: ReturnType<typeof actual.useNarration.getState>) => unknown) => select(actual.useNarration.getState()), actual.useNarration),
+    };
+});
+
+import { usePlay, setDictationActive } from '../src/store/play';
+import { useSettings } from '../src/store/settings';
+import { revealDmItems } from '../src/play/dm-reveal';
+import { DmMessage } from '../src/play/items';
+import { NarrationControl } from '../src/play/NarrationControl';
+import { enqueueAnimation, finishAnimation } from '../src/store/animation';
+
+beforeEach(async () => {
+    vi.clearAllMocks(); mocks.clips.length = 0;
+    mocks.session.mockResolvedValue({ session: { campaign_id: 'camp', title: 'Voices' }, transcript: [], busy: false });
+    mocks.campaign.mockResolvedValue({ campaign: { name: 'Campaign' }, characters: [], gameState: { combat: null, enemies: [] }, scene: null, tts: { enabled: true } });
+    useSettings.setState({ voice: true, playerVoice: false, dmThinking: 'hidden', dice: 'off', sfx: false });
+    await usePlay.getState().open('session');
+});
+afterEach(() => { usePlay.getState().close(); setDictationActive(false); });
+
+const story = 'The **old gate** leads to [safety](/map). A candle flickers.\n\n**Maren** *(whispers)*: "Come closer. Stay here."\n**Maren** *(shouts)*: "Run!"\n\nThe door slams shut.';
+function start(text = story, turnId = 'turn', narration = true) {
+    mocks.receive({ type: 'player_message', messageId: turnId, playerId: 'alice', speaker: 'Aria', text: 'Hello', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'dm_start', turnId, narration });
+    mocks.receive({ type: 'text_delta', delta: text });
+}
+function clip(index: number, text: string, speaker?: string, segment = 0, turnId = 'turn') {
+    mocks.receive({ type: 'tts', turnId, index, segment, text, speaker, url: `clip-${turnId}-${index}` });
+}
+function html() {
+    const { items, dmReveal } = usePlay.getState();
+    return revealDmItems(items, dmReveal).filter(item => item.kind === 'dm').map(item =>
+        renderToStaticMarkup(createElement(DmMessage, { item, reveal: dmReveal?.key === item.key ? dmReveal.speech : undefined })),
+    ).join('');
+}
+
+it('reveals audible chunks in order, preserving Markdown and hiding later NPC beats and narration', () => {
+    start();
+    expect(html()).toBe('');
+    expect(renderToStaticMarkup(createElement(NarrationControl))).toContain('Skip · Show all');
+    clip(0, 'The old gate leads to safety.');
+    expect(html()).toBe(''); // A URL arriving is not the same as hearing it.
+    mocks.clips[0].start();
+    expect(html()).toContain('<strong><mark class="spoken-text">old gate</mark></strong>');
+    expect(html()).toContain('href="/map"');
+    expect(html()).not.toMatch(/candle|Maren|slams/);
+    mocks.receive({ type: 'dm_done', contextTokens: 0, contextWindow: 1000 });
+    mocks.clips[0].finish();
+    expect(html()).toContain('old gate');
+    expect(html()).not.toContain('candle'); // Retain the reveal between audio chunks.
+    clip(1, 'A candle flickers.');
+    mocks.clips[1].start();
+    expect(html()).toContain('candle flickers');
+    expect(html()).not.toContain('Maren');
+    clip(2, 'Come closer.', 'Maren');
+    mocks.clips[1].finish(); mocks.clips[2].start();
+    expect(html()).toContain('Maren');
+    expect(html()).toContain('(whispers)');
+    expect(html()).not.toMatch(/Stay here|shouts|Run!|slams/);
+    clip(3, 'Stay here.', 'Maren');
+    mocks.clips[2].finish(); mocks.clips[3].start();
+    expect(html()).toContain('Stay here.');
+    expect(html()).not.toContain('shouts');
+    clip(4, 'Run!', 'Maren');
+    mocks.clips[3].finish(); mocks.clips[4].start();
+    expect(html()).toContain('(shouts)');
+    expect(html()).not.toContain('slams');
+    clip(5, 'The door slams shut.');
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(usePlay.getState().dmReveal).not.toBeNull();
+    mocks.clips[4].finish(); mocks.clips[5].start(); mocks.clips[5].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+    expect(html()).toContain('The door slams shut.');
+    expect(renderToStaticMarkup(createElement(NarrationControl))).toBe('');
+});
+
+it.each(['button', 'prompt'] as const)('skips immediately through the %s and ignores late audio until a fresh turn', method => {
+    start(); clip(0, 'The old gate leads to safety.'); mocks.clips[0].start();
+    if (method === 'prompt') usePlay.getState().say('I open the gate.');
+    else usePlay.getState().stopNarration();
+    expect(mocks.stop).toHaveBeenCalled();
+    expect(html()).toContain('The door slams shut.');
+    clip(1, 'A candle flickers.'); mocks.clips[0].start();
+    expect(mocks.clips).toHaveLength(1);
+    expect(usePlay.getState().dmReveal).toBeNull();
+    if (method === 'prompt') expect(mocks.send).toHaveBeenCalledWith({ type: 'say', text: 'I open the gate.' });
+    start('A new answer.', 'next');
+    expect(html()).not.toContain('A new answer.');
+    clip(0, 'A new answer.', undefined, 0, 'next'); mocks.clips[1].start();
+    expect(html()).toContain('A new answer.');
+});
+
+it('leaves narration alone for empty prompts and table chat', () => {
+    start(); clip(0, 'The old gate leads to safety.'); mocks.clips[0].start();
+    usePlay.getState().say('  ');
+    usePlay.getState().tableSay('Hello at the table');
+    expect(usePlay.getState().dmReveal).not.toBeNull();
+    expect(mocks.stop).not.toHaveBeenCalled();
+});
+
+it('releases text when synthesis fails, audio cannot play, or the DM errors', () => {
+    start();
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(html()).toContain('slams');
+    start('Unplayable.', 'next'); clip(0, 'Unplayable.', undefined, 0, 'next');
+    mocks.receive({ type: 'tts_done', turnId: 'next' });
+    mocks.clips[0].finish(); // Autoplay rejection or decode error, without onPlaying.
+    expect(html()).toContain('Unplayable.');
+    start('Partial answer.', 'error');
+    mocks.receive({ type: 'dm_error', error: 'Disconnected model' });
+    expect(html()).toContain('Partial answer.');
+});
+
+it('shows text immediately with voice disabled or dictation active and reveals when muted', () => {
+    start(); useSettings.setState({ voice: false });
+    expect(html()).toContain('slams');
+    start('Muted answer.', 'muted'); expect(html()).toContain('Muted answer.');
+    useSettings.setState({ voice: true });
+    start('No provider.', 'disabled', false); expect(html()).toContain('No provider.');
+    setDictationActive(true);
+    start('Dictating.', 'dictating'); expect(html()).toContain('Dictating.');
+});
+
+it('keeps required tool cards available and still holds post-combat audio behind dice', () => {
+    start('Before combat.'); clip(0, 'Before combat.'); mocks.clips[0].start();
+    mocks.receive({ type: 'tool_start', id: 'attack', name: 'unit_action', args: {} });
+    mocks.receive({ type: 'tool_end', id: 'attack', name: 'unit_action', isError: false, result: 'hit', events: [] });
+    enqueueAnimation('attack');
+    mocks.receive({ type: 'text_delta', delta: 'After combat.' });
+    clip(1, 'After combat.', undefined, 1);
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    mocks.clips[0].finish();
+    const { items, dmReveal } = usePlay.getState();
+    expect(revealDmItems(items, dmReveal).some(item => item.key === 'attack')).toBe(true);
+    expect(html()).not.toContain('After combat.');
+    expect(mocks.clips).toHaveLength(1);
+    finishAnimation('attack'); mocks.clips[1].start();
+    expect(html()).toContain('After combat.');
+});
+
+it('waits for a slow player preface even when all DM clips have arrived', async () => {
+    useSettings.setState({ playerVoice: true, hearSelf: true });
+    let emit!: (clip: NarrationClip) => void;
+    let finish!: () => void;
+    mocks.narratePlayer.mockImplementation((_campaign, _speech, onClip) => {
+        emit = onClip;
+        return new Promise<void>(resolve => { finish = resolve; });
+    });
+    mocks.receive({ type: 'player_message', messageId: 'turn', playerId: 'alice', speaker: 'Aria', text: 'Hello', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'turn', characterId: 'aria' } });
+    mocks.receive({ type: 'dm_start', turnId: 'turn', narration: true });
+    mocks.receive({ type: 'text_delta', delta: 'Welcome.' });
+    clip(0, 'Welcome.');
+    mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    expect(html()).toBe('');
+    await Promise.resolve();
+    emit({ index: 0, text: 'Hello', url: 'player' }); finish();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    mocks.clips[0].start();
+    expect(html()).toBe('');
+    mocks.clips[0].finish(); mocks.clips[1].start();
+    expect(html()).toContain('Welcome.');
+    mocks.clips[1].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+});
+
+it('distinguishes repeated chunks and never exposes a later repeated sentence early', () => {
+    start('No. No. Not yet.');
+    clip(0, 'No.'); mocks.clips[0].start();
+    expect(html().match(/No\./g)).toHaveLength(1);
+    clip(1, 'No.'); mocks.clips[0].finish(); mocks.clips[1].start();
+    expect(html().match(/No\./g)).toHaveLength(2);
+    expect(html()).not.toContain('Not yet.');
+});
+
+it('releases the reveal on reconnect and ignores stale synthesis completion', () => {
+    start('Old answer.', 'old');
+    start('New answer.', 'new');
+    mocks.receive({ type: 'tts_done', turnId: 'old' });
+    expect(html()).not.toContain('New answer.');
+    mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
+        gameState: { combat: null, enemies: [] }, scene: null, turnId: 'new' });
+    expect(html()).toContain('New answer.');
+});
+
+it('still finds delayed DM chunks after an ally message arrives', () => {
+    start('The room is quiet.');
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:bram', speaker: 'Bram', text: 'Hello', portraitUrl: null, timestamp: 2 });
+    clip(0, 'The room is quiet.'); mocks.clips[0].start();
+    expect(html()).toContain('The room is quiet.');
+});
+
+it('reveals the old response if an ally voice replaces its narration', () => {
+    start('The room is quiet.');
+    useSettings.setState({ playerVoice: true });
+    mocks.narratePlayer.mockResolvedValue(undefined);
+    mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'bram' }, autoPlay: true });
+    expect(usePlay.getState().dmReveal).toBeNull();
+    expect(html()).toContain('The room is quiet.');
+});

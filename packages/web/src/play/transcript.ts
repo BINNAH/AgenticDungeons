@@ -133,9 +133,10 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
  * segments of a turn by how many tool calls came before them; the current
  * turn is everything after the last player message.
  */
-export function segmentKey(items: Item[], segment: number): string | null {
-    let start = items.length;
-    while (start > 0 && items[start - 1].kind !== 'player') start--;
+export function segmentKey(items: Item[], segment: number, from?: number): string | null {
+    let start = from ?? items.length;
+    // A known turn boundary survives player/ally messages arriving before its audio finishes.
+    if (from === undefined) while (start > 0 && items[start - 1].kind !== 'player') start--;
     let tools = 0;
     for (const item of items.slice(start)) {
         if (item.kind === 'tool') tools++;

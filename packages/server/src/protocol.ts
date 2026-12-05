@@ -170,7 +170,9 @@ export type ServerMessage =
         afterTurnId?: string;
         afterClips?: number;
     }
-    | { type: 'dm_start'; turnId?: string }
+    | { type: 'dm_start'; turnId?: string; narration?: boolean }
+    /** All voice clips for this turn have been delivered, including synthesis failures. */
+    | { type: 'tts_done'; turnId: string }
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown }

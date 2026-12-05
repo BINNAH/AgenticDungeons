@@ -25,27 +25,48 @@ import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
 import { useSettings } from './settings';
 import type { PlayerPresence, PresenceState, TableChatMessage } from '../lib/table-chat-types';
 import { chatDraft } from '../play/table-chat';
+import type { DmReveal } from '../play/dm-reveal';
 
 /** Playback controls and the passage currently being read aloud. */
 export const useNarration = create<NarrationState>(() => ({ key: null, playing: false, speech: null }));
 
 export const browserPlayer = createBrowserPlayer();
+let dictationActive = false;
+let synthesisDone = false;
+function updateDmReveal(): void {
+    const { dmReveal, items } = usePlay.getState();
+    if (!dmReveal) return;
+    if (synthesisDone && narration.idle && !liveNarration.pending) {
+        usePlay.setState({ dmReveal: null });
+        return;
+    }
+    const { key, speech } = narration.state;
+    if (speech && items.some((item, index) => index >= dmReveal.from && item.kind === 'dm' && item.key === key)) {
+        usePlay.setState({ dmReveal: { ...dmReveal, key, speech } });
+    }
+}
 const narration = new Narration({
     player: browserPlayer,
-    onChange: state => useNarration.setState(state),
+    onChange: state => {
+        useNarration.setState(state);
+        updateDmReveal();
+    },
     // The DM's lines after a combat card wait, like its text, until the dice have rolled.
     held: key => isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key),
 });
-const liveNarration = new TurnNarration(narration);
+const liveNarration = new TurnNarration(narration, updateDmReveal);
 
 /** Dictation never changes the saved voice preference. */
 export function setDictationActive(active: boolean): void {
+    dictationActive = active;
+    if (active) usePlay.setState({ dmReveal: null });
     narration.setSuppressed(active);
 }
 
 useSettings.subscribe((s, prev) => {
     const isPlayer = (key: string | null) => usePlay.getState().items.some(item => item.kind === 'player' && item.key === key);
     if (prev.voice && !s.voice) {
+        usePlay.setState({ dmReveal: null });
         liveNarration.muteDm();
         narration.discard(key => !isPlayer(key));
     }
@@ -95,6 +116,8 @@ interface PlayState {
     busy: boolean;
     /** The DM is replying right now (between dm_start and dm_done). */
     dmActive: boolean;
+    /** Latest audible chunk of the live response; null shows all text. */
+    dmReveal: DmReveal | null;
     seated: boolean;
     gameState: GameState | null;
     scene: SceneView | null;
@@ -149,6 +172,7 @@ const empty = {
     initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
+    dmReveal: null as DmReveal | null,
     tableChat: [] as TableChatMessage[], presence: [] as PlayerPresence[],
     gameState: null, scene: null, startLocation: null as StartLocation | null,
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
@@ -239,6 +263,7 @@ export const usePlay = create<PlayState>((set, get) => {
 
     async function resync(): Promise<void> {
         const id = get().sessionId;
+        set({ dmReveal: null });
         resyncAfterTurn = false;
         dropHeld();
         resetAnimations();
@@ -292,6 +317,7 @@ export const usePlay = create<PlayState>((set, get) => {
         switch (msg.type) {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
+                set({ dmReveal: null });
                 clearPresence();
                 for (const p of msg.presence ?? []) receivePresence(p);
                 tablesSeen++;
@@ -331,6 +357,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'restored': {
                 resyncAfterTurn = false;
+                set({ dmReveal: null });
                 narration.stop();
                 liveTurnId = null;
                 liveNarration.reset();
@@ -394,6 +421,8 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (!msg.busy && resyncAfterTurn && !useAnimations.getState().queue.length) void resync();
                 return;
             case 'dm_start':
+                set({ dmReveal: null });
+                synthesisDone = false;
                 liveTurnId = msg.turnId ?? 'legacy';
                 {
                     const settings = useSettings.getState();
@@ -408,7 +437,9 @@ export const usePlay = create<PlayState>((set, get) => {
                         read: (onClip, signal) => api.narratePlayer(campaignId, speech.id, onClip, signal),
                     } : undefined);
                 }
-                set({ dmActive: true });
+                // Older servers don't send tts_done, so only pace explicitly announced narration.
+                set({ dmActive: true, dmReveal: msg.narration === true && useSettings.getState().voice && !dictationActive
+                    ? { from: state.items.length, key: null, speech: null } : null });
                 return;
             case 'dm_done':
                 set({ dmActive: false, items: applyLive(state.items, msg), context: { tokens: msg.contextTokens, window: msg.contextWindow } });
@@ -416,7 +447,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 releaseHeld();
                 return;
             case 'dm_error':
-                set({ dmActive: false, initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
+                set({ dmActive: false, dmReveal: null, initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
                 return;
@@ -466,6 +497,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     ) {
                         liveNarration.append(msg.afterTurnId, msg.afterClips, reader);
                     } else {
+                        set({ dmReveal: null });
                         liveTurnId = msg.speech.id;
                         liveNarration.start(msg.speech.id, reader);
                     }
@@ -504,9 +536,14 @@ export const usePlay = create<PlayState>((set, get) => {
                 }
                 liveNarration.accept(liveTurnId, {
                     index: msg.index, url: useSettings.getState().voice ? msg.url : null,
-                    key: segmentKey(state.items, msg.segment), speed: msg.speed,
+                    key: segmentKey(state.items, msg.segment, state.dmReveal?.from), speed: msg.speed,
                     text: msg.text, speaker: msg.speaker,
                 });
+                return;
+            case 'tts_done':
+                if (msg.turnId !== liveTurnId) return;
+                synthesisDone = true;
+                updateDmReveal();
                 return;
             case 'error':
                 set({ notice: msg.error });
@@ -555,7 +592,7 @@ export const usePlay = create<PlayState>((set, get) => {
         say(text) {
             const message = chatDraft(text, 'dm');
             if (!message.text) return;
-            if (message.type === 'say') { browserPlayer.unlock(); unlockSfx(); }
+            if (message.type === 'say') { get().stopNarration(); browserPlayer.unlock(); unlockSfx(); }
             socket.send(message);
         },
 
@@ -579,7 +616,7 @@ export const usePlay = create<PlayState>((set, get) => {
 
         abort() {
             socket.send({ type: 'abort' });
-            narration.stop();
+            get().stopNarration();
             resetDice();
         },
 
@@ -600,6 +637,7 @@ export const usePlay = create<PlayState>((set, get) => {
         narrate(key, text) {
             const campaignId = get().campaignId;
             if (!campaignId) return;
+            set({ dmReveal: null });
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
             api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
@@ -610,6 +648,7 @@ export const usePlay = create<PlayState>((set, get) => {
         narratePlayer(key, speech) {
             const campaignId = get().campaignId;
             if (!campaignId) return;
+            set({ dmReveal: null });
             browserPlayer.unlock();
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
@@ -619,6 +658,7 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         stopNarration() {
+            set({ dmReveal: null });
             narration.stop();
         },
 
@@ -644,6 +684,7 @@ export const usePlay = create<PlayState>((set, get) => {
             if (!id) return;
             const detail = await api.campaign(id).catch(() => null);
             if (detail && get().campaignId === id) {
+                if (!detail.tts.enabled) get().stopNarration();
                 set({ party: detail.characters, ttsEnabled: detail.tts.enabled, campaignName: detail.campaign.name });
             }
         },

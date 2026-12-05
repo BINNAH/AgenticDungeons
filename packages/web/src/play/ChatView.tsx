@@ -19,6 +19,8 @@ import { activeCombatToolKey, completedEncounters, type Encounter } from './enco
 import { DmMessage, Notice, PlayerLine, StartLocationCard, TableChatLine, ToolCard, type CombatBattleAction } from './items';
 import { withTableChat } from './table-chat';
 import { holdIndex, splitThink, type Item } from './transcript';
+import { revealDmItems } from './dm-reveal';
+import { NarrationControl } from './NarrationControl';
 import './session-intro.css';
 
 interface ListContext {
@@ -69,6 +71,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     battleControlsId?: string;
 }) {
     const items = usePlay(s => s.items);
+    const dmReveal = usePlay(s => s.dmReveal);
     const tableChat = usePlay(s => s.tableChat);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
@@ -112,12 +115,12 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
     const revealedGame = useMemo(() => {
-        const slice = holdAt === -1 ? items : items.slice(0, holdAt + 1);
+        const slice = revealDmItems(holdAt === -1 ? items : items.slice(0, holdAt + 1), dmReveal);
         if (dmThinking !== 'hidden') return slice;
         // Thinking-only DM segments (e.g. before a tool call or before visible reply text arrives)
         // are omitted when thinking is hidden so they don't leave empty rows in the transcript.
         return slice.filter(item => item.kind !== 'dm' || splitThink(item.text).text.trim().length > 0);
-    }, [items, holdAt, dmThinking]);
+    }, [items, holdAt, dmThinking, dmReveal]);
     const revealed = useMemo(() => withTableChat(revealedGame, tableChat), [revealedGame, tableChat]);
     const encounterByTool = useMemo(
         () => new Map(completedEncounters(revealedGame, queue).map(encounter => [encounter.endToolKey, encounter])),
@@ -176,7 +179,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
         ? party.find(c => c.id === orphanPendingRoll.characterId)?.dice_appearance ?? undefined
         : undefined;
     const context: ListContext = {
-        thinking: busy && !playerRoll && !streaming && holdAt === -1,
+        thinking: busy && !dmReveal && !playerRoll && !streaming && holdAt === -1,
         holding: holdAt !== -1 && holdAt < items.length - 1,
         pendingRoll: orphanPendingRoll,
         pendingRollAppearance: orphanPendingAppearance,
@@ -209,6 +212,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
                     <DmMessage
                         item={item}
                         portrait={cast.portrait}
+                        reveal={dmReveal?.key === item.key ? dmReveal.speech : undefined}
                         turnActions={canActOnCheckpoints && latestDmKey === item.key ? latestTurnActions : undefined}
                     />
                 );
@@ -226,10 +230,10 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     };
 
     return (
-        <div className="relative flex-1 min-h-0">
+        <div className="relative flex flex-col flex-1 min-h-0">
             <Virtuoso
                 ref={list}
-                className="h-full overscroll-contain"
+                className="flex-1 min-h-0 overscroll-contain"
                 data={revealed}
                 context={context}
                 computeItemKey={(_, item) => item.key}
@@ -245,11 +249,12 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
                 </div>}
                 components={{ Header, Footer }}
             />
+            <NarrationControl />
             {!following && (
                 <button
                     type="button"
                     onClick={() => { restick(); toBottom('smooth'); }}
-                    className="transcript-latest absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised"
+                    className={`transcript-latest absolute ${dmReveal ? 'bottom-16' : 'bottom-3'} left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface2/95 backdrop-blur border border-line text-xs text-ink shadow-lg hover:bg-raised`}
                 >
                     <IconChevronDown size={14} /> Latest
                 </button>
