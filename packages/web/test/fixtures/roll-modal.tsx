@@ -10,7 +10,7 @@ import { PlaySurface } from '../../src/play/PlaySurface';
 import { enqueueAnimation, resetAnimations } from '../../src/store/animation';
 import { usePlay } from '../../src/store/play';
 import { useSettings } from '../../src/store/settings';
-import { dismissDice, useDiceTray } from '../../src/dice/presentation';
+import { dismissDice, reducedDiceMotion, useDiceTray } from '../../src/dice/presentation';
 
 socket.playerId = 'preview-player';
 useSettings.setState({ sfx: false, voice: false, dice: 'full' });
@@ -23,21 +23,25 @@ usePlay.setState({
     party: [
         { id: 'aria', name: 'Aria', auto_combat: false } as never,
         { id: 'bram', name: 'Bram', auto_combat: true } as never,
+        { id: 'cora', name: 'Cora', auto_combat: false } as never,
     ],
-    players: [{ id: socket.playerId ?? 'preview-player', name: 'Aria', online: true, characterIds: ['aria'] }],
+    players: [
+        { id: socket.playerId ?? 'preview-player', name: 'Aria', online: true, characterIds: ['aria'] },
+        { id: 'other-player', name: 'Cora', online: true, characterIds: ['cora'] },
+    ],
 });
 let serial = 0;
-function roll(advantage = false, ally = false) {
+function roll(advantage = false, ally = false, otherPlayer = false) {
     if (usePlay.getState().playerRoll) return;
     const last = useDiceTray.getState().last;
     if (last) dismissDice(last.id);
     const key = `preview-check-${++serial}`;
-    const who = ally ? 'Bram' : 'Aria';
+    const who = otherPlayer ? 'Cora' : ally ? 'Bram' : 'Aria';
     const result = advantage
         ? `**${who}** — perception check (DC 12)\nd20 advantage (Keen senses): [4, 18] → 18 +1 = **19** vs DC 12\n**PASS**`
         : `**${who}** — perception check (DC 12)\nd20: 7 +1 = **8** vs DC 12\n**FAIL**`;
     const finish = () => {
-        if (!ally) enqueueAnimation(key);
+        if (useSettings.getState().dice !== 'off' && !reducedDiceMotion()) enqueueAnimation(key);
         usePlay.setState(s => ({ playerRoll: null, dmActive: false, items: [
             ...s.items.map(item => item.key === key && item.kind === 'tool' ? { ...item, result } : item),
             { kind: 'dm', key: `${key}-dm`, text: 'The story continues after the dice settle.', thinking: '', streaming: false, timestamp: Date.now() },
@@ -63,6 +67,8 @@ root.render(<StrictMode><div className="h-dvh flex flex-col overflow-hidden">
         <button type="button" onClick={() => roll()}>Preview my check</button>
         <button type="button" onClick={() => roll(true)}>Preview my advantage</button>
         <button type="button" onClick={() => roll(false, true)}>Preview ally inline</button>
+        <button type="button" onClick={() => roll(true, true)}>Preview ally advantage</button>
+        <button type="button" onClick={() => roll(false, true, true)}>Preview other player</button>
         <select aria-label="Dice speed" defaultValue="full" onChange={event => useSettings.setState({ dice: event.target.value as 'full' | 'quick' | 'off' })}>
             <option value="full">Full animation</option><option value="quick">Quick animation</option><option value="off">Animations off</option>
         </select>

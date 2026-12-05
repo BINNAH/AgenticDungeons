@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it } from 'vitest';
 import { DiceRollCard } from '../src/dice/DiceRollCard';
+import { RollCardResult } from '../src/dice/RollCardResult';
 import { dismissDice, finishDice, presentDice, resetDice, startDiceHandoff, useDiceTray } from '../src/dice/presentation';
 import { freeRoll, saveRoll, skillRoll } from '../src/dice/rolls';
 import { ToolCard } from '../src/play/items';
@@ -11,6 +12,18 @@ import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 afterEach(resetDice);
 
 const roll = skillRoll('**Aria** — athletics check (DC 25)\nd20 advantage (Rage): [4, 20] → 20 +2 = **22** vs DC 25\n**FAIL**')!;
+
+it('starts a shared throw inside its card without revealing the dice, total, or outcome early', () => {
+    const html = renderToStaticMarkup(createElement(RollCardResult, { roll, animate: true }));
+    expect(html).toContain('dice-tray-canvas');
+    expect(html).toContain('Rolling 2d20');
+    expect(html).toContain('Skip dice animation');
+    expect(html).not.toContain('Rolled 4 and 20');
+    expect(html).not.toContain('>22<');
+    expect(html).not.toContain('Failure');
+    expect(html).not.toContain('is-twenty');
+    expect(html).not.toContain('Natural 20');
+});
 
 it('keeps server-supplied character styles in live and reloaded rolls, including instant result cards', () => {
     const appearance = { color: 'ruby', background: 'ocean' } as const;

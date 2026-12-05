@@ -10,6 +10,7 @@ import { useSettings } from '../store/settings';
 import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, mountDicePresentation, presentDice, promptForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { RollCountdown, useRollCountdown } from './useRollCountdown';
 import { DiceResult } from './DiceResult';
+import { rememberDiceSnapshot } from './snapshots';
 import { CheckTarget } from './CheckTarget';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
@@ -22,7 +23,7 @@ import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 
-/** Chat rolls (skill checks and out-of-combat saves) play in the floating 3D tray only for this player's own characters. */
+/** Own checks use the throw tray; other characters' checks play inside their chat card. */
 function ChatRollPlayback() {
     const key = useAnimations(s => s.queue[0]);
     const item = usePlay(s => s.items.find(item => item.key === key));
@@ -38,10 +39,16 @@ function ChatRollPlayback() {
         const roll = isSkill
             ? skillRoll(item.result, item.diceAppearance)
             : saveRoll(item.events, item.args);
-        if (!roll || !enabled || reducedDiceMotion() || !isMyCharacterName(roll.who, party, players)) {
+        if (!roll || !enabled || reducedDiceMotion()) {
             clearThrow(key);
             finishAnimation(key);
             return;
+        }
+        if (!isMyCharacterName(roll.who, party, players)) {
+            // The virtualized card owns playback. If it is offscreen or unmounted,
+            // still release narration instead of waiting for the reader to scroll.
+            const timer = setTimeout(() => finishAnimation(key), 8000);
+            return () => clearTimeout(timer);
         }
         let active = true;
         const presentation = presentDice(roll, throwForTool(key), { toolCallId: key, prompt: promptForTool(key) });
@@ -185,6 +192,9 @@ function TrayRoll({ job, playback, interactive, onThrow }: { job: DicePresentati
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
         const land = () => {
             if (disposed || landed) return;
+            if (playback && renderer) {
+                try { rememberDiceSnapshot(roll, renderer.snapshot()); } catch { /* The chat card can render its own still. */ }
+            }
             landed = true; setPhase('die');
             const quick = mode === 'quick';
             later(() => setPhase('total'), quick ? 120 : 280);

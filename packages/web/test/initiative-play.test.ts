@@ -150,7 +150,7 @@ it('holds skill-check narration until the tray finishes for our own character an
     expect(mocks.send).not.toHaveBeenCalled();
 });
 
-it('shows ally, other-player, and DM chat rolls inline immediately without enqueueing the floating dice modal', () => {
+it('queues ally and other-player checks in order and holds narration until their inline dice settle', () => {
     seatParty();
     // AI ally skill check
     mocks.receive({ type: 'tool_start', id: 'ally-check', name: 'skill_check', args: { character_name: 'Bram', skill: 'perception' } });
@@ -164,7 +164,18 @@ it('shows ally, other-player, and DM chat rolls inline immediately without enque
     });
     // DM roll_dice
     mocks.receive({ type: 'tool_end', id: 'dm-roll', name: 'roll_dice', result: 'Rolling for: Random encounter\nRoll: 1d20\n  1d20: [12] = 12\nTotal: 12', isError: false });
-    expect(useAnimations.getState().queue).toEqual([]);
+    expect(useAnimations.getState().queue).toEqual(['ally-check', 'other-check', 'ally-save']);
+    expect(useDiceTray.getState().queue).toEqual([]);
+    mocks.receive({ type: 'text_delta', delta: 'Everyone notices the hidden door.' });
+    const items = usePlay.getState().items;
+    const narrationKey = items.at(-1)!.key;
+    expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(true);
+    finishAnimation('ally-check');
+    expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(true);
+    finishAnimation('other-check');
+    finishAnimation('ally-save');
+    expect(isHeldBack(items, useAnimations.getState().queue, narrationKey)).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
 
     // Own character's out-of-combat saving throw still animates in the floating tray.
     mocks.receive({

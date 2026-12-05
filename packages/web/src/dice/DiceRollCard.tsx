@@ -2,21 +2,31 @@ import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import type { PlayerRollPrompt } from '../lib/types';
 import { socket } from '../lib/socket';
 import { useEventHighlight } from '../play/use-event-highlight';
+import { finishAnimation, useAnimations } from '../store/animation';
+import { isMyCharacterName, usePlay } from '../store/play';
 import { CheckTarget } from './CheckTarget';
-import { DiceResult } from './DiceResult';
+import { RollCardResult } from './RollCardResult';
 import type { DiceRoll } from './rolls';
 import { minimizeDice, minimizeRollPrompt, useDiceTray } from './presentation';
 import { diceAppearanceStyle } from './themes';
 import './dice.css';
 import './dice-roll-card.css';
 
-/** A lightweight, permanent result in the transcript; no replay or live canvas. */
+/** Shared rolls animate in place; settled rolls retain the same 3D artwork. */
 export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: DiceRoll; holding?: boolean; toolCallId?: string }) {
+    const inline = usePlay(s => {
+        const item = s.items.find(item => item.key === toolCallId);
+        return item?.kind === 'tool'
+            && ((item.name === 'skill_check' && !item.events.some(e => e.type !== 'text'))
+                || (item.name === 'saving_throw' && !s.gameState?.combat?.active))
+            && !isMyCharacterName(roll.who, s.party, s.players);
+    });
+    const active = useAnimations(s => !!toolCallId && s.queue[0] === toolCallId);
     const presentation = useDiceTray(s => toolCallId
         ? s.queue.find(job => job.toolCallId === toolCallId) ?? (s.last?.toolCallId === toolCallId ? s.last : null)
         : null);
     const handingOff = useDiceTray(s => !!presentation && s.handoffId === presentation.id);
-    const compact = holding || (!!presentation && !handingOff);
+    const compact = (holding && (!inline || !active)) || (!!presentation && !handingOff);
     const recent = useEventHighlight(!compact && !handingOff, toolCallId);
     // Lay out the real result before flight, then crossfade in place. A second
     // height animation would make the tray collapse to the placeholder first.
@@ -25,7 +35,9 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
         {compact ? <RollStatus name={roll.who} label={roll.label}
             reason={roll.reason}
             status={holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
-            appearance={roll.appearance} onOpen={presentation && !handingOff ? () => minimizeDice(false) : undefined} /> : <RollCardResult roll={roll} />}
+            appearance={roll.appearance} onOpen={presentation && !handingOff ? () => minimizeDice(false) : undefined} />
+            : <RollCardResult roll={roll} animate={inline && holding && active}
+                onDone={() => { if (toolCallId) finishAnimation(toolCallId); }} />}
     </div>;
 }
 
@@ -39,40 +51,6 @@ function RollStatus({ name, label, reason, status, appearance, onOpen }: { name:
     return onOpen ? <button type="button" className="dice-roll-status is-interactive" style={diceAppearanceStyle(appearance)}
         onClick={onOpen} aria-label={`Open dice roll for ${name}: ${label}`}>{contents}</button>
         : <div className="dice-roll-status" style={diceAppearanceStyle(appearance)} role="status">{contents}</div>;
-}
-
-function RollCardResult({ roll }: { roll: DiceRoll }) {
-    const keptIndices = roll.keptIndices ?? [roll.kept];
-    const keptSet = new Set(keptIndices);
-    const singleD20 = keptIndices.length === 1 && (roll.sides?.[roll.kept] ?? 20) === 20;
-    const natural = roll.values[roll.kept];
-    const keptValues = keptIndices.map(i => roll.values[i]);
-    const droppedSome = keptIndices.length < roll.values.length;
-    const tableLabel = `Rolled ${roll.values.join(' and ')}${droppedSome ? `; kept ${keptValues.join(' and ')}` : ''}`;
-    return <section className={`dice-tray dice-roll-card${singleD20 && natural === 20 ? ' is-twenty' : ''}${singleD20 && natural === 1 ? ' is-one' : ''}`}
-        style={diceAppearanceStyle(roll.appearance)} aria-label={`${roll.who} · ${roll.label}`}>
-        <header className="dice-tray-heading">
-            <div>{roll.rollMode && <span className="dice-tray-eyebrow">{roll.rollMode}{roll.advantage && ` · ${roll.advantage}`}</span>}
-                <p><strong>{roll.who}</strong><span> · <span className="capitalize">{roll.label}</span></span></p>
-                {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
-        </header>
-        <div className="dice-roll-card-table" aria-label={tableLabel}>
-            {roll.values.map((value, i) => {
-                const kept = keptSet.has(i);
-                const dieSides = roll.sides?.[i];
-                return <div key={i} className={`dice-roll-card-slot${kept ? ' is-kept' : ''}`}>
-                    <svg className={`dice-roll-card-die${kept ? ' is-kept' : ''}`}
-                        viewBox="0 0 100 112" aria-hidden="true">
-                        <path className="dice-roll-card-hull" d="M50 3 96 29 96 82 50 109 4 82 4 29Z" />
-                        <path d="M50 3 24 35 4 29M50 3 76 35 96 29M24 35H76L50 81ZM24 35 4 82 50 81 96 82 76 35M4 82 50 109 50 81M50 109 96 82" />
-                        <text x="50" y="54" textAnchor="middle" dominantBaseline="middle">{value}</text>
-                    </svg>
-                    {dieSides !== undefined && dieSides !== 20 && <span className="dice-roll-card-sides" aria-hidden="true">d{dieSides}</span>}
-                </div>;
-            })}
-        </div>
-        <DiceResult roll={roll} />
-    </section>;
 }
 
 /** Inline waiting card shown in the transcript while another player rolls their dice. */

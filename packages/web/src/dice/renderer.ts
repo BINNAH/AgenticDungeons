@@ -87,7 +87,7 @@ interface RendererOptions {
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
 
-export interface DiceRenderer { dispose(): void; finish(): void }
+export interface DiceRenderer { dispose(): void; finish(): void; snapshot(): string }
 
 export function createDiceRenderer(container: HTMLElement, options: RendererOptions): DiceRenderer {
     if (spare?.renderer.getContext().isContextLost()) clearSpare();
@@ -233,5 +233,13 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
         activeRenderers--;
         keepRenderer(renderer, release);
     };
-    return { dispose, finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + end); } } };
+    return {
+        dispose,
+        finish: () => { if (!disposed && !landed) { cancelAnimationFrame(animation); animate(start + end); } },
+        snapshot: () => {
+            // Render immediately before capture; WebGL's drawing buffer is not preserved.
+            renderer.render(scene, camera);
+            return renderer.domElement.toDataURL('image/png');
+        },
+    };
 }

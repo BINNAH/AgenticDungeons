@@ -482,8 +482,8 @@ export const usePlay = create<PlayState>((set, get) => {
                 });
                 return;
             case 'tool_end': {
-                // Combat cards and our own chat rolls animate one at a time; ally/DM/other-player
-                // chat rolls show inline immediately instead of opening the floating center modal.
+                // All character checks share the reveal queue, so narration cannot
+                // spoil an ally's or another player's inline dice animation.
                 const diceActive = useSettings.getState().dice !== 'off' && !reducedDiceMotion();
                 const hasCombat = !!msg.events?.some(e => e.type !== 'text');
                 const inCombat = !!state.gameState?.combat?.active;
@@ -491,10 +491,10 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (!msg.isError && diceActive) {
                     if (msg.name === 'skill_check' && !hasCombat) {
                         const roll = skillRoll(msg.result);
-                        shouldAnimate = !!roll && isMyCharacterName(roll.who, state.party, state.players);
+                        shouldAnimate = !!roll;
                     } else if (msg.name === 'saving_throw' && !inCombat) {
                         const roll = saveRoll(msg.events ?? []);
-                        shouldAnimate = !!roll && isMyCharacterName(roll.who, state.party, state.players);
+                        shouldAnimate = !!roll;
                     } else {
                         shouldAnimate = hasCombat;
                     }
