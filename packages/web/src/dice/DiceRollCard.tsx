@@ -29,7 +29,7 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
         : null);
     const handingOff = useDiceTray(s => !!presentation && s.handoffId === presentation.id);
     const compact = (holding && (!inline || !active)) || (!!presentation && !handingOff);
-    const recent = useEventHighlight(!compact && !handingOff, toolCallId);
+    const recent = useEventHighlight(!handingOff, `${toolCallId}:${compact ? 'compact' : 'result'}`, holding);
     // Lay out the real result before flight, then crossfade in place. A second
     // height animation would make the tray collapse to the placeholder first.
     return <div className={`dice-roll-slot${handingOff ? ' is-handoff' : ''}`} data-dice-roll={toolCallId}
@@ -57,14 +57,16 @@ function RollStatus({ name, label, reason, status, appearance, onOpen }: { name:
 
 /** Inline waiting card shown in the transcript while another player rolls their dice. */
 export function PendingRollCard({ prompt, appearance }: { prompt: PlayerRollPrompt; appearance?: DiceAppearance }) {
+    const recent = useEventHighlight(true, prompt.id);
     if (prompt.playerId && prompt.playerId === socket.playerId) {
-        return <RollStatus name={prompt.name} label={prompt.label} reason={prompt.reason} status="Waiting for roll…" appearance={appearance}
-            onOpen={() => minimizeRollPrompt(prompt.toolCallId, false)} />;
+        return <div data-event-highlight={recent || undefined}><RollStatus name={prompt.name} label={prompt.label} reason={prompt.reason} status="Waiting for roll…" appearance={appearance}
+            onOpen={() => minimizeRollPrompt(prompt.toolCallId, false)} /></div>;
     }
     return (
         <section
             aria-label={`Waiting for ${prompt.name} · ${prompt.label}`}
             className="dice-tray dice-roll-card dice-tray-prompt is-waiting"
+            data-event-highlight={recent || undefined}
             style={diceAppearanceStyle(appearance)}
         >
             <header className="dice-tray-heading">

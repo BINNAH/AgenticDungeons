@@ -24,9 +24,9 @@
 }
 
 /* Global stage-light: softly step back silent messages and inactive DM blocks while someone is speaking. */
-/* New artwork and settled dice keep their own five-second spotlight. */
+/* Announcements keep their own five-second spotlight, independent of the speaker. */
 .play-story:has(.speech-active, .speech-narration-active) .transcript-item:not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
-.group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not(:has(.speech-active, .speech-narration-active)),
+.group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not([data-event-highlight]):not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
 .group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > :is(.dm-header, .dm-thinking-body) {
     opacity: 0.6;
 }
@@ -35,6 +35,13 @@
 .group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not(:has(.speech-active, .speech-narration-active)):is(:hover, :focus-within),
 .group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > :is(.dm-header, .dm-thinking-body):is(:hover, :focus-within) {
     opacity: 1;
+}
+
+/* Remove any in-flight dimming immediately when an announcement appears. */
+.play-story .transcript-item:has([data-event-highlight]),
+.group\/dm > .space-y-3 > :is([data-event-highlight], :has([data-event-highlight])) {
+    opacity: 1;
+    transition: none;
 }
 
 /* Local spotlight: gently recede unspoken beats and sentences while the active line stays crisp. */

@@ -7,6 +7,8 @@ import type { DiceRenderer } from '../../dice/renderer';
 import type { DiceRoll } from '../../dice/rolls';
 import { diceAppearanceStyle } from '../../dice/themes';
 import { RollCountdown, ROLL_HOLD_MS, useRollCountdown } from '../../dice/useRollCountdown';
+import { diceSnapshotKey } from '../../dice/snapshots';
+import { useAiRollPreparation } from '../../dice/use-roll-preparation';
 import { cx } from '../ui';
 import { BattleDiceFrame } from './BattleDiceFrame';
 import type { Side } from './battle';
@@ -193,6 +195,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const background = appearance.background;
     const natural = roll.values[roll.kept];
     const required = requiredRollFor(roll, matchup.kind);
+    const preparing = useAiRollPreparation(roll.who, !mine, diceSnapshotKey(roll));
     const [timing] = useState(() => battleDiceTiming(mine, quick));
     const [initialGesture] = useState(gesture);
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
@@ -212,6 +215,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     };
 
     useEffect(() => {
+        if (preparing) return;
         let disposed = false;
         let landed = false;
         let renderer: DiceRenderer | undefined;
@@ -264,7 +268,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
             timers.forEach(clearTimeout);
             renderer?.dispose();
         };
-    }, [roll, theme, background, timing, initialGesture]);
+    }, [roll, theme, background, timing, initialGesture, preparing]);
 
     const countdown = useRollCountdown(!confirm && phase === 'outcome', complete, cardRef, !hidden, timing.holdMs);
 
@@ -284,10 +288,11 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                 {autoHolding && <RollCountdown countdown={countdown} />}
                 {phase === 'outcome'
                     ? <button type="button" className={cx('battle-dice-continue', outcomeTone)} onClick={complete}>Continue <span aria-hidden="true">→</span></button>
-                    : <button type="button" className="battle-dice-skip" onClick={() => skipRef.current()} aria-label="Skip dice roll">Skip</button>}
+                    : !preparing && <button type="button" className="battle-dice-skip" onClick={() => skipRef.current()} aria-label="Skip dice roll">Skip</button>}
             </>}>
             <div className={cx('battle-dice-stage', roll.values.length > 1 && 'has-two-dice')}>
                 <div className="battle-dice-canvas" ref={canvasRef} />
+                {preparing && <span className="dice-tray-rolling" role="status">Preparing to roll {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
                 {fallback && (
                     <div className="battle-dice-fallback" aria-hidden="true">
                         {roll.values.map((value, i) => (

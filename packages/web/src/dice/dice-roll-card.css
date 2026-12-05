@@ -1,4 +1,5 @@
 .dice-tray.dice-roll-card { width: 100%; margin: 0; border-radius: 12px; box-shadow: inset 0 1px #e1c28814; animation: none; }
+.dice-roll-slot[data-event-highlight] > .dice-tray, .dice-roll-card[data-event-highlight] { border-color: var(--tray-rail, #94774b); box-shadow: inset 0 0 16px #e1c28818; }
 .dice-roll-card .dice-tray-heading { padding: 12px 14px 0; }
 .dice-roll-card .dice-tray-heading p { overflow-wrap: anywhere; }
 .dice-roll-card-table { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 18px; min-height: 100px; margin: 12px 14px 0; padding: 10px 8px; border: 3px solid var(--tray-rail, #94774b); background: var(--tray-preview, #472a36); box-shadow: inset 0 2px 12px #0005; }

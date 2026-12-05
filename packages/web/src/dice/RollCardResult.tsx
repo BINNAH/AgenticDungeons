@@ -9,6 +9,7 @@ import type { DiceRenderer } from './renderer';
 import type { DiceRoll } from './rolls';
 import { diceSnapshot, diceSnapshotKey, rememberDiceSnapshot } from './snapshots';
 import { diceAppearanceStyle } from './themes';
+import { useAiRollPreparation } from './use-roll-preparation';
 
 type Phase = 'rolling' | 'die' | 'total' | 'outcome';
 
@@ -22,6 +23,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const render3D = singleD20 && roll.values.length <= 2 && roll.values.every((_, i) => (roll.sides?.[i] ?? 20) === 20);
     const natural = roll.values[roll.kept];
     const key = diceSnapshotKey(roll);
+    const preparing = useAiRollPreparation(roll.who, animate && mode !== 'off' && !reducedDiceMotion(), key);
     const canvas = useRef<HTMLDivElement>(null);
     const latest = useRef({ roll, onDone });
     latest.current = { roll, onDone };
@@ -31,6 +33,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const [fallback, setFallback] = useState(!render3D);
 
     useEffect(() => {
+        if (preparing) return;
         const currentRoll = latest.current.roll;
         const moving = animate && mode !== 'off' && !reducedDiceMotion();
         const cached = render3D && !moving ? diceSnapshot(currentRoll) : undefined;
@@ -103,30 +106,32 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             media?.removeEventListener('change', motionChanged);
             renderer?.dispose();
         };
-    }, [key, animate, mode, render3D]);
+    }, [key, animate, mode, render3D, preparing]);
 
-    const revealed = phase !== 'rolling';
+    const revealed = !preparing && phase !== 'rolling';
     const droppedSome = keptIndices.length < roll.values.length;
     const tableLabel = revealed
         ? `Rolled ${roll.values.join(' and ')}${droppedSome ? `; kept ${keptIndices.map(i => roll.values[i]).join(' and ')}` : ''}`
-        : 'Rolling dice';
+        : preparing ? 'Preparing to roll' : 'Rolling dice';
     return <section className={`dice-tray dice-roll-card${revealed && singleD20 && natural === 20 ? ' is-twenty' : ''}${revealed && singleD20 && natural === 1 ? ' is-one' : ''}`}
         style={diceAppearanceStyle(roll.appearance)} aria-label={`${roll.who} · ${roll.label}`}>
         <header className="dice-tray-heading">
             <div>{roll.rollMode && <span className="dice-tray-eyebrow">{roll.rollMode}{roll.advantage && ` · ${roll.advantage}`}</span>}
                 <p><strong>{roll.who}</strong><span> · <span className="capitalize">{roll.label}</span></span></p>
                 {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
-            {animate && phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
+            {animate && !preparing && phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
         </header>
         <div className={`dice-roll-card-table${render3D ? ' is-3d' : ''}`} role="img" aria-label={tableLabel}>
             {render3D && <div className="dice-tray-canvas" ref={canvas} />}
-            {image && <img className="dice-roll-card-snapshot" src={image} alt="" />}
-            {!revealed && <span className="dice-tray-rolling">Rolling {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
+            {!preparing && image && <img className="dice-roll-card-snapshot" src={image} alt="" />}
+            {!revealed && <span className="dice-tray-rolling">{preparing ? 'Preparing to roll' : 'Rolling'} {roll.values.length > 1 ? '2d20' : 'd20'}…</span>}
             {revealed && !image && (fallback || !animate) && <DiceFallback roll={roll} />}
             <DiceLandingEffects value={natural} landed={animate && revealed} count={keptIndices.length}
                 sides={roll.sides?.[roll.kept]} duration={mode === 'quick' ? 600 : 1100} compact />
         </div>
-        <DiceResult roll={roll} phase={phase} />
+        {preparing ? <div className="dice-tray-result" role="status">
+            <span className="dice-tray-target">{roll.target ? `vs ${roll.target}` : roll.label}</span>
+        </div> : <DiceResult roll={roll} phase={phase} />}
     </section>;
 }
 

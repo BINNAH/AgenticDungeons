@@ -7,6 +7,7 @@ import { ItemIcon } from '../components/ItemIcon';
 import type { ItemIconKind } from '../lib/item-icons';
 import { useCast } from './cast';
 import { DISPOSITIONS, readableToolResult, storyTile, type ToolItem } from './story-tiles';
+import { useEventHighlight } from './use-event-highlight';
 import './story-tiles.css';
 
 function TileIcon({ item, mood, itemIcon }: { item: ToolItem; mood?: string; itemIcon?: ItemIconKind }) {
@@ -28,6 +29,38 @@ function TileIcon({ item, mood, itemIcon }: { item: ToolItem; mood?: string; ite
     return <Icon size={25} />;
 }
 
+function StoryTileButton({ item, id, detailsId, open, onToggle, portrait }: {
+    item: ToolItem; id: string; detailsId: string; open: boolean; onToggle: () => void;
+    portrait: (name: string) => string | null;
+}) {
+    const model = storyTile(item);
+    const portraitUrl = model.portrait ? portrait(model.portrait) : null;
+    const change = model.disposition;
+    const recent = useEventHighlight(true, `${item.key}:${model.pending ? 'pending' : 'result'}`);
+    return (
+        <button type="button" className={`story-tile story-tone-${model.tone}`}
+            id={id} aria-expanded={open} aria-controls={detailsId} data-event-highlight={recent || undefined}
+            disabled={model.pending} onClick={onToggle}>
+            <span className={`story-tile-emblem${model.itemIcon ? ' story-tile-item' : ''}`} aria-hidden="true">
+                {portraitUrl ? <img src={portraitUrl} alt="" draggable={false} /> : <TileIcon item={item} mood={change?.after} itemIcon={model.itemIcon} />}
+            </span>
+            <span className="story-tile-copy">
+                {model.category && <span className="story-tile-category">{model.category}</span>}
+                <span className="story-tile-title">{model.title}</span>
+                <span className="story-tile-outcome">
+                    {change && change.before !== change.after && <><span>{change.before}</span><span aria-hidden="true">→</span><span className="sr-only">to</span></>}
+                    <strong>{change && change.before === change.after ? `Still ${model.subtitle}` : model.subtitle}</strong>
+                </span>
+                {change && <span className="story-tile-scale" aria-hidden="true">
+                    {DISPOSITIONS.map(value => <span key={value} className={value === change.after ? 'is-current' : value === change.before ? 'is-previous' : undefined} />)}
+                </span>}
+                {model.context && <span className="story-tile-context"><IconPin size={11} />{model.context}</span>}
+            </span>
+            {!model.pending && <IconChevronDown size={13} className="story-tile-chevron" />}
+        </button>
+    );
+}
+
 export const StoryTiles = memo(function StoryTiles({ items }: { items: ToolItem[] }) {
     const [expanded, setExpanded] = useState<string | null>(null);
     const id = useId();
@@ -36,34 +69,9 @@ export const StoryTiles = memo(function StoryTiles({ items }: { items: ToolItem[
     return (
         <div className="story-tiles" role="group" aria-label="Story outcomes">
             <div className="story-tiles-grid">
-                {items.map((item, index) => {
-                    const model = storyTile(item);
-                    const portrait = model.portrait ? cast.portrait(model.portrait) : null;
-                    const open = selected?.key === item.key;
-                    const change = model.disposition;
-                    return (
-                        <button key={item.key} type="button" className={`story-tile story-tone-${model.tone}`}
-                            id={`${id}-tile-${index}`} aria-expanded={open} aria-controls={`${id}-details`}
-                            disabled={model.pending} onClick={() => setExpanded(open ? null : item.key)}>
-                            <span className={`story-tile-emblem${model.itemIcon ? ' story-tile-item' : ''}`} aria-hidden="true">
-                                {portrait ? <img src={portrait} alt="" draggable={false} /> : <TileIcon item={item} mood={change?.after} itemIcon={model.itemIcon} />}
-                            </span>
-                            <span className="story-tile-copy">
-                                {model.category && <span className="story-tile-category">{model.category}</span>}
-                                <span className="story-tile-title">{model.title}</span>
-                                <span className="story-tile-outcome">
-                                    {change && change.before !== change.after && <><span>{change.before}</span><span aria-hidden="true">→</span><span className="sr-only">to</span></>}
-                                    <strong>{change && change.before === change.after ? `Still ${model.subtitle}` : model.subtitle}</strong>
-                                </span>
-                                {change && <span className="story-tile-scale" aria-hidden="true">
-                                    {DISPOSITIONS.map(value => <span key={value} className={value === change.after ? 'is-current' : value === change.before ? 'is-previous' : undefined} />)}
-                                </span>}
-                                {model.context && <span className="story-tile-context"><IconPin size={11} />{model.context}</span>}
-                            </span>
-                            {!model.pending && <IconChevronDown size={13} className="story-tile-chevron" />}
-                        </button>
-                    );
-                })}
+                {items.map((item, index) => <StoryTileButton key={item.key} item={item}
+                    id={`${id}-tile-${index}`} detailsId={`${id}-details`} open={selected?.key === item.key}
+                    portrait={cast.portrait} onToggle={() => setExpanded(selected?.key === item.key ? null : item.key)} />)}
             </div>
             <div id={`${id}-details`} hidden={!selected} className="story-tile-details" role="region"
                 aria-labelledby={selected ? `${id}-tile-${items.indexOf(selected)}` : undefined}>

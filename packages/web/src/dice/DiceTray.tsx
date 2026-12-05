@@ -48,7 +48,8 @@ function ChatRollPlayback() {
         if (!isMyCharacterName(roll.who, party, players)) {
             // The virtualized card owns playback. If it is offscreen or unmounted,
             // still release narration instead of waiting for the reader to scroll.
-            const timer = setTimeout(() => finishAnimation(key), 8000);
+            // Includes the ally's preparation and the renderer's loading fallback.
+            const timer = setTimeout(() => finishAnimation(key), 11_000);
             return () => clearTimeout(timer);
         }
         let active = true;
