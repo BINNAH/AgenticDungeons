@@ -23,6 +23,8 @@ import { HeldUpdates } from '../play/held';
 import { applyLive, fromTranscript, isHeldBack, segmentKey, type Item } from '../play/transcript';
 import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
 import { useSettings } from './settings';
+import type { PlayerPresence, PresenceState, TableChatMessage } from '../lib/table-chat-types';
+import { chatDraft } from '../play/table-chat';
 
 /** Playback controls and the passage currently being read aloud. */
 export const useNarration = create<NarrationState>(() => ({ key: null, playing: false, speech: null }));
@@ -87,6 +89,8 @@ interface PlayState {
     loadError: string | null;
     items: Item[];
     players: PlayerInfo[];
+    tableChat: TableChatMessage[];
+    presence: PlayerPresence[];
     /** The table is working through player messages. */
     busy: boolean;
     /** The DM is replying right now (between dm_start and dm_done). */
@@ -123,6 +127,8 @@ interface PlayState {
     open(sessionId: string): Promise<void>;
     close(): void;
     say(text: string): void;
+    tableSay(text: string): void;
+    typing(state: PresenceState): void;
     abort(): void;
     retryTurn(): void;
     undoTurn(): void;
@@ -143,6 +149,7 @@ const empty = {
     initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
+    tableChat: [] as TableChatMessage[], presence: [] as PlayerPresence[],
     gameState: null, scene: null, startLocation: null as StartLocation | null,
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
     party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
@@ -188,6 +195,25 @@ export function isMyCharacterName(name: string, party: readonly PartyMember[], p
 }
 
 export const usePlay = create<PlayState>((set, get) => {
+    const presenceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    function clearPresence(): void {
+        for (const timer of presenceTimers.values()) clearTimeout(timer);
+        presenceTimers.clear();
+        set({ presence: [] });
+    }
+    function receivePresence(p: PlayerPresence): void {
+        clearTimeout(presenceTimers.get(p.playerId));
+        presenceTimers.delete(p.playerId);
+        const remaining = get().presence.filter(entry => entry.playerId !== p.playerId);
+        if (p.state === 'idle') { set({ presence: remaining }); return; }
+        set({ presence: [...remaining, p] });
+        // A local fallback TTL also works when a player's clock differs from the server.
+        presenceTimers.set(p.playerId, setTimeout(() => {
+            presenceTimers.delete(p.playerId);
+            set({ presence: get().presence.filter(entry => entry.playerId !== p.playerId) });
+        }, 6000));
+    }
+
     async function load(sessionId: string): Promise<void> {
         const { session, transcript, busy, startLocation, combatPictures, scenePictures, arenaBackgrounds } = await api.session(sessionId);
         const detail = session.campaign_id ? await api.campaign(session.campaign_id) : null;
@@ -266,6 +292,8 @@ export const usePlay = create<PlayState>((set, get) => {
         switch (msg.type) {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
+                clearPresence();
+                for (const p of msg.presence ?? []) receivePresence(p);
                 tablesSeen++;
                 if (tablesSeen > 1) narration.stop();
                 liveNarration.reset();
@@ -280,6 +308,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     pictures: withPictures(state.pictures, msg.scene),
                     portraits: withPortraits(state.portraits, msg.scene),
                     seated: true,
+                    tableChat: msg.tableChat ?? [],
                     combatPictures: withCombatPictures(state.combatPictures, msg.combatPictures ?? []),
                     arenaBackgrounds: withArenaBackgrounds(state.arenaBackgrounds, msg.arenaBackgrounds ?? []),
                     scenePictures: withScenePictures(state.scenePictures, msg.scenePictures ?? []),
@@ -291,6 +320,12 @@ export const usePlay = create<PlayState>((set, get) => {
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             }
+            case 'table_chat':
+                if (!state.tableChat.some(entry => entry.id === msg.id)) set({ tableChat: [...state.tableChat, msg].slice(-200) });
+                return;
+            case 'presence':
+                receivePresence(msg);
+                return;
             case 'checkpoints':
                 set({ checkpoints: msg.checkpoints });
                 return;
@@ -347,6 +382,9 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'players':
                 set({ players: msg.players });
+                for (const p of state.presence) {
+                    if (!msg.players.some(player => player.id === p.playerId && player.online)) receivePresence({ ...p, state: 'idle' });
+                }
                 if (newcomers(msg.players, state.party)) void get().refreshParty();
                 return;
             case 'busy':
@@ -483,6 +521,7 @@ export const usePlay = create<PlayState>((set, get) => {
 
         async open(sessionId) {
             if (get().sessionId === sessionId) return;
+            clearPresence();
             resyncAfterTurn = false;
             narration.stop();
             liveTurnId = null;
@@ -502,6 +541,7 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         close() {
+            clearPresence();
             resyncAfterTurn = false;
             socket.leave();
             narration.stop();
@@ -513,8 +553,19 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         say(text) {
+            const message = chatDraft(text, 'dm');
+            if (!message.text) return;
+            if (message.type === 'say') { browserPlayer.unlock(); unlockSfx(); }
+            socket.send(message);
+        },
+
+        tableSay(text) {
             const trimmed = text.trim();
-            if (trimmed) { browserPlayer.unlock(); unlockSfx(); socket.send({ type: 'say', text: trimmed }); }
+            if (trimmed) socket.send({ type: 'table_chat', text: trimmed });
+        },
+
+        typing(state) {
+            if (get().seated && socket.state === 'open') socket.send({ type: 'typing', state });
         },
 
         rollInitiative(initiativeId, characterId) {

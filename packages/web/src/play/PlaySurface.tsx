@@ -31,6 +31,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
 }) {
     const loading = usePlay(s => s.loading);
     const items = usePlay(s => s.items);
+    const hasTableChat = usePlay(s => s.tableChat.length > 0);
     const say = usePlay(s => s.say);
     const playerRoll = usePlay(s => s.playerRoll);
     const initiative = usePlay(s => s.initiative);
@@ -112,7 +113,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                             <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
                                 <div className="play-chat">
                                     {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
-                                        : !items.length ? <SessionIntro onPick={say} />
+                                        : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
                                             : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
                                 </div>
                             </section>

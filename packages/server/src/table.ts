@@ -34,7 +34,7 @@ import {
 } from './images/scene';
 import type { LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
-import type { PlayerInfo, ScenePicture, ServerMessage } from './protocol';
+import type { PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { CharacterSnapshot, SessionStore, TurnCheckpoint } from './store';
 import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
@@ -81,6 +81,7 @@ export class Table {
     readonly campaignId: string;
 
     private readonly seats = new Map<string, Seat>();
+    private readonly presence = new Map<WebSocket, PlayerPresence & { timer: NodeJS.Timeout }>();
     /** characterId → playerId */
     private readonly claims = new Map<string, string>();
     private agent: Agent | null = null;
@@ -173,6 +174,8 @@ export class Table {
             initiative: this.initiative?.snapshot() ?? null,
             playerRoll: this.playerRoll?.snapshot() ?? null,
             checkpoints: this.deps.store.listCheckpoints(this.sessionId),
+            tableChat: this.deps.store.listTableChat(this.sessionId),
+            presence: [...this.seats.keys()].map(id => this.presenceFor(id)).filter(p => p.state !== 'idle'),
         });
         this.paintAhead(gameState);
         // A fight already in progress when this feature was enabled can acquire its backdrop too.
@@ -228,6 +231,7 @@ export class Table {
 
     /** A socket left. The seat (and its claims) stays, so a reconnect picks up where it was. */
     stand(playerId: string, ws: WebSocket): void {
+        this.typing(playerId, ws, 'idle');
         this.seats.get(playerId)?.sockets.delete(ws);
         this.broadcast({ type: 'players', players: this.players() });
         this.initiative?.refresh();
@@ -426,6 +430,50 @@ export class Table {
             throw error;
         }
         // Keep the landed dice visible until the tool delivers its combat events.
+    }
+
+    /** Human table talk bypasses every model, voice, and engine turn path. */
+    tableChat(playerId: string, text: string): void {
+        const { speaker, characterIds } = this.speakerFor(playerId);
+        const message: TableChatMessage = {
+            id: randomUUID(), playerId, speaker, text, timestamp: Date.now(),
+            portraitUrl: this.portraitFor(characterIds[0], text),
+        };
+        this.deps.store.saveTableChat(this.sessionId, message);
+        this.broadcast({ type: 'table_chat', ...message });
+    }
+
+    private presenceFor(playerId: string): PlayerPresence {
+        const active = [...this.presence.values()].filter(p => p.playerId === playerId && p.expiresAt > Date.now());
+        const speaking = active.filter(p => p.state === 'speaking');
+        const candidates = speaking.length ? speaking : active;
+        return {
+            playerId, speaker: this.speakerFor(playerId).speaker,
+            state: speaking.length ? 'speaking' : active.length ? 'typing' : 'idle',
+            expiresAt: candidates.length ? Math.max(...candidates.map(p => p.expiresAt)) : Date.now(),
+        };
+    }
+
+    /** Track each connection separately: closing one tab must not silence another. */
+    typing(playerId: string, ws: WebSocket, state: PresenceState): void {
+        if (!this.seats.get(playerId)?.sockets.has(ws)) return;
+        const previous = this.presence.get(ws);
+        if (previous) clearTimeout(previous.timer);
+        this.presence.delete(ws);
+        if (state !== 'idle') {
+            const timer = setTimeout(() => this.typing(playerId, ws, 'idle'), 6000);
+            timer.unref();
+            this.presence.set(ws, {
+                playerId, speaker: this.speakerFor(playerId).speaker, state, expiresAt: Date.now() + 6000, timer,
+            });
+        }
+        if (previous || state !== 'idle') this.broadcast({ type: 'presence', ...this.presenceFor(playerId) });
+    }
+
+    dispose(): void {
+        for (const p of this.presence.values()) clearTimeout(p.timer);
+        this.presence.clear();
+        this.abort();
     }
 
     /** Queue a player's message as a DM turn. Resolves when that turn is finished. */

@@ -57,6 +57,7 @@ class GameSocket {
     send(msg: ClientMessage): void {
         if (this.ws?.readyState === WebSocket.OPEN) this.raw(msg);
         else {
+            if (msg.type === 'typing') return; // presence must never be replayed after reconnect
             this.outbox.push(msg);
             this.connect();
         }

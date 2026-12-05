@@ -8,7 +8,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import type { CharacterInventory, CharacterStats, FightingStyle, GameState, SpellSlotState } from '@agentic-dungeons/engine';
-import type { ArenaBackground, CombatPicture, ScenePicture, TurnCheckpointSummary } from './protocol';
+import type { ArenaBackground, CombatPicture, ScenePicture, TableChatMessage, TurnCheckpointSummary } from './protocol';
 import type { SavedPlayerSpeech } from './tts/player-speech';
 
 export type { TurnCheckpointSummary };
@@ -119,6 +119,10 @@ export class SessionStore {
             id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_index INTEGER NOT NULL, data TEXT NOT NULL,
             UNIQUE(session_id, message_index)
         )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS table_chat (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, data TEXT NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_table_chat_session ON table_chat(session_id)');
 
         db.exec(`
             CREATE TABLE IF NOT EXISTS character_portraits (
@@ -238,12 +242,29 @@ export class SessionStore {
     }
 
     deleteSession(id: string): boolean {
+        this.db.prepare('DELETE FROM table_chat WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM turn_checkpoints WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM arena_backgrounds WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM player_speech WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM combat_pictures WHERE session_id = ?').run(id);
         this.db.prepare('DELETE FROM scene_pictures WHERE session_id = ?').run(id);
         return this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
+    }
+
+    /** Keep the last 200 human messages separately from all model history and checkpoints. */
+    saveTableChat(sessionId: string, message: TableChatMessage): void {
+        this.db.transaction(() => {
+            this.db.prepare('INSERT INTO table_chat (id, session_id, data) VALUES (?, ?, ?)')
+                .run(message.id, sessionId, JSON.stringify(message));
+            this.db.prepare(`DELETE FROM table_chat WHERE session_id = ? AND rowid NOT IN (
+                SELECT rowid FROM table_chat WHERE session_id = ? ORDER BY rowid DESC LIMIT 200
+            )`).run(sessionId, sessionId);
+        })();
+    }
+
+    listTableChat(sessionId: string): TableChatMessage[] {
+        return (this.db.prepare('SELECT data FROM table_chat WHERE session_id = ? ORDER BY rowid').all(sessionId) as { data: string }[])
+            .map(row => JSON.parse(row.data) as TableChatMessage);
     }
 
     savePlayerSpeech(speech: SavedPlayerSpeech): void {

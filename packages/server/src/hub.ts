@@ -92,7 +92,7 @@ export class Hub {
         clearInterval(this.heartbeat);
         for (const timer of this.idleTimers.values()) clearTimeout(timer);
         for (const { ws } of this.conns.values()) ws.terminate();
-        for (const table of this.tables.values()) table.abort();
+        for (const table of this.tables.values()) table.dispose();
     }
 
     private send(ws: WebSocket, msg: ServerMessage): void {
@@ -109,6 +109,7 @@ export class Hub {
                 playerId = randomUUID();
                 this.clientToPlayer.set(msg.clientId, playerId);
             }
+            if (conn.table && conn.playerId !== playerId) this.leaveTable(conn);
             conn.playerId = playerId;
             conn.name = (typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim() : 'Player').slice(0, 30);
             this.send(conn.ws, { type: 'welcome', playerId });
@@ -139,16 +140,28 @@ export class Hub {
             case 'release':
                 this.seated(conn).release(playerId, String(msg.characterId));
                 return;
+            case 'table_chat':
             case 'say': {
-                const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+                let text = typeof msg.text === 'string' ? msg.text.trim() : '';
+                const ooc = msg.type === 'table_chat' || /^\/\/(?:\s|$)/.test(text);
+                if (msg.type === 'say' && ooc) text = text.slice(2).trim();
                 if (!text) throw new Error('Nothing to say.');
                 if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Messages are limited to ${MAX_MESSAGE_CHARS} characters.`);
                 const table = this.seated(conn);
+                table.typing(playerId, conn.ws, 'idle');
+                if (ooc) {
+                    table.tableChat(playerId, text);
+                    return;
+                }
                 table.say(playerId, text)
                     .catch(err => table.broadcast({ type: 'dm_error', error: (err as Error).message }))
                     .finally(() => this.scheduleIdle(table));
                 return;
             }
+            case 'typing':
+                if (!['idle', 'typing', 'speaking'].includes(msg.state)) throw new Error('Presence must be idle, typing, or speaking.');
+                this.seated(conn).typing(playerId, conn.ws, msg.state);
+                return;
             case 'abort':
                 this.seated(conn).abort();
                 return;
@@ -207,7 +220,10 @@ export class Hub {
         if (!table.isEmpty || table.busy || this.idleTimers.has(table.sessionId)) return;
         const timer = setTimeout(() => {
             this.idleTimers.delete(table.sessionId);
-            if (table.isEmpty && !table.busy) this.tables.delete(table.sessionId);
+            if (table.isEmpty && !table.busy) {
+                table.dispose();
+                this.tables.delete(table.sessionId);
+            }
         }, IDLE_TABLE_MS);
         timer.unref();
         this.idleTimers.set(table.sessionId, timer);
@@ -226,7 +242,7 @@ export class Hub {
         this.cancelIdle(sessionId);
         const table = this.tables.get(sessionId);
         if (!table) return;
-        table.abort();
+        table.dispose();
         table.broadcast({ type: 'error', error: 'This session was deleted.' });
         this.tables.delete(sessionId);
         for (const conn of this.conns.values()) if (conn.table === table) conn.table = undefined;

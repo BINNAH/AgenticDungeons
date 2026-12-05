@@ -16,7 +16,8 @@ import { myCharacterIds, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
 import { useCast } from './cast';
 import { activeCombatToolKey, completedEncounters, type Encounter } from './encounters';
-import { DmMessage, Notice, PlayerLine, StartLocationCard, ToolCard, type CombatBattleAction } from './items';
+import { DmMessage, Notice, PlayerLine, StartLocationCard, TableChatLine, ToolCard, type CombatBattleAction } from './items';
+import { withTableChat } from './table-chat';
 import { holdIndex, splitThink, type Item } from './transcript';
 import './session-intro.css';
 
@@ -68,6 +69,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     battleControlsId?: string;
 }) {
     const items = usePlay(s => s.items);
+    const tableChat = usePlay(s => s.tableChat);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const busy = usePlay(s => s.busy);
@@ -109,20 +111,21 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
 
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
-    const revealed = useMemo(() => {
+    const revealedGame = useMemo(() => {
         const slice = holdAt === -1 ? items : items.slice(0, holdAt + 1);
         if (dmThinking !== 'hidden') return slice;
         // Thinking-only DM segments (e.g. before a tool call or before visible reply text arrives)
         // are omitted when thinking is hidden so they don't leave empty rows in the transcript.
         return slice.filter(item => item.kind !== 'dm' || splitThink(item.text).text.trim().length > 0);
     }, [items, holdAt, dmThinking]);
+    const revealed = useMemo(() => withTableChat(revealedGame, tableChat), [revealedGame, tableChat]);
     const encounterByTool = useMemo(
-        () => new Map(completedEncounters(revealed, queue).map(encounter => [encounter.endToolKey, encounter])),
-        [revealed, queue],
+        () => new Map(completedEncounters(revealedGame, queue).map(encounter => [encounter.endToolKey, encounter])),
+        [revealedGame, queue],
     );
     const liveToolKey = useMemo(
-        () => onOpenLiveBattle ? activeCombatToolKey(revealed, queue) : null,
-        [onOpenLiveBattle, revealed, queue],
+        () => onOpenLiveBattle ? activeCombatToolKey(revealedGame, queue) : null,
+        [onOpenLiveBattle, revealedGame, queue],
     );
 
     const myNames = useMemo(() => {
@@ -154,13 +157,13 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     const latestTurnActions = useMemo(() => ({ onRetry: retryTurn, onUndo: undoTurn }), [retryTurn, undoTurn]);
     const handleRewind = useCallback(async (cp: TurnCheckpointSummary) => {
         const ok = await confirmDialog(
-            <>Rewind the adventure to before <strong>{cp.speaker}</strong>&rsquo;s turn? Everything after this point (chat, HP, items, combat, and world state) will be undone.</>,
+            <>Rewind the adventure to before <strong>{cp.speaker}</strong>&rsquo;s turn? Adventure messages, HP, items, combat, and world state after this point will be undone. Table chat stays.</>,
             { confirmLabel: 'Rewind', danger: true },
         );
         if (ok) rewind(cp.id);
     }, [rewind]);
 
-    const last = revealed.at(-1);
+    const last = revealedGame.at(-1);
     const streaming = last?.kind === 'dm' && last.streaming;
     const openingLocation: StartLocation | null = startLocation
         ?? (scene ? { id: scene.location.id, name: scene.location.name, type: scene.location.type, description: '' } : null);
@@ -183,6 +186,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
 
     const render = (item: Item) => {
         switch (item.kind) {
+            case 'table_chat': return <TableChatLine item={item} />;
             case 'player': {
                 const mine = item.playerId ? item.playerId === socket.playerId : myNames.length > 0 && item.speaker === myNames.join(' & ');
                 const first = item.speaker.split(' & ')[0].toLowerCase();

@@ -25,6 +25,9 @@ export type ClientMessage =
     | { type: 'claim'; characterId: string }
     | { type: 'release'; characterId: string }
     | { type: 'say'; text: string }
+    /** Human-only conversation; never enters the DM's context or turn queue. */
+    | { type: 'table_chat'; text: string }
+    | { type: 'typing'; state: PresenceState }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'roll'; rollId: string }
     | { type: 'abort' }
@@ -45,6 +48,25 @@ export interface PlayerInfo {
     name: string;
     online: boolean;
     characterIds: string[];
+}
+
+export type PresenceState = 'idle' | 'typing' | 'speaking';
+
+export interface PlayerPresence {
+    playerId: string;
+    speaker: string;
+    state: PresenceState;
+    /** Server time; active states expire unless refreshed. */
+    expiresAt: number;
+}
+
+export interface TableChatMessage {
+    id: string;
+    playerId: string;
+    speaker: string;
+    portraitUrl: string | null;
+    text: string;
+    timestamp: number;
 }
 
 export interface PlayerRollPrompt extends PlayerRollRequest {
@@ -109,7 +131,9 @@ export interface ArenaBackground {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[] }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[]; tableChat?: TableChatMessage[]; presence?: PlayerPresence[] }
+    | ({ type: 'table_chat' } & TableChatMessage)
+    | ({ type: 'presence' } & PlayerPresence)
     | { type: 'checkpoints'; checkpoints: TurnCheckpointSummary[] }
     | {
         type: 'restored';

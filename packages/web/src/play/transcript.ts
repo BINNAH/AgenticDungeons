@@ -9,9 +9,11 @@
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
 import type { CombatEvent, PlayerSpeech, ServerMessage, TranscriptEntry } from '../lib/types';
+import type { TableChatMessage } from '../lib/table-chat-types';
 import { isDiceAppearance, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 export type Item =
+    | ({ kind: 'table_chat'; key: string } & TableChatMessage)
     | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech; messageIndex?: number }
     | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number }
     | {

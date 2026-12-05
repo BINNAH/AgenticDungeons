@@ -38,6 +38,22 @@ export function MarkdownText({ text, className, highlight }: { text: string; cla
     );
 }
 
+/** Human conversation has no narration or game-turn controls. */
+export const TableChatLine = memo(function TableChatLine({ item }: { item: Extract<Item, { kind: 'table_chat' }> }) {
+    return (
+        <aside className="table-chat flex items-start gap-2 rounded-xl border border-line/60 bg-surface/40 px-3 py-2 text-dim">
+            <Avatar name={item.speaker} url={item.portraitUrl} size="sm" />
+            <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
+                    <span className="font-medium text-ink/80">{item.speaker}</span>
+                    <span>Table chat · DM didn’t hear this</span>
+                </div>
+                <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed">{item.text}</p>
+            </div>
+        </aside>
+    );
+});
+
 // ── Checkpoint Action Icons ──────────────────────────────────────────
 
 function IconUndo({ size = 13 }: { size?: number }) {
