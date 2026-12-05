@@ -23,7 +23,7 @@ export interface PlayerPreface {
  */
 export class TurnNarration {
     private run: Run | null = null;
-    constructor(private readonly narration: Narration, private readonly onReady?: () => void) {}
+    constructor(private readonly narration: Narration, private readonly onReady?: (playerKeys: readonly string[]) => void) {}
 
     get turnId(): string | null { return this.run?.id ?? null; }
     get pending(): boolean { return !!this.run?.pending || !!this.run?.dm.length; }
@@ -49,7 +49,7 @@ export class TurnNarration {
                 }
             }
             run.dm = [];
-            this.onReady?.();
+            this.onReady?.(prefixes.map(prefix => prefix.key));
         };
         run.finishPrefix = finish;
         const timeout = () => { finish(); request.abort(); };
@@ -80,7 +80,10 @@ export class TurnNarration {
     /** Queue a post-DM follow-up voice (e.g. proactive AI ally chime-in) right after `afterDmClips` DM clips finish. */
     append(id: string, afterDmClips: number, suffix: PlayerPreface): void {
         const run = this.run;
-        if (!run || run.id !== id || run.request.signal.aborted) return;
+        if (!run || run.id !== id || run.request.signal.aborted) {
+            this.onReady?.([suffix.key]);
+            return;
+        }
         if (run.pending) {
             run.suffix = { afterDmClips, read: suffix };
             return;
@@ -93,7 +96,7 @@ export class TurnNarration {
         void Promise.resolve().then(() => suffix.read(clip => {
             if (run.request.signal.aborted || this.run !== run) return;
             this.narration.push(run.ticket, run.offset + afterDmClips + index++, clip.url, suffix.key, clip.speed, clip);
-        }, run.request.signal)).catch(() => {});
+        }, run.request.signal)).catch(() => {}).finally(() => this.onReady?.([suffix.key]));
     }
 
     accept(id: string, clip: DmClip): void {

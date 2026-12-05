@@ -75,6 +75,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
 }) {
     const items = usePlay(s => s.items);
     const dmReveal = usePlay(s => s.dmReveal);
+    const allyReveal = usePlay(s => s.allyReveal);
     const tableChat = usePlay(s => s.tableChat);
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
@@ -118,12 +119,12 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
     // Everything after the first still-animating combat card waits for it.
     const holdAt = holdIndex(items, queue);
     const revealedGame = useMemo(() => {
-        const slice = revealDmItems(holdAt === -1 ? items : items.slice(0, holdAt + 1), dmReveal, queue);
+        const slice = revealDmItems(holdAt === -1 ? items : items.slice(0, holdAt + 1), dmReveal, queue, allyReveal);
         if (dmThinking !== 'hidden') return slice;
         // Thinking-only DM segments (e.g. before a tool call or before visible reply text arrives)
         // are omitted when thinking is hidden so they don't leave empty rows in the transcript.
         return slice.filter(item => item.kind !== 'dm' || splitThink(item.text).text.trim().length > 0);
-    }, [items, holdAt, dmThinking, dmReveal, queue]);
+    }, [items, holdAt, dmThinking, dmReveal, queue, allyReveal]);
     const revealed = useMemo(() => withTableChat(revealedGame, tableChat), [revealedGame, tableChat]);
     const rows = useMemo(() => groupStoryTiles(revealed), [revealed]);
     const encounterByTool = useMemo(

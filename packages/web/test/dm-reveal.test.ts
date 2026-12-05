@@ -1,7 +1,8 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { NarrationClip, ServerMessage } from '../src/lib/types';
+import type { StoryRow } from '../src/play/story-tiles';
 
 const mocks = vi.hoisted(() => ({
     receive: (_message: ServerMessage) => {},
@@ -14,6 +15,9 @@ vi.mock('../src/lib/socket', () => ({ socket: {
     subscribe: (listener: (message: ServerMessage) => void) => { mocks.receive = listener; },
 } }));
 vi.mock('../src/lib/api', () => ({ api: { session: mocks.session, campaign: mocks.campaign, narratePlayer: mocks.narratePlayer } }));
+vi.mock('react-virtuoso', () => ({ Virtuoso: ({ data, itemContent }: {
+    data: StoryRow[]; itemContent: (index: number, item: StoryRow) => ReactNode;
+}) => createElement('div', null, data.map((item, index) => createElement('div', { key: item.key }, itemContent(index, item)))) }));
 vi.mock('../src/store/app', () => ({
     useApp: (select: (state: { status: { tts: { enabled: boolean } }; toast: () => void }) => unknown) =>
         select({ status: { tts: { enabled: true } }, toast: () => {} }),
@@ -49,6 +53,7 @@ import { usePlay, setDictationActive } from '../src/store/play';
 import { useSettings } from '../src/store/settings';
 import { revealDmItems } from '../src/play/dm-reveal';
 import { DmMessage } from '../src/play/items';
+import { Transcript } from '../src/play/ChatView';
 import { NarrationControl } from '../src/play/NarrationControl';
 import { InitiativeReady, PlayerRoll } from '../src/play/PlayerRoll';
 import { BattlePanel, useBattlePresentation } from '../src/play/BattlePanel';
@@ -64,7 +69,7 @@ beforeEach(async () => {
     useSettings.setState({ voice: true, playerVoice: false, dmThinking: 'hidden', dice: 'off', sfx: false });
     await usePlay.getState().open('session');
 });
-afterEach(() => { usePlay.getState().close(); setDictationActive(false); });
+afterEach(() => { usePlay.getState().close(); setDictationActive(false); vi.useRealTimers(); });
 
 const story = 'The **old gate** leads to [safety](/map). A candle flickers.\n\n**Maren** *(whispers)*: "Come closer. Stay here."\n**Maren** *(shouts)*: "Run!"\n\nThe door slams shut.';
 function start(text = story, turnId = 'turn', narration = true) {
@@ -601,4 +606,157 @@ it('reveals the old response if an ally voice replaces its narration', () => {
     mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'bram' }, autoPlay: true });
     expect(usePlay.getState().dmReveal).toBeNull();
     expect(html()).toContain('The room is quiet.');
+});
+
+function playerHtml() {
+    return renderToStaticMarkup(createElement(Transcript, { onOpenEncounter: () => {} }));
+}
+
+function allyReply(withDm: boolean) {
+    mocks.receive({ type: 'player_message', messageId: 'human', playerId: 'alice', speaker: 'Aria',
+        text: 'Mira, you do the talking!', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'human', characterId: 'aria' } });
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:mira', speaker: 'Mira',
+        text: 'I will handle it.', portraitUrl: null, timestamp: 2 });
+    // The text must not flash into view before the separate speech event arrives.
+    expect(playerHtml()).toContain('you do the talking');
+    expect(playerHtml()).not.toContain('I will handle it');
+    mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'mira' }, autoPlay: !withDm });
+    if (withDm) {
+        mocks.receive({ type: 'dm_start', turnId: 'ally', narration: true });
+        mocks.receive({ type: 'text_delta', delta: 'The guard nods.' });
+        clip(0, 'The guard nods.', undefined, 0, 'ally');
+        mocks.receive({ type: 'tts_done', turnId: 'ally' });
+    }
+}
+
+const settleSpeech = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+function enablePlayerSpeech() {
+    useSettings.setState({ playerVoice: true, hearSelf: true });
+    mocks.narratePlayer.mockImplementation(async (_campaign, speechId: string, emit: (clip: NarrationClip) => void) => {
+        emit({ index: 0, text: speechId === 'human' ? 'Mira, you do the talking!' : 'I will handle it.', url: speechId });
+    });
+}
+
+it.each([true, false])('hides an ally reply until its audio starts, with DM handoff %s', async withDm => {
+    enablePlayerSpeech();
+    allyReply(withDm);
+    await settleSpeech();
+    expect(mocks.clips.map(clip => clip.url)).toEqual(['human']);
+    mocks.clips[0].start();
+    expect(playerHtml()).not.toContain('I will handle it');
+    expect(renderToStaticMarkup(createElement(NarrationControl))).toContain('Skip narration and show all');
+    mocks.clips[0].finish();
+    expect(mocks.clips.map(clip => clip.url)).toEqual(['human', 'ally']);
+    expect(playerHtml()).not.toContain('I will handle it'); // Buffering is not playback.
+    mocks.clips[1].start();
+    expect(playerHtml()).toContain('I will handle it');
+    mocks.clips[1].finish();
+    expect(playerHtml()).toContain('I will handle it');
+    if (withDm) {
+        expect(html()).not.toContain('The guard nods');
+        mocks.clips[2].start();
+        expect(html()).toContain('The guard nods');
+    }
+});
+
+it('paces the ally independently of muted DM narration', async () => {
+    enablePlayerSpeech();
+    useSettings.setState({ voice: false });
+    allyReply(true);
+    await settleSpeech();
+    expect(playerHtml()).not.toContain('I will handle it');
+    mocks.clips[0].start(); mocks.clips[0].finish(); mocks.clips[1].start();
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it.each(['skip', 'mute', 'dictation', 'error', 'reconnect'] as const)('reveals a waiting ally on %s', async action => {
+    enablePlayerSpeech();
+    allyReply(false);
+    await settleSpeech();
+    if (action === 'skip') usePlay.getState().stopNarration();
+    else if (action === 'mute') useSettings.setState({ playerVoice: false });
+    else if (action === 'dictation') setDictationActive(true);
+    else if (action === 'error') mocks.receive({ type: 'dm_error', error: 'Interrupted' });
+    else mocks.receive({ type: 'table', sessionId: 'session', campaignId: 'camp', players: [], busy: true,
+        gameState: { combat: null, enemies: [] }, scene: null });
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it.each(['synthesis', 'playback'] as const)('reveals failed ally speech after the human finishes on %s failure', async failure => {
+    enablePlayerSpeech();
+    if (failure === 'synthesis') mocks.narratePlayer.mockImplementation(async (_campaign, id: string, emit: (clip: NarrationClip) => void) => {
+        if (id === 'ally') throw new Error('Voice unavailable');
+        emit({ index: 0, text: 'Mira, you do the talking!', url: id });
+    });
+    allyReply(false);
+    await settleSpeech();
+    mocks.clips[0].start();
+    expect(playerHtml()).not.toContain('I will handle it');
+    mocks.clips[0].finish();
+    if (failure === 'playback') {
+        expect(playerHtml()).not.toContain('I will handle it');
+        mocks.clips[1].finish(); // Failed playback without onPlaying.
+    }
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it('releases a hidden ally if the preceding character synthesis times out', async () => {
+    vi.useFakeTimers();
+    enablePlayerSpeech();
+    mocks.narratePlayer.mockImplementation(() => new Promise<void>(() => {}));
+    allyReply(false);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(playerHtml()).not.toContain('I will handle it');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it.each(['muted', 'disabled', 'dictation'] as const)('shows ally messages immediately when speech is %s', mode => {
+    enablePlayerSpeech();
+    if (mode === 'muted') useSettings.setState({ playerVoice: false });
+    else if (mode === 'disabled') usePlay.setState({ ttsEnabled: false });
+    else setDictationActive(true);
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:mira', speaker: 'Mira',
+        text: 'I will handle it.', portraitUrl: null, timestamp: 2 });
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it('keeps saved ally dialogue readable when opening history', async () => {
+    enablePlayerSpeech();
+    usePlay.getState().close();
+    mocks.session.mockResolvedValue({ session: { campaign_id: 'camp', title: 'Voices' }, busy: false, transcript: [
+        { kind: 'player', speaker: 'Mira', text: 'I will handle it.', timestamp: 2, speech: { id: 'ally', characterId: 'mira' } },
+    ] });
+    await usePlay.getState().open('session');
+    expect(playerHtml()).toContain('I will handle it');
+    expect(mocks.narratePlayer).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('holds a post-DM ally reply behind the DM, with voice failure %s', async failed => {
+    enablePlayerSpeech();
+    if (failed) mocks.narratePlayer.mockRejectedValue(new Error('Voice unavailable'));
+    start('The guard nods.'); clip(0, 'The guard nods.'); mocks.clips[0].start();
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:mira', speaker: 'Mira',
+        text: 'I will handle it.', portraitUrl: null, timestamp: 2 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'mira' }, autoPlay: true, afterTurnId: 'turn', afterClips: 1 });
+    await settleSpeech();
+    expect(playerHtml()).not.toContain('I will handle it');
+    mocks.clips[0].finish();
+    if (!failed) {
+        expect(playerHtml()).not.toContain('I will handle it');
+        mocks.clips[1].start();
+    }
+    expect(playerHtml()).toContain('I will handle it');
+});
+
+it('does not leave a late ally reply hidden after its audio turn was skipped', () => {
+    enablePlayerSpeech();
+    start('The guard nods.'); clip(0, 'The guard nods.'); mocks.clips[0].start();
+    usePlay.getState().stopNarration();
+    mocks.receive({ type: 'player_message', messageId: 'ally', playerId: 'ally:mira', speaker: 'Mira',
+        text: 'I will handle it.', portraitUrl: null, timestamp: 2 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'ally', characterId: 'mira' }, autoPlay: true, afterTurnId: 'turn', afterClips: 1 });
+    expect(playerHtml()).toContain('I will handle it');
+    expect(mocks.narratePlayer).not.toHaveBeenCalled();
 });

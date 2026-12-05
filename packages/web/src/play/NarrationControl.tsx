@@ -3,7 +3,7 @@ import { usePlay } from '../store/play';
 
 /** Compact skip action beside Send, available while narration holds back text. */
 export function NarrationControl() {
-    const revealing = usePlay(s => !!s.dmReveal);
+    const revealing = usePlay(s => !!s.dmReveal || s.allyReveal.length > 0);
     const stop = usePlay(s => s.stopNarration);
     if (!revealing) return null;
     return (

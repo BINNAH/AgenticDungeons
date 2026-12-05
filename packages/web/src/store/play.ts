@@ -25,7 +25,7 @@ import { enqueueAnimation, resetAnimations, useAnimations } from './animation';
 import { useSettings } from './settings';
 import type { PlayerPresence, PresenceState, TableChatMessage } from '../lib/table-chat-types';
 import { chatDraft } from '../play/table-chat';
-import type { DmReveal } from '../play/dm-reveal';
+import type { AllyReveal, DmReveal } from '../play/dm-reveal';
 
 /** Playback controls and the passage currently being read aloud. */
 export const useNarration = create<NarrationState>(() => ({ key: null, playing: false, speech: null }));
@@ -34,6 +34,28 @@ export const browserPlayer = createBrowserPlayer();
 let dictationActive = false;
 let synthesisDone = false;
 const synthesizedTools = new Set<string>();
+function updateAllyReveal(synthesized: readonly string[] = []): void {
+    const { allyReveal, items } = usePlay.getState();
+    if (!allyReveal.length) return;
+    const { key, speech } = narration.state;
+    const through = speech ? items.findIndex(item => item.key === key) : -1;
+    const next = allyReveal
+        .map(ally => !ally.synthesized && synthesized.includes(ally.key) ? { ...ally, synthesized: true } : ally)
+        .filter(ally => {
+            const at = items.findIndex(item => item.key === ally.key);
+            if (at < 0 || at <= through) return false;
+            // Failed/empty speech becomes readable once earlier audio has finished.
+            // A queued or buffering clip still counts; only onPlaying reveals it.
+            return !ally.synthesized || narration.hasPending(queuedKey => {
+                const index = items.findIndex(item => item.key === queuedKey);
+                return index < 0 || index <= at;
+            });
+        });
+    if (next.length !== allyReveal.length || next.some((ally, index) => ally !== allyReveal[index])) {
+        usePlay.setState({ allyReveal: next });
+    }
+}
+
 function updateDmReveal(): void {
     const { dmReveal, items } = usePlay.getState();
     if (!dmReveal) return;
@@ -71,6 +93,7 @@ const narration = new Narration({
     player: browserPlayer,
     onChange: state => {
         useNarration.setState(state);
+        updateAllyReveal();
         updateDmReveal();
     },
     // Keep the result narration quiet through both the roll and its collapse into chat.
@@ -81,12 +104,15 @@ const narration = new Narration({
             || isHeldBack(usePlay.getState().items, useAnimations.getState().queue, key);
     },
 });
-const liveNarration = new TurnNarration(narration, updateDmReveal);
+const liveNarration = new TurnNarration(narration, playerKeys => {
+    updateAllyReveal(playerKeys);
+    updateDmReveal();
+});
 
 /** Dictation never changes the saved voice preference. */
 export function setDictationActive(active: boolean): void {
     dictationActive = active;
-    if (active) usePlay.setState({ dmReveal: null });
+    if (active) usePlay.setState({ dmReveal: null, allyReveal: [] });
     narration.setSuppressed(active);
 }
 
@@ -100,6 +126,7 @@ useSettings.subscribe((s, prev) => {
     const latestPlayer = [...usePlay.getState().items].reverse().find(item => item.kind === 'player');
     const ownTurn = latestPlayer?.kind === 'player' && latestPlayer.playerId === socket.playerId;
     if ((prev.playerVoice && !s.playerVoice) || (prev.hearSelf && !s.hearSelf && ownTurn)) {
+        usePlay.setState({ allyReveal: [] });
         liveNarration.cancelPlayer();
         narration.discard(isPlayer);
     }
@@ -145,6 +172,8 @@ interface PlayState {
     dmActive: boolean;
     /** Latest audible chunk of the live response; null shows all text. */
     dmReveal: DmReveal | null;
+    /** AI ally messages not yet reached by their live character voice. */
+    allyReveal: AllyReveal[];
     seated: boolean;
     gameState: GameState | null;
     scene: SceneView | null;
@@ -200,6 +229,7 @@ const empty = {
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
     dmReveal: null as DmReveal | null,
+    allyReveal: [] as AllyReveal[],
     tableChat: [] as TableChatMessage[], presence: [] as PlayerPresence[],
     gameState: null, scene: null, startLocation: null as StartLocation | null,
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
@@ -307,7 +337,7 @@ export const usePlay = create<PlayState>((set, get) => {
 
     async function resync(): Promise<void> {
         const id = get().sessionId;
-        set({ dmReveal: null });
+        set({ dmReveal: null, allyReveal: [] });
         resyncAfterTurn = false;
         dropHeld();
         resetAnimations();
@@ -365,7 +395,7 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'table': {
                 if (msg.sessionId !== state.sessionId) return;
                 pendingSpeech.clear();
-                set({ dmReveal: null });
+                set({ dmReveal: null, allyReveal: [] });
                 clearPresence();
                 for (const p of msg.presence ?? []) receivePresence(p);
                 tablesSeen++;
@@ -406,7 +436,7 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'restored': {
                 pendingSpeech.clear();
                 resyncAfterTurn = false;
-                set({ dmReveal: null });
+                set({ dmReveal: null, allyReveal: [] });
                 narration.stop();
                 liveTurnId = null;
                 liveNarration.reset();
@@ -487,7 +517,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'dm_error':
                 pendingSpeech.clear();
-                set({ dmActive: false, dmReveal: null, initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
+                set({ dmActive: false, dmReveal: null, allyReveal: [], initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
                 return;
@@ -548,7 +578,14 @@ export const usePlay = create<PlayState>((set, get) => {
                 }
                 return;
             }
-            case 'player_message':
+            case 'player_message': {
+                const hideAlly = msg.messageId && msg.playerId.startsWith('ally:')
+                    && state.campaignId && state.ttsEnabled && useSettings.getState().playerVoice && !dictationActive;
+                set({ items: applyLive(state.items, msg), allyReveal: hideAlly
+                    ? [...state.allyReveal, { key: msg.messageId!, synthesized: false }]
+                    : state.allyReveal });
+                return;
+            }
             case 'text_delta':
             case 'thinking_delta':
                 set({ items: applyLive(state.items, msg) });
@@ -690,7 +727,7 @@ export const usePlay = create<PlayState>((set, get) => {
         narrate(key, text) {
             const campaignId = get().campaignId;
             if (!campaignId) return;
-            set({ dmReveal: null });
+            set({ dmReveal: null, allyReveal: [] });
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
             api.narrate(campaignId, text, clip => narration.push(ticket, clip.index, clip.url, key, clip.speed, clip), request.signal)
@@ -701,7 +738,7 @@ export const usePlay = create<PlayState>((set, get) => {
         narratePlayer(key, speech) {
             const campaignId = get().campaignId;
             if (!campaignId) return;
-            set({ dmReveal: null });
+            set({ dmReveal: null, allyReveal: [] });
             browserPlayer.unlock();
             const request = new AbortController();
             const ticket = narration.start({ key, onCancel: () => request.abort() });
@@ -711,7 +748,7 @@ export const usePlay = create<PlayState>((set, get) => {
         },
 
         stopNarration() {
-            set({ dmReveal: null });
+            set({ dmReveal: null, allyReveal: [] });
             narration.stop();
         },
 
