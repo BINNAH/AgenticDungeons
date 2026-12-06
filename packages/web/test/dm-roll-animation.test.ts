@@ -204,3 +204,31 @@ it('keeps historical DM rolls settled when the transcript is reloaded', async ()
     expect(skipButton()).toBeNull();
     expect(container.textContent).toContain('Natural 1');
 });
+
+it('replays a settled roll card on demand without firing live callbacks or server calls', async () => {
+    const onDone = vi.fn();
+    const roll = { who: 'Poop Man', label: 'Persuasion Check', values: [3], kept: 0, modifier: 0, total: 3, target: 'DC 17', success: false, outcome: 'Failure' };
+    await act(async () => {
+        root.render(createElement(RollCardResult, { roll, onDone }));
+        await vi.dynamicImportSettled();
+    });
+    const replayButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Replay dice roll"]');
+    expect(replayButton()).not.toBeNull();
+    mocks.renderer.mockClear();
+
+    await act(async () => {
+        replayButton()!.click();
+        await vi.dynamicImportSettled();
+    });
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+    const options = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
+    expect(options.values).toEqual([3]);
+    expect(skipButton()).not.toBeNull();
+    expect(replayButton()).toBeNull();
+
+    await act(async () => { options.onLanded(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1250); });
+    expect(replayButton()).not.toBeNull();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+});

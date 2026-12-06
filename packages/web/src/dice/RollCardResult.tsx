@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_DICE_APPEARANCE } from '@agentic-dungeons/engine/dice-appearance';
-import { playDiceImpact } from '../audio/sfx';
+import { playDiceImpact, unlockSfx } from '../audio/sfx';
+import { IconRefresh } from '../components/icons';
 import { useSettings } from '../store/settings';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import { RollTable } from './RollTable';
@@ -26,20 +27,29 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const render3D = canRenderDice(roll.values, roll.sides);
     const natural = roll.values[roll.kept];
     const key = diceSnapshotKey(roll);
-    const preparing = useAiRollPreparation(roll.who, animate && mode !== 'off' && !reducedDiceMotion(), key);
+    const [activeKey, setActiveKey] = useState(key);
+    const [replay, setReplay] = useState(0);
+    const [toss, setToss] = useState(automaticThrow);
+    if (activeKey !== key) {
+        setActiveKey(key);
+        setReplay(0);
+    }
+    const replaying = replay > 0;
+    const activeAnimate = animate || replaying;
+    const canReplay = render3D && mode !== 'off' && !reducedDiceMotion();
+    const preparing = useAiRollPreparation(roll.who, animate && !replaying && mode !== 'off' && !reducedDiceMotion(), key);
     const canvas = useRef<HTMLDivElement>(null);
     const latest = useRef({ roll, onDone });
     latest.current = { roll, onDone };
     const skip = useRef(() => {});
-    const [phase, setPhase] = useState<Phase>(animate ? 'rolling' : 'outcome');
-    const [image, setImage] = useState(() => !animate && render3D ? diceSnapshot(roll) : undefined);
+    const [phase, setPhase] = useState<Phase>(activeAnimate ? 'rolling' : 'outcome');
+    const [image, setImage] = useState(() => !activeAnimate && render3D ? diceSnapshot(roll) : undefined);
     const [fallback, setFallback] = useState(!render3D);
-    const [toss] = useState(automaticThrow);
 
     useEffect(() => {
         if (preparing) return;
         const currentRoll = latest.current.roll;
-        const moving = animate && mode !== 'off' && !reducedDiceMotion();
+        const moving = activeAnimate && mode !== 'off' && !reducedDiceMotion();
         const cached = render3D && !moving ? diceSnapshot(currentRoll) : undefined;
         setImage(cached || undefined);
         setFallback(!render3D);
@@ -49,7 +59,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
         const timers: ReturnType<typeof setTimeout>[] = [];
         const later = (fn: () => void, ms: number) => timers.push(setTimeout(() => { if (!disposed) fn(); }, ms));
         const complete = () => {
-            if (disposed || completed || !animate) return;
+            if (disposed || completed || !animate || replaying) return;
             completed = true;
             latest.current.onDone?.();
         };
@@ -112,7 +122,14 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             media?.removeEventListener('change', motionChanged);
             renderer?.dispose();
         };
-    }, [key, animate, mode, render3D, preparing, toss]);
+    }, [key, animate, replay, replaying, activeAnimate, mode, render3D, preparing, toss]);
+
+    const startReplay = () => {
+        if (!canReplay || phase !== 'outcome') return;
+        unlockSfx();
+        setToss(automaticThrow());
+        setReplay(count => count + 1);
+    };
 
     const revealed = !preparing && phase !== 'rolling';
     const droppedSome = keptIndices.length < roll.values.length;
@@ -124,15 +141,18 @@ export function RollCardResult({ roll, animate = false, onDone }: {
         <header className="dice-tray-heading">
             <RollContext name={roll.who} label={roll.label} reason={roll.reason}
                 eyebrow={roll.rollMode && `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}`} />
-            {animate && phase !== 'outcome' && <button type="button" disabled={preparing} onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
+            {activeAnimate && phase !== 'outcome'
+                ? <button type="button" disabled={preparing} onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>
+                : canReplay && phase === 'outcome' && <button type="button" className="dice-roll-card-replay" onClick={startReplay}
+                    aria-label="Replay dice roll" title="Replay roll"><IconRefresh size={12} /> Replay</button>}
         </header>
         <RollTable roll={roll} phase={preparing ? 'rolling' : phase} compact
             stageClassName="dice-roll-card-table" stageProps={{ role: 'img', 'aria-label': tableLabel }}>
-            {render3D && <div className="dice-tray-canvas" ref={canvas} />}
+            {render3D && <div className="dice-tray-canvas" key={replay} ref={canvas} />}
             {!preparing && image && <img className="dice-roll-card-snapshot" src={image} alt="" />}
             {!revealed && <span className="dice-tray-rolling">{preparing ? 'Preparing to roll' : 'Rolling'} {diceNotation(roll)}…</span>}
-            {revealed && !image && (fallback || !animate) && <DiceFallback roll={roll} />}
-            <DiceLandingEffects value={natural} landed={animate && revealed} count={keptIndices.length}
+            {revealed && !image && (fallback || !activeAnimate) && <DiceFallback roll={roll} />}
+            <DiceLandingEffects value={natural} landed={activeAnimate && revealed} count={keptIndices.length}
                 sides={roll.sides?.[roll.kept]} duration={mode === 'quick' ? 600 : 1100} compact />
         </RollTable>
     </section>;

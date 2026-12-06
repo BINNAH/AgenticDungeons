@@ -65,7 +65,9 @@ it('keeps the chat card and authoritative result after the floating roll is dism
     expect(html).toContain('Natural 20');
     expect(html).toContain('role="meter"');
     expect(html).not.toContain('dice-tray-math');
-    expect(html).not.toContain('<button');
+    expect(html).toContain('aria-label="Replay dice roll"');
+    expect(html).not.toContain('Skip');
+    expect(html).not.toContain('Continue');
     expect(html).not.toContain('<canvas');
 });
 
