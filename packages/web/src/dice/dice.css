@@ -4,6 +4,11 @@
 .dice-tray-heading p { margin: 3px 0 0; font-size: 13px; color: #99a5b4; }
 .dice-tray-heading > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .dice-roll-reason, .dice-tray-heading p.dice-roll-reason { display: block; margin-top: 5px; color: #d5d3cb; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.dice-roll-context { flex: 1; min-width: 0; }
+.dice-roll-context-body { display: flex; align-items: flex-start; gap: 12px; margin-top: 8px; }
+.dice-roll-portrait { flex-shrink: 0; width: clamp(56px, 16vw, 72px); aspect-ratio: 1; object-fit: cover; border: 1px solid var(--tray-rail, #b8935555); border-radius: 10px; background: #0003; }
+.dice-roll-context-description { flex: 1; min-width: 0; }
+.dice-tray-heading .dice-roll-context-description > .dice-roll-reason { margin-top: 0; }
 .dice-tray-heading strong { color: #e9e8e3; font-weight: 600; }
 .dice-tray-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-height: 36px; padding: 4px 8px; border-radius: 8px; font-size: 11px; line-height: 1; color: #a8b0be; }
 .dice-tray-chevron { display: block; flex-shrink: 0; }
@@ -84,7 +89,10 @@
 .dice-tray-session { position: relative; width: min(580px, calc(100% - 24px)); padding-bottom: 14px; }
 .dice-tray-session[hidden] { display: none; }
 .dice-tray-session.is-continuation { animation: none; }
-.dice-tray-session .dice-tray-heading { align-items: flex-start; padding: 16px 50px 0 18px; }
+.dice-tray-session .dice-tray-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 16px 18px 0; }
+.dice-tray-session .dice-roll-context { display: contents; }
+.dice-tray-session .dice-roll-context-body { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+.dice-tray-session .dice-tray-controls { grid-column: 2; grid-row: 1; margin-right: 32px; }
 .dice-tray-session .dice-tray-heading > div:first-child { min-width: 0; }
 .dice-tray-session .dice-tray-heading p { overflow-wrap: anywhere; }
 .dice-tray-session .dice-tray-roll-btn { width: 90px; white-space: nowrap; }
@@ -107,7 +115,7 @@
 .dice-tray-session .dice-tray-fallback { inset: 0; border: 0; background: none; }
 .dice-tray-session .dice-tray-rolling { bottom: 10px; }
 @media (max-width: 480px) {
-    .dice-tray-session .dice-tray-heading { flex-wrap: wrap; padding-left: 14px; }
+    .dice-tray-session .dice-tray-heading { padding-inline: 14px; }
     .dice-tray-session .dice-tray-controls { gap: 0; }
     .dice-tray-session .dice-tray-heading button.dice-tray-roll-btn { width: 76px; padding-inline: 8px; }
     .dice-tray-session-body { gap: 12px; margin-inline: 14px; }

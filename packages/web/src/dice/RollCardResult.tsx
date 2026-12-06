@@ -4,6 +4,7 @@ import { playDiceImpact } from '../audio/sfx';
 import { useSettings } from '../store/settings';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import { DiceResult } from './DiceResult';
+import { RollContext } from './RollContext';
 import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
 import { diceNotation, type DiceRoll } from './rolls';
@@ -121,9 +122,8 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     return <section className={`dice-tray dice-roll-card${revealed && singleD20 && natural === 20 ? ' is-twenty' : ''}${revealed && singleD20 && natural === 1 ? ' is-one' : ''}`}
         style={diceAppearanceStyle(roll.appearance)} aria-label={`${roll.who} · ${roll.label}`}>
         <header className="dice-tray-heading">
-            <div>{roll.rollMode && <span className="dice-tray-eyebrow">{roll.rollMode}{roll.advantage && ` · ${roll.advantage}`}</span>}
-                <p><strong>{roll.who}</strong><span> · <span className="capitalize">{roll.label}</span></span></p>
-                {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
+            <RollContext name={roll.who} label={roll.label} reason={roll.reason}
+                eyebrow={roll.rollMode && `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}`} />
             {animate && phase !== 'outcome' && <button type="button" disabled={preparing} onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
         </header>
         <div className={`dice-roll-card-table${render3D ? ' is-3d' : ''}`} role="img" aria-label={tableLabel}>

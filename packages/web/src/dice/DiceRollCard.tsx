@@ -6,6 +6,7 @@ import { finishAnimation, useAnimations } from '../store/animation';
 import { isMyCharacterName, usePlay } from '../store/play';
 import { CheckTarget } from './CheckTarget';
 import { RollCardResult } from './RollCardResult';
+import { RollContext } from './RollContext';
 import type { DiceRoll } from './rolls';
 import { minimizeDice, minimizeRollPrompt, useDiceTray } from './presentation';
 import { diceAppearanceStyle } from './themes';
@@ -70,11 +71,8 @@ export function PendingRollCard({ prompt, appearance }: { prompt: PlayerRollProm
             style={diceAppearanceStyle(appearance)}
         >
             <header className="dice-tray-heading">
-                <div>
-                    <span className="dice-tray-eyebrow">{prompt.playerId ? 'Waiting for roll' : 'Player away'}</span>
-                    <p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
-                    {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}
-                </div>
+                <RollContext name={prompt.name} label={prompt.label} reason={prompt.reason}
+                    eyebrow={prompt.playerId ? 'Waiting for roll' : 'Player away'} />
             </header>
             {prompt.check && <CheckTarget {...prompt.check} />}
             <div className="dice-tray-prompt-footer" role="status">

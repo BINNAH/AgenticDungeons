@@ -3,6 +3,7 @@ import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconX } from '../components/icons';
 import { CheckTarget } from './CheckTarget';
 import { RollChance } from './RollChance';
+import { RollContext } from './RollContext';
 import type { DicePrompt } from './presentation';
 import { diceAppearanceStyle } from './themes';
 
@@ -30,9 +31,9 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
         className={`dice-tray${prompting ? ' dice-tray-prompt' : ''} is-mine dice-tray-session${continuation ? ' is-continuation' : ''}${minimized ? ' is-minimized' : ''} ${className}`}
         style={diceAppearanceStyle(appearance)} data-dice-color={appearance.color} data-dice-background={appearance.background}>
         <header className="dice-tray-heading">
-            <div><p><strong>{prompt.name}</strong><span> · <span className="capitalize">{prompt.label}</span></span></p>
-                {prompt.reason && <p className="dice-roll-reason">{prompt.reason}</p>}
-                <span className={simpleD20 && showStage ? 'sr-only' : 'dice-tray-formula'}>{prompt.dice}</span></div>
+            <RollContext name={prompt.name} label={prompt.label} reason={prompt.reason}>
+                <span className={simpleD20 && showStage ? 'sr-only' : 'dice-tray-formula'}>{prompt.dice}</span>
+            </RollContext>
             <div className="dice-tray-controls">
                 {action}
                 <button type="button" className="dice-tray-close" onClick={onMinimize}
