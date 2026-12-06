@@ -81,9 +81,10 @@ export class PortraitService {
 
         const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions' ? EXPRESSION_VARIANTS : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
 
-        // Pin down the full look once (while the LLM is still loaded), so every image is the same person.
-        // Fall back to the written description + race/class traits if the model fails, so portraits still paint.
-        if (!character.appearance_expanded && llm) {
+        // Pin down the full look once (while the LLM is still loaded), so every image in the set is the same character.
+        // Re-expand when generating a new base portrait so players can reroll the look; keep it stable for expressions.
+        // Fall back to the written description if the model fails, so portraits still paint.
+        if (llm && (mode !== 'expressions' || !character.appearance_expanded)) {
             emit({ type: 'portrait_progress', characterId, done: 0, total: variants.length, variant: 'main', status: 'Describing appearance…' });
             try {
                 const expanded = await expandAppearance(llm, character);

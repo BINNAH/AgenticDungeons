@@ -40,5 +40,5 @@ export function expressionForDirection(direction: string | undefined, available:
 }
 
 export function expressionEditPrompt(mood: string): string {
-    return `Edit the reference portrait. Keep exactly the same person, facial identity, hair, species, clothing, accessories, framing, camera, background, lighting, and art style. Change only the facial expression to: ${mood}. One portrait, no text, no collage.`;
+    return `Edit the reference portrait. Keep exactly the same character or creature, identity, species, fur or hair, markings, clothing, accessories, framing, camera, background, lighting, and art style. Change only the facial expression to: ${mood}. One portrait, no text, no collage.`;
 }

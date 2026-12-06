@@ -14,25 +14,29 @@ export { EXPRESSION_VARIANTS, MAIN_VARIANT, type PortraitVariantDef } from '../p
 
 const EXPAND_PROMPT = `You are a character appearance designer for a fantasy roleplaying game's portrait system.
 
-Expand the player's brief description into a COMPLETE visual specification an image generator can reuse across many portraits of the same person.
+Expand the player's description into a COMPLETE, concrete visual specification an image generator can reuse across many portraits of the same character or creature.
 
 RULES:
 - Output ONLY the description paragraph. No preamble, labels, or bullet points.
-- Cover, inventing sensible defaults where the player didn't say: age range, build, skin tone, hair (color, length, style), eyes, face shape and features, scars/markings/freckles/tattoos, anything distinctive.
-- Respect everything the player DID specify. Never contradict it.
+- The player's description is the highest authority. Preserve EVERY detail they specify — species, creature type, animal, construct, object, whimsical traits, clothing, gear, props, and art style — and NEVER override or humanize them.
+- Treat the character sheet's Race, Gender, and Class strictly as optional fallback defaults when the player's description does not conflict or already specify something else. If the player describes a different species, animal, monster, or non-humanoid (such as "a small dog", "a frog knight", or "a floating crystal orb"), commit fully to that form and ignore conflicting humanoid race or gender traits.
+- Fill in concrete visual details the player left unspecified, suited to whatever kind of being they described: size and build, skin/fur/feathers/scales/material and colors, markings or hair, eyes and facial features (snout, beak, ears, horns, etc. as fitting), plus fitting attire or subtle class-flavored accessories only when natural for that form (never force humanoid armor onto a creature unless the player asked for it).
 - Concrete visual language, not poetry. 2-3 dense sentences.
-- Do NOT describe clothing, gear, weapons, background, lighting, or camera.`;
+- Do NOT describe background, lighting, or camera framing.`;
 
 export async function expandAppearance(
     llm: LlmBinding,
     char: Pick<Character, 'appearance' | 'race' | 'class'> & { gender?: string | null },
 ): Promise<string> {
     const model = { ...llm.getModel(), reasoning: false };
-    const lines = [
-        char.gender ? `Gender: ${char.gender}` : '',
+    const sheet = [
         char.race ? `Race: ${char.race}` : '',
+        char.gender ? `Gender: ${char.gender}` : '',
         char.class ? `Class: ${char.class}` : '',
-        `Player's description: "${char.appearance ?? ''}"`,
+    ].filter(Boolean);
+    const lines = [
+        `Player's description (authoritative — follow this first): "${char.appearance ?? ''}"`,
+        sheet.length ? `Character sheet context (fallback only if it fits the player's description): ${sheet.join(', ')}` : '',
     ].filter(Boolean);
     const result = await completeWith(
         llm,
@@ -82,26 +86,29 @@ interface PortraitStyle { shot: string; background: string; lighting: string; st
 
 const STYLES: PortraitStyle[] = [
     {
-        shot: 'A detailed character portrait, chest up, facing slightly to the side with eyes toward the viewer',
+        shot: 'A detailed fantasy character portrait, framed cleanly on the subject, three-quarter view',
         background: 'dark atmospheric fantasy background with soft bokeh and faint magical particles',
         lighting: 'dramatic warm key light from the side, cool rim light',
         style: 'classic tabletop fantasy RPG character art, detailed digital painting, rich colors',
     },
     {
-        shot: 'A close-up character portrait, head and shoulders, looking directly at the viewer',
+        shot: 'A close-up fantasy character portrait, focused on the subject looking toward the viewer',
         background: 'very dark smoky background with a faint warm amber glow',
         lighting: 'chiaroscuro single warm light source, deep shadows',
         style: 'classical oil painting, visible brushstrokes, moody warm earth tones',
     },
     {
-        shot: 'A vibrant fantasy character portrait, waist up, confident three-quarter pose',
+        shot: 'A vibrant fantasy character portrait, expressive three-quarter view',
         background: 'swirling soft magical energy and painterly landscape hints',
         lighting: 'soft golden hour light with gentle glow',
         style: 'vibrant painterly fantasy book cover illustration, saturated colors',
     },
 ];
 
-const QUALITY = 'sharp focus on the face, correct anatomy, natural hands, no text, no watermark, clean composition';
+const QUALITY = 'sharp focus, clean composition, no text, no watermark';
+
+/** Skip the default painterly style when the player explicitly asked for another visual medium or style. */
+const CUSTOM_STYLE_RE = /\b(cartoon|anime|manga|chibi|pixel[- ]?art|cel[- ]?shad\w*|comic|watercolor|gouache|ink|sketch|line[- ]?art|charcoal|pastel|woodcut|etching|stained glass|claymation|low[- ]?poly|3d render|photorealistic|realistic photo|oil painting|acrylic|storybook|stylized)\b/i;
 
 export function pickStyle(): PortraitStyle {
     return STYLES[randomInt(0, STYLES.length)];
@@ -113,8 +120,11 @@ export function portraitPrompt(
     style: PortraitStyle,
 ): string {
     const parts = [style.shot];
-    if (char.appearance_expanded) {
-        parts.push(char.appearance_expanded);
+    const expanded = char.appearance_expanded?.trim();
+    const written = char.appearance?.trim();
+    const subject = expanded || written || '';
+    if (subject) {
+        parts.push(subject);
     } else {
         const gender = (char.gender ?? '').trim();
         const genderKey = gender.toLowerCase();
@@ -127,12 +137,13 @@ export function portraitPrompt(
         } else if (char.race) {
             parts.push(`${char.race} fantasy race`);
         }
-        if (char.appearance?.trim()) parts.push(char.appearance.trim());
+        const cls = (char.class ?? '').toLowerCase();
+        if (CLASS_GEAR[cls]) parts.push(`wearing ${CLASS_GEAR[cls]}`);
+        else if (char.class) parts.push(`${char.class} adventurer outfit`);
     }
-    const cls = (char.class ?? '').toLowerCase();
-    if (CLASS_GEAR[cls]) parts.push(`wearing ${CLASS_GEAR[cls]}`);
-    else if (char.class) parts.push(`${char.class} adventurer outfit`);
-    parts.push(style.background, style.lighting, variant.mood, style.style, QUALITY);
+    parts.push(style.background, style.lighting, variant.mood);
+    if (!CUSTOM_STYLE_RE.test(subject)) parts.push(style.style);
+    parts.push(QUALITY);
     return parts.join(', ');
 }
 

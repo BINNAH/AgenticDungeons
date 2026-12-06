@@ -8,7 +8,7 @@ import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { GameDB, startCampaignFromTemplate, type CampaignCharacter, type Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
-import { expandAppearance, matchExpression } from '../src/images/portraits';
+import { expandAppearance, MAIN_VARIANT, matchExpression, pickStyle, portraitPrompt } from '../src/images/portraits';
 import { PortraitService } from '../src/images/service';
 import { bindingFromSettings, completeWith, resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
@@ -736,6 +736,84 @@ describe('portrait appearance expansion', () => {
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('painting from written appearance'));
         } finally {
             warn.mockRestore();
+            db.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('makes player appearance authoritative over humanoid sheet defaults and avoids forced armor or hands', async () => {
+        const llm = scriptedLlm(() => ({ text: 'A small scruffy brown terrier dog with floppy ears, dark button eyes, and a worn leather collar.' }));
+        const expanded = await expandAppearance(llm.binding, {
+            gender: 'male',
+            race: 'Halfling',
+            class: 'Fighter',
+            appearance: 'A small dog',
+        });
+        expect(expanded).toContain('terrier dog');
+        expect(llm.calls[0].systemPrompt).toMatch(/highest authority/i);
+        expect(llm.calls[0].systemPrompt).toMatch(/non-humanoid/i);
+        const userText = llm.calls[0].messages.map(m => typeof m.content === 'string' ? m.content : '').join('\n');
+        expect(userText).toContain('Player\'s description (authoritative — follow this first): "A small dog"');
+        expect(userText).toContain('fallback only if it fits');
+
+        const prompt = portraitPrompt(
+            { gender: 'male', race: 'Halfling', class: 'Fighter', appearance: 'A small dog', appearance_expanded: expanded },
+            MAIN_VARIANT,
+            pickStyle(),
+        );
+        expect(prompt).toContain('terrier dog');
+        expect(prompt).not.toMatch(/plate armor|natural hands|chest up|head and shoulders|waist up|halfling/i);
+
+        // Explicit custom art styles are not overridden by the default painterly style.
+        const cartoonPrompt = portraitPrompt(
+            { gender: 'male', race: 'Halfling', class: 'Fighter', appearance: 'A small cartoon dog', appearance_expanded: null },
+            MAIN_VARIANT,
+            { shot: 'shot', background: 'bg', lighting: 'light', style: 'classical oil painting' },
+        );
+        expect(cartoonPrompt).toContain('A small cartoon dog');
+        expect(cartoonPrompt).not.toContain('classical oil painting');
+        expect(cartoonPrompt).not.toMatch(/plate armor|halfling/i);
+
+        // Empty appearance still falls back to sheet traits and class gear.
+        const fallbackPrompt = portraitPrompt(
+            { gender: 'female', race: 'Elf', class: 'Ranger', appearance: null, appearance_expanded: null },
+            MAIN_VARIANT,
+            pickStyle(),
+        );
+        expect(fallbackPrompt).toContain('female Elf');
+        expect(fallbackPrompt).toContain('pointed ears');
+        expect(fallbackPrompt).toContain('hooded green cloak');
+    });
+
+    it('re-expands appearance on new portraits while keeping it stable for expressions', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-portraits-'));
+        const sqlite = new Database(':memory:');
+        const db = new GameDB(sqlite);
+        try {
+            const store = new SessionStore(sqlite);
+            const char = db.createCharacter({ name: 'Biscuit', race: 'Halfling', class: 'Fighter', appearance: 'A small dog' });
+            db.updateCharacter(char.id, { appearance_expanded: 'Old humanoid description' });
+            const llm = scriptedLlm(() => ({ text: 'A small scruffy brown dog with bright eyes.' }));
+            const generate = vi.fn(async () => TINY_PNG);
+            const events: unknown[] = [];
+            const service = new PortraitService({
+                db, store, llm: llm.binding,
+                images: { name: 'fake', generate, release: async () => {} },
+                dir, size: 64,
+                emit: msg => events.push(msg),
+            });
+
+            service.start(char.id, 'preview');
+            await vi.waitFor(() => expect(events).toContainEqual({ type: 'portrait_done', characterId: char.id }));
+            expect(llm.calls).toHaveLength(1);
+            expect(db.getCharacter(char.id)?.appearance_expanded).toBe('A small scruffy brown dog with bright eyes.');
+
+            // Expressions reuse the pinned-down look without calling expansion again.
+            events.length = 0;
+            service.start(char.id, 'expressions');
+            await vi.waitFor(() => expect(events).toContainEqual({ type: 'portrait_done', characterId: char.id }));
+            expect(llm.calls).toHaveLength(1);
+        } finally {
             db.close();
             rmSync(dir, { recursive: true, force: true });
         }

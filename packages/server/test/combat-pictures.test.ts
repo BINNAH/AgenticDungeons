@@ -152,6 +152,24 @@ describe('combat artwork selection', () => {
         expect(finalPrompt).toContain('Dramatic fantasy battle illustration');
         expect(finalPrompt).toContain(brief);
     });
+
+    it('keeps unconventional non-humanoid hero appearances instead of wrapping them in humanoid sheet race', () => {
+        const dogSnapshot: CombatSnapshot = {
+            ...snapshot,
+            party: [{
+                ...snapshot.party[0],
+                name: 'Aria',
+                gender: 'male',
+                race: 'Halfling',
+                class: 'Fighter',
+                appearance: 'A small dog',
+                appearance_expanded: 'A small scruffy brown dog with floppy ears and a leather collar. Loyal and quick.',
+            }],
+        };
+        const prompt = combatPrompt(combatMoment(opening)!, dogSnapshot, dogSnapshot.state);
+        expect(prompt).toContain('A small scruffy brown dog with floppy ears and a leather collar.');
+        expect(prompt).not.toMatch(/halfling|male/i);
+    });
 });
 
 describe('CombatPictures', () => {

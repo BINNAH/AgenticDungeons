@@ -84,6 +84,28 @@ describe('scenePrompt', () => {
         // Aria is only injected once despite duplicate entries.
         expect(prompt.match(/copper braid, green eyes/g)).toHaveLength(1);
     });
+
+    it('uses unconventional character appearance without prepending conflicting humanoid race or gender', () => {
+        const dogSnapshot: ScenePictureSnapshot = {
+            ...snapshot,
+            party: [{
+                ...snapshot.party[0],
+                name: 'Biscuit',
+                gender: 'male',
+                race: 'Halfling',
+                class: 'Fighter',
+                appearance: 'A small dog',
+                appearance_expanded: 'A small scruffy terrier dog with floppy ears.',
+            }],
+        };
+        const prompt = scenePrompt({
+            caption: 'Biscuit Sniffs the Altar',
+            description: 'Biscuit investigates a mossy stone altar.',
+            characters: ['Biscuit'],
+        }, dogSnapshot);
+        expect(prompt).toContain('A small scruffy terrier dog with floppy ears.');
+        expect(prompt).not.toMatch(/Halfling|male/i);
+    });
 });
 
 describe('ScenePictures', () => {

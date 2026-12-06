@@ -64,8 +64,10 @@ export function scenePrompt(input: ScenePictureInput, snapshot: ScenePictureSnap
         const pc = snapshot.party.find(c => c.name.trim().toLowerCase() === needle);
         if (pc) {
             const gear = pc.inventory?.equipped;
+            const look = pc.appearance_expanded?.trim() || pc.appearance?.trim();
             cast.push([
-                pc.name, pc.gender, pc.race, pc.class, pc.appearance_expanded || pc.appearance,
+                pc.name,
+                ...(look ? [look] : [pc.gender, pc.race, pc.class]),
                 gear?.weapon && `carrying ${gear.weapon}`,
                 gear?.armor && `wearing ${gear.armor}`,
                 gear?.shield && 'carrying a shield',

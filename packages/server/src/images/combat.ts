@@ -43,7 +43,7 @@ RULES:
 - Show unmistakable visual conflict between the two opposing sides: place the party together on the left or foreground-left and the enemies across an open gap on the right or midground-right, facing and aiming weapons at EACH OTHER — never standing together in a friendly lineup, never looking at the camera.
 - Use a dynamic diagonal, three-quarter, or over-the-shoulder combat camera angle with clear separation between allies and foes.
 - Give every combatant active, tense battle posture: drawn raised weapons, braced shields, crouched or lunging stances, fierce or snarling expressions.
-- Keep each party member's distinct race, build, hair, armor, and weapons accurate so heroes look clearly different from one another, and keep monsters visibly monstrous and hostile (never robed or peaceful unless explicitly described that way).
+- Keep each party member's described species, creature form, build, features, attire, and weapons strictly faithful (including non-humanoid heroes like animals, monsters, or constructs — never turn them into humans), so combatants look clearly distinct from one another, and keep enemies visibly hostile (never robed or peaceful unless explicitly described that way).
 - Turn setting prose into pure visible environment (rock, moss, torchlight, shadows, props). Omit smells, backstory, mood narration, and literal stamped tracks unless central to the shot.
 - Stay strictly faithful to the depicted moment: on an opening standoff, show coiled pre-clash tension before any attacks land (everyone upright and poised, no defeated bodies); on a critical hit, show the mid-clash impact with the target staggering; on a finisher, show the decisive blow dropping the target.
 - No character names, game numbers, captions, or negative "do not" phrasing — describe only what IS visually in the frame.
@@ -110,24 +110,25 @@ function pluralizeNoun(noun: string): string {
 }
 
 function compactAppearance(pc: CampaignCharacter): string {
-    const raw = pc.appearance?.trim();
-    if (raw) return raw.slice(0, 140);
     const expanded = pc.appearance_expanded?.trim();
-    if (!expanded) return '';
-    const firstSentence = expanded.match(/^[^.!?]+[.!?]?/)?.[0]?.trim() ?? expanded;
-    return firstSentence.slice(0, 140);
+    if (expanded) {
+        const firstSentence = expanded.match(/^[^.!?]+[.!?]?/)?.[0]?.trim() ?? expanded;
+        return firstSentence.slice(0, 180);
+    }
+    const raw = pc.appearance?.trim();
+    return raw ? raw.slice(0, 180) : '';
 }
 
 function describePc(pc: CampaignCharacter): string {
-    const role = [pc.gender, pc.race, pc.class].filter(Boolean).join(' ').trim().toLowerCase() || 'adventurer';
     const look = compactAppearance(pc);
+    const role = [pc.gender, pc.race, pc.class].filter(Boolean).join(' ').trim().toLowerCase() || 'adventurer';
     const gear = pc.inventory?.equipped;
     const gearParts: string[] = [];
     if (gear?.armor) gearParts.push(`wearing ${gear.armor}`);
     if (gear?.weapon && gear?.shield) gearParts.push(`wielding ${gear.weapon} and a shield`);
     else if (gear?.weapon) gearParts.push(`wielding ${gear.weapon}`);
     else if (gear?.shield) gearParts.push('holding a shield');
-    const head = look ? `${articleFor(role)} (${look})` : articleFor(role);
+    const head = look || articleFor(role);
     return gearParts.length ? `${head}, ${gearParts.join(', ')}` : head;
 }
 
