@@ -70,8 +70,9 @@ describe('startup polling', () => {
 
     it('does not overlap slow requests and ignores a response after unmount', async () => {
         vi.useFakeTimers();
-        const response = Promise.withResolvers<Response>();
-        const fetch = vi.fn().mockReturnValue(response.promise);
+        let resolveResponse!: (response: Response) => void;
+        const response = new Promise<Response>(resolve => { resolveResponse = resolve; });
+        const fetch = vi.fn().mockReturnValue(response);
         vi.stubGlobal('fetch', fetch);
         const onStatus = vi.fn();
         const stop = watchStartup(onStatus, vi.fn());
@@ -81,7 +82,7 @@ describe('startup polling', () => {
         const signal = fetch.mock.calls[0][1].signal as AbortSignal;
         stop();
         expect(signal.aborted).toBe(true);
-        response.resolve(json(status(true)));
+        resolveResponse(json(status(true)));
         await vi.advanceTimersByTimeAsync(5000);
         expect(onStatus).not.toHaveBeenCalled();
         expect(fetch).toHaveBeenCalledTimes(1);

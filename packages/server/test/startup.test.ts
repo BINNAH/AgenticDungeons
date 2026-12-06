@@ -9,6 +9,12 @@ import { ModelStartup } from '../src/startup';
 
 const info = (id: string) => ({ id, label: id, model: `${id}-model` });
 
+function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+}
+
 describe('model startup readiness', () => {
     it('is immediately ready with no models to preload', () => {
         expect(new ModelStartup().snapshot()).toEqual({ ready: true, models: [] });
@@ -16,9 +22,9 @@ describe('model startup readiness', () => {
 
     it('waits for every model and its warm-up, reporting progress without mutating old snapshots', async () => {
         const startup = new ModelStartup();
-        const voice = Promise.withResolvers<void>();
-        const image = Promise.withResolvers<void>();
-        const warmup = Promise.withResolvers<void>();
+        const voice = deferred();
+        const image = deferred();
+        const warmup = deferred();
         const tasks = [
             startup.track(info('voice'), () => voice.promise, 'Check voice settings.'),
             startup.track(info('images'), async update => {
@@ -58,7 +64,7 @@ describe('model startup readiness', () => {
 
     it('serves live startup state over HTTP while models are still loading', async () => {
         const startup = new ModelStartup();
-        const loaded = Promise.withResolvers<void>();
+        const loaded = deferred();
         const task = startup.track(info('voice'), () => loaded.promise, 'Check voice settings.');
         const dataDir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-startup-'));
         const game = createGameServer({ dataDir, llm: null, startup: startup.snapshot });
