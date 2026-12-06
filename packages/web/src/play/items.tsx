@@ -9,7 +9,7 @@ import type { ActiveSpeech } from '../audio/narration';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop, IconSword } from '../components/icons';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { socket } from '../lib/socket';
@@ -21,13 +21,10 @@ import { useSettings, type DmThinkingMode } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
 import { portraitForCue, speakerPortrait } from './portrait-expressions';
-import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
-import { CombatArtwork } from './CombatArtwork';
 import { SceneArtwork } from './SceneArtwork';
 import { StoryTiles } from './StoryTiles';
-import { CombatOutcomeTiles } from './CombatOutcomeTiles';
-import { combatStoryTiles } from './combat-story-tiles';
+import { CombatChronicleCard, type CombatBattleAction } from './CombatOutcomeTiles';
 import { isStoryTile } from './story-tiles';
 import { splitThink, type Item } from './transcript';
 import { VoiceSettingsButton } from './VoiceEditor';
@@ -674,9 +671,7 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     );
 }
 
-export type CombatBattleAction =
-    | { kind: 'replay'; encounter: Encounter; onOpen: () => void }
-    | { kind: 'live'; onOpen: () => void };
+export type { CombatBattleAction };
 
 export const ToolCard = memo(function ToolCard({ item, battleAction, battleControlsId }: {
     item: Extract<Item, { kind: 'tool' }>;
@@ -693,37 +688,14 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
         return <SavingThrowCard item={item} holding={animating} />;
     }
     if (!item.isError && item.result !== null && item.events.some(e => e.type !== 'text')) {
-        const tiles = combatStoryTiles(item.events);
-        const actionLabel = battleAction?.kind === 'replay' ? 'Replay battle' : 'View battle';
-        const actionAriaLabel = battleAction?.kind === 'replay'
-            ? `Replay battle (${battleAction.encounter.outcome.reason === 'victory' ? 'victory' : 'defeat'})`
-            : 'View live battle';
         return (
-            <div>
-                <CombatArtwork toolCallId={item.key} animating={animating} opening />
-                {animating ? (
-                    <div className="flex items-center gap-3 py-2 text-xs text-dim">
-                        <span>Playing on the battlefield…</span>
-                        {battleAction?.kind === 'live' && (
-                            <button type="button" className="combat-replay-button" onClick={battleAction.onOpen}
-                                aria-controls={battleControlsId} aria-label={actionAriaLabel}>
-                                <IconSword size={13} /> {actionLabel}
-                            </button>
-                        )}
-                    </div>
-                ) : tiles.length > 0 && (
-                    <div>
-                        <CombatOutcomeTiles tiles={tiles} toolKey={item.key} />
-                        {battleAction && (
-                            <button type="button" className="combat-replay-button mt-2.5" onClick={battleAction.onOpen}
-                                aria-controls={battleControlsId} aria-label={actionAriaLabel}>
-                                <IconSword size={13} /> {actionLabel}
-                            </button>
-                        )}
-                    </div>
-                )}
-                <CombatArtwork toolCallId={item.key} animating={animating} opening={false} />
-            </div>
+            <CombatChronicleCard
+                events={item.events}
+                toolKey={item.key}
+                animating={animating}
+                battleAction={battleAction}
+                battleControlsId={battleControlsId}
+            />
         );
     }
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;

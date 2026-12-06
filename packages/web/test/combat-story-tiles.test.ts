@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import type { CombatEvent } from '../src/lib/types';
-import { combatStoryTiles } from '../src/play/combat-story-tiles';
+import { combatChronicle, combatStoryTiles } from '../src/play/combat-story-tiles';
 import { ToolCard } from '../src/play/items';
 import { usePlay } from '../src/store/play';
 import { useAnimations } from '../src/store/animation';
@@ -112,4 +112,101 @@ it('keeps fully summarized text actions static but retains additional consequenc
     expect(combatStoryTiles([{ type: 'text', content: dodge }])[0].details).toEqual([]);
     expect(combatStoryTiles([{ type: 'text', content: `${dodge} Aria is no longer poisoned.` }])[0].details).toHaveLength(1);
     expect(combatStoryTiles([{ type: 'text', content: 'Aria holds their action.' }])[0].details).toEqual([]);
+});
+
+it('builds a unified chronicle lifting start/end out of rows and merging ally battle cries onto their immediate strike', () => {
+    const events: CombatEvent[] = [
+        { type: 'combat_start', round: 1 },
+        { type: 'ally_speech', characterId: 'rk', name: 'RogueKid', text: 'Time to dance!' },
+        { type: 'attack', attacker: 'RogueKid', target: 'Goblin', roll: 10, modifier: 5, total: 15, ac: 15, hit: true },
+        { type: 'damage', attacker: 'RogueKid', target: 'Goblin', amount: 12, formula: '1d8+4', hp: 0, hp_max: 7, killed: true },
+        { type: 'combat_end', reason: 'victory', xp_total: 40, xp_each: 10 },
+    ];
+    const chronicle = combatChronicle(events);
+    expect(chronicle.headerLabel).toBe('Combat begins · Round 1');
+    expect(chronicle.rows).toHaveLength(1);
+    expect(chronicle.rows[0]).toMatchObject({
+        title: 'RogueKid → Goblin',
+        badge: 'Slain',
+        subtitle: '12 damage · 15 vs AC 15',
+        quote: 'Time to dance!',
+    });
+    expect(chronicle.ending).toMatchObject({
+        reason: 'victory',
+        title: 'Victory',
+        subtitle: '+10 XP each',
+    });
+    expect(chronicle.ending?.details).toHaveLength(1);
+});
+
+it('keeps ally speech standalone when followed by a different actor and tracks round numbers', () => {
+    const events: CombatEvent[] = [
+        { type: 'round', number: 2 },
+        { type: 'ally_speech', characterId: 'bram', name: 'Bram', text: 'Watch your left!' },
+        attack,
+        damage,
+    ];
+    const chronicle = combatChronicle(events);
+    expect(chronicle.headerLabel).toBe('Combat · Round 2');
+    expect(chronicle.rows).toHaveLength(2);
+    expect(chronicle.rows[0]).toMatchObject({ kind: 'speech', title: 'Bram', quote: 'Watch your left!' });
+    expect(chronicle.rows[1]).toMatchObject({ kind: 'action', title: 'Aria → Goblin 1', badge: 'Crit · Slain' });
+    expect(chronicle.rows[1].quote).toBeUndefined();
+});
+
+it('embeds opening artwork as the unified card banner without a duplicate header bar', () => {
+    usePlay.setState({
+        combatPictures: {
+            'skirmish-1': {
+                toolCallId: 'skirmish-1',
+                eventIndex: 0,
+                kind: 'opening',
+                caption: 'The encounter begins',
+                status: 'ready',
+                url: '/api/combat/opening.png',
+            },
+        },
+    });
+    const events: CombatEvent[] = [
+        { type: 'combat_start', round: 1 },
+        attack,
+        damage,
+        { type: 'combat_end', reason: 'victory', xp_each: 10 },
+    ];
+    const html = renderToStaticMarkup(createElement(ToolCard, {
+        item: { ...tool, key: 'skirmish-1', events },
+        battleAction: {
+            kind: 'replay',
+            encounter: { kind: 'encounter', key: 'e1', endToolKey: 'skirmish-1', items: [], events, outcome: { type: 'combat_end', reason: 'victory', xp_each: 10 } },
+            onOpen() {},
+        },
+    }));
+    expect(html).toContain('combat-chronicle');
+    expect(html).toContain('combat-chronicle-banner');
+    expect(html).toContain('The encounter begins');
+    expect(html).toContain('Combat begins · Round 1');
+    expect(html).not.toContain('combat-chronicle-header');
+    expect(html).toContain('Victory');
+    expect(html).toContain('Replay battle');
+});
+
+it('embeds highlight artwork at the bottom of the unified card after settlement and hides it while animating', () => {
+    usePlay.setState({
+        combatPictures: {
+            [tool.key]: {
+                toolCallId: tool.key,
+                eventIndex: 1,
+                kind: 'finisher',
+                caption: 'Aria defeats Goblin 1',
+                status: 'ready',
+                url: '/api/combat/finisher.png',
+            },
+        },
+    });
+    const settled = renderToStaticMarkup(createElement(ToolCard, { item: tool }));
+    expect(settled).toContain('combat-chronicle-banner is-bottom');
+    expect(settled).toContain('Aria defeats Goblin 1');
+    useAnimations.setState({ queue: [tool.key] });
+    const live = renderToStaticMarkup(createElement(ToolCard, { item: tool }));
+    expect(live).not.toContain('Aria defeats Goblin 1');
 });
