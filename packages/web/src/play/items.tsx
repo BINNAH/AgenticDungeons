@@ -117,12 +117,11 @@ function TurnActionButtons({ actions }: { actions: TurnActions }) {
 
 // ── Chat portraits & Player ──────────────────────────────────────────
 
-function ChatPortrait({ name, url, tone, onOpen, compact }: {
+function ChatPortrait({ name, url, tone, onOpen }: {
     name: string;
     url: string | null;
     tone: 'pc' | 'other' | 'dm';
     onOpen: () => void;
-    compact?: boolean;
 }) {
     if (!url) {
         return <Avatar name={name} size="lg" tone={tone === 'dm' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
@@ -145,7 +144,7 @@ function ChatPortrait({ name, url, tone, onOpen, compact }: {
             <img
                 src={url}
                 alt={name}
-                className={cx('chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200', compact ? 'size-14 sm:size-20' : 'size-[clamp(6rem,24cqw,11rem)]')}
+                className="chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200 size-[clamp(6rem,24cqw,11rem)]"
                 loading="lazy"
                 draggable={false}
             />
@@ -361,7 +360,7 @@ function NarrationPortrait({ url, children }: { url: string | null; children: Re
     const [open, setOpen] = useState(false);
     return <>
         <div className="chat-narration flex items-start gap-3 sm:gap-3.5">
-            {url && <ChatPortrait name="Dungeon Master" url={url} tone="dm" compact onOpen={() => setOpen(true)} />}
+            {url && <ChatPortrait name="Dungeon Master" url={url} tone="dm" onOpen={() => setOpen(true)} />}
             <div className="flex-1 min-w-0">{children}</div>
         </div>
         {open && url && <Lightbox images={[{ key: 'dm', label: 'Dungeon Master', url }]} start={0} onClose={() => setOpen(false)} />}
