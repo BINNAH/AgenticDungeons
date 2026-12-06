@@ -15,7 +15,7 @@ import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { ArenaBackground, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
+import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
 import { withArenaBackgrounds } from '../play/arena-backgrounds';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
@@ -190,6 +190,7 @@ interface PlayState {
      * name or srd_index. Only ever added to so earlier transcript cards keep them.
      */
     portraits: Record<string, string>;
+    campaignPortraits: CampaignPortrait[];
     combatPictures: Record<string, CombatPicture>;
     arenaBackgrounds: Record<string, ArenaBackground>;
     scenePictures: Record<string, ScenePicture>;
@@ -233,6 +234,7 @@ const empty = {
     tableChat: [] as TableChatMessage[], presence: [] as PlayerPresence[],
     gameState: null, scene: null, startLocation: null as StartLocation | null,
     pictures: {} as Record<string, string>, portraits: {} as Record<string, string>,
+    campaignPortraits: [] as CampaignPortrait[],
     party: [] as PartyMember[], ttsEnabled: false, context: null, notice: null,
     checkpoints: [] as TurnCheckpointSummary[],
     restoredDraft: null as { seq: number; text: string } | null,
@@ -328,6 +330,7 @@ export const usePlay = create<PlayState>((set, get) => {
             startLocation: startLocation ?? null,
             pictures: withPictures(get().pictures, detail?.scene),
             portraits: withPortraits(get().portraits, detail?.scene),
+            campaignPortraits: detail?.campaignPortraits ?? [],
             combatPictures: withCombatPictures(get().combatPictures, combatPictures ?? []),
             arenaBackgrounds: withArenaBackgrounds(get().arenaBackgrounds, arenaBackgrounds ?? []),
             scenePictures: withScenePictures(get().scenePictures, scenePictures ?? []),
@@ -611,6 +614,9 @@ export const usePlay = create<PlayState>((set, get) => {
             case 'portrait_done':
                 if (state.party.some(c => c.id === msg.characterId)) void get().refreshParty();
                 return;
+            case 'campaign_portraits':
+                if (msg.campaignId === state.campaignId) set({ campaignPortraits: msg.portraits });
+                return;
             case 'tts':
                 if (msg.turnId && liveTurnId && msg.turnId !== liveTurnId) return;
                 if (liveTurnId === null) liveTurnId = msg.turnId ?? 'legacy';
@@ -777,7 +783,7 @@ export const usePlay = create<PlayState>((set, get) => {
             const detail = await api.campaign(id).catch(() => null);
             if (detail && get().campaignId === id) {
                 if (!detail.tts.enabled) get().stopNarration();
-                set({ party: detail.characters, ttsEnabled: detail.tts.enabled, campaignName: detail.campaign.name });
+                set({ party: detail.characters, ttsEnabled: detail.tts.enabled, campaignName: detail.campaign.name, campaignPortraits: detail.campaignPortraits ?? [] });
             }
         },
     };

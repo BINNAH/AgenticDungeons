@@ -956,6 +956,7 @@ export class Table {
             sessionId: this.sessionId,
             messageIndex: agent.state.messages.length,
             text: reply.text,
+            portraitUrl: this.portraitFor(ally.id, reply.text),
         });
 
         if (reply.mode === 'reply_to_party') {
@@ -1128,7 +1129,7 @@ export class Table {
                 ? { id: messageId, characterId: characterIds[0] }
                 : null;
             if (speech) {
-                store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text });
+                store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text, portraitUrl: this.portraitFor(characterIds[0], text) });
                 this.broadcast({ type: 'player_speech', speech });
             }
 
@@ -1163,6 +1164,7 @@ export class Table {
                     sessionId: this.sessionId,
                     messageIndex: agent.state.messages.length,
                     text: reply.text,
+                    portraitUrl: this.portraitFor(ally.id, reply.text),
                 });
 
                 if (reply.mode === 'reply_to_party') {

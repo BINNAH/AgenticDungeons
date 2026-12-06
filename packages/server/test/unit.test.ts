@@ -690,6 +690,9 @@ describe('matchExpression', () => {
         expect(matchExpression('I charge the orc!', all, { current: 3, max: 12 })).toBe('hurt');
         expect(matchExpression('I look around.', all)).toBeNull();
         expect(matchExpression('I laugh', new Set(['main']))).toBeNull();
+        expect(matchExpression('I tell the guard about the angry dragon.', all)).toBeNull();
+        expect(matchExpression('I am not scared.', all)).toBeNull();
+        expect(matchExpression('*smiles* Thank you.', all)).toBe('happy');
     });
 });
 
@@ -729,7 +732,7 @@ describe('portrait appearance expansion', () => {
 
             expect(generate).toHaveBeenCalledOnce();
             expect((generate.mock.calls as unknown as [{ prompt: string }][])[0][0].prompt).toContain('Braided auburn beard and a chipped nose');
-            expect(db.getCharacter(char.id)?.portrait).toBe(`portraits/portrait-${char.id}.png`);
+            expect(db.getCharacter(char.id)?.portrait).toMatch(new RegExp(`^portraits/portrait-${char.id}-[\\w-]+-main\\.png$`));
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('painting from written appearance'));
         } finally {
             warn.mockRestore();

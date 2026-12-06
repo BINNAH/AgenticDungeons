@@ -13,6 +13,7 @@ import { attempt, useApp } from '../store/app';
 import { browserPlayer, myCharacterIds, usePlay } from '../store/play';
 import { useSettings, type BattleRollAdvance, type DiceMode, type DmThinkingMode, type VoiceInputMode } from '../store/settings';
 import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from './CampaignManagement';
+import { CampaignPortraitSettings } from './CampaignPortraitSettings';
 import { IconDice, IconEdit, IconLayers, IconMap, IconPin, IconRefresh, IconSettings, IconTrash, IconVolume, IconX } from './icons';
 import { ProviderConfigSection, ProviderSetupWizardModal, useProviderConfigAvailable } from './ProviderSetup';
 import { openServerRestartModal, useServerControlInfo } from './ServerControl';
@@ -333,7 +334,7 @@ function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose:
             <div className="settings-section-header flex items-start justify-between gap-3">
                 <div className="min-w-0">
                     <h3>{detail?.campaign.name || campaignName || 'Campaign'}</h3>
-                    <p>Manage this campaign’s details, party, and narrator voice.</p>
+                    <p>Manage this campaign’s details, party, portraits, and narrator voice.</p>
                 </div>
                 {detail && (
                     <Button size="sm" tone="neutral" className="shrink-0" onClick={() => setEditing(true)}>
@@ -385,6 +386,11 @@ function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose:
                     <section>
                         <SectionTitle>AI allies</SectionTitle>
                         <CampaignAllySettings detail={detail} onChange={handleGameStateChange} />
+                    </section>
+
+                    <section>
+                        <SectionTitle>Portraits</SectionTitle>
+                        <CampaignPortraitSettings campaignId={campaignId} initial={detail.campaignPortraits} />
                     </section>
 
                     <section>

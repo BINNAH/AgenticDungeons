@@ -1,0 +1,103 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expressionForDirection, EXPRESSION_VARIANTS } from '@agentic-dungeons/server/portrait-expressions';
+import { CampaignPortraitSettings } from '../src/components/CampaignPortraitSettings';
+import type { CampaignPortrait } from '../src/lib/types';
+import { DmMessage } from '../src/play/items';
+import { splitDialogueBlocks } from '../src/play/dialogue';
+import { narrationDirection, portraitForCue, speakerPortrait } from '../src/play/portrait-expressions';
+import { usePlay, useNarration } from '../src/store/play';
+import { useApp } from '../src/store/app';
+import { api } from '../src/lib/api';
+
+const dm: CampaignPortrait = { subject: 'dm', progressId: 'campaign:c:dm', name: 'Dungeon Master', appearance: 'Silver hair, green cloak',
+    enabled: true, generating: false, portraits: [{ key: 'main', label: 'Neutral', url: '/dm.png' }, { key: 'happy', label: 'Happy', url: '/dm-happy.png' }] };
+const npc: CampaignPortrait = { ...dm, subject: 'npc:maren', name: 'Elder Maren', portraits: [
+    { key: 'main', label: 'Neutral', url: '/maren.png' }, { key: 'scared', label: 'Scared', url: '/maren-scared.png' },
+] };
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+});
+afterEach(async () => {
+    await act(async () => root.unmount()); container.remove();
+    usePlay.setState({ campaignPortraits: [] }); useNarration.setState({ key: null, playing: false, speech: null });
+    useApp.setState({ status: null, portraits: {} }); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+
+it('separates visible emotion from delivery and falls back to available portraits', () => {
+    const available = new Set(EXPRESSION_VARIANTS.map(v => v.key));
+    expect(expressionForDirection('panicked, shouting', available)).toBe('scared');
+    expect(expressionForDirection('excited, shouting', available)).toBe('excited');
+    expect(expressionForDirection('shouting', available)).toBeNull();
+    expect(expressionForDirection('not angry, quietly', available)).toBeNull();
+    expect(expressionForDirection('neutral', available)).toBeNull();
+    expect(portraitForCue(dm.portraits, 'afraid')).toBe('/dm.png');
+    expect(portraitForCue(dm.portraits, 'warm smile')).toBe('/dm-happy.png');
+    expect(speakerPortrait('Maren', [dm, npc])?.subject).toBe(npc.subject);
+    expect(speakerPortrait('Maren', [npc, { ...npc, name: 'Maren the Younger' }])).toBeUndefined();
+});
+
+it('shows campaign portrait controls even without an image provider', () => {
+    const html = renderToStaticMarkup(createElement(CampaignPortraitSettings, { campaignId: 'c', initial: [dm, npc] }));
+    expect(html).toContain('Show DM portrait');
+    expect(html).toContain('Silver hair, green cloak');
+    expect(html).toContain('Elder Maren');
+    expect(html).toContain('/dm.png');
+    expect(html).toContain('Settings → Providers');
+});
+
+it('uses narrator and NPC cues on replay and respects the DM visibility setting', async () => {
+    usePlay.setState({ campaignPortraits: [dm, npc] });
+    const item = { kind: 'dm' as const, key: 'dm1', text: '*(warm)* Welcome back.\n\n**Maren** *(panicked, shouting)*: "Run!"', thinking: '', streaming: false, timestamp: 1 };
+    await act(async () => root.render(createElement(DmMessage, { item })));
+    const html = container.innerHTML;
+    expect(html).toContain('/dm-happy.png');
+    expect(html).toContain('/maren-scared.png');
+    await act(async () => { usePlay.setState({ campaignPortraits: [{ ...dm, enabled: false }, npc] }); });
+    const hidden = container.innerHTML;
+    expect(hidden).not.toContain('/dm-happy.png');
+    expect(hidden).toContain('/maren-scared.png');
+});
+
+it('follows the currently spoken beat without choosing an emotion from the dialogue text', async () => {
+    usePlay.setState({ campaignPortraits: [npc] });
+    const item = { kind: 'dm' as const, key: 'dm1', text: '**Maren** *(panicked)*: "Run!"\n**Maren** *(neutral)*: "That frightened man is gone."', thinking: '', streaming: false, timestamp: 1 };
+    await act(async () => root.render(createElement(DmMessage, { item })));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/maren.png');
+    await act(async () => { useNarration.setState({ key: 'dm1', playing: true, speech: { speaker: 'Maren', text: 'Run!', previous: [] } }); });
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/maren-scared.png');
+    await act(async () => { useNarration.setState({ speech: { speaker: 'Maren', text: 'That frightened man is gone.', previous: [{ speaker: 'Maren', text: 'Run!' }] } }); });
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/maren.png');
+});
+
+it('saves the visibility toggle and requests expressions for the chosen campaign subject', async () => {
+    vi.spyOn(api, 'campaignPortraits').mockResolvedValue([dm, npc]);
+    const update = vi.spyOn(api, 'updateCampaignPortrait').mockResolvedValue([dm, npc]);
+    const generate = vi.spyOn(api, 'generateCampaignPortraits').mockResolvedValue({ started: true });
+    useApp.setState({ status: { dm: { ready: false, hint: '' }, tts: { enabled: false }, images: { enabled: true, provider: 'test' } } });
+    await act(async () => root.render(createElement(CampaignPortraitSettings, { campaignId: 'c', initial: [dm, npc] })));
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Show DM portrait"]')!.click(); });
+    expect(update).toHaveBeenCalledWith('c', 'dm', { appearance: dm.appearance, enabled: false });
+    await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Generate expressions'))!.click(); });
+    expect(generate).toHaveBeenCalledWith('c', 'dm', 'expressions');
+});
+
+it('splits narrator mood changes into stable beats', () => {
+    const blocks = splitDialogueBlocks('*(warm)* Welcome.\n\n*(hushed, ominous)* A shadow passes.');
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map(b => b.kind === 'narration' ? narrationDirection(b.text) : '')).toEqual(['warm', 'hushed, ominous']);
+});
+
+it('clears stale progress when reconnecting after a missed completion event', async () => {
+    vi.spyOn(api, 'campaignPortraits').mockResolvedValue([dm]);
+    useApp.setState({ portraits: { [dm.progressId]: { done: 3, total: 12, variant: 'happy' } } });
+    await act(async () => root.render(createElement(CampaignPortraitSettings, { campaignId: 'c', initial: [{ ...dm, generating: true }] })));
+    expect(useApp.getState().portraits[dm.progressId]).toBeUndefined();
+    expect(container.querySelector('progress')).toBeNull();
+});

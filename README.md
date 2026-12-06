@@ -367,10 +367,23 @@ encounters, loot, and a quest. The bundled one is in
 
 ## Portraits
 
-Characters get a portrait plus four expressions (happy, fierce, afraid,
-wounded) from your image backend. The model first expands the player's short
-description into a full look, so every image is the same person. During play,
-each message shows the expression that fits.
+Characters can generate twelve expressions including neutral, plus a wounded
+portrait. Choose **Expressions** to keep an existing base portrait, or **New
+portrait** to replace the look. Image providers with reference editing derive
+each expression from the original base image; other providers reuse the written
+appearance. The model first expands a player's short description into a full look.
+
+In **Settings → Campaign → Portraits**, customize the DM's appearance, generate
+a portrait or expression set, preview the results, or hide the DM portrait. These
+settings belong to that campaign. The same controls are on the campaign management
+page, with encountered NPCs available in the subject selector. NPC expression
+sets are generated on request, using their existing artwork when reference editing
+is supported. A built-in cartoon demon storyteller portrait works even without image generation.
+
+DM and NPC expressions follow the public acting cues already used for voice,
+including the currently spoken dialogue beat. Player expressions use explicit
+emotes and first-person cues, with a wounded portrait below half HP. Selections replay
+from saved cues or message metadata; no extra model service is required.
 
 The easiest local setup is `IMAGE_PROVIDER=local-gpu`: `npm start` launches a
 managed `uv` Python server (`packages/server/image-gpu`) using Hugging Face

@@ -20,6 +20,7 @@ import { useNarration, usePlay } from '../store/play';
 import { useSettings, type DmThinkingMode } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
+import { DEFAULT_DM_PORTRAIT, narrationDirection, portraitForCue, speakerPortrait } from './portrait-expressions';
 import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
@@ -116,11 +117,12 @@ function TurnActionButtons({ actions }: { actions: TurnActions }) {
 
 // ── Chat portraits & Player ──────────────────────────────────────────
 
-function ChatPortrait({ name, url, tone, onOpen }: {
+function ChatPortrait({ name, url, tone, onOpen, compact }: {
     name: string;
     url: string | null;
     tone: 'pc' | 'other' | 'dm';
     onOpen: () => void;
+    compact?: boolean;
 }) {
     if (!url) {
         return <Avatar name={name} size="lg" tone={tone === 'dm' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
@@ -143,7 +145,7 @@ function ChatPortrait({ name, url, tone, onOpen }: {
             <img
                 src={url}
                 alt={name}
-                className="chat-portrait size-[clamp(6rem,24cqw,11rem)] object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200"
+                className={cx('chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200', compact ? 'size-14 sm:size-20' : 'size-[clamp(6rem,24cqw,11rem)]')}
                 loading="lazy"
                 draggable={false}
             />
@@ -294,6 +296,9 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     through?: SpokenHighlight;
 }) {
     const [open, setOpen] = useState(false);
+    const profiles = usePlay(s => s.campaignPortraits);
+    const profile = speakerPortrait(speaker, profiles);
+    const url = profile?.enabled ? portraitForCue(profile.portraits, beats[activeBeat ?? beats.length - 1]?.direction, portraitUrl) : portraitUrl;
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignId = usePlay(s => s.campaignId);
     const campaignVoice = usePlay(s => s.ttsEnabled);
@@ -323,7 +328,7 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
                     )}
                 </div>
                 <div className="chat-dialogue flex w-full items-start gap-3 sm:gap-3.5">
-                    <ChatPortrait name={speaker} url={portraitUrl} tone="dm" onOpen={() => setOpen(true)} />
+                    <ChatPortrait name={speaker} url={url} tone="dm" onOpen={() => setOpen(true)} />
                     <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
                         <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-tl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm space-y-2.5">
                             {beats.map((beat, idx) => (
@@ -345,11 +350,22 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
                     </div>
                 </div>
             </div>
-            {open && portraitUrl && (
-                <Lightbox images={[{ key: speaker, label: speaker, url: portraitUrl }]} start={0} onClose={() => setOpen(false)} />
+            {open && url && (
+                <Lightbox images={[{ key: speaker, label: speaker, url }]} start={0} onClose={() => setOpen(false)} />
             )}
         </>
     );
+}
+
+function NarrationPortrait({ url, children }: { url: string | null; children: ReactNode }) {
+    const [open, setOpen] = useState(false);
+    return <>
+        <div className="chat-narration flex items-start gap-3 sm:gap-3.5">
+            {url && <ChatPortrait name="Dungeon Master" url={url} tone="dm" compact onOpen={() => setOpen(true)} />}
+            <div className="flex-1 min-w-0">{children}</div>
+        </div>
+        {open && url && <Lightbox images={[{ key: 'dm', label: 'Dungeon Master', url }]} start={0} onClose={() => setOpen(false)} />}
+    </>;
 }
 
 export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, reveal }: {
@@ -359,6 +375,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
     reveal?: ActiveSpeech | null;
 }) {
     const dmThinking = useSettings(s => s.dmThinking);
+    const dmPortrait = usePlay(s => s.campaignPortraits.find(p => p.subject === 'dm'));
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignId = usePlay(s => s.campaignId);
     const campaignVoice = usePlay(s => s.ttsEnabled);
@@ -456,12 +473,14 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
                             );
                         }
                         const prose = (
-                            <MarkdownText
-                                text={block.text}
-                                through={limit?.highlight}
-                                highlight={passage?.block === idx ? passage.highlight : undefined}
-                                className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
-                            />
+                            <NarrationPortrait url={dmPortrait?.enabled === false ? null : portraitForCue(dmPortrait?.portraits ?? [], narrationDirection(block.text), DEFAULT_DM_PORTRAIT)}>
+                                <MarkdownText
+                                    text={block.text}
+                                    through={limit?.highlight}
+                                    highlight={passage?.block === idx ? passage.highlight : undefined}
+                                    className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
+                                />
+                            </NarrationPortrait>
                         );
                         if (idx === firstNarrationIdx && !startsWithNarration) {
                             return (

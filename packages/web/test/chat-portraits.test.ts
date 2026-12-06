@@ -72,7 +72,7 @@ it('renders layered DM NPC dialogue with an enlarged portrait outside a speech b
     expect(html).toContain('(dry, gravelly)');
     // Speaker header sits above the portrait + bubble row, and stage directions live inside the bubble.
     const headingIdx = html.indexOf('Elder Maren');
-    const portraitIdx = html.indexOf('chat-portrait-frame');
+    const portraitIdx = html.indexOf('chat-portrait-frame', headingIdx);
     const bubbleIdx = html.indexOf('chat-dialogue-bubble');
     const directionIdx = html.indexOf('(dry, gravelly)');
     const quoteIdx = html.indexOf('either the help or the problem');

@@ -14,6 +14,7 @@ import {
 } from '@agentic-dungeons/engine';
 import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
+import type { CampaignPortraitService } from './images/campaign-portraits';
 import { toTranscript } from './prompt';
 import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
@@ -28,6 +29,7 @@ export interface RouteDeps {
     store: SessionStore;
     hub: Hub;
     portraits: PortraitService;
+    campaignPortraits: CampaignPortraitService;
     tts: TtsProvider | null;
     stt?: SttProvider | null;
     audio: AudioCache;
@@ -191,7 +193,33 @@ export function createRoutes(deps: RouteDeps): Router {
             gameState,
             scene: describeScene(gameState, deps.pictureUrl, deps.campaignAssetUrl),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getDmVoiceSettings().voice },
+            campaignPortraits: deps.campaignPortraits.list(campaign.id),
         });
+    });
+
+    router.get('/campaigns/:id/portraits', (req, res) => {
+        campaignOr404(req.params.id);
+        res.json({ portraits: deps.campaignPortraits.list(req.params.id) });
+    });
+
+    router.put('/campaigns/:id/portraits', (req, res) => {
+        campaignOr404(req.params.id);
+        const subject = requireText(req.body?.subject, 'subject');
+        if (req.body?.enabled !== undefined && typeof req.body.enabled !== 'boolean') throw new HttpError(400, 'Portrait visibility must be true or false.');
+        const appearance = req.body?.appearance === undefined ? undefined : requireText(req.body.appearance, 'appearance', 4000);
+        try {
+            res.json({ portraits: deps.campaignPortraits.update(req.params.id, subject, { appearance, enabled: req.body?.enabled }) });
+        } catch (err) { throw new HttpError(400, (err as Error).message); }
+    });
+
+    router.post('/campaigns/:id/portraits', (req, res) => {
+        campaignOr404(req.params.id);
+        const subject = requireText(req.body?.subject, 'subject');
+        const mode = req.body?.mode;
+        if (mode !== 'preview' && mode !== 'full' && mode !== 'expressions') throw new HttpError(400, 'Choose a portrait, full set, or expressions.');
+        try { deps.campaignPortraits.start(req.params.id, subject, mode); }
+        catch (err) { throw new HttpError(400, (err as Error).message); }
+        res.status(202).json({ started: true, mode });
     });
 
     router.put('/campaigns/:id', (req, res) => {
@@ -627,7 +655,7 @@ export function createRoutes(deps: RouteDeps): Router {
 
     /** Start portrait generation: "preview" = main portrait only, "full" = main + expressions. Progress arrives over the WebSocket. */
     router.post('/characters/:id/portraits', (req, res) => {
-        const mode = req.body?.mode === 'full' ? 'full' : 'preview';
+        const mode = req.body?.mode === 'full' ? 'full' : req.body?.mode === 'expressions' ? 'expressions' : 'preview';
         try {
             portraits.start(req.params.id, mode);
         } catch (err) {

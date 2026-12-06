@@ -4,8 +4,9 @@
  * between its LLM and ComfyUI unloads the LLM in `before` and reloads it in
  * `after`).
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { GameDB } from '@agentic-dungeons/engine';
 import type { LlmBinding } from '../llm';
 import type { ServerMessage } from '../protocol';
@@ -13,13 +14,14 @@ import type { SessionStore } from '../store';
 import type { ImageProvider } from './comfyui';
 import { EXPRESSION_VARIANTS, MAIN_VARIANT, expandAppearance, pickStyle, portraitPrompt } from './portraits';
 import { ImageQueue } from './queue';
+import { expressionEditPrompt } from '../portrait-expressions';
 
 export interface ImageHooks {
     before?(): Promise<void>;
     after?(): Promise<void>;
 }
 
-export type PortraitMode = 'preview' | 'full';
+export type PortraitMode = 'preview' | 'full' | 'expressions';
 
 export interface PortraitServiceDeps {
     db: GameDB;
@@ -61,6 +63,7 @@ export class PortraitService {
         if (!character) throw new Error('Character not found.');
         if (!character.appearance?.trim()) throw new Error(`Describe what ${character.name} looks like first (the appearance field).`);
         if (this.running.has(characterId)) throw new Error(`${character.name}'s portraits are already being generated.`);
+        if (mode === 'expressions' && !character.portrait) throw new Error('Generate a main portrait before adding expressions.');
 
         this.running.add(characterId);
         this.chain = this.chain
@@ -76,7 +79,7 @@ export class PortraitService {
         const { db, store, llm, images, hooks, dir, size, emit } = this.deps;
         let character = db.getCharacter(characterId)!;
 
-        const variants = mode === 'preview' ? [MAIN_VARIANT] : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
+        const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions' ? EXPRESSION_VARIANTS : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
 
         // Pin down the full look once (while the LLM is still loaded), so every image is the same person.
         // Fall back to the written description + race/class traits if the model fails, so portraits still paint.
@@ -91,13 +94,16 @@ export class PortraitService {
         }
 
         const style = pickStyle();
-        store.deletePortraits(characterId);
+        let reference: Buffer | undefined = mode === 'expressions' && images?.supportsEdit && character.portrait
+            ? readFileSync(join(dir, basename(character.portrait))) : undefined;
+        const batch = randomUUID();
 
         await (this.deps.queue ?? new ImageQueue(images!, hooks)).run(async images => {
             for (const [i, variant] of variants.entries()) {
                 emit({ type: 'portrait_progress', characterId, done: i, total: variants.length, variant: variant.key });
                 const png = await images.generate({
-                    prompt: portraitPrompt(character, variant, style),
+                    prompt: reference && images.supportsEdit ? expressionEditPrompt(variant.mood) : portraitPrompt(character, variant, style),
+                    ...(reference && images.supportsEdit ? { images: [reference] } : {}),
                     width: size,
                     height: size,
                     onProgress: p => emit({
@@ -111,9 +117,14 @@ export class PortraitService {
                         totalSteps: p.totalSteps,
                     }),
                 });
-                const file = variant.key === 'main' ? `portrait-${characterId}.png` : `portrait-${characterId}-${variant.key}.png`;
+                const file = `portrait-${characterId}-${batch}-${variant.key}.png`;
                 writeFileSync(join(dir, file), png);
                 const filePath = `portraits/${file}`;
+                // Keep the previous set if generation fails before the replacement is ready.
+                if (variant.key === 'main') {
+                    reference = png;
+                    store.deletePortraits(characterId);
+                }
                 store.upsertPortrait({ character_id: characterId, variant_key: variant.key, description: variant.label, file_path: filePath });
                 if (variant.key === 'main') {
                     const updated = db.updateCharacter(characterId, { portrait: filePath });

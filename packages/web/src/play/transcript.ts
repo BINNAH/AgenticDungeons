@@ -52,7 +52,7 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
         switch (e.kind) {
             case 'player':
                 return {
-                    kind: 'player', key: e.speech?.id ?? key, speaker: e.speaker, text: e.text, portraitUrl: null, playerId: null, timestamp: e.timestamp,
+                    kind: 'player', key: e.speech?.id ?? key, speaker: e.speaker, text: e.text, portraitUrl: e.portraitUrl ?? null, playerId: null, timestamp: e.timestamp,
                     ...(e.speech ? { speech: e.speech } : {}),
                     ...(e.messageIndex !== undefined ? { messageIndex: e.messageIndex } : {}),
                 };

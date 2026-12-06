@@ -435,12 +435,12 @@ describe('playing at the table', () => {
         expect(imageHooks.before).toHaveBeenCalledOnce();
         expect(imageHooks.after).toHaveBeenCalledOnce();
         expect(images.release).toHaveBeenCalledOnce();
-        expect(images.generate).toHaveBeenCalledTimes(5);
+        expect(images.generate).toHaveBeenCalledTimes(13);
         expect(images.generate.mock.calls[0]).toEqual([expect.objectContaining({ prompt: expect.stringContaining('copper hair'), width: 64, height: 64 })]);
 
         const { body } = await api('GET', `/characters/${ariaId}`);
         expect(body.character.appearance_expanded).toMatch(/copper hair/);
-        expect(body.portraits.map((p: { key: string }) => p.key).sort()).toEqual(['angry', 'happy', 'hurt', 'main', 'scared']);
+        expect(body.portraits.map((p: { key: string }) => p.key).sort()).toEqual(['angry', 'confused', 'determined', 'excited', 'happy', 'hurt', 'laughing', 'main', 'sad', 'scared', 'skeptical', 'surprised', 'thoughtful']);
         const png = await fetch(`${base}${body.character.portraitUrl}`);
         expect(png.headers.get('content-type')).toBe('image/png');
 
@@ -448,8 +448,10 @@ describe('playing at the table', () => {
         const since = bob.mark();
         alice.send({ type: 'say', text: 'I laugh and raise my mug!' });
         const said = await bob.waitFor('player_message', () => true, since);
-        expect(said.portraitUrl).toMatch(/portrait-.*-happy\.png/);
+        expect(said.portraitUrl).toMatch(/portrait-.*-laughing\.png/);
         await bob.waitFor('dm_done', () => true, since);
+        const history = await api('GET', `/sessions/${sessionId}`);
+        expect(history.body.transcript.findLast((entry: { kind: string }) => entry.kind === 'player').portraitUrl).toBe(said.portraitUrl);
     });
 
     it('keeps your seat and claims across a reconnect', async () => {

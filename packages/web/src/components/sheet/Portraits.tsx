@@ -124,7 +124,7 @@ export function PortraitStudio({ character, onSaved }: { character: CharacterVie
     const clearPortraitError = useApp(s => s.clearPortraitError);
     const toast = useApp(s => s.toast);
     const [appearance, setAppearance] = useState(character.appearance ?? '');
-    const [starting, setStarting] = useState<false | 'preview' | 'full'>(false);
+    const [starting, setStarting] = useState<false | 'preview' | 'full' | 'expressions'>(false);
     const [lookSeed, setLookSeed] = useState(1);
     const running = !!progress || character.portraitsGenerating;
 
@@ -149,7 +149,7 @@ export function PortraitStudio({ character, onSaved }: { character: CharacterVie
         setAppearance(suggested);
     };
 
-    const generate = async (mode: 'preview' | 'full') => {
+    const generate = async (mode: 'preview' | 'full' | 'expressions') => {
         setStarting(mode);
         try {
             if (!(await save())) return;
@@ -194,9 +194,9 @@ export function PortraitStudio({ character, onSaved }: { character: CharacterVie
                         <Button tone="violet" className="flex-1" onClick={() => generate('preview')} disabled={!appearance.trim() || running} busy={starting === 'preview'}>
                             <IconImage size={14} /> {character.portraitUrl ? 'New portrait' : 'Portrait'}
                         </Button>
-                        <Button tone="green" className="flex-1" onClick={() => generate('full')} disabled={!appearance.trim() || running} busy={starting === 'full'}
-                            title="A main portrait plus happy, angry, scared, and hurt expressions">
-                            <IconSparkle size={14} /> Full set
+                        <Button tone="green" className="flex-1" onClick={() => generate(character.portraitUrl ? 'expressions' : 'full')} disabled={!appearance.trim() || running} busy={starting === 'full' || starting === 'expressions'}
+                            title="Twelve expressions including neutral, plus a wounded portrait. Keeps your existing base portrait.">
+                            <IconSparkle size={14} /> {character.portraitUrl ? 'Expressions' : 'Full set'}
                         </Button>
                     </div>
                     {running && (() => {

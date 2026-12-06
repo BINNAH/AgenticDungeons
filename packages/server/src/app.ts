@@ -23,6 +23,7 @@ import { CombatPictures } from './images/combat';
 import { ScenePictures } from './images/scene';
 import { ImageQueue } from './images/queue';
 import { PortraitService, type ImageHooks } from './images/service';
+import { CampaignPortraitService } from './images/campaign-portraits';
 import type { LlmBinding } from './llm';
 import { buildLanStatus, type LanNetworkOptions } from './lan';
 import { createLlmNpcBrain } from './npc-brain';
@@ -163,9 +164,15 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         emit: msg => hub.broadcastAll(msg),
     });
 
+    const campaignPortraits = new CampaignPortraitService({
+        db, store, llm, images: opts.images ?? null, queue: imageQueue,
+        dir: portraitDir, size: opts.portraitSize ?? 1024, portraitUrl, campaignAssetUrl,
+        emit: msg => hub.broadcastAll(msg),
+    });
+
     const router = createRoutes({
         stt: opts.stt ?? null,
-        db, store, hub, portraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir, arenaDir,
+        db, store, hub, portraits, campaignPortraits, tts, audio, audioUrl, portraitDir, portraitUrl, pictureDir, combatPictureDir, scenePictureDir, arenaDir,
         pictureUrl: locationPictures?.url,
         campaignAssetUrl,
         status: () => ({

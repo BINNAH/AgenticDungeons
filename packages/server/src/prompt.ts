@@ -19,7 +19,7 @@ export function playerMessageForModel(speaker: string, text: string, stateNote: 
 // ── Transcript for clients ───────────────────────────────────────────
 
 export type TranscriptEntry =
-    | { kind: 'player'; speaker: string; text: string; timestamp: number; speech?: PlayerSpeech; messageIndex?: number }
+    | { kind: 'player'; speaker: string; text: string; timestamp: number; speech?: PlayerSpeech; messageIndex?: number; portraitUrl?: string | null }
     | { kind: 'dm'; text: string; thinking?: string; timestamp: number }
     | { kind: 'tool'; toolCallId?: string; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
 
@@ -40,7 +40,7 @@ export function toTranscript(messages: AgentMessage[], speech: SavedPlayerSpeech
             const metadata = saved && saved.text === (match?.[2] ?? body)
                 ? { id: saved.id, characterId: saved.characterId } : undefined;
             out.push({ kind: 'player', speaker: match?.[1] ?? 'Player', text: match?.[2] ?? body, timestamp: m.timestamp, messageIndex,
-                ...(metadata ? { speech: metadata } : {}) });
+                ...(metadata ? { speech: metadata, ...(saved?.portraitUrl !== undefined ? { portraitUrl: saved.portraitUrl } : {}) } : {}) });
         } else if (m.role === 'assistant') {
             const text = assistantText(m.content);
             const thinking = assistantThinking(m.content);

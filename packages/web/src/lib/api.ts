@@ -6,7 +6,7 @@ import type {
     AllyChattiness, ArenaBackground, CampaignDetail, CampaignListItem, CampaignTemplate, CharacterStats, CharacterView, CombatPicture, GameState,
     LevelUpSummary, NarrationClip, PartyMember, PortraitInfo, ScenePicture, ServerStatus, SessionSummary, SrdData, StartLocation, TranscriptEntry, TtsVoice, VoiceSettings,
 } from './types';
-import type { Campaign } from './types';
+import type { Campaign, CampaignPortrait } from './types';
 import type { FightingStyle } from '@agentic-dungeons/engine';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
@@ -91,6 +91,11 @@ export const api = {
 
     campaigns: () => request<{ campaigns: CampaignListItem[] }>('GET', '/campaigns').then(r => r.campaigns),
     campaign: (id: string) => request<CampaignDetail>('GET', `/campaigns/${id}`),
+    campaignPortraits: (id: string) => request<{ portraits: CampaignPortrait[] }>('GET', `/campaigns/${id}/portraits`).then(r => r.portraits),
+    updateCampaignPortrait: (id: string, subject: string, input: { appearance?: string; enabled?: boolean }) =>
+        request<{ portraits: CampaignPortrait[] }>('PUT', `/campaigns/${id}/portraits`, { subject, ...input }).then(r => r.portraits),
+    generateCampaignPortraits: (id: string, subject: string, mode: 'preview' | 'full' | 'expressions') =>
+        request<{ started: true }>('POST', `/campaigns/${id}/portraits`, { subject, mode }),
     createCampaign: (input: { name: string; setting?: string; characterId?: string; leaveCampaignId?: string }) =>
         request<{ campaign: Campaign }>('POST', '/campaigns', input).then(r => r.campaign),
     createFromTemplate: (templateId: string, characterId?: string, leaveCampaignId?: string) =>
@@ -152,6 +157,6 @@ export const api = {
         campaign_id?: string;
     } = {}) =>
         request<{ character: CharacterView; summary: LevelUpSummary; text: string }>('POST', `/characters/${id}/level-up`, input),
-    generatePortraits: (id: string, mode: 'preview' | 'full') =>
+    generatePortraits: (id: string, mode: 'preview' | 'full' | 'expressions') =>
         request<{ started: true }>('POST', `/characters/${id}/portraits`, { mode }),
 };

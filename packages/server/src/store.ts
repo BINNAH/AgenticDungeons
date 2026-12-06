@@ -135,6 +135,10 @@ export class SessionStore {
                 created_at INTEGER NOT NULL
             )
         `);
+        db.exec(`CREATE TABLE IF NOT EXISTS campaign_portrait_settings (
+            campaign_id TEXT NOT NULL, subject TEXT NOT NULL, appearance TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (campaign_id, subject)
+        )`);
         db.exec(`
             CREATE TABLE IF NOT EXISTS combat_pictures (
                 session_id TEXT NOT NULL,
@@ -452,6 +456,18 @@ export class SessionStore {
     }
 
     // ── Portraits ─────────────────────────────────────────────
+
+    getCampaignPortraitSettings(campaignId: string, subject: string): { appearance: string; enabled: boolean } | null {
+        const row = this.db.prepare('SELECT appearance, enabled FROM campaign_portrait_settings WHERE campaign_id = ? AND subject = ?')
+            .get(campaignId, subject) as { appearance: string; enabled: number } | undefined;
+        return row ? { appearance: row.appearance, enabled: !!row.enabled } : null;
+    }
+
+    setCampaignPortraitSettings(campaignId: string, subject: string, settings: { appearance: string; enabled: boolean }): void {
+        this.db.prepare(`INSERT INTO campaign_portrait_settings (campaign_id, subject, appearance, enabled) VALUES (?, ?, ?, ?)
+            ON CONFLICT(campaign_id, subject) DO UPDATE SET appearance = excluded.appearance, enabled = excluded.enabled`)
+            .run(campaignId, subject, settings.appearance, settings.enabled ? 1 : 0);
+    }
 
     upsertPortrait(v: Omit<PortraitVariant, 'created_at'>): void {
         this.db.prepare('DELETE FROM character_portraits WHERE character_id = ? AND variant_key = ?').run(v.character_id, v.variant_key);

@@ -106,6 +106,8 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
         if (!line.trim() && narrationLines.length === 0 && blocks.at(-1)?.kind === 'dialogue') {
             continue;
         }
+        // A new narration acting cue starts a new visual beat as well as a voice beat.
+        if (/^\s*(?:\*\([^*\n()]{1,80}\)\*|_\([^_\n()]{1,80}\)_)/.test(line)) flushNarration();
         narrationLines.push(line);
     }
     flushNarration();

@@ -24,8 +24,8 @@ vi.mock('../src/store/app', () => ({
 
 vi.mock('../src/store/play', () => ({
     browserPlayer: { unlock: vi.fn(), play: vi.fn(), stop: vi.fn() },
-    usePlay: (selector: (s: { campaignId: string | null; ttsEnabled: boolean; narrate: () => void; stopNarration: () => void; narratePlayer: () => void }) => unknown) =>
-        selector({ campaignId: state.campaignId, ttsEnabled: state.ttsEnabled, narrate: () => {}, stopNarration: () => {}, narratePlayer: () => {} }),
+    usePlay: (selector: (s: { campaignId: string | null; ttsEnabled: boolean; campaignPortraits: []; narrate: () => void; stopNarration: () => void; narratePlayer: () => void }) => unknown) =>
+        selector({ campaignId: state.campaignId, ttsEnabled: state.ttsEnabled, campaignPortraits: [], narrate: () => {}, stopNarration: () => {}, narratePlayer: () => {} }),
     useNarration: (selector: (s: { key: string | null; playing: boolean; speech: null }) => unknown) =>
         selector({ key: null, playing: false, speech: null }),
 }));

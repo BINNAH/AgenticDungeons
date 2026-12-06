@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { CampaignAllySettings, CampaignPartyManager, CampaignVoiceSettings, EditCampaignModal } from '../components/CampaignManagement';
+import { CampaignPortraitSettings } from '../components/CampaignPortraitSettings';
 import { IconBack, IconEdit, IconPin, IconPlay, IconTrash } from '../components/icons';
 import { StatusBanner } from '../components/shell';
 import {
@@ -107,6 +108,11 @@ export function CampaignPage({ id }: { id: string }) {
             <section>
                 <SectionTitle>AI allies</SectionTitle>
                 <CampaignAllySettings detail={detail} onChange={gameState => setDetail(d => d && { ...d, gameState })} />
+            </section>
+
+            <section>
+                <SectionTitle>Portraits</SectionTitle>
+                <CampaignPortraitSettings campaignId={campaign.id} initial={detail.campaignPortraits} />
             </section>
 
             <section>
