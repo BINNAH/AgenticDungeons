@@ -767,6 +767,10 @@ describe('system error guidance', () => {
 });
 
 describe('character appearance visibility', () => {
+    it('instructs NPCs in DM_SYSTEM_PROMPT to react to striking appearances on first meeting without harping on them', () => {
+        expect(DM_SYSTEM_PROMPT).toContain('striking or bizarre character appearances on first meeting');
+    });
+
     it('includes player-written appearance (not appearance_expanded) in buildSystemPrompt and read_character', async () => {
         const { db, campaignId, ctx } = inGoblinCave();
         const hero = addCharacter(db, campaignId, {
