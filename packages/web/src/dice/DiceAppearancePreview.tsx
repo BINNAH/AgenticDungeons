@@ -9,6 +9,7 @@ import type { DiceRenderer } from './renderer';
 import { ThrowSurface } from './ThrowSurface';
 import { diceAppearanceStyle } from './themes';
 import { DiceLandingEffects } from './DiceLandingEffects';
+import { RollTable } from './RollTable';
 import './dice.css';
 
 /** Local test rolls never enter the gameplay presentation queue or send actions. */
@@ -49,7 +50,7 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
         void import('./renderer').then(({ createDiceRenderer }) => {
             if (disposed || landed || !canvas.current) return;
             renderer = createDiceRenderer(canvas.current, {
-                values: [attempt.value], kept: 0, theme: color, background,
+                values: [attempt.value], kept: 0, theme: color, background, sharedTable: true,
                 duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
                 gesture: attempt.gesture, onImpact: playDiceImpact, onLanded: land, onError: fail,
             });
@@ -74,14 +75,14 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
             <div><span className="dice-tray-eyebrow">Style preview</span><p><strong>{who}</strong></p></div>
             <Button size="sm" tone="amber" disabled={rolling} onClick={() => throwDice()}>{rolling ? 'Rolling…' : 'Roll d20'}</Button>
         </header>
-        <div className="dice-tray-stage">
+        <RollTable roll={attempt ? roll : undefined} phase={rolling ? 'rolling' : 'outcome'}>
             <div className="dice-tray-canvas" ref={canvas} />
-            {fallback && !rolling && <div className="dice-tray-fallback" aria-hidden="true"><span className="is-kept">{roll.values[0]}</span></div>}
+            {attempt && fallback && !rolling && <div className="dice-tray-fallback" aria-hidden="true"><span className="is-kept">{roll.values[0]}</span></div>}
             <DiceLandingEffects value={roll.values[0]} landed={!!attempt && !rolling} duration={mode === 'quick' ? 600 : 1100} />
-            {!rolling && <ThrowSurface onThrow={throwDice} showHint={false} />}
-        </div>
+            {!rolling && <ThrowSurface onThrow={throwDice} empty={!attempt} dice="1d20" theme={color} showHint={false} />}
+        </RollTable>
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-            {rolling ? 'Rolling d20' : `Rolled ${roll.values[0]}`}
+            {!attempt ? 'Ready to roll d20' : rolling ? 'Rolling d20' : `Rolled ${roll.values[0]}`}
         </span>
     </section>;
 }

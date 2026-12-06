@@ -49,16 +49,6 @@
     overflow-wrap: anywhere;
 }
 
-.dice-appearance-preview .dice-tray-stage {
-    height: clamp(196px, 28dvh, 232px);
-}
-
-.dice-appearance-preview .dice-tray-fallback span {
-    width: 82px;
-    height: 90px;
-    font-size: 34px;
-}
-
 .dice-appearance-picker fieldset {
     min-width: 0;
 }
@@ -161,7 +151,7 @@
     }
 }
 
-/* Narrow / mobile container: tall sticky dice tray on top + Color/Background switcher underneath. */
+/* Narrow / mobile container: shared dice table on top + Color/Background switcher underneath. */
 @container dice-appearance (max-width: 559px) {
     .dice-appearance-studio {
         gap: 10px;
@@ -203,20 +193,6 @@
     .dice-tray.dice-appearance-preview .dice-tray-heading p {
         margin: 0;
         font-size: 13px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-stage {
-        height: clamp(190px, 31dvh, 240px);
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-fallback {
-        inset: 6px 10px;
-    }
-
-    .dice-tray.dice-appearance-preview .dice-tray-fallback span {
-        width: 84px;
-        height: 92px;
-        font-size: 35px;
     }
 
     .dice-appearance-picker.has-compact-tabs .dice-picker-tabs {

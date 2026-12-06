@@ -164,6 +164,9 @@ describe('DiceAppearanceSettings studio layout', () => {
         expect(html).toContain('Save dice style');
         expect(html).toContain('Roll d20');
         expect(html).toContain('Throw dice:');
+        expect(html).toContain('roll-table-dice');
+        expect(html).toContain('Ready to roll d20');
+        expect(html).not.toContain('Rolled 20');
         expect(html).not.toContain('Flick the dice');
         expect(html).not.toContain('dice-tray-result');
         expect(html).not.toContain('Test rolls');
