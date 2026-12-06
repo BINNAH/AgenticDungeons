@@ -18,11 +18,13 @@ it.each([false, true])('keeps target, dice, and a plain verdict in order (compac
     expect(html).not.toContain('dice-tray-math');
 });
 
-it.each(['rolling', 'die', 'total'] as const)('withholds the verdict during %s', phase => {
+it.each(['rolling', 'die', 'total'] as const)('withholds the verdict during %s and marks only rolling for full-width tuck', phase => {
     const html = renderToStaticMarkup(createElement(RollTable, { roll, phase, children: 'dice' }));
     expect(html).toContain('DC 17');
     expect(html).not.toContain('FAILURE');
     expect(html).not.toContain('is-failure');
+    if (phase === 'rolling') expect(html).toContain('is-rolling');
+    else expect(html).not.toContain('is-rolling');
     if (phase !== 'total') expect(html).not.toContain('aria-valuenow');
 });
 

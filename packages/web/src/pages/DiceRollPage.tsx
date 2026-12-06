@@ -70,7 +70,7 @@ export function DiceRollPage() {
         <header className="dice-lab-heading">
             <div><Link to="/campaigns" className="text-xs text-dim hover:text-ink">← Back to campaigns</Link>
                 <p className="dice-lab-eyebrow">Component playground</p><h1>Dice rolls</h1>
-                <p>Flick across the tray and let go. Your direction and speed control the toss. These rolls stay here and never affect a campaign.</p></div>
+                <p>Grab the dice, flick across the tray, and let go—or click Roll dice. Your direction and speed control the toss. These rolls stay here and never affect a campaign.</p></div>
             <span className="dice-lab-tag">LOCAL TEST</span>
         </header>
         <div className="dice-lab-layout">

@@ -1,8 +1,17 @@
 .roll-table-region { min-width: 0; margin: 12px 14px; container-type: inline-size; }
-.roll-table { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); align-items: stretch; min-height: 160px; padding: 8px; gap: 6px; border: 1px solid var(--tray-rail, #94774b); border-radius: 10px; background: var(--tray-preview, #472a36); box-shadow: inset 0 2px 18px #0005; }
-.roll-table-dice { position: relative; min-width: 0; min-height: 144px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; overflow: hidden; }
-.roll-table-target, .roll-table-verdict { position: relative; z-index: 1; display: flex; align-items: center; min-width: 0; pointer-events: none; }
-.roll-table-verdict { justify-content: flex-end; }
+.roll-table { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); align-items: stretch; min-height: 160px; padding: 8px; gap: 6px; border: 1px solid var(--tray-rail, #94774b); border-radius: 10px; background: var(--tray-preview, #472a36); box-shadow: inset 0 2px 18px #0005; overflow: hidden; }
+.roll-table-dice { grid-column: 1 / -1; grid-row: 1; position: relative; min-width: 0; min-height: 144px; margin: -8px; padding: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; overflow: hidden; }
+.roll-table-target, .roll-table-verdict { grid-row: 1; position: relative; z-index: 2; display: flex; align-items: center; min-width: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease; }
+.roll-table-target { grid-column: 1; }
+.roll-table-verdict { grid-column: 3; justify-content: flex-end; }
+.roll-table.is-rolling .roll-table-target,
+.roll-table:has(.dice-throw-surface.is-touching) .roll-table-target { opacity: 0; transform: translateX(-10px); }
+.roll-table.is-rolling .roll-table-verdict,
+.roll-table:has(.dice-throw-surface.is-touching) .roll-table-verdict { opacity: 0; transform: translateX(10px); }
+.dice-roll-status .roll-table.is-rolling .roll-table-target { opacity: 1; transform: none; }
+.roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback { transition: opacity .14s ease; }
+.roll-table:has(.dice-throw-surface.is-touching) .dice-tray-canvas,
+.roll-table:has(.dice-throw-surface.is-touching) .dice-tray-fallback { opacity: 0; }
 .roll-table .dice-check-target.is-compact { flex: 1; min-width: 0; padding: 12px 10px; gap: 8px; border: 1px solid #d8bd8170; border-radius: 8px; background: #111927; box-shadow: 0 4px 14px #0007; }
 .roll-table .dice-check-target.is-compact .dice-check-target-dc > strong { font-size: clamp(18px, 4.5cqi, 26px); white-space: nowrap; }
 .roll-table .dice-check-target.is-compact .dice-check-target-needed > strong { color: #ccd3df; font-size: 11px; line-height: 1.4; }
@@ -14,7 +23,10 @@
 .roll-table-region.is-compact .roll-table-dice { min-height: 104px; }
 .roll-table-region > .roll-chance { margin: 10px 0 0; }
 .roll-table .dice-tray-fallback, .roll-table .battle-dice-fallback { inset: 0; gap: 6px; border: 0; background: none; }
-.roll-table .dice-ready { inset: 8px 0 24px; }
+.roll-table.has-target .dice-tray-fallback { padding-inline: 26%; }
+.roll-table .dice-ready { inset: 0; }
+.roll-table .dice-ready:has(.dice-ready-caption) { padding: 8px 0 24px; }
+.roll-table.has-target .dice-ready:not(.is-grabbed) .dice-ready-pool { max-width: min(50%, calc(var(--ready-columns) * 92px)); }
 .roll-table .dice-tray-rolling { bottom: 2px; font-size: 10px; letter-spacing: .02em; }
 .roll-table .dice-tray-fallback span { max-width: 45%; }
 .roll-table .battle-dice-stage { height: auto; border: 0; }
@@ -28,8 +40,12 @@
 .roll-result-marker { position: absolute; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); background: #f4f3ef; box-shadow: 0 0 0 1px #111927; }
 .roll-result.is-success .roll-result-fill { background: linear-gradient(90deg, #26875e, #9bffd0); }
 .roll-result.is-failure .roll-result-fill { background: linear-gradient(90deg, #a23f55, #ffb5bd); }
+@media (prefers-reduced-motion: reduce) {
+    .roll-table-target, .roll-table-verdict, .roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback { transition: none !important; }
+}
 @container (max-width: 360px) {
     .roll-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); padding: 5px; gap: 4px; }
+    .roll-table-dice { margin: -5px; padding: 5px; }
     .roll-table .dice-check-target.is-compact { padding: 8px 6px; gap: 5px; }
     .roll-table .dice-check-target.is-compact .dice-check-target-needed > strong { font-size: 10px; }
     .roll-table-outcome { font-size: clamp(12px, 4.5cqi, 16px); padding-inline: 2px; }

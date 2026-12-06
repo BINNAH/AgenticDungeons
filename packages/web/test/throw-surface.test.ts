@@ -24,26 +24,45 @@ afterEach(async () => {
     host.remove(); vi.unstubAllGlobals();
 });
 
-async function pointer(type: string, x = 100, pointerType = 'mouse') {
-    await act(async () => { surface.dispatchEvent(new PointerEvent(type, {
-        bubbles: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: 80, pointerType,
-    })); });
+async function pointer(type: string, x = 100, pointerType = 'mouse', y = 80, timeStamp?: number) {
+    const event = new PointerEvent(type, {
+        bubbles: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, pointerType,
+    });
+    if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    await act(async () => { surface.dispatchEvent(event); });
 }
 
-it.each(['mouse', 'touch'])('rolls exactly once when the die is clicked or tapped with %s', async type => {
-    await pointer('pointerdown', 100, type);
-    await pointer('pointerup', 100, type);
-    await act(async () => { surface.click(); });
-    expect(onThrow).toHaveBeenCalledExactlyOnceWith(undefined);
+it.each(['mouse', 'touch'])('grabs the dice while held and drops back to rest when released without flicking (%s)', async type => {
+    await pointer('pointerdown', 100, type, 80, 1000);
+    expect(surface.classList.contains('is-touching')).toBe(true);
+    expect(host.querySelector('.dice-ready.is-grabbed')).not.toBeNull();
+    await pointer('pointerup', 100, type, 80, 1040);
+    expect(surface.classList.contains('is-touching')).toBe(false);
+    expect(onThrow).not.toHaveBeenCalled();
 });
 
-it('preserves swipe direction and power', async () => {
-    await pointer('pointerdown');
-    await pointer('pointermove', 200);
-    await pointer('pointerup', 250);
+it('drops back to rest when dragged and paused before release', async () => {
+    await pointer('pointerdown', 80, 'mouse', 80, 1000);
+    await pointer('pointermove', 200, 'mouse', 80, 1050);
+    await pointer('pointerup', 200, 'mouse', 80, 1300);
+    expect(onThrow).not.toHaveBeenCalled();
+});
+
+it('preserves swipe direction, power, and release-point origin', async () => {
+    await pointer('pointerdown', 60, 'mouse', 80, 1000);
+    await pointer('pointermove', 160, 'mouse', 80, 1030);
+    await pointer('pointerup', 240, 'mouse', 80, 1060);
     expect(onThrow).toHaveBeenCalledOnce();
-    expect(onThrow.mock.lastCall![0]).toMatchObject({ direction: { x: 1, y: 0 } });
+    expect(onThrow.mock.lastCall![0]).toMatchObject({ direction: { x: 1, y: 0 }, origin: { x: .8, y: .5 } });
     expect(onThrow.mock.lastCall![0].power).toBeGreaterThan(0);
+});
+
+it('lifts touch grabs slightly above the finger so the thumb does not hide the dice', async () => {
+    await pointer('pointerdown', 120, 'touch', 100, 1000);
+    await pointer('pointermove', 220, 'touch', 100, 1030);
+    await pointer('pointerup', 260, 'touch', 100, 1050);
+    expect(onThrow).toHaveBeenCalledOnce();
+    expect(onThrow.mock.lastCall![0].origin.y).toBeLessThan(100 / 160);
 });
 
 it.each(['pointercancel', 'lostpointercapture'])('does not roll a cancelled interaction (%s)', async cancellation => {

@@ -174,7 +174,7 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
         return createPortal(<BattleDiceFrame matchup={matchup} mine={mine} appearance={appearance} reason={reason}
             target={<span className="battle-dice-need">{dice}</span>}
             footer={<button type="button" className="battle-dice-continue" disabled={sent} onClick={() => triggerRoll()}>{sent ? 'Rolling…' : 'Roll dice'}</button>}>
-            <RollTable check={check} dice={dice} compact={!showStage} stageClassName="battle-dice-stage">
+            <RollTable check={check} dice={dice} phase={sent ? 'rolling' : 'outcome'} compact={!showStage} stageClassName="battle-dice-stage">
                 {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} dice={readyFormula} theme={appearance.color} />}
                 {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
             </RollTable>
@@ -183,7 +183,7 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
 
     return (
         <RollTrayFrame prompt={frame} appearance={appearance} minimized={minimized} onMinimize={() => minimizeRollPrompt(throwKey, true)}
-            prompting showStage={showStage} label="Requested dice roll"
+            prompting phase={sent ? 'rolling' : 'outcome'} showStage={showStage} label="Requested dice roll"
             action={<button type="button" className="dice-tray-roll-btn" disabled={sent} onClick={() => triggerRoll()}>
                 {sent ? 'Rolling…' : 'Roll dice'}
             </button>}

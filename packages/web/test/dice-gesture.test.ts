@@ -23,24 +23,44 @@ it('varies automatic throw angle and speed with bounded, inward throws biased to
     expect(throws[50].gesture.direction.x).toBe(-1);
 });
 
-it('ignores taps and small finger adjustments', () => {
+it('ignores taps, gentle drops, and small finger adjustments', () => {
     const start = point(110, 120, 0);
     expect(readThrow(start, [start, point(114, 125, 50)], bounds)).toBeUndefined();
     expect(readThrow(start, [start], { ...bounds, width: 0 })).toBeUndefined();
+    // Dragging and pausing before releasing drops back to rest instead of rolling.
+    expect(readThrow(start, [point(230, 120, 2000), point(230, 120, 2500)], bounds)).toBeUndefined();
+    // Moving very slowly without a flick also drops back to rest.
+    expect(readThrow(start, [point(200, 120, 2000), point(214, 120, 2100)], bounds)).toBeUndefined();
 });
 
-it('uses the final flick direction and speed, independent of time spent holding', () => {
+it('uses the peak recent flick direction and speed from the release point, independent of time spent holding', () => {
     const start = point(110, 120, 0);
     const fast = readThrow(start, [point(110, 120, 2000), point(230, 120, 2050)], bounds)!;
     const slow = readThrow(start, [point(218, 120, 2000), point(230, 120, 2050)], bounds)!;
     expect(fast.direction).toEqual({ x: 1, y: 0 });
     expect(fast.power).toBe(1);
     expect(slow.power).toBeCloseTo(.1);
-    expect(fast.origin).toEqual({ x: 1 / 6, y: 100 / 240 });
+    // Origin matches where the player released the grabbed dice, not where they picked them up.
+    expect(fast.origin).toEqual({ x: 220 / 600, y: 100 / 240 });
     const reverse = readThrow(start, [point(230, 120, 2000), point(170, 120, 2050)], bounds)!;
     expect(reverse.direction.x).toBe(-1);
-    const paused = readThrow(start, [point(230, 120, 2000), point(230, 120, 2500)], bounds)!;
-    expect(paused.power).toBe(0);
+    // A brief slowdown right as the button lifts still keeps peak flick velocity.
+    const liftOff = readThrow(start, [
+        point(110, 120, 2000),
+        point(230, 120, 2040),
+        point(234, 120, 2070),
+        point(234, 120, 2085),
+    ], bounds)!;
+    expect(liftOff.direction).toEqual({ x: 1, y: 0 });
+    expect(liftOff.power).toBe(1);
+    // Shaking back and forth and flicking back past the start point throws in the final direction.
+    const shakeThenFlick = readThrow(point(200, 120, 0), [
+        point(200, 120, 1000),
+        point(290, 120, 1030),
+        point(205, 120, 1070),
+    ], bounds)!;
+    expect(shakeThenFlick.direction.x).toBe(-1);
+    expect(shakeThenFlick.power).toBeGreaterThan(.5);
 });
 
 it('keeps off-tray releases bounded and maps diagonal and curved swipes to direction and spin', () => {

@@ -139,9 +139,12 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
     return <>{playback && <><ChatRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
         ? playback && battleHost && pending
             ? createPortal(<BattleTrayRoll key={job.id} job={job} />, battleHost)
-            : <TrayRoll key={job.id} job={job} playback={playback} onThrow={!pending ? onThrow : undefined} />
+            : <TrayRoll key={job.id} job={job} playback={playback} onThrow={!pending ? onThrow : undefined} readyFormula={readyFormula} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
-            <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
+            <header className="dice-tray-heading">
+                <div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div>
+                <button type="button" className="dice-tray-roll-btn" onClick={() => onThrow()}>Roll dice</button>
+            </header>
             <RollTable><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></RollTable>
         </section>)}</>;
 }
@@ -158,7 +161,7 @@ function BattleTrayRoll({ job }: { job: DicePresentation }) {
         } }} onDone={() => { finishDice(job.id); dismissDice(job.id); }} />;
 }
 
-function TrayRoll({ job, playback, onThrow }: { job: DicePresentation; playback: boolean; onThrow?: (gesture?: ThrowGesture) => void }) {
+function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentation; playback: boolean; onThrow?: (gesture?: ThrowGesture) => void; readyFormula?: string }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
     const [{ dice: mode }] = useState(useSettings.getState);
@@ -239,7 +242,7 @@ function TrayRoll({ job, playback, onThrow }: { job: DicePresentation; playback:
         {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
             <span key={i} className={keptDice(roll).includes(i) ? 'is-kept' : ''}>{value}<small> d{roll.sides?.[i] ?? 20}</small></span>)}</div>}
         <DiceLandingEffects value={natural} sides={roll.sides?.[roll.kept]} count={keptDice(roll).length} landed={revealed && !skipped} duration={burstMs} />
-        {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} showHint={false} />}
+        {onThrow && phase === 'outcome' && <ThrowSurface onThrow={onThrow} showHint={false} dice={readyFormula ?? diceNotation(roll)} theme={theme} />}
     </>;
     if (playback) {
         const prompt = job.prompt ?? {
@@ -267,6 +270,7 @@ function TrayRoll({ job, playback, onThrow }: { job: DicePresentation; playback:
                     <p><strong>{roll.who}</strong><span> · {roll.label}</span></p>
                     {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
                 <div className="dice-tray-controls">
+                    {onThrow && phase === 'outcome' && <button type="button" className="dice-tray-roll-btn" onClick={() => onThrow()}>Roll dice</button>}
                     {phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
                     <button type="button" onClick={() => minimizeDice(!minimized)} aria-label={minimized ? 'Expand dice tray' : 'Minimize dice tray'}
                         aria-expanded={!minimized} aria-controls={stageId}>{minimized ? 'Expand' : 'Minimize'}

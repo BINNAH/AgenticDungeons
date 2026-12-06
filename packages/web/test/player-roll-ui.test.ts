@@ -134,7 +134,7 @@ it('previews bonus dice and the check roll mode in both story and battle prompts
         const html = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
         expect(html.match(/data-sides="20"/g)).toHaveLength(2);
         expect(html.match(/data-sides="4"/g)).toHaveLength(1);
-        expect(html).toContain('Click or flick to roll');
+        expect(html).toContain('Grab &amp; flick to roll');
     }
 });
 

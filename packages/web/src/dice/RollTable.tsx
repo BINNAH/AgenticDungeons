@@ -33,8 +33,9 @@ export function RollTable({ children, check, dice = '1d20', roll, phase = 'outco
     const settled = phase === 'outcome';
     const total = roll && (roll.total ?? diceSum(roll));
     const verdict = roll?.success === true ? 'SUCCEED' : roll?.success === false ? 'FAILURE' : undefined;
+    const rolling = phase === 'rolling';
     return <div className={`roll-table-region${compact ? ' is-compact' : ''}`}>
-        <div className={`roll-table${target || verdict ? ' has-target' : ''} ${className}`}>
+        <div className={`roll-table${target || verdict ? ' has-target' : ''}${rolling ? ' is-rolling' : ''} ${className}`}>
             <div className="roll-table-target">{target && <CheckTarget {...target} compact />}</div>
             <div {...stageProps} className={`roll-table-dice ${stageClassName}`}>
                 {children}
