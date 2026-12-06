@@ -96,6 +96,16 @@ export function dmRules(playersSection: string = DM_PLAYERS_CHAT): string {
 export const DM_SYSTEM_PROMPT = dmRules();
 
 
+const MAX_PROMPT_APPEARANCE = 300;
+
+function formatPromptAppearance(raw: string | null | undefined): string | null {
+    const clean = raw?.replace(/\s+/g, ' ').trim();
+    if (!clean) return null;
+    return clean.length > MAX_PROMPT_APPEARANCE
+        ? `${clean.slice(0, MAX_PROMPT_APPEARANCE - 3).trimEnd()}...`
+        : clean;
+}
+
 /** The fixed per-session system prompt: rules plus the campaign and party. */
 export function buildSystemPrompt(
     db: GameDB,
@@ -136,9 +146,11 @@ export function buildSystemPrompt(
         const lines = party.map(c => {
             const identity = [c.gender, c.race, c.class].filter(Boolean).join(' ');
             const ally = c.auto_combat ? ' (AI-controlled ally: speaks for themselves as separate chat messages and runs their own combat turns — never write dialogue or actions for them)' : '';
-            return `- ${c.name}: level ${c.level}${identity ? ` ${identity}` : ''}${ally}`;
+            const head = `- ${c.name}: level ${c.level}${identity ? ` ${identity}` : ''}${ally}`;
+            const appearance = formatPromptAppearance(c.appearance);
+            return appearance ? `${head}\n  Appearance: ${appearance}` : head;
         });
-        parts.push(`## Party\n${lines.join('\n')}\nUse read_character for stats, gear, spells, and backstory.`);
+        parts.push(`## Party\n${lines.join('\n')}\nUse read_character for stats, gear, spells, appearance, and backstory.`);
     }
 
     parts.push('Open by welcoming the party and setting the scene at their current location.');

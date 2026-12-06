@@ -765,3 +765,45 @@ describe('system error guidance', () => {
         expect(note).toContain('Recent system errors: Background image "Well" failed: ComfyUI offline');
     });
 });
+
+describe('character appearance visibility', () => {
+    it('includes player-written appearance (not appearance_expanded) in buildSystemPrompt and read_character', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const hero = addCharacter(db, campaignId, {
+            ...FIGHTER,
+            name: 'Poop Man',
+            appearance: 'A literal smiling swirl of poop wearing a tiny steel helmet and chain mail.',
+            backstory: 'Forged beneath Millhaven.',
+        });
+        db.updateCharacter(hero.id, {
+            appearance_expanded: '8k oil painting dramatic rim lighting swirling brown mascot portrait prompt',
+        });
+
+        const campaign = db.getCampaign(campaignId)!;
+        const prompt = buildSystemPrompt(db, campaign, db.getCampaignCharacters(campaignId));
+        expect(prompt).toContain('- Poop Man: level 1');
+        expect(prompt).toContain('  Appearance: A literal smiling swirl of poop wearing a tiny steel helmet and chain mail.');
+        expect(prompt).not.toContain('8k oil painting');
+
+        const sheet = (await run(readCharacter, ctx, { character_name: 'Poop Man' })).text;
+        expect(sheet).toContain('\nAppearance: A literal smiling swirl of poop wearing a tiny steel helmet and chain mail.');
+        expect(sheet).toContain('\nBackstory: Forged beneath Millhaven.');
+        expect(sheet).not.toContain('8k oil painting');
+    });
+
+    it('truncates very long appearances in buildSystemPrompt while keeping read_character full', async () => {
+        const { db, campaignId, ctx } = inGoblinCave();
+        const longLook = `Covered in glowing runes and ${'silver scales '.repeat(35)}with amber eyes.`;
+        addCharacter(db, campaignId, { ...WIZARD, name: 'Vex', appearance: longLook });
+
+        const campaign = db.getCampaign(campaignId)!;
+        const prompt = buildSystemPrompt(db, campaign, db.getCampaignCharacters(campaignId));
+        const appearanceLine = prompt.split('\n').find(l => l.startsWith('  Appearance:'));
+        expect(appearanceLine).toBeDefined();
+        expect(appearanceLine!.length).toBeLessThanOrEqual('  Appearance: '.length + 300);
+        expect(appearanceLine!.endsWith('...')).toBe(true);
+
+        const sheet = (await run(readCharacter, ctx, { character_name: 'Vex' })).text;
+        expect(sheet).toContain('with amber eyes.');
+    });
+});

@@ -170,7 +170,9 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
         if (unprepared.length) lines.push(`Spellbook / Unprepared: ${unprepared.map(idx => getSpell(idx)?.name || idx).join(', ')}`);
     }
 
-    if (c.backstory) lines.push(`\nBackstory: ${c.backstory}`);
+    const appearance = c.appearance?.replace(/\s+/g, ' ').trim();
+    if (appearance) lines.push(`\nAppearance: ${appearance}`);
+    if (c.backstory) lines.push(`${appearance ? '' : '\n'}Backstory: ${c.backstory}`);
 
     return lines.join('\n');
 }
@@ -178,7 +180,7 @@ function formatCharacterSheet(c: CampaignCharacter, state?: GameState): string {
 export const readCharacter = defineAction({
     name: 'read_character',
     label: 'Read Character Sheet',
-    description: 'Look up a character\'s full sheet (stats, skills, class features, gear, spells, backstory) by name. Use this when you need to check a character\'s abilities, modifiers, remaining feature uses, or background for skill checks, combat, or roleplay.',
+    description: 'Look up a character\'s full sheet (stats, skills, class features, gear, spells, appearance, backstory) by name. Use this when you need to check a character\'s abilities, modifiers, remaining feature uses, looks, or background for skill checks, combat, or roleplay.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'The character\'s name (or partial name) to look up' }),
     }),
