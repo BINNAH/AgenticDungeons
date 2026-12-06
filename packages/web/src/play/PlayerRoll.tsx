@@ -5,8 +5,7 @@ import { IconSword } from '../components/icons';
 import { InitiativeRoll } from '../components/combat/InitiativeRoll';
 import { BattleDiceFrame } from '../components/combat/BattleDiceFrame';
 import type { BattleRollMatchup } from '../components/combat/BattleDiceOverlay';
-import { CheckTarget } from '../dice/CheckTarget';
-import { RollChance } from '../dice/RollChance';
+import { RollTable } from '../dice/RollTable';
 import { RollTrayFrame } from '../dice/RollTrayFrame';
 import { PendingRollCard } from '../dice/DiceRollCard';
 import type { ThrowGesture } from '../dice/gesture';
@@ -175,13 +174,10 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
         return createPortal(<BattleDiceFrame matchup={matchup} mine={mine} appearance={appearance} reason={reason}
             target={<span className="battle-dice-need">{dice}</span>}
             footer={<button type="button" className="battle-dice-continue" disabled={sent} onClick={() => triggerRoll()}>{sent ? 'Rolling…' : 'Roll dice'}</button>}>
-            <div className={`battle-dice-stage${check ? ' has-ready-check' : ''}`}>
-                <div className="battle-dice-prompt-bed" aria-hidden="true" />
+            <RollTable check={check} dice={dice} compact={!showStage} stageClassName="battle-dice-stage">
                 {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} dice={readyFormula} theme={appearance.color} />}
                 {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
-                {check && <div className="battle-dice-result-slot"><CheckTarget {...check} compact /></div>}
-            </div>
-            {check && <RollChance check={check} dice={dice} />}
+            </RollTable>
         </BattleDiceFrame>, battleHost);
     }
 

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact } from '../../audio/sfx';
 import { DiceLandingEffects } from '../../dice/DiceLandingEffects';
+import { RollTable } from '../../dice/RollTable';
+import type { RollCheck } from '../../dice/check-chance';
 import { automaticThrow, type ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
 import { diceNotation, diceSum, keptDice, singleD20, type DiceRoll } from '../../dice/rolls';
@@ -184,7 +186,7 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
 }
 
 /** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that clears before the attack animates. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, gesture, onDone }: {
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, gesture, onDone, check }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
@@ -193,13 +195,13 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     hidden?: boolean;
     gesture?: ThrowGesture;
     onDone: () => void;
+    check?: RollCheck;
 }) {
     const appearance = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
     const theme = appearance.color;
     const background = appearance.background;
     const natural = roll.values[roll.kept];
     const isD20 = singleD20(roll);
-    const required = requiredRollFor(roll, matchup.kind);
     const preparing = useAiRollPreparation(roll.who, !mine, diceSnapshotKey(roll));
     const [{ timing, initialGesture }] = useState(() => {
         const timing = battleDiceTiming(mine, quick);
@@ -268,6 +270,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                 keptIndices: roll.keptIndices,
                 theme,
                 background,
+                sharedTable: true,
                 duration: timing.throwMs,
                 centerDuration: timing.centerMs,
                 gesture: initialGesture,
@@ -288,22 +291,17 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const revealed = phase !== 'rolling';
     const autoHolding = !confirm && phase === 'outcome';
     const outcomeTone = isD20 && natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
-    const summary = phase !== 'rolling' ? formatBattleRollSummary(roll, phase) : null;
-    const needTarget = required
-        ? (roll.target ? `${required.badge} · ${roll.target}` : required.badge)
-        : null;
     return (
         <BattleDiceFrame cardRef={cardRef} matchup={matchup} mine={mine} appearance={appearance} hidden={hidden} {...countdown.interaction}
             className={cx(revealed && isD20 && natural === 20 && 'is-twenty', revealed && isD20 && natural === 1 && 'is-one')}
             mode={roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : undefined}
-            target={needTarget && <span className={cx('battle-dice-need', required?.impossible && 'is-impossible')}>{needTarget}</span>}
             footer={<>
                 {autoHolding && <RollCountdown countdown={countdown} />}
                 {phase === 'outcome'
                     ? <button type="button" className={cx('battle-dice-continue', outcomeTone)} onClick={complete}>Continue <span aria-hidden="true">→</span></button>
                     : <button type="button" className="battle-dice-skip" disabled={preparing} onClick={() => skipRef.current()} aria-label="Skip dice roll">Skip</button>}
             </>}>
-            <div className={cx('battle-dice-stage', roll.values.length > 1 && 'has-two-dice')}>
+            <RollTable roll={roll} check={check} dice={diceNotation(roll)} phase={phase} stageClassName="battle-dice-stage">
                 <div className="battle-dice-canvas" ref={canvasRef} />
                 {preparing && <span className="dice-tray-rolling" role="status">Preparing to roll {diceNotation(roll)}…</span>}
                 {fallback && (
@@ -314,24 +312,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                     </div>
                 )}
                 <DiceLandingEffects value={natural} sides={roll.sides?.[roll.kept]} count={keptDice(roll).length} landed={revealed && !skipped} duration={timing.burstMs} />
-                <div className="battle-dice-result-slot">
-                    <div className={cx('battle-dice-result-box', summary && 'is-visible', outcomeTone)} role="status" aria-live="polite" aria-atomic="true">
-                        {summary && (
-                            <>
-                                <div className="battle-dice-verdict">
-                                    <strong className={cx('battle-dice-total', outcomeTone)}>{summary.headline}</strong>
-                                    {summary.outcome && (
-                                        <span className={cx('battle-dice-outcome', roll.success === true && 'is-success', roll.success === false && 'is-failure', isD20 && natural === 20 && 'is-gold')}>
-                                            {summary.outcome}
-                                        </span>
-                                    )}
-                                </div>
-                                <span className="battle-dice-breakdown">{summary.breakdown}</span>
-                            </>
-                        )}
-                    </div>
-                </div>
-            </div>
+            </RollTable>
         </BattleDiceFrame>
     );
 }

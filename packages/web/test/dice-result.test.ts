@@ -60,9 +60,11 @@ it('keeps the chat card and authoritative result after the floating roll is dism
     expect(html).toContain('advantage · Rage');
     expect(html).toContain('Rolled 4 and 20; kept 20');
     expect(html).toContain('<strong>22</strong>');
-    expect(html).toContain('vs DC 25');
-    expect(html).toContain('Failure');
-    expect(html).toContain('Natural 20!');
+    expect(html).toContain('22 against DC 25');
+    expect(html).toContain('>FAILURE<');
+    expect(html).toContain('Natural 20');
+    expect(html).toContain('role="meter"');
+    expect(html).not.toContain('dice-tray-math');
     expect(html).not.toContain('<button');
     expect(html).not.toContain('<canvas');
 });
@@ -76,7 +78,7 @@ it('withholds the chat dice and outcome until the animation finishes', () => {
     expect(html).not.toContain('Rolled 4 and 20');
     expect(html).not.toContain('Failure');
     expect(html).not.toContain('Natural 20');
-    expect(html).not.toContain('DC 25');
+    expect(html).toContain('DC 25');
 });
 
 it('does not let dismissal of an earlier result interrupt or hide the next roll', async () => {
@@ -136,7 +138,7 @@ it('renders DM roll_dice results inline with DiceRollCard for single, advantage,
     expect(d20).toMatchObject({ who: 'Dungeon Master', label: 'Guard Perception (1d20+2)', values: [20], kept: 0, modifier: 2, total: 22 });
     const d20Html = renderToStaticMarkup(createElement(DiceRollCard, { roll: d20! }));
     expect(d20Html).toContain('is-twenty');
-    expect(d20Html).toContain('Natural 20!');
+    expect(d20Html).toContain('Natural 20');
 
     const multi = freeRoll('Rolling for: Falling rocks\nRoll: 2d6+3\n  2d6: [4, 5] = 9\n  Modifier: +3\nTotal: 12');
     expect(multi).toMatchObject({ who: 'Dungeon Master', values: [4, 5], keptIndices: [0, 1], sides: [6, 6], modifier: 3, total: 12 });

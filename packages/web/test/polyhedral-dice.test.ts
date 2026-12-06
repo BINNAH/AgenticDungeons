@@ -88,7 +88,8 @@ it('reveals recorded damage after a hit, with real mixed faces and applied damag
     expect(eventRoll({ ...damage, subRolls: undefined })).toBeNull();
     expect(eventRoll({ ...damage, subRolls: [{ natural: 7, modifier: 0, total: 7, formula: '1d6' }] })).toBeNull();
     const html = renderToStaticMarkup(createElement(RollCardResult, { roll }));
-    expect(html).toContain('is-3d'); expect(html).not.toContain('Natural 1'); expect(html).not.toContain('is-failure');
+    expect(html).toContain('dice-tray-canvas'); expect(html).not.toContain('Natural 1'); expect(html).not.toContain('is-failure');
+    expect(html).toContain('9 damage dealt');
     const rolling = renderToStaticMarkup(createElement(RollCardResult, { roll, animate: true }));
     expect(rolling).toContain('Rolling 1d6 + 1d4'); expect(rolling).not.toContain('9 damage dealt');
     expect(diceSnapshotKey(roll)).not.toBe(diceSnapshotKey({ ...roll, sides: [20, 20] }));

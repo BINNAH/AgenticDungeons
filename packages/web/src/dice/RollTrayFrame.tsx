@@ -1,15 +1,16 @@
 import { type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { IconX } from '../components/icons';
-import { CheckTarget } from './CheckTarget';
-import { RollChance } from './RollChance';
+import { RollTable } from './RollTable';
+import type { DiceRoll } from './rolls';
+import type { RollPhase } from './DiceResult';
 import { RollContext } from './RollContext';
 import type { DicePrompt } from './presentation';
 import { diceAppearanceStyle } from './themes';
 
 /** Ready, waiting for the server, rolling, and landed all occupy the same frame. */
 export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, action, children, footer,
-    showStage = true, prompting = false, continuation = false, className = '', trayRef, label, interaction,
+    showStage = true, prompting = false, continuation = false, className = '', trayRef, label, interaction, roll, phase,
 }: {
     prompt: DicePrompt;
     appearance: DiceAppearance;
@@ -25,6 +26,8 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
     trayRef?: Ref<HTMLElement>;
     label: string;
     interaction?: HTMLAttributes<HTMLElement>;
+    roll?: DiceRoll;
+    phase?: RollPhase;
 }) {
     const simpleD20 = /^[12]d20\s*(?:[+-]\s*\d+)?$/i.test(prompt.dice);
     return <section {...interaction} ref={trayRef} aria-label={label} hidden={minimized}
@@ -40,14 +43,9 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
                     aria-label="Minimize roll to chat" title="Minimize to chat"><IconX size={16} /></button>
             </div>
         </header>
-        {(showStage || prompt.check) && <div className="dice-tray-session-body">
-            {showStage && <div className="dice-tray-stage">
-                <div className="dice-tray-prompt-bed" aria-hidden="true" />
-                {children}
-            </div>}
-            {prompt.check && <CheckTarget {...prompt.check} compact />}
-        </div>}
-        {prompt.check && <RollChance check={prompt.check} dice={prompt.dice} />}
+        {(showStage || prompt.check || roll) && <RollTable check={prompt.check} dice={prompt.dice} roll={roll} phase={phase} compact={!showStage}>
+            {showStage && children}
+        </RollTable>}
         {footer && <div className="dice-tray-session-footer">{footer}</div>}
     </section>;
 }

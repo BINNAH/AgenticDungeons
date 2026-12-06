@@ -3,7 +3,7 @@ import { DEFAULT_DICE_APPEARANCE } from '@agentic-dungeons/engine/dice-appearanc
 import { playDiceImpact } from '../audio/sfx';
 import { useSettings } from '../store/settings';
 import { DiceLandingEffects } from './DiceLandingEffects';
-import { DiceResult } from './DiceResult';
+import { RollTable } from './RollTable';
 import { RollContext } from './RollContext';
 import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
@@ -126,20 +126,20 @@ export function RollCardResult({ roll, animate = false, onDone }: {
                 eyebrow={roll.rollMode && `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}`} />
             {animate && phase !== 'outcome' && <button type="button" disabled={preparing} onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
         </header>
-        <div className={`dice-roll-card-table${render3D ? ' is-3d' : ''}`} role="img" aria-label={tableLabel}>
+        <RollTable roll={roll} phase={preparing ? 'rolling' : phase} compact
+            stageClassName="dice-roll-card-table" stageProps={{ role: 'img', 'aria-label': tableLabel }}>
             {render3D && <div className="dice-tray-canvas" ref={canvas} />}
             {!preparing && image && <img className="dice-roll-card-snapshot" src={image} alt="" />}
             {!revealed && <span className="dice-tray-rolling">{preparing ? 'Preparing to roll' : 'Rolling'} {diceNotation(roll)}…</span>}
             {revealed && !image && (fallback || !animate) && <DiceFallback roll={roll} />}
             <DiceLandingEffects value={natural} landed={animate && revealed} count={keptIndices.length}
                 sides={roll.sides?.[roll.kept]} duration={mode === 'quick' ? 600 : 1100} compact />
-        </div>
-        <DiceResult roll={roll} phase={preparing ? 'rolling' : phase} />
+        </RollTable>
     </section>;
 }
 
 /** Readable without WebGL, and for die shapes the d20 renderer does not support. */
-function DiceFallback({ roll }: { roll: DiceRoll }) {
+export function DiceFallback({ roll }: { roll: DiceRoll }) {
     const keptSet = new Set(roll.keptIndices ?? [roll.kept]);
     return <>{roll.values.map((value, i) => {
         const kept = keptSet.has(i);

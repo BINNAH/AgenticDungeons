@@ -1,0 +1,36 @@
+.roll-table-region { min-width: 0; margin: 12px 14px; container-type: inline-size; }
+.roll-table { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); align-items: stretch; min-height: 160px; padding: 8px; gap: 6px; border: 1px solid var(--tray-rail, #94774b); border-radius: 10px; background: var(--tray-preview, #472a36); box-shadow: inset 0 2px 18px #0005; }
+.roll-table-dice { position: relative; min-width: 0; min-height: 144px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; overflow: hidden; }
+.roll-table-target, .roll-table-verdict { position: relative; z-index: 1; display: flex; align-items: center; min-width: 0; pointer-events: none; }
+.roll-table-verdict { justify-content: flex-end; }
+.roll-table .dice-check-target.is-compact { flex: 1; min-width: 0; padding: 12px 10px; gap: 8px; border: 1px solid #d8bd8170; border-radius: 8px; background: #111927; box-shadow: 0 4px 14px #0007; }
+.roll-table .dice-check-target.is-compact .dice-check-target-dc > strong { font-size: clamp(18px, 4.5cqi, 26px); white-space: nowrap; }
+.roll-table .dice-check-target.is-compact .dice-check-target-needed > strong { color: #ccd3df; font-size: 11px; line-height: 1.4; }
+.roll-table-outcome { width: 100%; padding: 14px 4px; border: 1px solid #d8bd8170; border-radius: 8px; background: #111927; color: #f4dbac; box-shadow: 0 4px 14px #0007; font-size: clamp(16px, 4.2cqi, 30px); font-weight: 850; line-height: 1.1; text-align: center; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+.roll-table-outcome.is-success { color: #9bffd0; background: #103627; border-color: #66dba5; }
+.roll-table-outcome.is-failure { color: #ffb5bd; background: #3b1724; border-color: #e37b8c; }
+.roll-table-total-label { display: block; margin-bottom: 4px; color: #bdc6d0; font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .12em; }
+.roll-table-region.is-compact .roll-table { min-height: 120px; }
+.roll-table-region.is-compact .roll-table-dice { min-height: 104px; }
+.roll-table-region > .roll-chance { margin: 10px 0 0; }
+.roll-table .dice-tray-fallback, .roll-table .battle-dice-fallback { inset: 0; gap: 6px; border: 0; background: none; }
+.roll-table .dice-ready { inset: 8px 0 24px; }
+.roll-table .dice-tray-rolling { bottom: 2px; font-size: 10px; letter-spacing: .02em; }
+.roll-table .dice-tray-fallback span { max-width: 45%; }
+.roll-table .battle-dice-stage { height: auto; border: 0; }
+.roll-table-region > .dice-tray-result.roll-result { display: grid; justify-content: stretch; align-items: stretch; gap: 7px; min-height: 0; padding: 0; margin: 10px 0 0; font-variant-numeric: tabular-nums; }
+.roll-result:empty { margin: 0; }
+.roll-result-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: #bdc6d0; font-size: 11px; }
+.roll-result-heading strong { color: #f4dbac; font-size: 14px; }
+.roll-result-heading small, .roll-result-target { color: #aeb9c8; font-size: 10px; }
+.roll-result-track { position: relative; height: 8px; border-radius: 999px; background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff0b; }
+.roll-result-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ad8747, #f0d09a); }
+.roll-result-marker { position: absolute; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); background: #f4f3ef; box-shadow: 0 0 0 1px #111927; }
+.roll-result.is-success .roll-result-fill { background: linear-gradient(90deg, #26875e, #9bffd0); }
+.roll-result.is-failure .roll-result-fill { background: linear-gradient(90deg, #a23f55, #ffb5bd); }
+@container (max-width: 360px) {
+    .roll-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); padding: 5px; gap: 4px; }
+    .roll-table .dice-check-target.is-compact { padding: 8px 6px; gap: 5px; }
+    .roll-table .dice-check-target.is-compact .dice-check-target-needed > strong { font-size: 10px; }
+    .roll-table-outcome { font-size: clamp(12px, 4.5cqi, 16px); padding-inline: 2px; }
+}

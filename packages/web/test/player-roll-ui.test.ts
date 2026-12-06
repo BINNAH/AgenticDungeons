@@ -222,7 +222,9 @@ it('makes the owning player’s compact waiting card a keyboard-accessible modal
     expect(html).toContain('Aria');
     expect(html).toContain('Perception check');
     expect(html).not.toContain('dice-roll-card');
-    expect(html).not.toContain('Roll needed to pass');
+    expect(html).toContain('Roll needed to pass');
+    expect(html).toContain('DC 15');
+    expect(html.indexOf('roll-table-target')).toBeLessThan(html.indexOf('roll-table-dice'));
     expect(html).toContain('<button');
     expect(html).toContain('aria-label="Open dice roll for Aria: Perception check"');
 });
