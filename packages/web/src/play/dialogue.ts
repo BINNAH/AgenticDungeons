@@ -107,8 +107,12 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
             continue;
         }
         // A new narration acting cue starts a new visual beat as well as a voice beat.
-        if (/^\s*(?:\*\([^*\n()]{1,80}\)\*|_\([^_\n()]{1,80}\)_)/.test(line)) flushNarration();
-        narrationLines.push(line);
+        const cue = /^[ \t]*(?:\*\([^*\n()]+\)\*|_\([^_\n()]+\)_)/.exec(line)?.[0];
+        if (cue) flushNarration();
+        // Keep the aside above the prose with a Markdown hard break, including
+        // saved messages where the model put both on the same line.
+        const prose = cue ? line.slice(cue.length).trimStart() : '';
+        narrationLines.push(cue && prose ? `${cue}  \n${prose}` : line);
     }
     flushNarration();
     return blocks;
