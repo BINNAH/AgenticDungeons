@@ -160,6 +160,7 @@ interface PlayState {
     campaignId: string | null;
     sessionTitle: string;
     campaignName: string;
+    openingPrompts: string[];
     loading: boolean;
     loadError: string | null;
     items: Item[];
@@ -228,6 +229,7 @@ const empty = {
     playerRoll: null as PlayerRollPrompt | null,
     initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
+    openingPrompts: [] as string[],
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
     dmReveal: null as DmReveal | null,
     allyReveal: [] as AllyReveal[],
@@ -315,13 +317,14 @@ export const usePlay = create<PlayState>((set, get) => {
     }
 
     async function load(sessionId: string): Promise<void> {
-        const { session, transcript, busy, startLocation, combatPictures, scenePictures, arenaBackgrounds } = await api.session(sessionId);
+        const { session, transcript, busy, openingPrompts, startLocation, combatPictures, scenePictures, arenaBackgrounds } = await api.session(sessionId);
         const detail = session.campaign_id ? await api.campaign(session.campaign_id) : null;
         if (get().sessionId !== sessionId) return; // navigated away meanwhile
         set({
             campaignId: session.campaign_id,
             sessionTitle: session.title,
             campaignName: detail?.campaign.name ?? '',
+            openingPrompts: openingPrompts ?? [],
             items: fromTranscript(transcript),
             busy,
             party: detail?.characters ?? [],

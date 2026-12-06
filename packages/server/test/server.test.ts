@@ -125,6 +125,22 @@ describe('REST setup', () => {
         expect((await api('GET', '/campaigns/nope')).status).toBe(404);
     });
 
+    it('includes remembered opening prompts when loading a fresh playthrough of the same template', async () => {
+        const previous = (await api('POST', '/campaigns/from-template', { templateId: 'goblin_cave' })).body.campaign;
+        const oldSession = game.store.createSession(previous.id, 'Earlier playthrough');
+        game.store.saveMessages(oldSession, [
+            { role: 'user', content: '[Aria]: I ask about the village.', timestamp: 1 },
+            { role: 'user', content: '[Aria]: Where is the inn?', timestamp: 2 },
+        ]);
+        try {
+            const loaded = await api('GET', `/sessions/${sessionId}`);
+            expect(loaded.body.transcript).toEqual([]);
+            expect(loaded.body.openingPrompts).toEqual(['Where is the inn?', 'I ask about the village.']);
+        } finally {
+            await api('DELETE', `/campaigns/${previous.id}`);
+        }
+    });
+
     it('saves DM tuning globally through both voice controls and uses it for another campaign narration', async () => {
         const other = (await api('POST', '/campaigns', { name: 'Shared voice' })).body.campaign;
         const saved = { voice: 'bm_george', speed: 1.2, style: 'Warm and brisk' };

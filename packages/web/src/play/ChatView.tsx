@@ -23,6 +23,7 @@ import { revealDmItems } from './dm-reveal';
 import { MinimizedInitiativeRoll } from './PlayerRoll';
 import { StoryTiles } from './StoryTiles';
 import { groupStoryTiles, type StoryRow } from './story-tiles';
+import { sessionOpeners } from './session-openers';
 import './session-intro.css';
 
 interface ListContext {
@@ -273,18 +274,14 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
 export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
     const party = usePlay(s => s.party);
     const campaignName = usePlay(s => s.campaignName);
+    const openingPrompts = usePlay(s => s.openingPrompts);
     const scene = usePlay(s => s.scene);
     const startLocation = usePlay(s => s.startLocation);
     const pictures = usePlay(s => s.pictures);
     const locName = startLocation?.name ?? scene?.location.name ?? null;
     const picture = locName ? pictures[locName] : undefined;
     const subtitle = [scene?.adventure !== campaignName ? scene?.adventure : null, locName].filter(Boolean).join(' · ');
-    const openers = [
-        "Let's begin our adventure!",
-        'I look around and take in my surroundings.',
-        'What do I know about this place?',
-        'Is there anyone nearby I can talk to?',
-    ];
+    const openers = sessionOpeners(openingPrompts);
     return (
         <div className="session-intro">
             {picture && <img className="session-intro-backdrop" src={picture} alt="" draggable={false} />}
@@ -312,8 +309,8 @@ export function SessionIntro({ onPick }: { onPick: (text: string) => void }) {
             </div>
             <div className="session-intro-actions" role="group" aria-label="Start your adventure">
                 {openers.map(text => (
-                    <button key={text} type="button" onClick={() => onPick(text)}>
-                        {text}
+                    <button key={text} type="button" onClick={() => onPick(text)} title={text}>
+                        <span className="line-clamp-3 wrap-anywhere">{text}</span>
                     </button>
                 ))}
             </div>

@@ -16,6 +16,7 @@ import type { Hub } from './hub';
 import type { PortraitService } from './images/service';
 import type { CampaignPortraitService } from './images/campaign-portraits';
 import { toTranscript } from './prompt';
+import { campaignOpeningPrompts } from './opening-prompts';
 import type { NarrationClip } from './protocol';
 import { describeScene, describeStartLocation, type CampaignAssetUrl, type PictureUrl } from './scene';
 import type { SessionStore } from './store';
@@ -483,6 +484,7 @@ export function createRoutes(deps: RouteDeps): Router {
             : null;
         res.json({ session: summary, transcript: toTranscript(messages, store.listPlayerSpeech(session.id)), busy: hub.activeTable(session.id)?.busy ?? false,
             startLocation,
+            openingPrompts: session.campaign_id ? campaignOpeningPrompts(db, store, session.campaign_id) : [],
             arenaBackgrounds: store.listArenaBackgrounds(session.id).map(p => ({
                 toolCallId: p.toolCallId, location: p.location, status: p.status,
                 url: p.status === 'ready' ? `${req.baseUrl}/arena-backgrounds/${p.file}` : null,
