@@ -18,3 +18,16 @@ export function canRenderDice(values: number[], sides?: number[]): boolean {
         && values.every((value, i) => STANDARD_DICE.some(s => s === (sides?.[i] ?? 20))
             && Number.isInteger(value) && value >= 1 && value <= (sides?.[i] ?? 20));
 }
+
+/** Read the host's prompt notation for artwork only; no dice are rolled here. */
+export function readyDice(formula: string): PhysicalDie[] {
+    const sides: number[] = [];
+    for (const match of formula.matchAll(/\b(?:(\d+)\s*[×*]\s*)?(\d*)d(\d+)\b/gi)) {
+        const dieSides = Number(match[3]);
+        let count = Number(match[1] ?? 1) * Number(match[2] || 1);
+        if (dieSides === 20 && count === 1 && /\b(?:dis)?advantage\b/i.test(formula)) count = 2;
+        if (!STANDARD_DICE.some(s => s === dieSides) || count < 1 || count > 20 || sides.length + count > 20) return [];
+        sides.push(...Array<number>(count).fill(dieSides));
+    }
+    return canRenderDice(sides, sides) ? physicalDice(sides, sides, []) : [];
+}

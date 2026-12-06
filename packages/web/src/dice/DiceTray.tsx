@@ -113,7 +113,7 @@ function InitiativeRollPlayback() {
     return null;
 }
 
-export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE, battleHost }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance; battleHost?: HTMLElement | null }) {
+export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE, battleHost, readyFormula = '1d20' }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance; battleHost?: HTMLElement | null; readyFormula?: string }) {
     const myPlayerRoll = usePlay(s => playback && !!s.playerRoll && s.playerRoll.playerId === socket.playerId);
     const myInitiativePending = usePlay(s => playback && !!s.initiative?.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId));
     const job = useDiceTray(s => s.queue[0] ?? (playback && (myPlayerRoll || myInitiativePending) ? null : s.last));
@@ -143,7 +143,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
             : <TrayRoll key={job.id} job={job} playback={playback} interactive={!!onThrow} onThrow={!pending ? onThrow : undefined} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading"><div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div></header>
-            <div className="dice-tray-stage has-throw"><ThrowSurface onThrow={onThrow} empty /></div>
+            <div className="dice-tray-stage"><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></div>
         </section>)}</>;
 }
 

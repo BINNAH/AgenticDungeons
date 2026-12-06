@@ -114,7 +114,7 @@ export function DiceRollPage() {
                     <Button size="sm" disabled={pending} onClick={() => run([3, 1, 4], 'normal', undefined, 4)}>3d4 damage</Button>
                 </div>
                 <div className="dice-lab-table" ref={tray}>
-                    <DiceTray playback={false} appearance={{ color: settings.diceTheme, background }} onThrow={gesture => run(undefined, rollMode, gesture)} />
+                    <DiceTray playback={false} appearance={{ color: settings.diceTheme, background }} readyFormula={`${rollMode === 'normal' ? count : 2}d${sides}`} onThrow={gesture => run(undefined, rollMode, gesture)} />
                     {!shown && settings.dice === 'off' && <div className="dice-lab-empty"><span aria-hidden="true">◇</span>
                         <p>{history.length ? `Last result: ${history[0].total} · ${history[0].outcome}` : 'The table is ready.'}</p>
                         <small>{history.length ? 'Instant and reduced-motion rolls appear in the results below.' : 'Roll your dice or choose a preset above.'}</small>

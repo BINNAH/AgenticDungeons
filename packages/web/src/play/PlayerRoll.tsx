@@ -156,16 +156,8 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
     const showStage = mine && diceMode !== 'off' && !reducedDiceMotion();
     const d20 = dice.match(/^[12]d20(?:\s*\((?:dis)?advantage\))?\s*([+-]\s*\d+)?(?:\s+(?:dis)?advantage)?$/i);
     const modifier = check?.modifier ?? (d20 ? Number(d20[1]?.replace(/\s/g, '') ?? 0) : undefined);
+    const readyFormula = `${dice} ${check?.rollMode ?? ''}${check?.bonus ? ` + ${check.bonus.dice}` : ''}`;
     const frame = { name, label, reason, dice, check, minimized, eyebrow: '' };
-
-    useEffect(() => {
-        if (!showStage) return;
-        let active = true;
-        const warm = () => { void import('../dice/renderer').then(m => { if (active) m.prepareDiceAssets(appearance.color); }).catch(() => {}); };
-        const idle = typeof requestIdleCallback === 'function';
-        const token = idle ? requestIdleCallback(warm, { timeout: 500 }) : window.setTimeout(warm, 80);
-        return () => { active = false; if (idle) cancelIdleCallback(token); else clearTimeout(token); };
-    }, [showStage, appearance.color]);
 
     const triggerRoll = (gesture?: ThrowGesture) => {
         if (!mine || sent) return;
@@ -183,9 +175,9 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
         return createPortal(<BattleDiceFrame matchup={matchup} mine={mine} appearance={appearance} reason={reason}
             target={<span className="battle-dice-need">{dice}</span>}
             footer={<button type="button" className="battle-dice-continue" disabled={sent} onClick={() => triggerRoll()}>{sent ? 'Rolling…' : 'Roll dice'}</button>}>
-            <div className="battle-dice-stage">
+            <div className={`battle-dice-stage${check ? ' has-ready-check' : ''}`}>
                 <div className="battle-dice-prompt-bed" aria-hidden="true" />
-                {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} />}
+                {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} dice={readyFormula} theme={appearance.color} />}
                 {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
                 {check && <div className="battle-dice-result-slot"><CheckTarget {...check} compact /></div>}
             </div>
@@ -200,7 +192,7 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
                 {sent ? 'Rolling…' : 'Roll dice'}
             </button>}
             footer={null}>
-            {sent ? <span className="dice-tray-rolling" role="status">Rolling…</span> : <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} />}
+            {sent ? <span className="dice-tray-rolling" role="status">Rolling…</span> : <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} dice={readyFormula} theme={appearance.color} />}
         </RollTrayFrame>
     );
 }

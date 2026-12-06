@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
 import { dieShape } from '../src/dice/shapes';
-import { canRenderDice, physicalDice } from '../src/dice/dice-types';
+import { canRenderDice, physicalDice, readyDice } from '../src/dice/dice-types';
 import { centeredDice, orientResult, simulateThrow } from '../src/dice/physics';
 import { combatDiceRolls, diceNotation, eventRoll } from '../src/dice/rolls';
 import { diceSnapshotKey } from '../src/dice/snapshots';
@@ -12,6 +12,16 @@ import { formatBattleRollSummary } from '../src/components/combat/BattleDiceOver
 import type { CombatEvent } from '../src/lib/types';
 
 const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+it.each([
+    ['2d4 +2', [4, 4]], ['d6', [6]], ['1d8 + 1d10 + 1d12', [8, 10, 12]],
+    ['1d20 +2 advantage', [20, 20]], ['2d20 (disadvantage) -2', [20, 20]],
+    ['d20 attack + 2d6 damage on a hit', [20, 6, 6]], ['3 × 1d4 +1 damage', [4, 4, 4]],
+    ['1d100', [10, 10]], ['1d3', []], ['21d6', []], ['11d100', []], ['0d6', []], ['+2', []],
+] as const)('previews the shapes and counts in %s without rolling', (formula, sides) => {
+    expect(readyDice(formula).map(d => d.sides)).toEqual(sides);
+    expect(readyDice('1d100').map(d => d.percentile)).toEqual(['tens', 'units']);
+});
 
 it.each([4, 6, 8, 10, 12, 20])('d%i has the correct hull and preserves every authoritative face', sides => {
     const shape = dieShape(sides);

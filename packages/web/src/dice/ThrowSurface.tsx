@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { unlockSfx } from '../audio/sfx';
 import { readThrow, type PointerSample, type ThrowBounds, type ThrowGesture } from './gesture';
+import { DEFAULT_DICE_APPEARANCE } from '@agentic-dungeons/engine/dice-appearance';
+import type { DiceTheme } from './themes';
+import { ReadyDice } from './ReadyDice';
 
 interface Drag { id: number; start: PointerSample; samples: PointerSample[]; bounds: ThrowBounds }
 
 /** Pointer capture keeps a mouse or finger throw intact even past the tray edge. */
-export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier }: {
+export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier, dice = '1d20', theme = DEFAULT_DICE_APPEARANCE.color }: {
     onThrow: (gesture?: ThrowGesture) => void; empty?: boolean; showHint?: boolean; modifier?: number;
+    dice?: string; theme?: DiceTheme;
 }) {
     const drag = useRef<Drag | null>(null);
     const [touch, setTouch] = useState<{ x: number; y: number; width: number; height: number; trail: string } | null>(null);
@@ -37,7 +41,7 @@ export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier
         });
     };
     return <div className={`dice-throw-surface${touch ? ' is-touching' : ''}`} role="button" tabIndex={0}
-        aria-label="Throw dice: flick and release, or press Enter" onContextMenu={event => event.preventDefault()}
+        aria-label="Throw dice: click, tap, flick and release, or press Enter" onContextMenu={event => event.preventDefault()}
         onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0 || drag.current) return;
             event.preventDefault(); unlockSfx();
@@ -54,7 +58,7 @@ export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier
             const gesture = readThrow(current.start, current.samples, current.bounds);
             cancel();
             event.currentTarget.releasePointerCapture(event.pointerId);
-            if (gesture) onThrow(gesture);
+            onThrow(gesture);
         }} onPointerCancel={event => { if (event.pointerId === drag.current?.id) cancel(); }}
         onLostPointerCapture={event => { if (event.pointerId === drag.current?.id) cancel(); }} onBlur={cancel}
         onKeyDown={event => {
@@ -64,16 +68,13 @@ export function ThrowSurface({ onThrow, empty = false, showHint = true, modifier
                 if (!event.repeat) { cancel(); unlockSfx(); onThrow(); }
             }
         }}>
-        {empty && !touch && <svg className="dice-throw-emblem" viewBox="0 0 100 110" aria-hidden="true">
-            <path d="M50 3 95 29 95 81 50 107 5 81 5 29Z M50 3 24 35 5 29 M50 3 76 35 95 29 M24 35H76L50 81Z M24 35 5 81 50 81 95 81 76 35 M50 81V107" />
-            {modifier !== undefined && <text x="50" y="55" textAnchor="middle" dominantBaseline="middle">{modifier >= 0 ? '+' : '−'}{Math.abs(modifier)}</text>}
-        </svg>}
+        {empty && <ReadyDice dice={dice} theme={theme} modifier={modifier} />}
         {touch && <svg className="dice-touch-feedback" viewBox={`0 0 ${touch.width} ${touch.height}`} aria-hidden="true">
             {touch.trail && <polyline points={touch.trail} fill="none" stroke="currentColor" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" opacity=".18" />}
             <circle cx={touch.x} cy={touch.y} r="17" fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeOpacity=".65" strokeWidth="1.5" />
             <circle cx={touch.x} cy={touch.y} r="3" fill="currentColor" />
         </svg>}
-        {showHint && <span className="dice-throw-hint">{touch ? 'Flick, then let go' : 'Flick the dice'}
-            <small>{touch ? 'A quick swipe gives them a kick.' : empty ? 'Swipe quickly and release. Or use Roll dice.' : 'Swipe quickly to toss again.'}</small></span>}
+        {showHint && !empty && <span className="dice-throw-hint">{touch ? 'Flick, then let go' : 'Click or flick to roll again'}
+            <small>{touch ? 'A quick swipe gives them a kick.' : 'Swipe quickly to toss again.'}</small></span>}
     </div>;
 }

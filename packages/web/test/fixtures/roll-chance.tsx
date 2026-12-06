@@ -27,7 +27,7 @@ function Preview() {
             appearance={{ color: 'sapphire', background: 'stars' }} minimized={false} onMinimize={() => {}}
             prompting showStage={stage} label="Requested dice roll" footer={null}
             action={<button type="button" className="dice-tray-roll-btn">Roll dice</button>}>
-            <ThrowSurface onThrow={() => {}} empty showHint={false} modifier={0} />
+            <ThrowSurface onThrow={() => {}} empty showHint={false} modifier={0} theme="sapphire" dice={`${mode === 'normal' ? 1 : 2}d20${bonus ? ' + 1d4' : ''}`} />
         </RollTrayFrame>
     </main>;
 }

@@ -84,7 +84,16 @@ const dieImages = new Map<string, string>();
 
 /** Photograph the same 3D die used in the tray, without a table or a context per combatant. */
 export function renderDieImage(theme: DiceTheme, result: FaceLabel): string {
-    const key = `${theme}:${result.value}:${result.label}:${result.ink}`;
+    return renderSingleDieImage(theme, 20, undefined, result);
+}
+
+/** Ready prompts use the same numbered meshes as a throw, without drawing a game result. */
+export function renderReadyDieImage(theme: DiceTheme, sides: number, percentile?: 'tens' | 'units'): string {
+    return renderSingleDieImage(theme, sides, percentile);
+}
+
+function renderSingleDieImage(theme: DiceTheme, sides: number, percentile?: 'tens' | 'units', result?: FaceLabel): string {
+    const key = result ? `${theme}:${result.value}:${result.label}:${result.ink}` : `ready:${theme}:${sides}:${percentile ?? ''}`;
     const image = dieImages.get(key);
     if (image) return image;
     if (spare?.renderer.getContext().isContextLost()) clearSpare();
@@ -92,15 +101,18 @@ export function renderDieImage(theme: DiceTheme, result: FaceLabel): string {
     if (cached) clearTimeout(cached.timer);
     const renderer = cached?.renderer ?? newRenderer();
     const scene = new THREE.Scene();
-    let texture: THREE.Texture | undefined;
+    const textures = new Set<THREE.Texture>();
     const release = () => {
         scene.traverse(object => {
             if (!(object instanceof THREE.Mesh)) return;
             object.geometry.dispose();
             const materials = Array.isArray(object.material) ? object.material : [object.material];
-            materials.forEach(material => material.dispose());
+            materials.forEach(material => {
+                if ('map' in material && material.map) textures.add(material.map as THREE.Texture);
+                material.dispose();
+            });
         });
-        texture?.dispose();
+        textures.forEach(texture => texture.dispose());
     };
     try {
         renderer.setPixelRatio(1);
@@ -109,13 +121,21 @@ export function renderDieImage(theme: DiceTheme, result: FaceLabel): string {
         renderer.shadowMap.enabled = false;
         const camera = new THREE.OrthographicCamera(-1.12, 1.12, 1.12, -1.12, .1, 50);
         camera.position.set(0, 12, 6); camera.lookAt(0, 0, 0);
-        texture = faceTexture(theme, result);
-        const die = makeDie(theme, texture, result.value);
-        die.group.quaternion.copy(centeredDice([result.value], camera.quaternion).rotations[0]);
-        die.material.color.setScalar(.65);
-        // Keep modifier ink true to its color, even on ivory and other light dice.
-        die.highlight.color.setScalar(0);
-        die.highlight.emissiveIntensity = 1;
+        const value = result?.value ?? sides;
+        const die = sides === 20 ? makeDie(theme, faceTexture(theme, result), value) : makePolyhedralDie(theme, sides, value, percentile);
+        die.group.quaternion.copy(centeredDice([value], camera.quaternion, [sides]).rotations[0]);
+        if (result) {
+            die.material.color.setScalar(.65);
+            // Keep modifier ink true to its color, even on ivory and other light dice.
+            die.highlight.color.setScalar(0);
+            die.highlight.emissiveIntensity = 1;
+        } else {
+            // Show adjacent faces so cubes and pyramids read as solids, not flat polygons.
+            const tilt = sides === 4
+                ? camera.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(.18, -.9, -.12))).multiply(camera.quaternion.clone().invert())
+                : new THREE.Quaternion().setFromEuler(new THREE.Euler(.3, -.4, -.12));
+            die.group.quaternion.premultiply(tilt);
+        }
         scene.add(die.group, new THREE.HemisphereLight('#e0edff', '#36434b', 1.4));
         const light = new THREE.DirectionalLight('#fff1d5', 3.2);
         light.position.copy(camera.position); scene.add(light);

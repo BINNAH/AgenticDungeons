@@ -77,7 +77,7 @@ it('opens the swipeable dice modal with character style and an accessible roll b
     expect(html).not.toContain('Flick the dice');
     expect(html).not.toContain('dice-tray-session-footer');
     expect(html).toContain('aria-label="Minimize roll to chat"');
-    expect(html).toContain('>+2</text>');
+    expect(html).toContain('dice-ready-modifier">+2</span>');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
     expect(html).not.toContain('Roll needed to pass');
 });
@@ -118,11 +118,24 @@ it('retains non-d20 formulas and advantage information without inventing a modif
     state.playerRoll!.dice = '2d4 +2';
     let html = renderToStaticMarkup(createElement(PlayerRoll));
     expect(html).toContain('class="dice-tray-formula">2d4 +2');
+    expect(html.match(/data-sides="4"/g)).toHaveLength(2);
+    expect(html).not.toContain('data-sides="20"');
     expect(html).not.toContain('<text');
     state.playerRoll!.dice = '2d20 (disadvantage) -2';
     html = renderToStaticMarkup(createElement(PlayerRoll));
     expect(html).toContain('class="dice-tray-formula">2d20 (disadvantage) -2');
-    expect(html).toContain('>−2</text>');
+    expect(html).toContain('dice-ready-modifier">−2</span>');
+    expect(html.match(/data-sides="20"/g)).toHaveLength(2);
+});
+
+it('previews bonus dice and the check roll mode in both story and battle prompts', () => {
+    state.playerRoll!.check = { dc: 15, modifier: 2, rollMode: 'advantage', bonus: { dice: '1d4', label: 'Guidance' } };
+    for (const battleHost of [undefined, {} as HTMLElement]) {
+        const html = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
+        expect(html.match(/data-sides="20"/g)).toHaveLength(2);
+        expect(html.match(/data-sides="4"/g)).toHaveLength(1);
+        expect(html).toContain('Click or flick to roll');
+    }
 });
 
 it('provides a chat launcher for a minimized initiative roll belonging to this player', () => {
@@ -158,7 +171,7 @@ it.each([
     expect(html).toContain(`DC ${dc}`);
     expect(html).toContain(requirement);
     expect(html).not.toContain('modifier included');
-    expect(html).toContain(`>${modifier >= 0 ? '+' : '−'}${Math.abs(modifier)}</text>`);
+    expect(html).toContain(`dice-ready-modifier">${modifier >= 0 ? '+' : '−'}${Math.abs(modifier)}</span>`);
     expect(html).toContain('Roll dice');
 });
 
@@ -236,7 +249,7 @@ it('opens the swipeable dice roller modal for a pending player initiative roll',
     expect(html).not.toContain('Your roll');
     expect(html).toContain('Initiative');
     expect(html).toContain('1d20 +3');
-    expect(html).toContain('>+3</text>');
+    expect(html).toContain('dice-ready-modifier">+3</span>');
     expect(html).toMatch(/<button[^>]*>Roll dice<\/button>/);
 
     // Keeps the roll button accessible without a 3D throw stage when dice animations are off.
