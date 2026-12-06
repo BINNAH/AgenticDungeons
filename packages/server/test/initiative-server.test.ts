@@ -108,6 +108,41 @@ it('waits for both players, shares independent engine rolls, restores readiness 
     expect((await late.waitFor('table')).initiative).toBeNull();
 });
 
+it.each([false, true])('resolves a declared Magic Missile after initiative without another chat message (separate start_combat: %s)', async separateStart => {
+    game.db.updateCharacter(bramId, { stats: { str: 14, dex: 20, con: 14, int: 12, wis: 10, cha: 10 } });
+    game.db.saveGameState(campaignId, { combat: null, enemies: [], templateId: 'goblin_cave', currentLocationId: 'millhaven' });
+    const { client: alice } = await seat('alice', ariaId);
+    const { client: bob } = await seat('bob', bramId);
+    if (separateStart) replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Elder Maren'] } }] });
+    replies.push({ toolCalls: [{ name: 'unit_action', args: {
+        character_name: 'Bram', action_type: 'cast', detail: 'Magic Missile', spell_level: 1, target: 'Elder Maren',
+    } }] }, { text: 'The missiles strike Elder Maren.' });
+
+    bob.send({ type: 'say', text: 'I cast Magic Missile at Elder Maren!' });
+    const prompt = (await bob.waitFor('initiative', m => !!m.prompt)).prompt!;
+    alice.send({ type: 'roll_initiative', initiativeId: prompt.id, characterId: ariaId });
+    bob.send({ type: 'roll_initiative', initiativeId: prompt.id, characterId: bramId });
+
+    // Initiative must resume the already-declared spell and request its damage dice.
+    const damage = (await bob.waitFor('player_roll', m => !!m.prompt)).prompt!;
+    expect(damage.characterId).toBe(bramId);
+    expect(game.db.loadGameState(campaignId).combat?.initiative[0].id).toBe(bramId);
+    expect(game.db.loadGameState(campaignId).combat?.enemies[0].hp).toBe(6);
+    expect(bob.all('dm_done')).toHaveLength(0);
+    bob.send({ type: 'roll', rollId: damage.id });
+
+    const ended = await bob.waitFor('tool_end', m => m.name === 'unit_action');
+    await bob.waitFor('dm_done');
+    expect(ended.isError).toBe(false);
+    expect(ended.events?.filter(e => e.type === 'damage')).toEqual([
+        expect.objectContaining({ attacker: 'Bram', target: 'Elder Maren', spell: 'Magic Missile', amount: 15 }),
+    ]);
+    expect(game.db.getSpellState(bramId)?.slots[1].used).toBe(1);
+    expect(game.db.loadGameState(campaignId).npcs?.elder_maren?.status).toBe('dead');
+    expect(bob.all('dm_done')).toHaveLength(1);
+    expect(llm.calls).toHaveLength(separateStart ? 3 : 2);
+});
+
 it('cancels a pending roll without starting combat or leaving the DM busy', async () => {
     const { client } = await seat('alice', ariaId);
     replies.push({ toolCalls: [{ name: 'start_combat', args: { enemy_names: ['Goblin'] } }] });

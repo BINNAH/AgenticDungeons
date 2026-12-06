@@ -114,6 +114,74 @@ describe('unit_action', () => {
         expect(chained.text).toMatch(/already used/);
     });
 
+    it('continues a declared spell after start_combat when its player wins initiative, without chaining rounds', async () => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, WIZARD);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = minRolls(); // Bram wins the initiative tie; Magic Missile leaves the goblin at 1 HP.
+        const message = { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) };
+        const cast = { character_name: 'Bram', action_type: 'cast', detail: 'Magic Missile', target: 'Goblin' };
+
+        await run(startCombat, message, { enemy_names: ['Goblin'] });
+        const result = await run(unitAction, message, cast);
+        expect(result.result.details.events?.find(e => e.type === 'damage')).toMatchObject({
+            attacker: 'Bram', target: 'Goblin', spell: 'Magic Missile', amount: 6,
+        });
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
+        const combat = db.loadGameState(campaignId).combat!;
+        expect(combat.round).toBe(2);
+        expect(combat.initiative[combat.currentTurn].id).toBe(bram.id);
+
+        const chained = await run(unitAction, message, cast);
+        expect(chained.text).toMatch(/action for this message is already used/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(1);
+        expect(db.loadGameState(campaignId).combat!.enemies[0].hp).toBe(1);
+    });
+
+    it.each(['enemy', 'ally', 'player'] as const)('waits for a new decision after start_combat when another %s wins initiative', async winner => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, { ...WIZARD, stats: { ...WIZARD.stats!, dex: 10 } });
+        if (winner !== 'enemy') {
+            const aria = addCharacter(db, campaignId, { ...FIGHTER, stats: { ...FIGHTER.stats!, dex: 20 } });
+            if (winner === 'ally') db.setAutoCombat(campaignId, aria.id, true);
+        }
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = minRolls(); // Automatic attacks miss, leaving everyone able to act.
+        const message = { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) };
+        const cast = { character_name: 'Bram', action_type: 'cast', detail: 'Magic Missile', target: 'Goblin' };
+
+        await run(startCombat, message, { enemy_names: ['Goblin'] });
+        expect(message.turn.actionUsed).toBe(true);
+        const blocked = await run(unitAction, message, cast);
+        expect(blocked.text).toMatch(/already used|not Bram's turn/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+        expect(db.loadGameState(campaignId).combat!.enemies[0].hp).toBe(7);
+
+        if (winner === 'player') {
+            const notTheirs = await run(unitAction, message, { character_name: 'Aria', action_type: 'attack', target: 'Goblin' });
+            expect(notTheirs.text).toMatch(/Can't act for Aria/);
+        } else {
+            const nextMessage = { ...ctx, turn: createPlayerTurn('Bram', [bram.id]) };
+            const allowed = await run(unitAction, nextMessage, cast);
+            expect(allowed.result.details.events?.find(e => e.type === 'damage')).toMatchObject({ attacker: 'Bram', amount: 6 });
+        }
+    });
+
+    it('does not replenish an already used message action when starting another fight', async () => {
+        const { db, campaignId, ctx } = setup();
+        const bram = addCharacter(db, campaignId, WIZARD);
+        await run(spawnEnemies, ctx, { enemies: [{ name: 'goblin' }] });
+        restore = minRolls();
+        const turn = createPlayerTurn('Bram', [bram.id]);
+        turn.actionUsed = true;
+        const message = { ...ctx, turn };
+
+        await run(startCombat, message, { enemy_names: ['Goblin'] });
+        const blocked = await run(unitAction, message, { character_name: 'Bram', action_type: 'cast', detail: 'Magic Missile', target: 'Goblin' });
+        expect(blocked.text).toMatch(/action for this message is already used/);
+        expect(db.getSpellState(bram.id)?.slots[1].used).toBe(0);
+    });
+
     it('a target that matches no one spends nothing: same turn, action still available', async () => {
         const { db, campaignId, ctx } = setup();
         const aria = addCharacter(db, campaignId, FIGHTER);

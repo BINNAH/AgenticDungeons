@@ -29,7 +29,7 @@ import { collectorResult, defineAction, NO_CAMPAIGN, textResult, type ActionCont
 export const startCombat = defineAction({
     name: 'start_combat',
     label: 'Start Combat',
-    description: 'Begin combat with enemies or NPCs currently in the scene. Rolls initiative for all participants and enters combat mode. If combat is already active, naming living NPCs or unengaged enemies at this location pulls them into the fight.',
+    description: 'Begin combat with enemies or NPCs currently in the scene. Rolls initiative for all participants and enters combat mode. For a player-declared attack or hostile spell, prefer unit_action directly: it starts combat and resolves the declared action if that character goes first. If combat is already active, naming living NPCs or unengaged enemies at this location pulls them into the fight.',
     parameters: Type.Object({
         enemy_names: Type.Array(Type.String(), { description: 'Names of enemies or NPCs at the current location to fight' }),
     }),
@@ -106,15 +106,22 @@ export const startCombat = defineAction({
 
         const collector = new CombatEventCollector();
         await beginCombat(state, characters, combatEnemies, ctx, collector);
-        // Starting combat uses up this message's action: players choose their
-        // first combat action in their next message.
-        useAction(ctx);
-
         const combat = state.combat!;
+        const first = combat.initiative[0];
+        // Preserve the declared action only while its player's opening turn is
+        // still waiting. If anyone acted first, let the player choose again.
+        // Never replenish an allowance already spent earlier in this message.
+        const canContinue = combat.active && combat.round === 1 && combat.currentTurn === 0
+            && first?.type === 'pc'
+            && (!ctx.turn || (!ctx.turn.actionUsed && ctx.turn.characterIds.includes(first.id)));
+        if (!canContinue) useAction(ctx);
+
         if (combat.active) {
             const current = combat.initiative[combat.currentTurn];
             collector.add({ type: 'turn_prompt', name: current.name, characterType: current.type });
-            collector.text(`${current.name}'s turn. What do you do?`);
+            collector.text(canContinue
+                ? `${current.name} won initiative. If their player already declared an action in this message, resolve it now with the appropriate action tool; do not ask them to repeat it. Otherwise ask ${current.name}'s player what they do.`
+                : `${current.name}'s turn. What do you do?`);
         }
 
         const questSync = syncQuests(db, campaignId, state);
@@ -127,7 +134,7 @@ export const startCombat = defineAction({
 export const unitAction = defineAction({
     name: 'unit_action',
     label: 'Unit Action',
-    description: 'A character takes an action: attack, cast a spell, dodge, disengage, dash, help, hide, or stand_up. An attack REQUIRES target: the exact name chosen by the player (e.g. "Goblin 1"). Attacks use the equipped weapon; omit detail and spell_level. For cast, detail is the spell name and spell_level is only for upcasting. Bonus-action spells (e.g. Healing Word, Misty Step, Shield of Faith, Spiritual Weapon) and reaction spells (Shield, Counterspell) do not spend the main Action or end the turn. Attacking an enemy or NPC outside combat starts combat automatically.',
+    description: 'A character takes an action: attack, cast a spell, dodge, disengage, dash, help, hide, or stand_up. An attack REQUIRES target: the exact name chosen by the player (e.g. "Goblin 1"). Attacks use the equipped weapon; omit detail and spell_level. For cast, detail is the spell name and spell_level is only for upcasting. Bonus-action spells (e.g. Healing Word, Misty Step, Shield of Faith, Spiritual Weapon) and reaction spells (Shield, Counterspell) do not spend the main Action or end the turn. A declared attack or hostile spell against an enemy or NPC outside combat starts combat automatically: call this directly without start_combat first. It rolls initiative and resolves the declared action if that character goes first; otherwise it asks for a fresh decision.',
     parameters: Type.Object({
         character_name: Type.String({ description: 'Character performing the action' }),
         action_type: Type.String({ description: 'Action type: "attack", "cast", "dodge", "disengage", "dash", "help", "hide", "stand_up"' }),

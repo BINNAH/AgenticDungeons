@@ -27,8 +27,9 @@ import type { PlayerRollHost } from '../player-roll';
  * - Actions that commit a character (attack, cast, drink, equip, give, talk,
  *   ...) only work for characters the speaker controls.
  * - In combat, at most one turn-consuming action per message, and only on
- *   that character's initiative turn. Starting combat also uses it up, so
- *   players choose their first combat action in their next message.
+ *   that character's initiative turn. A declared attack or spell can follow
+ *   initiative in the same message if that character goes first; otherwise
+ *   the player chooses again after seeing what happened.
  * - At most one location change per message.
  *
  * A host that can't see message boundaries (MCP) makes a fresh PlayerTurn per
@@ -41,7 +42,7 @@ export interface PlayerTurn {
     speaker: string;
     /** Characters the speaking player controls. */
     characterIds: string[];
-    /** A turn-consuming combat action was taken (or combat started) this message. */
+    /** A combat action was taken, or combat startup requires a fresh player decision. */
     actionUsed: boolean;
     /** The party already changed location this message. */
     moved: boolean;

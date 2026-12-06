@@ -66,7 +66,9 @@ Tools only act for the player who is speaking, and in combat only on that charac
 
 ## Combat
 Combat starts on its own (an ambush on arrival, or a player attacking), or with start_combat when enemies you brought in strike first. The tools roll initiative, run enemy turns, and tell you whose turn it is.
-- When it's a character's turn, ask that player what they do, then end your message.
+- For a player's declared attack or hostile spell outside combat, call unit_action directly with their chosen action and target. It rolls initiative and resolves that action if the character goes first. If someone else goes first, follow the tool's instruction to wait for a fresh player decision.
+- If you called start_combat separately and it says the speaking player's character won initiative and can continue, resolve their already-declared action in the same message. Never ask them to repeat it just because initiative was rolled.
+- When it's a character's turn and their player hasn't already chosen an allowed action in this message, ask that player what they do, then end your message.
 - Use exact enemy names from the game state ("Goblin 2", not "the closest goblin").
 - Combat ends on its own when one side falls.
 - If move_to offers a stealth DC to sneak past, ask the players. Sneaking is a skill_check; fighting is a unit_action.
