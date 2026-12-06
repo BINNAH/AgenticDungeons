@@ -13,6 +13,10 @@ import { RollTable } from './RollTable';
 import { rememberDiceSnapshot } from './snapshots';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
+let rendererModule: typeof import('./renderer') | null = null;
+const loadRenderer = () => rendererModule
+    ? Promise.resolve(rendererModule)
+    : import('./renderer').then(module => (rendererModule = module));
 import { diceNotation, freeRoll, keptDice, singleD20, initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
@@ -122,7 +126,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
     useEffect(() => {
         if (mode === 'off' || reducedDiceMotion()) return;
         let active = true;
-        const warm = () => { void import('./renderer').then(module => { if (active) module.prepareDiceAssets(theme); }).catch(() => {}); };
+        const warm = () => { void loadRenderer().then(module => { if (active) module.prepareDiceAssets(theme); }).catch(() => {}); };
         const idle = typeof requestIdleCallback === 'function';
         const token = idle ? requestIdleCallback(warm, { timeout: 1000 }) : window.setTimeout(warm, 150);
         return () => { active = false; if (idle) cancelIdleCallback(token); else clearTimeout(token); };
@@ -139,7 +143,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
     return <>{playback && <><ChatRollPlayback /><InitiativeRollPlayback /></>}{mode !== 'off' && (job
         ? playback && battleHost && pending
             ? createPortal(<BattleTrayRoll key={job.id} job={job} />, battleHost)
-            : <TrayRoll key={job.id} job={job} playback={playback} onThrow={!pending ? onThrow : undefined} readyFormula={readyFormula} />
+            : <TrayRoll key={playback ? job.id : 'tray'} job={job} playback={playback} onThrow={!pending ? onThrow : undefined} readyFormula={readyFormula} />
         : onThrow && <section className="dice-tray dice-tray-ready" style={diceAppearanceStyle(appearance)} aria-label="Ready to throw dice">
             <header className="dice-tray-heading">
                 <div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div>
@@ -164,7 +168,8 @@ function BattleTrayRoll({ job }: { job: DicePresentation }) {
 function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentation; playback: boolean; onThrow?: (gesture?: ThrowGesture) => void; readyFormula?: string }) {
     const { roll } = job;
     // Finish the current toss consistently; appearance/speed changes apply next roll.
-    const [{ dice: mode }] = useState(useSettings.getState);
+    const [activeId, setActiveId] = useState(job.id);
+    const [mode, setMode] = useState(() => useSettings.getState().dice);
     const appearance = roll.appearance ?? DEFAULT_DICE_APPEARANCE;
     const theme = appearance.color, background = appearance.background;
     const canvas = useRef<HTMLDivElement>(null);
@@ -175,6 +180,13 @@ function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentat
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const [skipped, setSkipped] = useState(false);
+    if (activeId !== job.id) {
+        setActiveId(job.id);
+        setMode(useSettings.getState().dice);
+        setPhase('rolling');
+        setFallback(false);
+        setSkipped(false);
+    }
     const closing = useDiceTray(s => s.handoffId === job.id);
     const burstMs = mode === 'quick' ? 600 : 1100;
     const natural = roll.values[roll.kept];
@@ -191,7 +203,7 @@ function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentat
         if (!tray.current || reducedDiceMotion()) { dismissDice(job.id); return; }
         return handoffDice(tray.current, job.toolCallId, () => dismissDice(job.id));
     }, [closing, job]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         let disposed = false, landed = false;
         let renderer: DiceRenderer | undefined;
         const timers: ReturnType<typeof setTimeout>[] = [];
@@ -226,18 +238,22 @@ function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentat
         if (reducedDiceMotion()) { finishDice(job.id); return; }
         // Loading/GPU failures fall back to readable results, never a stuck roll.
         later(() => { if (!landed) fail(); }, 5000);
-        void import('./renderer').then(({ createDiceRenderer }) => {
+        const startRenderer = ({ createDiceRenderer }: typeof import('./renderer')) => {
             if (disposed || landed || !canvas.current) return;
-            renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
-                sides: roll.sides, keptIndices: roll.keptIndices,
-                duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
-                gesture: job.gesture, sharedTable: true, onImpact: playDiceImpact, onLanded: land, onError: fail });
-        }).catch(fail);
+            try {
+                renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
+                    sides: roll.sides, keptIndices: roll.keptIndices,
+                    duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
+                    gesture: job.gesture, sharedTable: true, onImpact: playDiceImpact, onLanded: land, onError: fail });
+            } catch (error) { fail(error); }
+        };
+        if (rendererModule) startRenderer(rendererModule);
+        else void loadRenderer().then(startRenderer).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, background, playback]);
     const revealed = phase !== 'rolling';
     const stage = <>
-        <div className="dice-tray-canvas" ref={canvas} />
+        <div className="dice-tray-canvas" key={job.id} ref={canvas} />
         {!revealed && <span className="dice-tray-rolling">Rolling {diceNotation(roll)}…</span>}
         {fallback && <div className="dice-tray-fallback" aria-hidden="true">{roll.values.map((value, i) =>
             <span key={i} className={keptDice(roll).includes(i) ? 'is-kept' : ''}>{value}<small> d{roll.sides?.[i] ?? 20}</small></span>)}</div>}

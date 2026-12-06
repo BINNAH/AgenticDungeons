@@ -16,7 +16,8 @@ import './dice.css';
 export function DiceAppearancePreview({ who, appearance }: { who: string; appearance: DiceAppearance }) {
     const mode = useSettings(s => s.dice);
     const canvas = useRef<HTMLDivElement>(null);
-    const [attempt, setAttempt] = useState<{ value: number; gesture?: ThrowGesture } | null>(null);
+    const serial = useRef(0);
+    const [attempt, setAttempt] = useState<{ id: number; value: number; gesture?: ThrowGesture } | null>(null);
     const [rolling, setRolling] = useState(false);
     const [fallback, setFallback] = useState(true);
     const { color, background } = appearance;
@@ -67,7 +68,7 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
         if (rolling) return;
         unlockSfx();
         setRolling(true);
-        setAttempt({ value: Math.floor(Math.random() * 20) + 1, gesture });
+        setAttempt({ id: ++serial.current, value: Math.floor(Math.random() * 20) + 1, gesture });
     };
 
     return <section className="dice-tray dice-appearance-preview" style={diceAppearanceStyle(appearance)} aria-label={`${who} · Style preview`}>
@@ -76,7 +77,7 @@ export function DiceAppearancePreview({ who, appearance }: { who: string; appear
             <Button size="sm" tone="amber" disabled={rolling} onClick={() => throwDice()}>{rolling ? 'Rolling…' : 'Roll d20'}</Button>
         </header>
         <RollTable roll={attempt ? roll : undefined} phase={rolling ? 'rolling' : 'outcome'}>
-            <div className="dice-tray-canvas" ref={canvas} />
+            <div className="dice-tray-canvas" key={attempt?.id ?? 0} ref={canvas} />
             {attempt && fallback && !rolling && <div className="dice-tray-fallback" aria-hidden="true"><span className="is-kept">{roll.values[0]}</span></div>}
             <DiceLandingEffects value={roll.values[0]} landed={!!attempt && !rolling} duration={mode === 'quick' ? 600 : 1100} />
             {!rolling && <ThrowSurface onThrow={throwDice} empty={!attempt} dice="1d20" theme={color} showHint={false} />}
