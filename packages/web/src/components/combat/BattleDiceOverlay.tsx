@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact } from '../../audio/sfx';
 import { DiceLandingEffects } from '../../dice/DiceLandingEffects';
-import type { ThrowGesture } from '../../dice/gesture';
+import { automaticThrow, type ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
 import { diceNotation, diceSum, keptDice, singleD20, type DiceRoll } from '../../dice/rolls';
 import { diceAppearanceStyle } from '../../dice/themes';
@@ -201,8 +201,14 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const isD20 = singleD20(roll);
     const required = requiredRollFor(roll, matchup.kind);
     const preparing = useAiRollPreparation(roll.who, !mine, diceSnapshotKey(roll));
-    const [timing] = useState(() => battleDiceTiming(mine, quick));
-    const [initialGesture] = useState(gesture);
+    const [{ timing, initialGesture }] = useState(() => {
+        const timing = battleDiceTiming(mine, quick);
+        const toss = !mine && !gesture ? automaticThrow() : undefined;
+        return {
+            timing: toss ? { ...timing, throwMs: timing.throwMs * toss.durationScale, centerMs: timing.centerMs * toss.durationScale } : timing,
+            initialGesture: gesture ?? toss?.gesture,
+        };
+    });
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
     const [fallback, setFallback] = useState(false);
     const [skipped, setSkipped] = useState(false);
@@ -295,7 +301,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                 {autoHolding && <RollCountdown countdown={countdown} />}
                 {phase === 'outcome'
                     ? <button type="button" className={cx('battle-dice-continue', outcomeTone)} onClick={complete}>Continue <span aria-hidden="true">→</span></button>
-                    : !preparing && <button type="button" className="battle-dice-skip" onClick={() => skipRef.current()} aria-label="Skip dice roll">Skip</button>}
+                    : <button type="button" className="battle-dice-skip" disabled={preparing} onClick={() => skipRef.current()} aria-label="Skip dice roll">Skip</button>}
             </>}>
             <div className={cx('battle-dice-stage', roll.values.length > 1 && 'has-two-dice')}>
                 <div className="battle-dice-canvas" ref={canvasRef} />

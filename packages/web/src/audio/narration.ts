@@ -355,8 +355,9 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
         const abort = new AbortController();
         const active = new Set<AudioBufferSourceNode>();
         let stopped = false;
+        let scheduledAny = false;
 
-        cancelStream = () => {
+        const cancel = () => {
             stopped = true;
             abort.abort();
             for (const src of active) {
@@ -365,6 +366,16 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 try { src.disconnect(); } catch { /* ignore */ }
             }
             active.clear();
+        };
+        cancelStream = cancel;
+        const fallback = () => {
+            if (stopped || current !== end) return;
+            cancel();
+            cancelStream = null;
+            // Result clips can sit behind automatic dice until their stream has
+            // finished. A failed PCM request/decoder must not silently skip that
+            // narration: the same endpoint serves its completed WAV too.
+            playElement(appendWavFormat(url), 1, end, started);
         };
 
         void (async () => {
@@ -375,15 +386,14 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 if (stopped || current !== end) return;
                 if (ac.state !== 'running') {
                     // Autoplay blocked AudioContext; fall back to the unlocked <audio> element.
-                    cancelStream = null;
-                    playElement(appendWavFormat(url), 1, end, started);
+                    fallback();
                     return;
                 }
 
                 const res = await fetch(url, { signal: abort.signal });
                 if (stopped || current !== end) return;
                 if (!res.ok || !res.body) {
-                    end();
+                    fallback();
                     return;
                 }
 
@@ -393,7 +403,6 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 let carry: Uint8Array | null = null;
                 let nextTime = 0;
                 let readerDone = false;
-                let scheduledAny = false;
 
                 try {
                     while (!stopped && current === end) {
@@ -429,11 +438,15 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 }
 
                 readerDone = true;
-                if (!stopped && current === end && (!scheduledAny || active.size === 0)) {
-                    end();
+                if (!stopped && current === end) {
+                    if (!scheduledAny) fallback();
+                    else if (active.size === 0) end();
                 }
             } catch {
-                if (!stopped && current === end) end();
+                if (!stopped && current === end) {
+                    if (!scheduledAny) fallback();
+                    else { cancel(); cancelStream = null; end(); }
+                }
             }
         })();
     };

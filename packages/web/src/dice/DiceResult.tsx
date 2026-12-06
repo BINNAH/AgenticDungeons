@@ -21,6 +21,7 @@ export function DiceResult({ roll, phase = 'outcome' }: {
                 {roll.outcome && <span className={`dice-tray-outcome ${roll.success === true ? 'is-success' : roll.success === false ? 'is-failure' : ''}`}>{roll.outcome}</span>}
                 {singleD20 && (natural === 20 || natural === 1) && <span className="dice-tray-special">Natural {natural}{natural === 20 ? '!' : ''}</span>}
             </>}
-        </> : <span className="dice-tray-suspense">A little luck goes a long way.</span>}
+        </> : roll.target ? <span className="dice-tray-target">vs {roll.target}</span>
+            : <span className="dice-tray-suspense">A little luck goes a long way.</span>}
     </div>;
 }

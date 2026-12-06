@@ -30,6 +30,8 @@ vi.mock('../src/store/app', () => ({
 }));
 
 import { DiceTray } from '../src/dice/DiceTray';
+import { RollCardResult } from '../src/dice/RollCardResult';
+import { BattleDiceOverlay } from '../src/components/combat/BattleDiceOverlay';
 import { useDiceTray } from '../src/dice/presentation';
 import { ToolCard } from '../src/play/items';
 import { holdIndex, isHeldBack } from '../src/play/transcript';
@@ -103,7 +105,9 @@ it.each(['full', 'quick'] as const)('animates a live DM roll inline in %s mode b
     expect(mocks.renderer).toHaveBeenCalledTimes(1);
     const options = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
     expect(options.values).toEqual([1]);
-    expect(options.duration).toBe(mode === 'quick' ? 650 : 1650);
+    expect(options.duration).toBeGreaterThanOrEqual((mode === 'quick' ? 650 : 1650) * .55);
+    expect(options.duration).toBeLessThanOrEqual(mode === 'quick' ? 650 : 1650);
+    expect(options.gesture?.power).toBeGreaterThanOrEqual(.55);
     expect(container.querySelector('canvas')).not.toBeNull();
     expect(container.querySelector('[aria-label="Rolling dice"]')).not.toBeNull();
     expect(skipButton()).not.toBeNull();
@@ -119,6 +123,38 @@ it.each(['full', 'quick'] as const)('animates a live DM roll inline in %s mode b
     expect(useAnimations.getState().queue).toEqual([]);
     expect(narrationHeld()).toBe(false);
     expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it.each(['story', 'battle'] as const)('keeps the ally %s card and controls mounted when preparation becomes a throw', async view => {
+    usePlay.setState({ party: [{ id: 'bram', name: 'Bram', auto_combat: true }] as ReturnType<typeof usePlay.getState>['party'] });
+    const roll = { who: 'Bram', label: 'Perception', values: [9], kept: 0, modifier: 2, total: 11, target: 'DC 12' };
+    const render = () => root.render(createElement(StrictMode, null, view === 'story'
+        ? createElement(RollCardResult, { roll, animate: true })
+        : createElement(BattleDiceOverlay, { roll, mine: false, quick: false, onDone: () => {}, matchup: {
+            kind: 'save', actionLabel: 'Perception', left: { name: 'Bram', side: 'ally', portrait: null, mine: false, down: false, rolling: true },
+        } })));
+    await act(async () => { render(); });
+    const card = container.querySelector('section');
+    const button = container.querySelector('button');
+    const stage = container.querySelector(view === 'story' ? '.dice-roll-card-table' : '.battle-dice-stage');
+    const footer = container.querySelector(view === 'story' ? '.dice-tray-result' : '.battle-dice-footer');
+    expect(button?.disabled).toBe(true);
+    expect(container.textContent).toContain('Preparing to roll');
+    expect(mocks.renderer).not.toHaveBeenCalled();
+    const footerText = footer?.textContent;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); await vi.dynamicImportSettled(); });
+    expect(container.querySelector('section')).toBe(card);
+    expect(container.querySelector('button')).toBe(button);
+    expect(button?.disabled).toBe(false);
+    expect(stage?.isConnected).toBe(true);
+    expect(footer?.isConnected).toBe(true);
+    expect(footer?.textContent).toBe(footerText);
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+    const options = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
+    expect(options.gesture?.power).toBeGreaterThanOrEqual(.55);
+    await act(async () => { render(); });
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('canvas')).not.toBeNull();
 });
 
 it('waits for the DM introduction before starting the throw and supports skipping it', async () => {

@@ -11,6 +11,7 @@ import { canRenderDice } from './dice-types';
 import { diceSnapshot, diceSnapshotKey, rememberDiceSnapshot } from './snapshots';
 import { diceAppearanceStyle } from './themes';
 import { useAiRollPreparation } from './use-roll-preparation';
+import { automaticThrow } from './gesture';
 
 type Phase = 'rolling' | 'die' | 'total' | 'outcome';
 
@@ -32,6 +33,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const [phase, setPhase] = useState<Phase>(animate ? 'rolling' : 'outcome');
     const [image, setImage] = useState(() => !animate && render3D ? diceSnapshot(roll) : undefined);
     const [fallback, setFallback] = useState(!render3D);
+    const [toss] = useState(automaticThrow);
 
     useEffect(() => {
         if (preparing) return;
@@ -95,7 +97,9 @@ export function RollCardResult({ roll, animate = false, onDone }: {
                 const { color: theme, background } = currentRoll.appearance ?? DEFAULT_DICE_APPEARANCE;
                 renderer = createDiceRenderer(canvas.current, {
                     values: currentRoll.values, kept: currentRoll.kept, sides: currentRoll.sides, keptIndices: currentRoll.keptIndices, theme, background, sharedTable: true,
-                    duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
+                    duration: (mode === 'quick' ? 650 : 1650) * toss.durationScale,
+                    centerDuration: (mode === 'quick' ? 300 : 850) * toss.durationScale,
+                    gesture: toss.gesture,
                     onImpact: moving ? playDiceImpact : () => {}, onLanded: moving ? land : () => {}, onError: fail,
                 });
                 if (!moving) { renderer.finish(); landed = true; capture(); }
@@ -107,7 +111,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             media?.removeEventListener('change', motionChanged);
             renderer?.dispose();
         };
-    }, [key, animate, mode, render3D, preparing]);
+    }, [key, animate, mode, render3D, preparing, toss]);
 
     const revealed = !preparing && phase !== 'rolling';
     const droppedSome = keptIndices.length < roll.values.length;
@@ -120,7 +124,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             <div>{roll.rollMode && <span className="dice-tray-eyebrow">{roll.rollMode}{roll.advantage && ` · ${roll.advantage}`}</span>}
                 <p><strong>{roll.who}</strong><span> · <span className="capitalize">{roll.label}</span></span></p>
                 {roll.reason && <p className="dice-roll-reason">{roll.reason}</p>}</div>
-            {animate && !preparing && phase !== 'outcome' && <button type="button" onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
+            {animate && phase !== 'outcome' && <button type="button" disabled={preparing} onClick={() => skip.current()} aria-label="Skip dice animation">Skip</button>}
         </header>
         <div className={`dice-roll-card-table${render3D ? ' is-3d' : ''}`} role="img" aria-label={tableLabel}>
             {render3D && <div className="dice-tray-canvas" ref={canvas} />}
@@ -130,9 +134,7 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             <DiceLandingEffects value={natural} landed={animate && revealed} count={keptIndices.length}
                 sides={roll.sides?.[roll.kept]} duration={mode === 'quick' ? 600 : 1100} compact />
         </div>
-        {preparing ? <div className="dice-tray-result" role="status">
-            <span className="dice-tray-target">{roll.target ? `vs ${roll.target}` : roll.label}</span>
-        </div> : <DiceResult roll={roll} phase={phase} />}
+        <DiceResult roll={roll} phase={preparing ? 'rolling' : phase} />
     </section>;
 }
 

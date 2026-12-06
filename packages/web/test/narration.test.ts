@@ -314,6 +314,42 @@ describe('browser narration after a roll', () => {
         player.unlock();
         expect(context.resume).toHaveBeenCalledOnce();
     });
+
+    it.each(['request', 'response', 'decode'] as const)('keeps post-roll narration when PCM startup fails at %s', async failure => {
+        const { player, element, played } = browser('running');
+        vi.stubGlobal('fetch', failure === 'request' ? vi.fn().mockRejectedValue(new Error('Stream interrupted'))
+            : vi.fn().mockResolvedValue(new Response(new Uint8Array([0, 0]), { status: failure === 'response' ? 503 : 200 })));
+        // This browser has no PCM createBuffer API; completed WAV playback still works.
+        let rolling = true;
+        const narration = new Narration({ player, held: () => rolling });
+        const ticket = narration.start();
+        const url = '/api/audio/live/0123456789abcdef0123';
+        narration.push(ticket, 0, url, 'result', 1, { text: 'You notice tracks.' });
+        expect(played).toEqual([]);
+        rolling = false;
+        narration.resume();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(played).toEqual([`${url}?format=wav`]);
+        expect(narration.idle).toBe(false);
+        element.onplaying?.();
+        expect(narration.state.speech?.text).toBe('You notice tracks.');
+        element.onended?.();
+        expect(narration.idle).toBe(true);
+    });
+
+    it('does not revive canceled narration when its old stream request fails', async () => {
+        const { player, played } = browser('running');
+        let reject!: (error: Error) => void;
+        vi.stubGlobal('fetch', () => new Promise((_resolve, fail) => { reject = fail; }));
+        const oldDone = vi.fn();
+        player.play('/api/audio/live/0123456789abcdef0123', oldDone);
+        player.stop();
+        player.play('/next.wav', vi.fn());
+        reject(new Error('Aborted'));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(played).toEqual(['/next.wav']);
+        expect(oldDone).not.toHaveBeenCalled();
+    });
 });
 
 describe('live PCM helpers', () => {

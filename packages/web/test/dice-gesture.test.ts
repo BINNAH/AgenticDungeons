@@ -1,8 +1,27 @@
 import { expect, it } from 'vitest';
-import { readThrow, type PointerSample } from '../src/dice/gesture';
+import { automaticThrow, readThrow, type PointerSample } from '../src/dice/gesture';
 
 const bounds = { left: 10, top: 20, width: 600, height: 240 };
 const point = (x: number, y: number, time: number): PointerSample => ({ x, y, time });
+
+it('varies automatic throw angle and speed with bounded, inward throws biased toward faster rolls', () => {
+    const throws = Array.from({ length: 100 }, (_, i) => automaticThrow(() => i / 100));
+    for (const { gesture, durationScale } of throws) {
+        expect(Math.hypot(gesture.direction.x, gesture.direction.y)).toBeCloseTo(1);
+        expect((.5 - gesture.origin.x) * gesture.direction.x + (.5 - gesture.origin.y) * gesture.direction.y).toBeGreaterThan(0);
+        expect(gesture.origin.x).toBeGreaterThanOrEqual(.15);
+        expect(gesture.origin.x).toBeLessThanOrEqual(.85);
+        expect(gesture.origin.y).toBeGreaterThanOrEqual(.15);
+        expect(gesture.origin.y).toBeLessThanOrEqual(.85);
+        expect(gesture.power).toBeGreaterThanOrEqual(.55);
+        expect(gesture.power).toBeLessThanOrEqual(1);
+        expect(durationScale).toBeGreaterThanOrEqual(.55);
+        expect(durationScale).toBeLessThanOrEqual(1);
+    }
+    expect(throws.filter(toss => toss.durationScale < .775).length).toBeGreaterThan(65);
+    expect(throws[0].gesture.direction.x).toBe(1);
+    expect(throws[50].gesture.direction.x).toBe(-1);
+});
 
 it('ignores taps and small finger adjustments', () => {
     const start = point(110, 120, 0);

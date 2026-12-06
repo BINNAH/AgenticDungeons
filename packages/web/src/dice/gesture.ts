@@ -9,6 +9,22 @@ export interface PointerSample { x: number; y: number; time: number }
 export interface ThrowBounds { left: number; top: number; width: number; height: number }
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
+/** Presentation only: brisk automatic throws from varying sides of the table. */
+export function automaticThrow(random = Math.random): { gesture: ThrowGesture; durationScale: number } {
+    const angle = random() * Math.PI * 2;
+    const direction = { x: Math.cos(angle), y: Math.sin(angle) };
+    const slow = random() ** 2; // Most throws land near the fast end of the range.
+    return {
+        gesture: {
+            origin: { x: .5 - direction.x * .35, y: .5 - direction.y * .35 },
+            direction,
+            power: .55 + .45 * (1 - slow),
+            spin: random() * 2 - 1,
+        },
+        durationScale: .55 + .45 * slow,
+    };
+}
+
 /** Measure the final flick, not the time spent holding the dice before moving. */
 export function readThrow(start: PointerSample, samples: PointerSample[], bounds: ThrowBounds): ThrowGesture | undefined {
     const end = samples.at(-1);

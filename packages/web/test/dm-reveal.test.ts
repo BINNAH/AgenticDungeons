@@ -224,6 +224,42 @@ it.each(['before', 'after'] as const)('waits for ally speech and DM setup with t
     expect(mocks.send).not.toHaveBeenCalled();
 });
 
+it.each(['before', 'after'] as const)('reads results delivered %s an ally roll with no spoken DM introduction', async delivery => {
+    useSettings.setState({ dice: 'full', playerVoice: true });
+    mocks.narratePlayer.mockImplementation(async (_campaign, id, emit) => {
+        emit({ index: 0, text: id === 'human' ? 'Bram, look around.' : 'I will take a look.', url: id });
+    });
+    mocks.receive({ type: 'player_message', messageId: 'human', playerId: 'alice', speaker: 'Aria', text: 'Bram, look around.', portraitUrl: null, timestamp: 1 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'human', characterId: 'aria' } });
+    mocks.receive({ type: 'player_message', messageId: 'turn', playerId: 'ally:bram', speaker: 'Bram', text: 'I will take a look.', portraitUrl: null, timestamp: 2 });
+    mocks.receive({ type: 'player_speech', speech: { id: 'turn', characterId: 'bram' } });
+    mocks.receive({ type: 'dm_start', turnId: 'turn', narration: true });
+    mocks.receive({ type: 'thinking_delta', delta: 'Check perception.' });
+    mocks.receive({ type: 'tool_start', id: 'ally-check', name: 'skill_check', args: {}, narration: true });
+    mocks.receive({ type: 'tts_pause', turnId: 'turn', toolCallId: 'ally-check' });
+    mocks.receive({ type: 'tool_end', id: 'ally-check', name: 'skill_check', result: '**Bram** — perception check (DC 12)\nd20: 9 +2 = **11** vs DC 12\n**FAIL**', isError: false });
+    mocks.receive({ type: 'text_delta', delta: 'Nothing jumps out. The square is quiet.' });
+    const results = () => {
+        clip(0, 'Nothing jumps out.', undefined, 1);
+        clip(1, 'The square is quiet.', undefined, 1);
+        mocks.receive({ type: 'tts_done', turnId: 'turn' });
+    };
+    if (delivery === 'before') results();
+    mocks.receive({ type: 'dm_done', contextTokens: 0, contextWindow: 1000 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    mocks.clips[0].start(); mocks.clips[0].finish();
+    mocks.clips[1].start(); mocks.clips[1].finish();
+    expect(visibleToolKeys(useAnimations.getState().queue)).toEqual(['ally-check']);
+    expect(mocks.clips).toHaveLength(2);
+    finishAnimation('ally-check');
+    if (delivery === 'after') results();
+    expect(mocks.clips[2].url).toBe('clip-turn-0');
+    mocks.clips[2].start(); mocks.clips[2].finish();
+    expect(mocks.clips[3].url).toBe('clip-turn-1');
+    mocks.clips[3].start(); mocks.clips[3].finish();
+    expect(usePlay.getState().dmReveal).toBeNull();
+});
+
 it('reaches consecutive automatic saves separately even when all their audio has arrived', () => {
     useSettings.setState({ dice: 'full' });
     start('Bram, make a dexterity save.');
