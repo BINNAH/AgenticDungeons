@@ -19,6 +19,7 @@ import {
     stopPreviousInstance, verifyShutdownToken, writeInstance,
 } from './instance';
 import { bindingFromSettings, type LlmBinding } from './llm';
+import { createManagedLlama, type ManagedLlama } from './llama';
 import { createHttpsSetupRouter, loadHttpsMaterial } from './local-https';
 import { loadSettings } from './settings';
 import { createServerControl } from './server-control';
@@ -39,9 +40,12 @@ const httpsMaterial = settings.https ? loadHttpsMaterial(settings.https) : null;
 await stopPreviousInstance(settings.dataDir);
 
 let llm: LlmBinding | null = null;
+let localLlama: ManagedLlama | null = null;
 if (settings.llm) {
     try {
         llm = bindingFromSettings(settings.llm);
+        localLlama = createManagedLlama(settings.llm, llm, settings.dataDir);
+        if (localLlama) llm = localLlama.binding;
     } catch (err) {
         console.error(`✖ DM model: ${(err as Error).message}`);
         process.exit(1);
@@ -49,6 +53,11 @@ if (settings.llm) {
 }
 
 const startup = new ModelStartup();
+if (localLlama) {
+    const local = localLlama;
+    void startup.track({ id: 'llm', label: 'Dungeon Master', model: settings.llm!.model }, () => local.ready(),
+        'The local DM model could not load. Check the llama.cpp log and local model settings, then restart the server.');
+}
 const voiceFailure = 'Voice could not load. Check the server log, then update the voice provider in Settings and restart the server.';
 let tts: TtsProvider | null = null;
 let gpuTts: { ready(): Promise<'gpu' | 'fallback'>; close(): void } | null = null;
@@ -248,6 +257,7 @@ const shutdown = (reason?: string, exitCode = 0) => {
     shuttingDown = true;
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
+    localLlama?.close();
     gpuTts?.close();
     gpuStt?.close();
     closeImages?.();
