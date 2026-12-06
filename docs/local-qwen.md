@@ -26,7 +26,7 @@ LLM_REASONING=false
 LLAMA_SERVER_BIN=C:/models/llama/llama-server.exe
 LLAMA_MODEL_PATH=C:/models/Qwen4-35B-A3B-uncensored-IQ4_XS.gguf
 LLAMA_SERVER_ARGS='["--gpu-layers","99","--n-cpu-moe","0","--lazy-mode","on","--load-mode","none","--flash-attn","on","--cache-type-k","q8_0","--cache-type-v","q8_0","--cache-ram","1024","--batch-size","512","--ubatch-size","256","--jinja","--reasoning","off","--temp","1.0","--top-p","0.95","--top-k","20","--min-p","0.0"]'
-TTS_PROVIDER=kokoro
+TTS_PROVIDER=kokoro-gpu
 TTS_VOICE=bm_fable
 IMAGE_PROVIDER=none
 ```
@@ -47,9 +47,20 @@ tool list worked with real `scene_note` and `roll_dice` calls in an isolated
 campaign. This is a smoke test, not an evaluation of a full campaign or a filled
 64K conversation. Long context and concurrent requests may perform differently.
 
-CPU Kokoro uses no GPU memory, so narration and the DM can stay loaded together.
-Its voice IDs differ from Qwen3-TTS; select a Kokoro voice in the narrator and
-character editors. Kokoro does not provide Qwen3-TTS's acting directions.
+GPU Kokoro and Qwen4 can stay loaded together with this profile. The GPU voice
+server starts automatically on port 3501 and requires `uv`; its existing Python
+project installs the dependencies on first use. Confirm `/health` reports
+`device: "cuda"` before benchmarking, since a failed GPU startup can use the CPU
+fallback instead.
+
+In a short concurrent check on the same RTX 4090, GPU Kokoro generated 22.3 seconds
+of narration in 0.22 seconds while Qwen generated about 128 tokens/second. Game
+tool calls passed again. Total GPU usage settled around 22.5 GiB, leaving about
+1.1 GiB free; other GPU applications can reduce that margin. Set
+`TTS_PROVIDER=kokoro` and restart to use the CPU voice if more VRAM is needed.
+The two Kokoro providers use the same voice IDs. These differ from Qwen3-TTS;
+select a Kokoro voice in the narrator and character editors. Kokoro does not
+provide Qwen3-TTS's acting directions.
 
 For campaign artwork preparation, switch the DM to your cloud provider and set
 `IMAGE_PROVIDER=local-gpu`, then restart. Cloud mode skips the managed llama.cpp
