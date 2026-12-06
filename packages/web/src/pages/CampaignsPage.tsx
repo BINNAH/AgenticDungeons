@@ -1,10 +1,10 @@
 /**
- * The campaigns your character can play in, and pre-built adventures to start
- * one from. Your character joins a campaign's party when you start it here,
- * or when you sit down at one of its sessions.
+ * Open lobby & campaigns: see live active tables right now, resume your
+ * adventures, drop into any open campaign with any hero, or start a new one.
  */
 import { useEffect, useState } from 'react';
-import { IconChevronRight, IconPlus, IconSettings, IconTrash } from '../components/icons';
+import { IconChevronRight, IconPlay, IconPlus, IconQrCode, IconSettings, IconTrash } from '../components/icons';
+import { LobbyInviteModal } from '../components/InviteModal';
 import { PageHeader, StatusBanner } from '../components/shell';
 import { Avatar, Badge, Button, confirmDialog, Field, formatDate, IconButton, inputClass, Modal, SectionTitle, Spinner, cx } from '../components/ui';
 import { api } from '../lib/api';
@@ -19,14 +19,17 @@ const IDEAS = [
     { name: 'Political Intrigue', setting: 'A city of noble houses, secret alliances, and deadly ambition.' },
 ];
 
-function NewCampaignDialog({ currentCampaign, onClose }: { currentCampaign?: CampaignListItem; onClose: () => void }) {
+function NewCampaignDialog({ onClose }: { onClose: () => void }) {
     const [name, setName] = useState('');
     const [setting, setSetting] = useState('');
     const [busy, setBusy] = useState(false);
     const create = async () => {
         setBusy(true);
-        const campaign = await attempt(() => api.createCampaign({ name: name.trim(), setting: setting.trim() || undefined,
-            characterId: useApp.getState().me?.id, leaveCampaignId: currentCampaign?.id }));
+        const campaign = await attempt(() => api.createCampaign({
+            name: name.trim(),
+            setting: setting.trim() || undefined,
+            characterId: useApp.getState().me?.id,
+        }));
         if (campaign) {
             void useApp.getState().loadCampaigns();
             navigate(`/campaigns/${campaign.id}`);
@@ -35,12 +38,9 @@ function NewCampaignDialog({ currentCampaign, onClose }: { currentCampaign?: Cam
     };
     return (
         <Modal title="New campaign" onClose={onClose}
-            footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button><Button tone="red" disabled={!name.trim()} busy={busy} onClick={create}>{currentCampaign ? 'Leave and start new' : 'Create campaign'}</Button></>}>
+            footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button><Button tone="red" disabled={!name.trim()} busy={busy} onClick={create}>Create campaign</Button></>}>
             <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (name.trim()) void create(); }}>
-                {currentCampaign && <p className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-100">
-                    Your character will leave <b>{currentCampaign.name}</b> to start this adventure. That campaign and its conversation stay saved for the other players and for later.
-                </p>}
-                <p className="text-xs text-dim">Your starting party recovers fully. Each character can belong to one campaign at a time.</p>
+                <p className="text-xs text-dim">Your hero joins the starting party and recovers fully. Characters can join any open campaign anytime.</p>
                 <Field label="Name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} placeholder="The Sunken Crown" autoFocus /></Field>
                 <Field label="Setting" hint="The world and tone. The DM builds the story from this.">
                     <textarea className={cx(inputClass, 'resize-none')} rows={3} value={setting} onChange={e => setSetting(e.target.value)} placeholder="A dark fantasy world where magic is rare and dangerous…" />
@@ -63,14 +63,33 @@ function NewCampaignDialog({ currentCampaign, onClose }: { currentCampaign?: Cam
 
 function CampaignCard({ c, meId, onDelete }: { c: CampaignListItem; meId?: string; onDelete: () => void }) {
     const mine = c.characters.some(ch => ch.id === meId);
+    const live = c.live && c.live.onlineCount > 0 ? c.live : null;
+    const liveNames = live?.players.map(p => p.name).filter(Boolean) ?? [];
+    const targetTo = live ? `/play/${live.sessionId}` : `/campaigns/${c.id}`;
     return (
-        <div className="group px-4 py-3.5 rounded-2xl bg-surface hover:bg-surface2 border border-line transition-colors">
+        <div className={cx(
+            'group px-4 py-3.5 rounded-2xl border transition-colors',
+            live
+                ? 'bg-emerald-500/[0.06] hover:bg-emerald-500/[0.1] border-emerald-500/35'
+                : 'bg-surface hover:bg-surface2 border-line',
+        )}>
             <div className="flex items-start gap-3">
-                <Link to={`/campaigns/${c.id}`} className="flex-1 min-w-0" aria-label={`${mine ? 'Continue' : 'Open'} ${c.name}`}>
-                    <div className="flex items-center gap-2">
+                <Link to={targetTo} className="flex-1 min-w-0" aria-label={`${live ? 'Join live table' : mine ? 'Continue' : 'Join'} ${c.name}`}>
+                    <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-display text-base text-ink truncate">{c.name}</h3>
-                        {mine && <Badge tone="blue" className="shrink-0">Current campaign</Badge>}
+                        {live && (
+                            <Badge tone="green" className="shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                                Live · {live.onlineCount} playing
+                            </Badge>
+                        )}
+                        {mine && <Badge tone="blue" className="shrink-0">In party</Badge>}
                     </div>
+                    {live && liveNames.length > 0 && (
+                        <p className="text-xs text-emerald-200/90 mt-1 truncate">
+                            At the table: {liveNames.join(', ')}
+                        </p>
+                    )}
                     {c.setting && <p className="text-xs text-dim mt-0.5 line-clamp-2">{c.setting}</p>}
                     <div className="flex items-center gap-2 mt-2.5">
                         {c.characters.length > 0 && (
@@ -80,7 +99,10 @@ function CampaignCard({ c, meId, onDelete }: { c: CampaignListItem; meId?: strin
                         )}
                         <span className="text-[11px] text-dim">{c.characters.length ? `${c.characters.length} in the party · ` : ''}{formatDate(c.updated_at)}</span>
                     </div>
-                    <div className="mt-3 text-xs text-sky-300 inline-flex items-center gap-1">{mine ? 'Continue adventure' : 'Open campaign'}<IconChevronRight size={13} /></div>
+                    <div className={cx('mt-3 text-xs inline-flex items-center gap-1 font-medium', live ? 'text-emerald-300' : 'text-sky-300')}>
+                        {live ? <><IconPlay size={12} /> Join live table</> : mine ? 'Continue adventure' : 'Join campaign'}
+                        <IconChevronRight size={13} />
+                    </div>
                 </Link>
                 <IconButton label={`Manage ${c.name}`} onClick={() => navigate(`/campaigns/${c.id}?manage=1`)}><IconSettings size={15} /></IconButton>
                 <IconButton label={`Delete ${c.name}`} className="opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-red-300!"
@@ -98,11 +120,15 @@ export function CampaignsPage() {
     const loadCampaigns = useApp(s => s.loadCampaigns);
     const [templates, setTemplates] = useState<CampaignTemplate[]>([]);
     const [newCampaign, setNewCampaign] = useState(false);
+    const [inviting, setInviting] = useState(false);
     const [starting, setStarting] = useState<string | null>(null);
     const me = useApp(s => s.me);
     const { query } = useLocation();
-    const currentCampaign = campaigns?.find(c => c.characters.some(ch => ch.id === me?.id));
-    const otherCampaigns = campaigns?.filter(c => c.id !== currentCampaign?.id);
+
+    const liveCampaigns = campaigns?.filter(c => c.live && c.live.onlineCount > 0) ?? [];
+    const liveIds = new Set(liveCampaigns.map(c => c.id));
+    const myCampaigns = campaigns?.filter(c => !liveIds.has(c.id) && c.characters.some(ch => ch.id === me?.id)) ?? [];
+    const openCampaigns = campaigns?.filter(c => !liveIds.has(c.id) && !c.characters.some(ch => ch.id === me?.id)) ?? [];
 
     useEffect(() => {
         void loadCampaigns();
@@ -116,9 +142,8 @@ export function CampaignsPage() {
     }, [query]);
 
     const startTemplate = async (t: CampaignTemplate) => {
-        if (currentCampaign && !await confirmDialog(<>Leave <b>{currentCampaign.name}</b> and start <b>{t.name}</b>? Your previous campaign and its conversation stay saved.</>, { confirmLabel: 'Leave and start new' })) return;
         setStarting(t.id);
-        const campaign = await attempt(() => api.createFromTemplate(t.id, me?.id, currentCampaign?.id));
+        const campaign = await attempt(() => api.createFromTemplate(t.id, me?.id));
         if (campaign) {
             void loadCampaigns();
             navigate(`/campaigns/${campaign.id}`);
@@ -134,12 +159,17 @@ export function CampaignsPage() {
     return (
         <main className="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-7">
             <PageHeader
-                title={currentCampaign ? 'Your campaign' : 'Choose a campaign'}
-                subtitle={me ? `Playing as ${me.name}. ${currentCampaign ? 'Pick up where you left off, or start a new adventure.' : 'Join an adventure or create your own.'}` : 'Your worlds and ongoing adventures.'}
+                title="Open lobby"
+                subtitle={me ? `Playing as ${me.name}. Jump into any live table, continue a campaign, or start a new adventure.` : 'Open tables and ongoing adventures.'}
                 actions={
-                    <Button tone="red" disabled={campaigns === null || !!campaignsError} onClick={() => setNewCampaign(true)}>
-                        <IconPlus size={15} /> New campaign
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        <Button tone="neutral" onClick={() => setInviting(true)}>
+                            <IconQrCode size={15} /> Join on phone
+                        </Button>
+                        <Button tone="red" disabled={campaigns === null || !!campaignsError} onClick={() => setNewCampaign(true)}>
+                            <IconPlus size={15} /> New campaign
+                        </Button>
+                    </div>
                 }
             />
 
@@ -149,26 +179,45 @@ export function CampaignsPage() {
                 <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{campaignsError}</p>
             )}
 
-            {currentCampaign && (
-                <section>
-                    <SectionTitle>Current adventure</SectionTitle>
-                    <CampaignCard c={currentCampaign} meId={me?.id} onDelete={() => deleteCampaign(currentCampaign)} />
-                    <p className="mt-2 text-xs text-dim">One campaign at a time. Starting a new adventure leaves this party and keeps its story saved.</p>
+            {liveCampaigns.length > 0 && (
+                <section aria-label="Live tables">
+                    <SectionTitle action={
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                            Drop in anytime
+                        </span>
+                    }>
+                        Live tables
+                    </SectionTitle>
+                    <div className="space-y-2.5">
+                        {liveCampaigns.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}
+                    </div>
                 </section>
             )}
 
-            {(!currentCampaign || !!otherCampaigns?.length) && <section>
-                <SectionTitle>{currentCampaign ? 'Other saved campaigns' : 'Saved campaigns'}</SectionTitle>
-                {campaigns === null ? <div className="py-10 flex justify-center text-dim"><Spinner /></div>
-                    : campaigns.length === 0 ? (
-                        <button type="button" onClick={() => setNewCampaign(true)}
-                            className="w-full px-4 py-8 rounded-2xl border-2 border-dashed border-line hover:border-red-400/50 hover:bg-red-400/5 text-dim hover:text-red-300 transition-all text-sm">
-                            Start your first campaign, or pick an adventure below.
-                        </button>
-                    ) : (
-                        <div className="space-y-2.5">{otherCampaigns?.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}</div>
-                    )}
-            </section>}
+            {myCampaigns.length > 0 && (
+                <section>
+                    <SectionTitle>Your campaigns</SectionTitle>
+                    <div className="space-y-2.5">
+                        {myCampaigns.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}
+                    </div>
+                </section>
+            )}
+
+            {(campaigns === null || campaigns.length === 0 || openCampaigns.length > 0) && (
+                <section>
+                    <SectionTitle>{myCampaigns.length > 0 || liveCampaigns.length > 0 ? 'Other open campaigns' : 'Open campaigns'}</SectionTitle>
+                    {campaigns === null ? <div className="py-10 flex justify-center text-dim"><Spinner /></div>
+                        : campaigns.length === 0 ? (
+                            <button type="button" onClick={() => setNewCampaign(true)}
+                                className="w-full px-4 py-8 rounded-2xl border-2 border-dashed border-line hover:border-red-400/50 hover:bg-red-400/5 text-dim hover:text-red-300 transition-all text-sm">
+                                Start your first campaign, or pick an adventure below.
+                            </button>
+                        ) : (
+                            <div className="space-y-2.5">{openCampaigns.map(c => <CampaignCard key={c.id} c={c} meId={me?.id} onDelete={() => deleteCampaign(c)} />)}</div>
+                        )}
+                </section>
+            )}
 
             {templates.length > 0 && (
                 <section>
@@ -194,7 +243,15 @@ export function CampaignsPage() {
                     </div>
                 </section>
             )}
-            {newCampaign && campaigns !== null && !campaignsError && <NewCampaignDialog currentCampaign={currentCampaign} onClose={() => setNewCampaign(false)} />}
+            {newCampaign && campaigns !== null && !campaignsError && <NewCampaignDialog onClose={() => setNewCampaign(false)} />}
+            {inviting && (
+                <LobbyInviteModal
+                    onClose={() => setInviting(false)}
+                    targetPath="/campaigns"
+                    title="Join on phone"
+                    description="Scan on a phone connected to the same Wi-Fi to open the lobby and drop into any active table."
+                />
+            )}
         </main>
     );
 }

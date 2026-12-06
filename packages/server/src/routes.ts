@@ -130,7 +130,13 @@ export function createRoutes(deps: RouteDeps): Router {
     // ── Campaigns ────────────────────────────────────────────────
 
     router.get('/campaigns', (_req, res) => {
-        res.json({ campaigns: db.listCampaignsWithCharacters().map(c => ({ ...c, characters: c.characters.map(withUrls) })) });
+        res.json({
+            campaigns: db.listCampaignsWithCharacters().map(c => ({
+                ...c,
+                characters: c.characters.map(withUrls),
+                live: hub.liveForCampaign(c.id),
+            })),
+        });
     });
 
     // Called inside campaign creation's transaction: an explicitly requested move
@@ -162,6 +168,7 @@ export function createRoutes(deps: RouteDeps): Router {
             return created;
         }).immediate();
         if (characterId) hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: campaign.id });
         res.status(201).json({ campaign });
     });
 
@@ -176,6 +183,7 @@ export function createRoutes(deps: RouteDeps): Router {
             return created;
         }).immediate();
         if (characterId) hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: campaign.id });
         res.status(201).json({ campaign });
     });
 
@@ -191,6 +199,7 @@ export function createRoutes(deps: RouteDeps): Router {
             characters: db.getCampaignCharacters(campaign.id).map(withUrls),
             sessions: sessionsOf(campaign.id),
             conversation: store.getCampaignConversation(campaign.id),
+            live: hub.liveForCampaign(campaign.id),
             gameState,
             scene: describeScene(gameState, deps.pictureUrl, deps.campaignAssetUrl),
             tts: { enabled: db.isTtsEnabled(campaign.id), dmVoice: db.getDmVoiceSettings().voice },
@@ -230,6 +239,7 @@ export function createRoutes(deps: RouteDeps): Router {
             setting: optionalText(req.body?.setting),
             dm_notes: optionalText(req.body?.dm_notes),
         });
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: req.params.id });
         res.json({ campaign });
     });
 
@@ -237,6 +247,7 @@ export function createRoutes(deps: RouteDeps): Router {
         campaignOr404(req.params.id);
         for (const s of store.listSessions(req.params.id)) hub.dropTable(s.id);
         db.deleteCampaign(req.params.id);
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: req.params.id });
         res.json({ ok: true });
     });
 
@@ -250,6 +261,7 @@ export function createRoutes(deps: RouteDeps): Router {
             if (!alreadyMember) db.setAutoCombat(campaign.id, character.id, true);
         }).immediate();
         hub.broadcastAll({ type: 'character_updated', character: db.getCharacter(character.id)! });
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: campaign.id });
         res.json({ characters: db.getCampaignCharacters(campaign.id).map(withUrls) });
     });
 
@@ -259,12 +271,14 @@ export function createRoutes(deps: RouteDeps): Router {
             throw new HttpError(409, 'Wait for the DM to finish or stop the current turn before removing a party member.');
         }
         db.removeCharacterFromCampaign(req.params.id, req.params.characterId);
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: req.params.id });
         res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
     });
 
     /** Make a party member an AI-controlled ally (their combat turns run automatically). */
     router.put('/campaigns/:id/characters/:characterId/ally', (req, res) => {
         db.setAutoCombat(req.params.id, req.params.characterId, !!req.body?.enabled);
+        hub.broadcastAll({ type: 'campaigns_updated', campaignId: req.params.id });
         res.json({ characters: db.getCampaignCharacters(req.params.id).map(withUrls) });
     });
 

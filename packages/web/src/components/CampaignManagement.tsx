@@ -8,7 +8,7 @@ import {
     Avatar, Badge, Button, confirmDialog, cx, Field, HpBar, IconButton, inputClass, Modal, SectionTitle, Spinner, Toggle,
 } from './ui';
 import { api } from '../lib/api';
-import type { AllyChattiness, CampaignDetail, CampaignListItem, CharacterView, GameState, PartyMember, TtsVoice } from '../lib/types';
+import type { AllyChattiness, CampaignDetail, CampaignLiveStatus, CharacterView, GameState, PartyMember, TtsVoice } from '../lib/types';
 import { VoiceEditorModal } from '../play/VoiceEditor';
 import { Link, navigate } from '../router';
 import { attempt, useApp } from '../store/app';
@@ -54,24 +54,20 @@ function AvailableCompanions({ campaignId, party, onAdded, onNavigate }: {
     onNavigate?: () => void;
 }) {
     const [library, setLibrary] = useState<CharacterView[] | null>(null);
-    const [campaigns, setCampaigns] = useState<CampaignListItem[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [retry, setRetry] = useState(0);
     const [addingId, setAddingId] = useState<string | null>(null);
     useEffect(() => {
         let cancelled = false;
-        Promise.all([api.characters(), api.campaigns()]).then(([characters, saved]) => {
+        api.characters().then(characters => {
             if (cancelled) return;
             setLibrary(characters);
-            setCampaigns(saved);
             setError(null);
         }).catch(err => { if (!cancelled) setError(err.message); });
         return () => { cancelled = true; };
     }, [party, retry]);
-    const elsewhere = new Map(campaigns.filter(c => c.id !== campaignId).flatMap(c => c.characters.map(ch => [ch.id, c] as const)));
     const inParty = new Set(party.map(c => c.id));
-    const available = (library?.filter(c => !inParty.has(c.id) && c.died_at == null) ?? [])
-        .sort((a, b) => Number(elsewhere.has(a.id)) - Number(elsewhere.has(b.id)));
+    const available = library?.filter(c => !inParty.has(c.id) && c.died_at == null) ?? [];
     const add = async (characterId: string) => {
         if (addingId) return;
         setAddingId(characterId);
@@ -101,27 +97,8 @@ function AvailableCompanions({ campaignId, party, onAdded, onNavigate }: {
                         <div role="region" aria-label="Available companions" tabIndex={0}
                             className="flex gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity p-1 -mx-1 pb-3 rounded-xl">
                             {available.map(c => {
-                                const otherCampaign = elsewhere.get(c.id);
                                 const cardClass = 'w-64 max-w-[85%] shrink-0 snap-start flex items-center gap-3 px-3 py-3 rounded-xl border border-dashed border-line bg-surface/40 text-left';
-                                return otherCampaign ? (
-                                    <div key={c.id} className={cardClass}>
-                                        <Avatar name={c.name} url={c.portraitUrl} size="lg" className="opacity-40" />
-                                        <div className="flex-1 min-w-0 text-[11px] text-dim">
-                                            <div className="text-sm font-medium truncate">{c.name}</div>
-                                            <div className="truncate">
-                                                In{' '}
-                                                <Link
-                                                    className="text-sky-300 underline"
-                                                    to={`/campaigns/${otherCampaign.id}?manage=1`}
-                                                    onClick={() => onNavigate?.()}
-                                                >
-                                                    {otherCampaign.name}
-                                                </Link>
-                                            </div>
-                                            <p className="mt-1">Remove them there to add here.</p>
-                                        </div>
-                                    </div>
-                                ) : (
+                                return (
                                     <button key={c.id} type="button" disabled={addingId !== null} aria-busy={addingId === c.id}
                                         aria-label={`Add ${c.name} to the party as an AI ally`} onClick={() => add(c.id)}
                                         className={cx(cardClass, 'group hover:bg-violet-500/10 hover:border-violet-400/50 focus-visible:bg-violet-500/10 transition-colors disabled:opacity-50 disabled:pointer-events-none')}>
@@ -142,9 +119,10 @@ function AvailableCompanions({ campaignId, party, onAdded, onNavigate }: {
     );
 }
 
-function MemberRow({ c, mine, onRemove, onNavigate }: {
+function MemberRow({ c, mine, online, onRemove, onNavigate }: {
     c: PartyMember;
     mine: boolean;
+    online: boolean;
     onRemove: () => void;
     onNavigate?: () => void;
 }) {
@@ -155,9 +133,15 @@ function MemberRow({ c, mine, onRemove, onNavigate }: {
             <Link to={`/characters/${c.id}`} onClick={() => onNavigate?.()} className="flex items-center gap-3 flex-1 min-w-0">
                 <Avatar name={c.name} url={c.portraitUrl} size="lg" dead={c.died_at != null} />
                 <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-sm font-semibold text-ink truncate">{c.name}</span>
                         {mine && <Badge tone="blue">You</Badge>}
+                        {online && (
+                            <Badge tone="green">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                                Online
+                            </Badge>
+                        )}
                         {c.died_at != null && <Badge tone="red">Dead</Badge>}
                     </div>
                     <div className="text-[11px] text-dim truncate">{[c.race, c.class, `Lv ${c.level}`].filter(Boolean).join(' · ')} · AC {c.ac ?? '—'}</div>
@@ -167,19 +151,21 @@ function MemberRow({ c, mine, onRemove, onNavigate }: {
                     </div>
                 </div>
             </Link>
-            {c.auto_combat && <Badge tone="green" className="shrink-0"><IconBot size={12} /> AI ally</Badge>}
+            {c.auto_combat && !online && <Badge tone="green" className="shrink-0"><IconBot size={12} /> AI ally</Badge>}
             <IconButton label={`Remove ${c.name} from the party`} onClick={onRemove} className="hover:text-red-300!"><IconX size={15} /></IconButton>
         </div>
     );
 }
 
-export function CampaignPartyManager({ campaignId, party, onPartyChange, onNavigate }: {
+export function CampaignPartyManager({ campaignId, party, live, onPartyChange, onNavigate }: {
     campaignId: string;
     party: PartyMember[];
+    live?: CampaignLiveStatus | null;
     onPartyChange: (characters: PartyMember[]) => void;
     onNavigate?: () => void;
 }) {
     const me = useApp(s => s.me);
+    const onlineCharacterIds = new Set(live?.players.flatMap(p => p.characterIds) ?? []);
     return (
         <>
             {party.length === 0 ? (
@@ -189,7 +175,7 @@ export function CampaignPartyManager({ campaignId, party, onPartyChange, onNavig
             ) : (
                 <div className="space-y-2">
                     {party.map(c => (
-                        <MemberRow key={c.id} c={c} mine={c.id === me?.id} onNavigate={onNavigate}
+                        <MemberRow key={c.id} c={c} mine={c.id === me?.id} online={onlineCharacterIds.has(c.id)} onNavigate={onNavigate}
                             onRemove={async () => {
                                 if (!await confirmDialog(<>Remove <b>{c.name}</b> from this party? They stay in your library.</>, { confirmLabel: 'Remove', danger: true })) return;
                                 const p = await attempt(() => api.removeFromParty(campaignId, c.id));

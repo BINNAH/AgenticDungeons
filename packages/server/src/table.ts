@@ -34,7 +34,7 @@ import {
 } from './images/scene';
 import { assistantText, type LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
-import type { PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
+import type { CampaignLiveStatus, PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
 import type { CharacterSnapshot, SessionStore, TurnCheckpoint } from './store';
 import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
@@ -129,6 +129,33 @@ export class Table {
         return [...this.seats.values()].every(s => s.sockets.size === 0);
     }
 
+    /** Live presence summary for the open lobby, or null when nobody is seated. */
+    liveStatus(): CampaignLiveStatus | null {
+        const online = [...this.seats.values()]
+            .filter(s => s.sockets.size > 0)
+            .map(s => ({
+                id: s.id,
+                name: s.name,
+                characterIds: this.characterIdsOf(s.id),
+            }));
+        if (online.length === 0) return null;
+        return {
+            campaignId: this.campaignId,
+            sessionId: this.sessionId,
+            onlineCount: online.length,
+            players: online,
+            busy: this.busy,
+        };
+    }
+
+    private broadcastLobby(): void {
+        this.deps.broadcastAll({
+            type: 'lobby_update',
+            campaignId: this.campaignId,
+            live: this.liveStatus(),
+        });
+    }
+
     /** Record a late background scene-painting failure so the DM sees it on the next turn. */
     noteSceneFailure(picture: ScenePicture): void {
         if (picture.status !== 'failed') return;
@@ -194,6 +221,7 @@ export class Table {
             }
         }
         this.broadcast({ type: 'players', players: this.players() });
+        this.broadcastLobby();
         return error;
     }
 
@@ -221,6 +249,7 @@ export class Table {
                 throw error;
             }
             this.deps.broadcastAll({ type: 'character_updated', character: db.getCharacter(characterId)! });
+            this.deps.broadcastAll({ type: 'campaigns_updated', campaignId: this.campaignId });
         }
         db.setAutoCombat(this.campaignId, characterId, false);
         for (const id of this.characterIdsOf(seat.id)) {
@@ -239,6 +268,7 @@ export class Table {
         this.typing(playerId, ws, 'idle');
         this.seats.get(playerId)?.sockets.delete(ws);
         this.broadcast({ type: 'players', players: this.players() });
+        this.broadcastLobby();
         this.initiative?.refresh();
         this.playerRoll?.refresh();
     }
@@ -317,6 +347,7 @@ export class Table {
         const name = this.seats.get(playerId)?.name;
         if (name) this.deps.db.setCharacterPlayer(this.campaignId, characterId, name);
         this.broadcast({ type: 'players', players: this.players() });
+        this.broadcastLobby();
         this.initiative?.refresh();
         this.playerRoll?.refresh();
         return null;
@@ -327,6 +358,7 @@ export class Table {
             this.claims.delete(characterId);
             this.deps.db.setCharacterPlayer(this.campaignId, characterId, null);
             this.broadcast({ type: 'players', players: this.players() });
+            this.broadcastLobby();
             this.initiative?.refresh();
             this.playerRoll?.refresh();
         }
@@ -788,7 +820,7 @@ export class Table {
     }
 
     /** Player-visible table context for AI allies (never DM secrets or dm_notes). */
-    private allySceneContext(agent: Agent, state: GameState, party: readonly CampaignCharacter[]): {
+    private allySceneContext(agent: Agent, state: GameState, party: readonly CampaignCharacter[], speakerAllyId?: string): {
         recentTranscript: string[];
         sessionSummary?: string;
         characterState: AllyCharacterState;
@@ -849,7 +881,10 @@ export class Table {
                 if (dying) details.push(dying.stable ? 'unconscious, stable' : 'dying');
                 const conds = getConditions(state, c.id).map(x => x.condition);
                 if (conds.length) details.push(conds.join(', '));
-                return `${c.name} (${details.join(', ')})`;
+                const rawLook = c.id !== speakerAllyId ? c.appearance?.replace(/\s+/g, ' ').trim() : '';
+                const look = rawLook && rawLook.length > 180 ? `${rawLook.slice(0, 177).trimEnd()}...` : rawLook;
+                const summary = `${c.name} (${details.join(', ')})`;
+                return look ? `${summary} — looks like: ${look}` : summary;
             });
 
         return {
@@ -881,7 +916,7 @@ export class Table {
         const ally = findAddressedAlly(text, party);
         if (!ally) return null;
 
-        const sceneCtx = this.allySceneContext(agent, state, party);
+        const sceneCtx = this.allySceneContext(agent, state, party, ally.id);
         try {
             const reply = await respondAsAlly({
                 character: ally,
@@ -931,7 +966,7 @@ export class Table {
         const ally = pickProactiveAlly(party, this.allyLastSpokeAt);
         if (!ally) return;
 
-        const sceneCtx = this.allySceneContext(agent, state, party);
+        const sceneCtx = this.allySceneContext(agent, state, party, ally.id);
         let reply: AllyChatReply | null = null;
         try {
             reply = await respondProactively({

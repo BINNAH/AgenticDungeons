@@ -92,19 +92,30 @@ describe('AppSidebar & AppShell', () => {
         expect(html).toContain('New character');
         expect(html).not.toContain('href="/campaigns"');
         expect(html).toContain('Settings');
+        expect(html).toContain('Join on phone');
         expect(html).toContain('Connected');
         expect(html).not.toContain('Your campaigns');
     });
 
-    it('shows the selected hero and only their current campaign in the sidebar', () => {
+    it('shows the selected hero, their campaigns, and any live tables in the sidebar', () => {
         state.me = sampleHero;
-        state.campaigns = [{ ...sampleCampaign, characters: [{ ...sampleHero, is_active: true, joined_at: 1, player: null, auto_combat: false }] },
-            { ...sampleCampaign, id: 'other', name: 'Another party' }];
+        state.campaigns = [
+            { ...sampleCampaign, characters: [{ ...sampleHero, is_active: true, joined_at: 1, player: null, auto_combat: false }] },
+            { ...sampleCampaign, id: 'other', name: 'Another party' },
+            {
+                ...sampleCampaign,
+                id: 'live-1',
+                name: 'Open Dragon Lair',
+                live: { campaignId: 'live-1', sessionId: 'sess-live', onlineCount: 2, players: [{ id: 'p1', name: 'Bram', characterIds: [] }, { id: 'p2', name: 'Cora', characterIds: [] }], busy: false },
+            },
+        ];
         (globalThis.location as { pathname: string }).pathname = '/campaigns/camp-1';
         const html = renderToStaticMarkup(createElement(AppSidebar, { menuOpen: false, setMenuOpen: () => {} }));
         expect(html).toContain('Playing as');
         expect(html).toContain('The Goblin Cave');
         expect(html).toContain('href="/campaigns/camp-1"');
+        expect(html).toContain('Open Dragon Lair');
+        expect(html).toContain('href="/play/sess-live"');
         expect(html).toContain('aria-current="page"');
         expect(html).toContain('Lyra');
         expect(html).toContain('Rogue · Lv 3');

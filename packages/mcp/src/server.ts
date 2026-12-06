@@ -395,7 +395,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
 
     tool('add_to_party', {
         title: 'Add to party',
-        description: 'Add a saved character to the open campaign\'s party, or switch a party member between player character and AI-controlled ally. Characters belong to one campaign at a time: open their current campaign and remove_from_party before moving them. First-time members recover fully during new campaign setup.',
+        description: 'Add a saved character to the open campaign\'s party, or switch a party member between player character and AI-controlled ally. Characters are portable and can join any campaign. First-time members recover fully during new campaign setup.',
         input: PartyAdd,
         annotations: WRITE,
     }, ({ character, ai_ally }) => {
@@ -430,7 +430,7 @@ Next: create_character (or add_to_party for existing characters), then use the "
 
     tool('remove_from_party', {
         title: 'Remove from party',
-        description: 'Take a character out of the open campaign\'s party so they can join another campaign. The character itself is kept. Finish combat before leaving.',
+        description: 'Take a character out of the open campaign\'s party. The character itself is kept in the library. Finish combat before leaving.',
         input: PartyRemove,
         annotations: WRITE,
     }, ({ character }) => {

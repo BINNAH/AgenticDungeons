@@ -226,23 +226,20 @@ export class GameDB {
 
         if (userVersion < 3) {
             this.db.transaction(() => {
-                // Keep membership history, but only the most recently joined live
-                // campaign remains active when upgrading a multi-campaign character.
                 this.db.exec(`
                     UPDATE campaign_characters SET is_active = 0
                     WHERE campaign_id NOT IN (SELECT id FROM campaigns WHERE deleted_at IS NULL);
-                    UPDATE campaign_characters SET is_active = 0
-                    WHERE rowid IN (
-                        SELECT membership_id FROM (
-                            SELECT rowid AS membership_id,
-                                ROW_NUMBER() OVER (PARTITION BY character_id ORDER BY joined_at DESC, rowid DESC) AS position
-                            FROM campaign_characters WHERE is_active = 1
-                        ) WHERE position > 1
-                    );
-                    CREATE UNIQUE INDEX IF NOT EXISTS idx_character_active_campaign
-                    ON campaign_characters(character_id) WHERE is_active = 1;
                 `);
                 this.db.pragma('user_version = 3');
+            })();
+        }
+
+        if (userVersion < 4) {
+            this.db.transaction(() => {
+                // Characters are portable across campaigns (can join any open lobby):
+                // drop the legacy single-active-campaign unique index while preserving history.
+                this.db.exec('DROP INDEX IF EXISTS idx_character_active_campaign;');
+                this.db.pragma('user_version = 4');
             })();
         }
 
@@ -575,11 +572,23 @@ export class GameDB {
 
     // ── Campaign-Character membership ────────────────────────────
 
+    getCharacterCampaigns(characterId: string): Campaign[] {
+        const rows = this.db.prepare(`
+            SELECT cc.campaign_id FROM campaign_characters cc
+            JOIN campaigns c ON c.id = cc.campaign_id
+            WHERE cc.character_id = ? AND cc.is_active = 1 AND c.deleted_at IS NULL
+            ORDER BY cc.joined_at DESC, cc.rowid DESC
+        `).all(characterId) as { campaign_id: string }[];
+        return rows.map(r => this.getCampaign(r.campaign_id)).filter((c): c is Campaign => c !== null);
+    }
+
     getCharacterCampaign(characterId: string): Campaign | null {
         const row = this.db.prepare(`
             SELECT cc.campaign_id FROM campaign_characters cc
             JOIN campaigns c ON c.id = cc.campaign_id
             WHERE cc.character_id = ? AND cc.is_active = 1 AND c.deleted_at IS NULL
+            ORDER BY cc.joined_at DESC, cc.rowid DESC
+            LIMIT 1
         `).get(characterId) as { campaign_id: string } | undefined;
         return row ? this.getCampaign(row.campaign_id) : null;
     }
@@ -590,10 +599,6 @@ export class GameDB {
             const character = this.getCharacter(characterId);
             if (!campaign) throw new PartyMembershipError('That campaign no longer exists. Choose another campaign.');
             if (!character) throw new PartyMembershipError('That character no longer exists. Choose another character.');
-            const current = this.getCharacterCampaign(characterId);
-            if (current && current.id !== campaignId) {
-                throw new PartyMembershipError(`${character.name} is already in "${current.name}". Leave that campaign's party before joining another, or choose a different character.`);
-            }
             const member = this.db.prepare('SELECT is_active FROM campaign_characters WHERE campaign_id = ? AND character_id = ?')
                 .get(campaignId, characterId) as { is_active: number } | undefined;
             if (member?.is_active) return true;

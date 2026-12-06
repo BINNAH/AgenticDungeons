@@ -95,12 +95,15 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   attack; skill checks, saves, healing, and death saves also use this hook.
   Hosts without the hook and absent/AI-controlled characters roll automatically.
   Initiative uses its separate multiplayer `onInitiative` ready-up flow.
-- **One active campaign per character.** `GameDB.addCharacterToCampaign` enforces
-  membership and recovers living first-time members while the campaign is in
-  setup. `startCampaign` permanently closes setup at the first web DM turn or
-  engine gameplay action. Removing a member retains an inactive membership
-  row, so rejoining never repeats recovery. Party queries return active members.
-  Hosts must surface `PartyMembershipError`; never silently transfer characters.
+- **Portable characters across campaigns.** Characters are standalone heroes
+  that can join any open campaign/lobby (Diablo-style).
+  `GameDB.addCharacterToCampaign` enforces living membership and recovers
+  first-time members while the campaign is in setup. `startCampaign`
+  permanently closes setup at the first web DM turn or engine gameplay action.
+  Removing a member retains an inactive membership row, so rejoining the same
+  campaign never repeats recovery. Party queries return active members. Hosts
+  surface `PartyMembershipError` for dead characters, missing records, or
+  attempts to leave a party during active combat.
 - **PlayerTurn.** For every player message the host builds
   `createPlayerTurn(speaker, characterIds)` from the real sender (the server-side
   WebSocket identity, never from client claims or model output) and passes it

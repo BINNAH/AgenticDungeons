@@ -7,7 +7,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, match, useLocation } from '../router';
 import { useApp } from '../store/app';
 import { useSettings } from '../store/settings';
-import { IconAlert, IconBack, IconMap, IconPlus, IconSettings, IconSidebar, IconSparkle, IconUsers, IconX } from './icons';
+import { IconAlert, IconBack, IconMap, IconPlus, IconQrCode, IconSettings, IconSidebar, IconSparkle, IconUsers, IconX } from './icons';
+import { LobbyInviteModal } from './InviteModal';
 import { openProviderWizard, useProviderConfigAvailable } from './ProviderSetup';
 import { openSettings } from './SettingsModal';
 import { Avatar, Button, cx } from './ui';
@@ -32,6 +33,7 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
     const me = useApp(s => s.me);
     const campaigns = useApp(s => s.campaigns);
     const { sidebarCollapsed, set } = useSettings();
+    const [inviteOpen, setInviteOpen] = useState(false);
     const id = useId();
     const sidebar = useRef<HTMLElement>(null);
 
@@ -41,7 +43,10 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
     const isCampaigns = !!match('/campaigns', path);
     const isViewingMe = !!(me && charMatch?.id === me.id);
     const isCharacters = path === '/' || (!me && !isNewChar && !charMatch) || (!!charMatch && !isNewChar && !isViewingMe);
-    const currentCampaign = campaigns?.find(c => c.characters.some(ch => ch.id === me?.id));
+    const liveCampaigns = campaigns?.filter(c => c.live && c.live.onlineCount > 0) ?? [];
+    const liveIds = new Set(liveCampaigns.map(c => c.id));
+    const myCampaigns = campaigns?.filter(c => !liveIds.has(c.id) && c.characters.some(ch => ch.id === me?.id)) ?? [];
+    const sidebarCampaigns = [...liveCampaigns, ...myCampaigns];
 
     // Close the mobile drawer on navigation or when crossing to desktop width.
     useEffect(() => { setMenuOpen(false); }, [path, setMenuOpen]);
@@ -104,19 +109,32 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
                             </span>
                         </Link>
                         <Link to="/campaigns" className="app-sidebar-item" aria-current={isCampaigns ? 'page' : undefined} title="Campaigns">
-                            <IconMap size={17} /><span className="app-sidebar-label">{currentCampaign ? 'Campaigns' : 'Choose campaign'}</span>
+                            <IconMap size={17} /><span className="app-sidebar-label">{sidebarCampaigns.length ? 'Campaigns' : 'Open lobby'}</span>
                         </Link>
-                        {currentCampaign && (
-                            <Link to={`/campaigns/${currentCampaign.id}`} className="app-sidebar-campaign-item app-sidebar-label"
-                                aria-current={campaignMatch?.id === currentCampaign.id ? 'page' : undefined} title={`Continue ${currentCampaign.name}`}>
-                                <span className="app-sidebar-campaign-dot bg-sky-400" aria-hidden="true" />
-                                <span className="truncate flex-1">{currentCampaign.name}</span>
-                            </Link>
-                        )}
+                        {sidebarCampaigns.map(c => {
+                            const isLive = !!c.live && c.live.onlineCount > 0;
+                            return (
+                                <Link key={c.id} to={isLive ? `/play/${c.live!.sessionId}` : `/campaigns/${c.id}`} className="app-sidebar-campaign-item app-sidebar-label"
+                                    aria-current={campaignMatch?.id === c.id ? 'page' : undefined}
+                                    title={isLive ? `Join live table: ${c.name} (${c.live!.onlineCount} playing)` : `Open ${c.name}`}>
+                                    <span className={cx('app-sidebar-campaign-dot', isLive ? 'bg-emerald-400 animate-pulse' : 'bg-sky-400')} aria-hidden="true" />
+                                    <span className="truncate flex-1">{c.name}</span>
+                                    {isLive && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold leading-none shrink-0">
+                                            {c.live!.onlineCount}
+                                        </span>
+                                    )}
+                                </Link>
+                            );
+                        })}
                     </div>
                 )}
 
                 <div className="app-sidebar-footer">
+                    <button type="button" className="app-sidebar-item" title="Join on phone" aria-label="Join on phone"
+                        onClick={() => { setMenuOpen(false); setInviteOpen(true); }}>
+                        <IconQrCode size={17} /><span className="app-sidebar-label">Join on phone</span>
+                    </button>
                     <button type="button" className="app-sidebar-item" title="Settings" aria-label="Settings"
                         onClick={() => { setMenuOpen(false); openSettings(); }}>
                         <IconSettings size={17} /><span className="app-sidebar-label">Settings</span>
@@ -124,6 +142,14 @@ export function AppSidebar({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMe
                     <ConnectionStatus />
                 </div>
             </aside>
+            {inviteOpen && (
+                <LobbyInviteModal
+                    onClose={() => setInviteOpen(false)}
+                    targetPath="/campaigns"
+                    title="Join on phone"
+                    description="Scan on a phone connected to the same Wi-Fi to open the lobby and drop into any active table."
+                />
+            )}
         </>
     );
 }

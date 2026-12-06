@@ -41,8 +41,12 @@ export interface SessionSummary {
     online?: number;
 }
 
+export type CampaignLiveStatus = NonNullable<Extract<ServerMessage, { type: 'lobby_update' }>['live']>;
+export type LivePlayerSummary = CampaignLiveStatus['players'][number];
+
 export interface CampaignListItem extends Campaign {
     characters: PartyMember[];
+    live?: CampaignLiveStatus | null;
 }
 
 export interface CampaignDetail {
@@ -50,6 +54,7 @@ export interface CampaignDetail {
     characters: PartyMember[];
     sessions: SessionSummary[];
     conversation: SessionSummary | null;
+    live?: CampaignLiveStatus | null;
     gameState: GameState;
     scene: SceneView | null;
     tts: { enabled: boolean; dmVoice: string | null };

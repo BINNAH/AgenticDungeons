@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { ClientMessage, ServerMessage } from './protocol';
+import type { CampaignLiveStatus, ClientMessage, ServerMessage } from './protocol';
 import { Table, type TableDeps } from './table';
 
 interface Conn {
@@ -81,6 +81,16 @@ export class Hub {
     /** The live table for a session, if anyone has joined it. */
     activeTable(sessionId: string): Table | undefined {
         return this.tables.get(sessionId);
+    }
+
+    /** Live presence for a campaign across its active tables, or null if nobody is seated. */
+    liveForCampaign(campaignId: string): CampaignLiveStatus | null {
+        for (const table of this.tables.values()) {
+            if (table.campaignId !== campaignId) continue;
+            const live = table.liveStatus();
+            if (live) return live;
+        }
+        return null;
     }
 
     get busy(): boolean {
@@ -246,5 +256,6 @@ export class Hub {
         table.broadcast({ type: 'error', error: 'This session was deleted.' });
         this.tables.delete(sessionId);
         for (const conn of this.conns.values()) if (conn.table === table) conn.table = undefined;
+        this.broadcastAll({ type: 'lobby_update', campaignId: table.campaignId, live: this.liveForCampaign(table.campaignId) });
     }
 }

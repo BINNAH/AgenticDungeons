@@ -351,7 +351,7 @@ describe('MCP server', () => {
         expect(r.text).toContain('Several campaigns match');
     });
 
-    it('enforces one campaign and setup recovery through MCP party tools', async () => {
+    it('allows portable multi-campaign membership and setup recovery through MCP party tools', async () => {
         const { call, db } = await goblinCave();
         const original = db.listCampaigns()[0];
         const bram = db.getCampaignCharacters(original.id).find(c => c.name === 'Bram')!;
@@ -359,16 +359,9 @@ describe('MCP server', () => {
         db.useSpellSlot(bram.id, 1);
         await call('new_campaign', { name: 'Next adventure' });
         const next = db.listCampaigns().find(c => c.id !== original.id)!;
-        const refused = await call('add_to_party', { character: 'Bram', ai_ally: true });
-        expect(refused.isError).toBe(true);
-        expect(refused.text).toMatch(/already in "The Goblin Cave".*Leave/);
-        expect(db.getCampaignCharacters(next.id)).toEqual([]);
-        expect(db.getHpCurrent(bram.id)).toBe(1);
-
-        await call('open_campaign', { campaign: original.id });
-        expect((await call('remove_from_party', { character: 'Bram' })).isError).toBe(false);
-        await call('open_campaign', { campaign: next.id });
         expect((await call('add_to_party', { character: 'Bram' })).isError).toBe(false);
+        expect(db.getCampaignCharacters(original.id).map(c => c.id)).toContain(bram.id);
+        expect(db.getCampaignCharacters(next.id).map(c => c.id)).toContain(bram.id);
         expect(db.getHpCurrent(bram.id)).toBe(bram.hp_max);
         expect(db.getSpellState(bram.id)!.slots[1].used).toBe(0);
         db.setHpCurrent(bram.id, 1);

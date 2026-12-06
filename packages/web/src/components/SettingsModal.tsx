@@ -378,6 +378,7 @@ function CampaignSection({ campaignId, onClose }: { campaignId: string; onClose:
                         <CampaignPartyManager
                             campaignId={detail.campaign.id}
                             party={detail.characters}
+                            live={detail.live}
                             onPartyChange={handlePartyChange}
                             onNavigate={onClose}
                         />

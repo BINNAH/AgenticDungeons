@@ -41,6 +41,8 @@ interface AppState {
     portraitErrors: Record<string, string>;
     /** Bumped when a character changes anywhere, so open screens can reload it. */
     characterVersion: Record<string, number>;
+    /** Bumped when a campaign's party or live lobby changes, so open lobby views stay fresh. */
+    lobbyVersion: Record<string, number>;
     toasts: Toast[];
     loadStatus(): Promise<void>;
     loadMe(): Promise<void>;
@@ -59,10 +61,35 @@ let toastId = 0;
 
 export const useApp = create<AppState>((set, get) => {
     const bump = (id: string) => set(s => ({ characterVersion: { ...s.characterVersion, [id]: (s.characterVersion[id] ?? 0) + 1 } }));
+    const bumpLobby = (id?: string) => set(s => ({
+        lobbyVersion: {
+            ...s.lobbyVersion,
+            '*': (s.lobbyVersion['*'] ?? 0) + 1,
+            ...(id ? { [id]: (s.lobbyVersion[id] ?? 0) + 1 } : {}),
+        },
+    }));
 
-    socket.onStateChange(() => set({ connection: socket.state }));
+    socket.onStateChange(() => {
+        const connection = socket.state;
+        set({ connection });
+        if (connection === 'open' && get().campaigns !== null) void get().loadCampaigns();
+    });
     socket.subscribe(msg => {
         switch (msg.type) {
+            case 'lobby_update': {
+                set(s => ({
+                    campaigns: s.campaigns
+                        ? s.campaigns.map(c => (c.id === msg.campaignId ? { ...c, live: msg.live } : c))
+                        : s.campaigns,
+                }));
+                bumpLobby(msg.campaignId);
+                return;
+            }
+            case 'campaigns_updated': {
+                bumpLobby(msg.campaignId);
+                if (get().campaigns !== null) void get().loadCampaigns();
+                return;
+            }
             case 'portrait_progress':
                 set(s => {
                     const { [msg.characterId]: _, ...restErrors } = s.portraitErrors;
@@ -117,6 +144,7 @@ export const useApp = create<AppState>((set, get) => {
         portraits: {},
         portraitErrors: {},
         characterVersion: {},
+        lobbyVersion: {},
         toasts: [],
 
         async loadStatus() {

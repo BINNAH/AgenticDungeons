@@ -88,27 +88,23 @@ describe('campaign membership and starting recovery', () => {
         expect(db.getHpCurrent(another.id)).toBe(1);
     });
 
-    it('rejects a second campaign atomically and permits an explicit move or campaign deletion', () => {
+    it('allows a character to belong to multiple campaigns and tracks recovery per campaign', () => {
         const { db, campaignId } = setup();
         const wizard = db.createCharacter(WIZARD);
         db.addCharacterToCampaign(campaignId, wizard.id);
         db.setHpCurrent(wizard.id, 1);
         db.useSpellSlot(wizard.id, 1);
         const other = db.createCampaign({ name: 'Next adventure' });
-        expect(() => db.addCharacterToCampaign(other.id, wizard.id)).toThrow(/already in "New adventure".*Leave/);
-        expect(db.getCampaignCharacters(other.id)).toEqual([]);
-        expect(db.getHpCurrent(wizard.id)).toBe(1);
-        expect(db.getSpellState(wizard.id)!.slots[1].used).toBe(1);
-        expect(db.getCharacterCampaign(wizard.id)?.id).toBe(campaignId);
-        // The database also rejects competing writers that bypass the join helper.
-        expect(() => db.connection.prepare('INSERT INTO campaign_characters (campaign_id, character_id, joined_at) VALUES (?, ?, 1)')
-            .run(other.id, wizard.id)).toThrow(/UNIQUE/);
+        db.addCharacterToCampaign(other.id, wizard.id);
+        expect(db.getCampaignCharacters(campaignId).map(c => c.id)).toEqual([wizard.id]);
+        expect(db.getCampaignCharacters(other.id).map(c => c.id)).toEqual([wizard.id]);
+        expect(db.getCharacterCampaigns(wizard.id).map(c => c.id).sort()).toEqual([campaignId, other.id].sort());
+        expect(db.getHpCurrent(wizard.id)).toBe(wizard.hp_max);
+        expect(db.getSpellState(wizard.id)!.slots[1].used).toBe(0);
 
         db.removeCharacterFromCampaign(campaignId, wizard.id);
         expect(db.listCampaignsWithCharacters().find(c => c.id === campaignId)!.characters).toEqual([]);
-        db.addCharacterToCampaign(other.id, wizard.id);
-        expect(db.getHpCurrent(wizard.id)).toBe(wizard.hp_max);
-        expect(db.getCharacterCampaign(wizard.id)?.id).toBe(other.id);
+        expect(db.getCharacterCampaigns(wizard.id).map(c => c.id)).toEqual([other.id]);
         db.deleteCampaign(other.id);
         expect(db.getCharacterCampaign(wizard.id)).toBeNull();
         db.setHpCurrent(wizard.id, 2);
@@ -143,33 +139,38 @@ describe('campaign membership and starting recovery', () => {
         expect(db.getCharacterCampaign(fighter.id)?.id).toBe(campaignId);
     });
 
-    it('upgrades duplicate legacy memberships without healing, deleting history, or repeating the upgrade', () => {
+    it('upgrades legacy v2/v3 databases by dropping single-campaign index and preserving history', () => {
         const raw = new Database(':memory:');
         try {
             raw.exec(`
                 CREATE TABLE campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL, setting TEXT, dm_notes TEXT,
-                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, started_at INTEGER);
                 CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, race TEXT, class TEXT,
                     level INTEGER NOT NULL DEFAULT 1, backstory TEXT, stats TEXT, hp_max INTEGER, hp_current INTEGER,
                     ac INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
                 CREATE TABLE campaign_characters (campaign_id TEXT NOT NULL, character_id TEXT NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1, joined_at INTEGER NOT NULL, PRIMARY KEY (campaign_id, character_id));
-                INSERT INTO campaigns VALUES ('old', 'Old adventure', NULL, NULL, 1, 1, NULL),
-                    ('new', 'Newer adventure', NULL, NULL, 2, 2, NULL), ('deleted', 'Deleted', NULL, NULL, 3, 3, 4);
+                CREATE UNIQUE INDEX idx_character_active_campaign ON campaign_characters(character_id) WHERE is_active = 1;
+                INSERT INTO campaigns VALUES ('old', 'Old adventure', NULL, NULL, 1, 1, NULL, 1),
+                    ('new', 'Newer adventure', NULL, NULL, 2, 2, NULL, 2), ('deleted', 'Deleted', NULL, NULL, 3, 3, 4, 3);
                 INSERT INTO characters VALUES ('hero', 'Hero', NULL, 'fighter', 1, NULL, NULL, 12, 1, 10, 1, 1, NULL);
-                INSERT INTO campaign_characters VALUES ('old', 'hero', 1, 1), ('new', 'hero', 1, 2), ('deleted', 'hero', 1, 3);
-                PRAGMA user_version = 2;
+                INSERT INTO campaign_characters VALUES ('old', 'hero', 0, 1), ('new', 'hero', 1, 2), ('deleted', 'hero', 0, 3);
+                PRAGMA user_version = 3;
             `);
             const db = new GameDB(raw);
             expect(db.getCharacterCampaign('hero')?.id).toBe('new');
-            expect(db.getCampaignCharacters('old')).toEqual([]);
             expect(raw.prepare('SELECT * FROM campaign_characters').all()).toHaveLength(3);
             expect(db.getHpCurrent('hero')).toBe(1);
+            // v4 migration dropped idx_character_active_campaign so hero can join 'old' too.
+            db.addCharacterToCampaign('old', 'hero');
+            expect(db.getCharacterCampaigns('hero').map(c => c.id).sort()).toEqual(['new', 'old']);
+            expect(db.getHpCurrent('hero')).toBe(1); // existing membership and past setup: no healing
             const late = db.createCharacter(WIZARD);
             db.setHpCurrent(late.id, 1);
             db.addCharacterToCampaign('old', late.id);
             expect(db.getHpCurrent(late.id)).toBe(1); // old campaigns are past setup
             db.removeCharacterFromCampaign('new', 'hero');
+            db.removeCharacterFromCampaign('old', 'hero');
             new GameDB(raw);
             expect(db.getCharacterCampaign('hero')).toBeNull();
         } finally { raw.close(); }

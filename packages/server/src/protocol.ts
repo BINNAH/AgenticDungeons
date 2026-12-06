@@ -54,6 +54,20 @@ export interface PlayerInfo {
     characterIds: string[];
 }
 
+export interface LivePlayerSummary {
+    id: string;
+    name: string;
+    characterIds: string[];
+}
+
+export interface CampaignLiveStatus {
+    campaignId: string;
+    sessionId: string;
+    onlineCount: number;
+    players: LivePlayerSummary[];
+    busy: boolean;
+}
+
 export type PresenceState = 'idle' | 'typing' | 'speaking';
 
 export interface PlayerPresence {
@@ -135,6 +149,8 @@ export interface ArenaBackground {
 
 export type ServerMessage =
     | { type: 'welcome'; playerId: string }
+    | { type: 'lobby_update'; campaignId: string; live: CampaignLiveStatus | null }
+    | { type: 'campaigns_updated'; campaignId?: string }
     | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[]; tableChat?: TableChatMessage[]; presence?: PlayerPresence[] }
     | ({ type: 'table_chat' } & TableChatMessage)
     | ({ type: 'presence' } & PlayerPresence)
