@@ -2,10 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createAssistantMessageEventStream, type AssistantMessage } from '@mariozechner/pi-ai';
 import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createGameServer } from '../src/app';
-import { ModelStartup } from '../src/startup';
+import type { LlmBinding } from '../src/llm';
+import { llmStartupFailureHint, ModelStartup, probeLlmStartup } from '../src/startup';
+import { FAKE_MODEL, scriptedLlm } from './helpers';
 
 const info = (id: string) => ({ id, label: id, model: `${id}-model` });
 
@@ -86,5 +89,136 @@ describe('model startup readiness', () => {
             game.close();
             rmSync(dataDir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('remote DM startup probe', () => {
+    it('sends a tiny non-reasoning test message and resolves with timing', async () => {
+        let seenReasoning: boolean | undefined;
+        let seenMaxTokens: number | undefined;
+        const reasoningModel = { ...FAKE_MODEL, reasoning: true };
+        const scripted = scriptedLlm(() => ({ text: 'OK' }), reasoningModel);
+        const llm: LlmBinding = {
+            ...scripted.binding,
+            streamFn: (model, context, options) => {
+                seenReasoning = model.reasoning;
+                seenMaxTokens = options?.maxTokens;
+                return scripted.binding.streamFn!(model, context, options);
+            },
+        };
+
+        const startup = new ModelStartup();
+        const task = startup.track(
+            { id: 'llm', label: 'Dungeon Master', model: 'openrouter / test-model' },
+            async update => {
+                update('Sending test message…');
+                return await probeLlmStartup(llm);
+            },
+            llmStartupFailureHint,
+        );
+        expect(startup.snapshot()).toMatchObject({
+            ready: false,
+            models: [{ id: 'llm', label: 'Dungeon Master', model: 'openrouter / test-model', state: 'loading', detail: 'Sending test message…' }],
+        });
+        await task;
+        expect(seenReasoning).toBe(false);
+        expect(seenMaxTokens).toBe(32);
+        expect(scripted.calls).toHaveLength(1);
+        expect(startup.snapshot()).toMatchObject({
+            ready: true,
+            models: [{ id: 'llm', state: 'ready', detail: expect.stringMatching(/^Ready · \d+(\.\d)?(ms|s)$/) }],
+        });
+    });
+
+    it('treats provider error stopReason and empty replies as failures with safe hints', async () => {
+        const errorStream = (message: AssistantMessage): LlmBinding => ({
+            getModel: () => FAKE_MODEL,
+            getApiKey: () => 'sk-secret-key',
+            streamFn: () => {
+                const stream = createAssistantMessageEventStream();
+                setTimeout(() => {
+                    stream.push({ type: 'error', reason: 'error', error: message });
+                }, 0);
+                return stream;
+            },
+        });
+
+        const authFailed = errorStream({
+            role: 'assistant',
+            content: [],
+            api: FAKE_MODEL.api,
+            provider: FAKE_MODEL.provider,
+            model: FAKE_MODEL.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'error',
+            errorMessage: 'HTTP 401 unauthorized for sk-secret-key',
+            timestamp: Date.now(),
+        });
+
+        const log = vi.fn();
+        const startup = new ModelStartup(log);
+        await startup.track(
+            { id: 'llm', label: 'Dungeon Master', model: 'openai / gpt-4o' },
+            () => probeLlmStartup(authFailed),
+            llmStartupFailureHint,
+        );
+        const snap = startup.snapshot();
+        expect(snap.ready).toBe(false);
+        expect(snap.models[0]).toMatchObject({
+            state: 'error',
+            detail: expect.stringContaining('Authentication failed'),
+        });
+        expect(JSON.stringify(snap)).not.toContain('sk-secret-key');
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('401'));
+
+        const empty = scriptedLlm(() => ({}));
+        await expect(probeLlmStartup(empty.binding)).rejects.toThrow(/empty response/i);
+    });
+
+    it('fails with a timeout hint when the DM model does not answer in time', async () => {
+        const hanging: LlmBinding = {
+            getModel: () => FAKE_MODEL,
+            getApiKey: () => 'test-key',
+            streamFn: (_model, _context, options) => {
+                const stream = createAssistantMessageEventStream();
+                options?.signal?.addEventListener('abort', () => {
+                    stream.push({
+                        type: 'error',
+                        reason: 'aborted',
+                        error: {
+                            role: 'assistant',
+                            content: [],
+                            api: FAKE_MODEL.api,
+                            provider: FAKE_MODEL.provider,
+                            model: FAKE_MODEL.id,
+                            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                            stopReason: 'aborted',
+                            errorMessage: 'Request was aborted',
+                            timestamp: Date.now(),
+                        },
+                    });
+                });
+                return stream;
+            },
+        };
+
+        const startup = new ModelStartup(vi.fn());
+        await startup.track(
+            { id: 'llm', label: 'Dungeon Master', model: 'anthropic / claude' },
+            () => probeLlmStartup(hanging, { timeoutMs: 25 }),
+            llmStartupFailureHint,
+        );
+        expect(startup.snapshot().models[0]).toMatchObject({
+            state: 'error',
+            detail: expect.stringContaining('did not answer in time'),
+        });
+    });
+
+    it('maps common provider errors to safe recovery hints', () => {
+        expect(llmStartupFailureHint(new Error('402 insufficient credits'))).toContain('credits or rate limit');
+        expect(llmStartupFailureHint(new Error('429 rate limit exceeded'))).toContain('credits or rate limit');
+        expect(llmStartupFailureHint(new Error('404 model_not_found'))).toContain('was not found');
+        expect(llmStartupFailureHint(new Error('fetch failed: ECONNREFUSED'))).toContain('Could not reach');
+        expect(llmStartupFailureHint(new Error('unexpected opaque provider blob'))).toContain('Check the server log');
     });
 });

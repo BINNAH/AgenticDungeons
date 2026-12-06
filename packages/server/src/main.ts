@@ -23,7 +23,7 @@ import { createManagedLlama, type ManagedLlama } from './llama';
 import { createHttpsSetupRouter, loadHttpsMaterial } from './local-https';
 import { loadSettings } from './settings';
 import { createServerControl } from './server-control';
-import { ModelStartup } from './startup';
+import { llmStartupFailureHint, ModelStartup, probeLlmStartup } from './startup';
 import type { TtsProvider } from './tts';
 import { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 import { createKokoroGpuTts } from './tts/kokoro-gpu';
@@ -53,10 +53,24 @@ if (settings.llm) {
 }
 
 const startup = new ModelStartup();
+let llmProbeController: AbortController | null = null;
 if (localLlama) {
     const local = localLlama;
     void startup.track({ id: 'llm', label: 'Dungeon Master', model: settings.llm!.model }, () => local.ready(),
         'The local DM model could not load. Check the llama.cpp log and local model settings, then restart the server.');
+} else if (llm && settings.llm) {
+    const dm = llm;
+    const modelLabel = `${settings.llm.provider} / ${settings.llm.model}`;
+    llmProbeController = new AbortController();
+    const probeSignal = llmProbeController.signal;
+    void startup.track(
+        { id: 'llm', label: 'Dungeon Master', model: modelLabel },
+        async update => {
+            update('Sending test message…');
+            return await probeLlmStartup(dm, { signal: probeSignal });
+        },
+        llmStartupFailureHint,
+    );
 }
 const voiceFailure = 'Voice could not load. Check the server log, then update the voice provider in Settings and restart the server.';
 let tts: TtsProvider | null = null;
@@ -257,6 +271,7 @@ const shutdown = (reason?: string, exitCode = 0) => {
     shuttingDown = true;
     if (reason) console.log(`[server] shutting down (${reason})...`);
     clearInstance(settings.dataDir, process.pid);
+    llmProbeController?.abort();
     localLlama?.close();
     gpuTts?.close();
     gpuStt?.close();
