@@ -80,3 +80,10 @@ local DM on the same GPU.
 To use a llama.cpp server you start yourself, remove `LLAMA_SERVER_BIN`; the
 normal OpenAI-compatible provider continues to work. Cloud API credentials can
 remain in `.env` while using the local model.
+
+In Settings → Providers, choosing OpenRouter restores its last saved model and
+key status; choosing Local restores Qwen's endpoint, context and thinking options.
+Use Save & Restart to apply the selection. Each provider's settings are remembered
+in `.env` under `LLM_PROFILE_*`; keys are only shown as masked previews. OpenRouter's
+Test connection also loads a searchable model list. You can always type an exact
+model ID, including one newer than the example shortcuts.

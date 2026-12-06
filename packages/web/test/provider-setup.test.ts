@@ -1,4 +1,6 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+import { act, createElement, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -60,6 +62,8 @@ vi.mock('../src/store/play', () => ({
 import {
     draftFromConfig,
     draftToUpdate,
+    llmDraftForProvider,
+    LlmConfigFields,
     ProviderConfigForm,
     ProviderSetupWizardContent,
     setProviderConfigAvailability,
@@ -179,6 +183,63 @@ describe('provider-config API client', () => {
 });
 
 describe('ProviderSetup draft serialization & UI rendering', () => {
+    it('switches provider buttons both ways and remembers unsaved model choices', async () => {
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const profiles = { 'openai-compatible': sampleConfig.llm,
+            openrouter: { ...sampleConfig.llm, provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash',
+                baseUrl: '', reasoning: false, thinkingFormat: '', apiKeyPreview: 'sk-...5678' } };
+        function Form() {
+            const [draft, setDraft] = useState(draftFromConfig(sampleConfig).llm);
+            return createElement(LlmConfigFields, { draft, profiles, presets: sampleConfig.presets,
+                onChange: setDraft, onTest: () => {}, testing: false, testResult: null });
+        }
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        const click = async (text: string) => {
+            const button = [...container.querySelectorAll('button')].find(b => b.textContent?.startsWith(text));
+            expect(button, text).toBeTruthy();
+            await act(async () => button!.click());
+        };
+        const model = () => container.querySelector<HTMLInputElement>('input[type="text"]')!.value;
+        try {
+            await act(async () => root.render(createElement(Form)));
+            await click('OpenRouter');
+            expect(model()).toBe('deepseek/deepseek-v4.1-flash');
+            expect(container.textContent).toContain('sk-...5678');
+            await click('anthropic/claude-sonnet-4-6');
+            await click('Local / OpenAI-compatible');
+            expect(model()).toBe('qwen3:14b');
+            expect(container.querySelector<HTMLInputElement>('input[type="url"]')!.value).toBe(sampleConfig.llm.baseUrl);
+            expect(container.textContent).toContain('sk-...1234');
+            await click('OpenRouter');
+            expect(model()).toBe('anthropic/claude-sonnet-4-6');
+            expect(container.textContent).toContain('sk-...5678');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+        }
+    });
+
+    it('restores separate saved models and key status without copying local thinking settings', () => {
+        const profiles = {
+            'openai-compatible': { ...sampleConfig.llm, model: 'qwen4-uncensored', thinkingFormat: 'qwen4', reasoning: true },
+            openrouter: { ...sampleConfig.llm, provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash',
+                baseUrl: '', contextWindow: 131072, reasoning: false, thinkingFormat: '', apiKeyPreview: 'sk-...5678' },
+        };
+        const cloud = llmDraftForProvider('openrouter', sampleConfig.presets, profiles);
+        expect(cloud).toMatchObject({ model: 'deepseek/deepseek-v4.1-flash', apiKey: '', keepApiKey: true,
+            hasApiKey: true, apiKeyPreview: 'sk-...5678', contextWindow: '131072', reasoning: false, thinkingFormat: '', baseUrl: '' });
+        expect(llmDraftForProvider('openai-compatible', sampleConfig.presets, profiles)).toMatchObject({
+            model: 'qwen4-uncensored', baseUrl: sampleConfig.llm.baseUrl, thinkingFormat: 'qwen4', reasoning: true,
+        });
+        expect(llmDraftForProvider('anthropic', sampleConfig.presets, profiles)).toMatchObject({ apiKey: '', hasApiKey: false, model: 'claude-sonnet-4-6', baseUrl: '', thinkingFormat: '' });
+        const html = renderToStaticMarkup(createElement(LlmConfigFields, { draft: cloud, presets: sampleConfig.presets,
+            profiles, onChange: () => {}, onTest: () => {}, testing: false, testResult: null }));
+        expect(html).toContain('deepseek/deepseek-v4.1-flash</button>');
+        expect(html).toContain('sk-...5678');
+    });
+
     it('preserves saved API keys by default and supports explicit replacement or clearing', () => {
         const draft = draftFromConfig(sampleConfig);
         const kept = draftToUpdate(draft);

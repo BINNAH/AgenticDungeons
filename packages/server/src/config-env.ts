@@ -124,6 +124,7 @@ export interface PublicImagesConfig {
 
 export interface PublicProviderConfig {
     llm: PublicLlmConfig;
+    llmProfiles: Record<string, PublicLlmConfig>;
     tts: PublicTtsConfig;
     images: PublicImagesConfig;
     presets: ProviderPresets;
@@ -213,7 +214,7 @@ export const PROVIDER_PRESETS: ProviderPresets = {
             description: 'Access hundreds of cloud models with one API key.',
             needsApiKey: true,
             defaultModel: 'anthropic/claude-sonnet-4-6',
-            exampleModels: ['anthropic/claude-sonnet-4-6', 'google/gemini-2.5-pro', 'openai/gpt-4.1'],
+            exampleModels: ['deepseek/deepseek-v4.1-flash', 'anthropic/claude-sonnet-4-6', 'google/gemini-2.5-pro', 'openai/gpt-4.1'],
             apiKeyEnv: 'OPENROUTER_API_KEY',
         },
         {
@@ -475,11 +476,48 @@ function providerApiKeyEnvName(provider: string): string | undefined {
 }
 
 function resolveLlmSecretFromEnv(env: Record<string, string | undefined>, provider: string): string | undefined {
-    const explicit = env.LLM_API_KEY?.trim();
+    // The active override belongs only to its provider, never the next selection.
+    const explicit = provider === env.LLM_PROVIDER?.trim() ? env.LLM_API_KEY?.trim() : undefined;
     if (explicit) return explicit;
+    const saved = env[`${llmProfilePrefix(provider)}API_KEY`]?.trim();
+    if (saved) return saved;
     const providerVar = providerApiKeyEnvName(provider);
     if (providerVar && env[providerVar]?.trim()) return env[providerVar]!.trim();
     return undefined;
+}
+
+const LLM_PROFILE_FIELDS = ['MODEL', 'BASE_URL', 'CONTEXT_WINDOW', 'MAX_TOKENS', 'REASONING', 'THINKING_FORMAT'] as const;
+
+function llmProfilePrefix(provider: string): string {
+    const id = provider.replace(/[^a-z0-9]/gi, c => `_${c.charCodeAt(0).toString(16)}_`).toUpperCase();
+    return `LLM_PROFILE_${id}_`;
+}
+
+function llmProfileEnv(env: Record<string, string | undefined>, provider: string): Record<string, string | undefined> {
+    if (provider === env.LLM_PROVIDER?.trim()) return env;
+    const prefix = llmProfilePrefix(provider);
+    return { LLM_PROVIDER: provider, ...Object.fromEntries(LLM_PROFILE_FIELDS.map(field => [`LLM_${field}`, env[`${prefix}${field}`]])) };
+}
+
+function saveLlmProfile(env: Record<string, string | undefined>, provider: string): Record<string, string> {
+    if (!provider) return {};
+    const prefix = llmProfilePrefix(provider);
+    return {
+        [`${prefix}PROVIDER`]: provider,
+        ...Object.fromEntries(LLM_PROFILE_FIELDS.map(field => [`${prefix}${field}`, env[`LLM_${field}`] ?? ''])),
+        [`${prefix}API_KEY`]: resolveLlmSecretFromEnv(env, provider) ?? '',
+    };
+}
+
+function publicLlmProfile(env: Record<string, string | undefined>, provider: string): PublicLlmConfig {
+    const profile = llmProfileEnv(env, provider);
+    const secret = resolveLlmSecretFromEnv(env, provider);
+    return {
+        provider, model: profile.LLM_MODEL?.trim() ?? '', baseUrl: profile.LLM_BASE_URL?.trim() ?? '',
+        hasApiKey: Boolean(secret), apiKeyPreview: maskSecret(secret),
+        contextWindow: parseIntOrNull(profile.LLM_CONTEXT_WINDOW),
+        reasoning: parseBool(profile.LLM_REASONING, false), thinkingFormat: profile.LLM_THINKING_FORMAT?.trim() ?? '',
+    };
 }
 
 function mergeEnv(
@@ -499,7 +537,10 @@ function mergeEnv(
 
 function buildPublicConfig(env: Record<string, string | undefined>): PublicProviderConfig {
     const llmProvider = env.LLM_PROVIDER?.trim() ?? '';
-    const llmSecret = resolveLlmSecretFromEnv(env, llmProvider);
+    const providers = new Set([
+        ...PROVIDER_PRESETS.llmProviders.map(p => p.id), llmProvider,
+        ...Object.entries(env).filter(([key]) => /^LLM_PROFILE_.*_PROVIDER$/.test(key)).map(([, value]) => value ?? ''),
+    ].filter(Boolean));
 
     const rawTtsProvider = (env.TTS_PROVIDER || 'kokoro').trim();
     const ttsProvider: PublicTtsConfig['provider'] =
@@ -527,16 +568,8 @@ function buildPublicConfig(env: Record<string, string | undefined>): PublicProvi
         : parseBool(env.IMAGE_FREE_AFTER, false);
 
     return {
-        llm: {
-            provider: llmProvider,
-            model: env.LLM_MODEL?.trim() ?? '',
-            baseUrl: env.LLM_BASE_URL?.trim() ?? '',
-            hasApiKey: Boolean(llmSecret),
-            apiKeyPreview: maskSecret(llmSecret),
-            contextWindow: parseIntOrNull(env.LLM_CONTEXT_WINDOW),
-            reasoning: parseBool(env.LLM_REASONING, false),
-            thinkingFormat: env.LLM_THINKING_FORMAT?.trim() ?? '',
-        },
+        llm: publicLlmProfile(env, llmProvider),
+        llmProfiles: Object.fromEntries([...providers].map(provider => [provider, publicLlmProfile(env, provider)])),
         tts: {
             provider: ttsProvider,
             voice: env.TTS_VOICE?.trim() ?? '',
@@ -623,7 +656,7 @@ function extractModelIds(payload: unknown): string[] {
             }
         }
     }
-    return [...new Set(ids)].slice(0, 60);
+    return [...new Set(ids)];
 }
 
 function defaultCheckUv(): Promise<string | null> {
@@ -845,7 +878,15 @@ async function testLlmConfig(
             return { ok: false, message: `${provider} answered HTTP ${res.status}. Verify your API key and endpoint.` };
         }
         const body = await res.json().catch(() => null);
-        const models = extractModelIds(body);
+        let models = extractModelIds(body);
+        if (provider === 'openrouter') {
+            // /auth/key verifies the credential but doesn't contain the model catalog.
+            try {
+                const root = baseUrl || 'https://openrouter.ai/api/v1';
+                const catalog = await fetchWithTimeout(fetchFn, `${root}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+                if (catalog.ok) models = extractModelIds(await catalog.json());
+            } catch { /* A catalog outage shouldn't hide a successful authentication check. */ }
+        }
         return {
             ok: true,
             message: `Connected to ${provider}! Ready to use ${model}.`,
@@ -1027,6 +1068,13 @@ function buildEnvUpdates(
     if (body.llm) {
         const llm = body.llm;
         const provider = llm.provider?.trim() ?? '';
+        const previousProvider = currentEnv.LLM_PROVIDER?.trim() ?? '';
+        const switching = provider !== previousProvider;
+        Object.assign(updates, saveLlmProfile(currentEnv, previousProvider));
+        const savedProfile = llmProfileEnv(currentEnv, provider);
+        if (switching) {
+            for (const field of LLM_PROFILE_FIELDS) updates[`LLM_${field}`] = savedProfile[`LLM_${field}`] || null;
+        }
         const model = llm.model?.trim() ?? '';
         if ((provider && !model) || (!provider && model)) {
             throw new Error('Set both an LLM provider and model, or leave both empty.');
@@ -1043,12 +1091,13 @@ function buildEnvUpdates(
         const secretAction = resolveSecretInput(llm, existingSecret);
         if (secretAction.action === 'set' && secretAction.value) {
             updates.LLM_API_KEY = secretAction.value;
+        } else if (secretAction.action === 'keep' && switching) {
+            updates.LLM_API_KEY = secretAction.value || null;
         } else if (secretAction.action === 'clear') {
             updates.LLM_API_KEY = null;
-            const prevProviderVar = providerApiKeyEnvName(currentEnv.LLM_PROVIDER?.trim() ?? '');
             const nextProviderVar = providerApiKeyEnvName(provider);
-            if (prevProviderVar) updates[prevProviderVar] = null;
             if (nextProviderVar) updates[nextProviderVar] = null;
+            updates[`${llmProfilePrefix(provider)}API_KEY`] = '';
         }
 
         if (llm.contextWindow !== undefined) {
@@ -1062,6 +1111,8 @@ function buildEnvUpdates(
             const tf = llm.thinkingFormat.trim();
             updates.LLM_THINKING_FORMAT = tf || null;
         }
+        const nextEnv = { ...currentEnv, ...Object.fromEntries(Object.entries(updates).map(([key, value]) => [key, value ?? undefined])) };
+        Object.assign(updates, saveLlmProfile(nextEnv, provider));
     }
 
     if (body.tts) {

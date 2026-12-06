@@ -91,6 +91,7 @@ export interface ImageProviderConfig {
 
 export interface ProviderConfigResponse {
     llm: LlmProviderConfig;
+    llmProfiles?: Record<string, LlmProviderConfig>;
     tts: TtsProviderConfig;
     images: ImageProviderConfig;
     presets: ProviderPresets;

@@ -3,7 +3,7 @@
  * Configures LLM (DM model), TTS (Voice), and Image (Portraits & Art) providers
  * via `/api/config` and restarts the standalone server when supervised.
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import {
     getProviderConfig,
@@ -12,6 +12,7 @@ import {
     type ImageConfigUpdate,
     type ImageProviderConfig,
     type LlmConfigUpdate,
+    type LlmProviderConfig,
     type ProviderConfigResponse,
     type ProviderConfigUpdate,
     type ProviderTestResult,
@@ -152,21 +153,38 @@ export interface ProviderDraft {
     images: ImagesDraft;
 }
 
+function llmDraftFromConfig(config: LlmProviderConfig): LlmDraft {
+    return {
+        provider: config.provider,
+        model: config.model,
+        baseUrl: config.baseUrl,
+        apiKey: '',
+        keepApiKey: config.hasApiKey,
+        clearApiKey: false,
+        hasApiKey: config.hasApiKey,
+        apiKeyPreview: config.apiKeyPreview,
+        contextWindow: config.contextWindow ? String(config.contextWindow) : '',
+        reasoning: config.reasoning,
+        thinkingFormat: config.thinkingFormat,
+    };
+}
+
+/** Restore only the selected provider's settings; never carry credentials between providers. */
+export function llmDraftForProvider(provider: string, presets: ProviderConfigResponse['presets'], profiles?: ProviderConfigResponse['llmProfiles']): LlmDraft {
+    const saved = profiles?.[provider];
+    const preset = presets.llmProviders.find(p => p.id === provider);
+    return llmDraftFromConfig({
+        provider, model: saved?.model || preset?.defaultModel || '',
+        baseUrl: saved?.baseUrl || (provider === 'openai-compatible' ? presets.localServers[0]?.baseUrl ?? '' : ''),
+        hasApiKey: saved?.hasApiKey ?? false, apiKeyPreview: saved?.apiKeyPreview ?? null,
+        contextWindow: saved?.contextWindow ?? null, reasoning: saved?.reasoning ?? false,
+        thinkingFormat: saved?.thinkingFormat ?? '',
+    });
+}
+
 export function draftFromConfig(cfg: ProviderConfigResponse): ProviderDraft {
     return {
-        llm: {
-            provider: cfg.llm.provider,
-            model: cfg.llm.model,
-            baseUrl: cfg.llm.baseUrl,
-            apiKey: '',
-            keepApiKey: cfg.llm.hasApiKey,
-            clearApiKey: false,
-            hasApiKey: cfg.llm.hasApiKey,
-            apiKeyPreview: cfg.llm.apiKeyPreview,
-            contextWindow: cfg.llm.contextWindow ? String(cfg.llm.contextWindow) : '',
-            reasoning: cfg.llm.reasoning,
-            thinkingFormat: cfg.llm.thinkingFormat,
-        },
+        llm: llmDraftFromConfig(cfg.llm),
         tts: {
             provider: cfg.tts.provider,
             voice: cfg.tts.voice,
@@ -268,6 +286,8 @@ function TestResultBanner({ result, onPickModel, selectedModel }: {
     onPickModel?: (modelId: string) => void;
     selectedModel?: string;
 }) {
+    const [filter, setFilter] = useState('');
+    useEffect(() => setFilter(''), [result]);
     if (!result) return null;
     return (
         <div
@@ -290,8 +310,9 @@ function TestResultBanner({ result, onPickModel, selectedModel }: {
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/80">
                         Available models (click to select)
                     </div>
+                    {result.models.length > 12 && <input aria-label="Filter available models" placeholder="Search models…" value={filter} onChange={e => setFilter(e.target.value)} className={inputClass} />}
                     <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                        {result.models.map(id => (
+                        {result.models.filter(id => id.toLowerCase().includes(filter.toLowerCase())).map(id => (
                             <button
                                 key={id}
                                 type="button"
@@ -411,6 +432,7 @@ function SecretKeyField({
 export function LlmConfigFields({
     draft,
     presets,
+    profiles,
     onChange,
     testResult,
     testing,
@@ -418,11 +440,14 @@ export function LlmConfigFields({
 }: {
     draft: LlmDraft;
     presets: ProviderConfigResponse['presets'];
+    profiles?: ProviderConfigResponse['llmProfiles'];
     onChange: (next: LlmDraft) => void;
     testResult: ProviderTestResult | null;
     testing: boolean;
     onTest: () => void;
 }) {
+    const drafts = useRef<Record<string, LlmDraft>>({});
+    useEffect(() => { drafts.current = {}; }, [profiles]);
     const [showAdvanced, setShowAdvanced] = useState(
         Boolean(draft.contextWindow || draft.reasoning || draft.thinkingFormat || (draft.provider && draft.provider !== 'openai-compatible' && draft.baseUrl)),
     );
@@ -430,25 +455,12 @@ export function LlmConfigFields({
     const activePreset = presets.llmProviders.find(p => p.id === draft.provider);
     const isLocal = draft.provider === 'openai-compatible';
     const isCustomProvider = Boolean(draft.provider && !activePreset);
+    const modelChoices = [...new Set([profiles?.[draft.provider]?.model, ...(activePreset?.exampleModels ?? [])].filter((m): m is string => Boolean(m)))];
 
     const handleSelectProvider = (providerId: string) => {
-        const nextPreset = presets.llmProviders.find(p => p.id === providerId);
-        const prevPreset = activePreset;
-        const modelWasEmptyOrExample =
-            !draft.model.trim() ||
-            (prevPreset && (draft.model === prevPreset.defaultModel || prevPreset.exampleModels.includes(draft.model)));
-        const nextModel = providerId === 'openai-compatible'
-            ? (prevPreset?.id === 'openai-compatible' ? draft.model : '')
-            : (modelWasEmptyOrExample && nextPreset ? nextPreset.defaultModel : draft.model);
-        const nextBaseUrl = providerId === 'openai-compatible'
-            ? (draft.baseUrl || presets.localServers[0]?.baseUrl || 'http://localhost:11434/v1')
-            : (prevPreset?.id === 'openai-compatible' ? '' : draft.baseUrl);
-        onChange({
-            ...draft,
-            provider: providerId,
-            model: nextModel,
-            baseUrl: nextBaseUrl,
-        });
+        if (providerId === draft.provider) return;
+        drafts.current[draft.provider] = draft;
+        onChange(drafts.current[providerId] ?? llmDraftForProvider(providerId, presets, profiles));
     };
 
     return (
@@ -463,6 +475,7 @@ export function LlmConfigFields({
                                 key={p.id}
                                 type="button"
                                 aria-pressed={selected}
+                                disabled={testing}
                                 onClick={() => handleSelectProvider(p.id)}
                                 className={cx(
                                     'text-left rounded-xl border px-3 py-2.5 transition-colors',
@@ -538,9 +551,9 @@ export function LlmConfigFields({
                     onChange={e => onChange({ ...draft, model: e.target.value })}
                     className={inputClass}
                 />
-                {activePreset && activePreset.exampleModels.length > 0 && (
+                {modelChoices.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
-                        {activePreset.exampleModels.map(m => (
+                        {modelChoices.map(m => (
                             <button
                                 key={m}
                                 type="button"
@@ -560,14 +573,15 @@ export function LlmConfigFields({
             </Field>
 
             <SecretKeyField
+                key={draft.provider}
                 label={isLocal ? 'API Key (optional)' : 'API Key'}
                 placeholder={isLocal ? 'Optional bearer token if your server requires one' : `Paste your ${activePreset?.label ?? 'provider'} API key`}
                 hint={
                     isLocal
                         ? 'Most local servers do not require an API key.'
                         : activePreset?.apiKeyEnv
-                            ? `Stored in .env as LLM_API_KEY (overrides ${activePreset.apiKeyEnv}). Never sent back in full.`
-                            : 'Stored securely in .env. Never returned in full.'
+                            ? `Saved for this provider. You can also set ${activePreset.apiKeyEnv} in .env. Never sent back in full.`
+                            : 'Saved for this provider in .env. Never returned in full.'
                 }
                 value={draft.apiKey}
                 hasApiKey={draft.hasApiKey}
@@ -1166,7 +1180,8 @@ export function ProviderConfigForm({
                 <LlmConfigFields
                     draft={draft.llm}
                     presets={config.presets}
-                    onChange={llm => updateDraft({ llm })}
+                    profiles={config.llmProfiles}
+                    onChange={llm => { updateDraft({ llm }); setTestResults(prev => ({ ...prev, llm: undefined })); }}
                     testResult={testResults.llm ?? null}
                     testing={testingTarget === 'llm'}
                     onTest={() => void runTest('llm')}
@@ -1484,7 +1499,8 @@ export function ProviderSetupWizardContent({
                     <LlmConfigFields
                         draft={draft.llm}
                         presets={initialConfig.presets}
-                        onChange={llm => { setDraft(prev => ({ ...prev, llm })); setStepError(null); }}
+                        profiles={initialConfig.llmProfiles}
+                        onChange={llm => { setDraft(prev => ({ ...prev, llm })); setStepError(null); setTestResults(prev => ({ ...prev, llm: undefined })); }}
                         testResult={testResults.llm ?? null}
                         testing={testingTarget === 'llm'}
                         onTest={() => void runTest('llm')}

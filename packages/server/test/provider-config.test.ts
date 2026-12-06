@@ -118,6 +118,77 @@ describe('.env parsing and round-trip editing', () => {
 });
 
 describe('provider config HTTP router', () => {
+    it('restores provider profiles and keeps credentials isolated across switches and restarts', async () => {
+        const initial = [
+            'LLM_PROVIDER=openrouter', 'LLM_MODEL=deepseek/deepseek-v4.1-flash',
+            'LLM_API_KEY=sk-cloud-private-1234', 'LLM_CONTEXT_WINDOW=131072',
+            'LLM_MAX_TOKENS=8192', 'TTS_PROVIDER=kokoro-gpu', 'CUSTOM_VAR=keep', '',
+        ].join('\n');
+        const envPath = makeTempEnv(initial);
+        const staleProcessEnv = parseEnvFile(initial);
+        let url = await startConfigServer({ envPath, getEnv: () => staleProcessEnv, busy: () => false });
+        const save = async (llm: Record<string, unknown>) => {
+            const response = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ llm }) });
+            const raw = await response.text();
+            expect(response.status, raw).toBe(200);
+            expect(raw).not.toContain('sk-cloud-private-1234');
+            expect(raw).not.toContain('local-private-key');
+            return (JSON.parse(raw) as { config: PublicProviderConfig }).config;
+        };
+        const local = { provider: 'openai-compatible', model: 'qwen4-uncensored', baseUrl: 'http://localhost:8080/v1',
+            contextWindow: 65536, reasoning: true, thinkingFormat: 'qwen4', keepApiKey: true };
+        const first = await save(local);
+        expect(first.llm.hasApiKey).toBe(false);
+        expect(parseEnvFile(readFileSync(envPath, 'utf8')).LLM_API_KEY).toBeUndefined();
+        expect(first.llmProfiles.openrouter).toMatchObject({ model: 'deepseek/deepseek-v4.1-flash', hasApiKey: true, contextWindow: 131072, reasoning: false, thinkingFormat: '', baseUrl: '' });
+
+        // Reopen from disk, just like a restarted server; profiles must survive.
+        url = await startConfigServer({ envPath, getEnv: () => ({}), busy: () => false });
+        const cloud = await save({ provider: 'openrouter', model: first.llmProfiles.openrouter!.model, keepApiKey: true });
+        expect(cloud.llm).toMatchObject({ hasApiKey: true, contextWindow: 131072, reasoning: false, thinkingFormat: '', baseUrl: '' });
+        expect(parseEnvFile(readFileSync(envPath, 'utf8')).LLM_MAX_TOKENS).toBe('8192');
+        expect(cloud.llmProfiles['openai-compatible']).toMatchObject({ model: 'qwen4-uncensored', baseUrl: local.baseUrl, contextWindow: 65536, reasoning: true, thinkingFormat: 'qwen4', hasApiKey: false });
+
+        await save({ ...local, apiKey: 'local-private-key', keepApiKey: false });
+        const cleared = await save({ ...local, clearApiKey: true });
+        expect(cleared.llm.hasApiKey).toBe(false);
+        expect(cleared.llmProfiles.openrouter!.hasApiKey).toBe(true);
+        const restored = await save({ provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash', keepApiKey: true });
+        expect(restored.llm.apiKeyPreview).toBe('sk-...1234');
+        expect(readFileSync(envPath, 'utf8')).toContain('TTS_PROVIDER=kokoro-gpu');
+        expect(readFileSync(envPath, 'utf8')).toContain('CUSTOM_VAR=keep');
+    });
+
+    it('shows an inactive provider key and discovers OpenRouter models using only its credential', async () => {
+        const envPath = makeTempEnv('LLM_PROVIDER=openai-compatible\nLLM_MODEL=local-model\nLLM_BASE_URL=http://localhost:8080/v1\nLLM_API_KEY=local-secret\nOPENROUTER_API_KEY=cloud-secret\n');
+        const requests: string[] = [];
+        const modelIds = [...Array.from({ length: 70 }, (_, i) => `example/model-${i}`), 'deepseek/deepseek-v4.1-flash'];
+        const url = await startConfigServer({ envPath, getEnv: () => ({}), busy: () => false,
+            fetchFn: (async (input, init) => {
+                requests.push(String(input));
+                expect(new Headers(init?.headers).get('authorization')).toBe('Bearer cloud-secret');
+                return Response.json(String(input).endsWith('/auth/key') ? { data: { label: 'test' } }
+                    : { data: modelIds.map(id => ({ id })) });
+            }) as typeof fetch,
+        });
+        const raw = await (await fetch(url)).text();
+        expect(raw).not.toContain('cloud-secret');
+        expect(raw).not.toContain('local-secret');
+        expect((JSON.parse(raw) as PublicProviderConfig).llmProfiles.openrouter!.hasApiKey).toBe(true);
+        const result = await (await fetch(`${url}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target: 'llm', config: { provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash', keepApiKey: true } }),
+        })).json() as ProviderTestResult;
+        expect(result).toMatchObject({ ok: true, models: modelIds });
+        expect(requests).toEqual(['https://openrouter.ai/api/v1/auth/key', 'https://openrouter.ai/api/v1/models']);
+
+        // A different cloud provider must not borrow either saved key.
+        const rejected = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ llm: { provider: 'anthropic', model: 'claude-sonnet-4-6', keepApiKey: true } }),
+        });
+        expect(rejected.status).toBe(400);
+        expect(await rejected.text()).toContain('No API key for anthropic');
+    });
+
     it('masks API keys on GET and keeps saved keys on PUT when masked or kept', async () => {
         const envPath = makeTempEnv([
             '# Keep this comment',
