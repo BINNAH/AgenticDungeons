@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { splitThinking, ThinkingSplitter } from '../thinking';
 
 export interface TtsVoice {
     id: string;
@@ -574,6 +575,9 @@ export class NarrationChunker {
     private direction: string | null = null;
     private inCodeFence = false;
     private inner: SentenceChunker | ParagraphChunker;
+    private readonly thinking = new ThinkingSplitter((kind, delta) => {
+        if (kind === 'text') this.pushVisible(delta);
+    });
 
     constructor(
         private readonly onChunk: (chunk: VoicedChunk) => void,
@@ -588,6 +592,10 @@ export class NarrationChunker {
     }
 
     push(delta: string): void {
+        this.thinking.push(delta);
+    }
+
+    private pushVisible(delta: string): void {
         let i = 0;
         while (i < delta.length) {
             if (this.mode === 'line_start') {
@@ -687,6 +695,7 @@ export class NarrationChunker {
 
     /** Emit whatever is left (end of message, or before a tool call). */
     flush(): void {
+        this.thinking.finish();
         if (this.headerBuf) {
             this.inner.push(this.headerBuf);
             this.headerBuf = '';
@@ -711,7 +720,7 @@ export class NarrationChunker {
 export function voicedChunks(text: string, chunking: NarrationChunking = 'sentence'): VoicedChunk[] {
     const chunks: VoicedChunk[] = [];
     const chunker = new NarrationChunker(chunk => chunks.push(chunk), chunking);
-    for (const piece of text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
+    for (const piece of splitThinking(text).text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
     chunker.flush();
     return chunks;
 }
@@ -724,7 +733,7 @@ export function voicedChunks(text: string, chunking: NarrationChunking = 'senten
 export function narrationChunks(text: string): string[] {
     const chunks: string[] = [];
     const chunker = new SentenceChunker(chunk => chunks.push(chunk));
-    for (const piece of text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
+    for (const piece of splitThinking(text).text.match(/\S+\s*|\s+/g) ?? []) chunker.push(piece);
     chunker.flush();
     return chunks;
 }
@@ -735,8 +744,7 @@ function wordCount(s: string): number {
 
 /** Strip markdown and leftovers that TTS would read aloud. */
 export function speakable(text: string): string {
-    return text
-        .replace(/<think>[\s\S]*?<\/think>/g, '')
+    return splitThinking(text).text
         .replace(/```[\s\S]*?```/g, '')
         .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/[*_`#>~|]/g, '')

@@ -6,6 +6,7 @@ import type { ClientMessage, ServerMessage } from '../src/protocol';
 
 export interface Reply {
     text?: string;
+    thinking?: string;
     toolCalls?: { name: string; args: Record<string, unknown> }[];
 }
 
@@ -33,6 +34,7 @@ export function scriptedLlm(route: (ctx: Context) => Reply, model: Model<'openai
         calls.push({ systemPrompt: context.systemPrompt, messages: [...context.messages], tools: context.tools });
         const reply = route(context);
         const content: AssistantMessage['content'] = [];
+        if (reply.thinking) content.push({ type: 'thinking', thinking: reply.thinking });
         if (reply.text) content.push({ type: 'text', text: reply.text });
         for (const call of reply.toolCalls ?? []) {
             content.push({ type: 'toolCall', id: `call_${++n}`, name: call.name, arguments: call.args });
@@ -50,12 +52,18 @@ export function scriptedLlm(route: (ctx: Context) => Reply, model: Model<'openai
         const stream = createAssistantMessageEventStream();
         setTimeout(() => {
             stream.push({ type: 'start', partial: { ...message, content: [] } });
+            if (reply.thinking) {
+                stream.push({ type: 'thinking_start', contentIndex: 0, partial: message });
+                stream.push({ type: 'thinking_delta', contentIndex: 0, delta: reply.thinking, partial: message });
+                stream.push({ type: 'thinking_end', contentIndex: 0, content: reply.thinking, partial: message });
+            }
             if (reply.text) {
-                stream.push({ type: 'text_start', contentIndex: 0, partial: message });
+                const contentIndex = reply.thinking ? 1 : 0;
+                stream.push({ type: 'text_start', contentIndex, partial: message });
                 for (const word of reply.text.match(/\S+\s*/g) ?? []) {
-                    stream.push({ type: 'text_delta', contentIndex: 0, delta: word, partial: message });
+                    stream.push({ type: 'text_delta', contentIndex, delta: word, partial: message });
                 }
-                stream.push({ type: 'text_end', contentIndex: 0, content: reply.text, partial: message });
+                stream.push({ type: 'text_end', contentIndex, content: reply.text, partial: message });
             }
             stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
         }, 0);

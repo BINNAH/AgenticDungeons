@@ -22,7 +22,7 @@ export interface LlmSettings {
     /** Let reasoning models think before answering. Slower, sometimes smarter. */
     reasoning?: boolean;
     /** openai-compatible only: how the server takes thinking on/off ("qwen" for Qwen chat templates). */
-    thinkingFormat?: 'openai' | 'openrouter' | 'deepseek' | 'zai' | 'qwen' | 'qwen-chat-template';
+    thinkingFormat?: 'openai' | 'openrouter' | 'deepseek' | 'zai' | 'qwen' | 'qwen-chat-template' | 'qwen4';
     /** OpenRouter upstream provider slugs to skip (for example, after malformed tool responses). */
     openRouterIgnoreProviders?: string[];
 }

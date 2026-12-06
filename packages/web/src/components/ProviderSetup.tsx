@@ -621,6 +621,7 @@ export function LlmConfigFields({
                                         <option value="">Default</option>
                                         <option value="qwen">qwen</option>
                                         <option value="qwen-chat-template">qwen-chat-template</option>
+                                        <option value="qwen4">Qwen4 (llama.cpp)</option>
                                         <option value="openai">openai</option>
                                         <option value="openrouter">openrouter</option>
                                         <option value="deepseek">deepseek</option>

@@ -22,10 +22,11 @@ LLM_MODEL=qwen4-uncensored
 LLM_BASE_URL=http://127.0.0.1:8080/v1
 LLM_CONTEXT_WINDOW=65536
 LLM_MAX_TOKENS=4096
-LLM_REASONING=false
+LLM_REASONING=true
+LLM_THINKING_FORMAT=qwen4
 LLAMA_SERVER_BIN=C:/models/llama/llama-server.exe
 LLAMA_MODEL_PATH=C:/models/Qwen4-35B-A3B-uncensored-IQ4_XS.gguf
-LLAMA_SERVER_ARGS='["--gpu-layers","99","--n-cpu-moe","0","--lazy-mode","on","--load-mode","none","--flash-attn","on","--cache-type-k","q8_0","--cache-type-v","q8_0","--cache-ram","1024","--batch-size","512","--ubatch-size","256","--jinja","--reasoning","off","--temp","1.0","--top-p","0.95","--top-k","20","--min-p","0.0"]'
+LLAMA_SERVER_ARGS='["--gpu-layers","99","--n-cpu-moe","0","--lazy-mode","on","--load-mode","none","--flash-attn","on","--cache-type-k","q8_0","--cache-type-v","q8_0","--cache-ram","1024","--batch-size","512","--ubatch-size","256","--jinja","--reasoning","auto","--reasoning-format","deepseek","--reasoning-effort","low","--temp","1.0","--top-p","0.95","--top-k","20","--min-p","0.0"]'
 TTS_PROVIDER=kokoro-gpu
 TTS_VOICE=bm_fable
 IMAGE_PROVIDER=none
@@ -34,6 +35,13 @@ IMAGE_PROVIDER=none
 The launcher sets model path, alias, host, port, context, and one request slot from
 the settings above. `LLAMA_SERVER_ARGS` is a JSON array passed directly to the
 executable, without a shell. Do not repeat those managed arguments in it.
+The `qwen4` thinking format explicitly requests Qwen4's `low` reasoning effort
+when `LLM_REASONING=true`, or `off` when false, and keeps reasoning in a separate
+response field in both cases. Thoughts appear in the chat's thinking panel and
+are excluded from narration. Avoid relying on `--reasoning off` alone: reasoning
+generation and response parsing are separate concerns. Existing untagged planning
+text in older saved messages cannot be reliably separated after the fact.
+
 This keeps the compute weights on the GPU and the PLE table lazy. On Windows,
 `--load-mode none` avoids retaining a large RAM copy of the GPU weights; b13024
 still maps the lazy PLE table separately. In a local check, this reduced the

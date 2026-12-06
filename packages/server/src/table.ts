@@ -32,7 +32,7 @@ import {
     GENERATE_IMAGE_DESCRIPTION, GENERATE_IMAGE_RULES, GENERATE_IMAGE_TOOL_NAME,
     generateImageParameters, type ScenePictures,
 } from './images/scene';
-import type { LlmBinding } from './llm';
+import { assistantText, type LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
@@ -43,6 +43,7 @@ import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
 import { rollerAppearance, withDiceAppearance } from './dice-appearance';
 import type { PlayerSpeech } from './tts/player-speech';
+import { ThinkingSplitter } from './thinking';
 
 export interface TableDeps {
     db: GameDB;
@@ -94,6 +95,7 @@ export class Table {
     private playerRoll: PlayerRollGate | null = null;
     private turnAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
+    private inlineThinking: ThinkingSplitter | null = null;
     /** Completed human-initiated non-combat DM turns since the last proactive ally chime-in. */
     private turnsSinceProactiveChimeIn = Number.POSITIVE_INFINITY;
     /** Monotonic counter for fair rotation across multiple AI allies. */
@@ -1066,9 +1068,7 @@ export class Table {
         // Narration audio keeps arriving after dm_done; the next turn doesn't wait for it.
 
         const dmText = addedAssistants
-            .flatMap(m => m.content)
-            .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-            .map(c => c.text.replace(/<think>[\s\S]*?<\/think>/g, '').trim())
+            .map(m => assistantText(m.content))
             .filter(Boolean)
             .join('\n\n');
         const ok = !threw && lastAssistant?.stopReason !== 'error' && lastAssistant?.stopReason !== 'aborted';
@@ -1204,11 +1204,23 @@ export class Table {
 
     private onAgentEvent(event: AgentEvent, narration: TurnNarration | null): void {
         switch (event.type) {
+            case 'message_start':
+                if (event.message.role === 'assistant') this.inlineThinking = null;
+                break;
+            case 'message_end':
+                if (event.message.role === 'assistant') {
+                    this.inlineThinking?.finish();
+                    this.inlineThinking = null;
+                }
+                break;
             case 'message_update': {
                 const e = event.assistantMessageEvent;
                 if (e.type === 'text_delta') {
-                    narration?.push(e.delta);
-                    this.broadcast({ type: 'text_delta', delta: e.delta });
+                    this.inlineThinking ??= new ThinkingSplitter((kind, delta) => {
+                        if (kind === 'text') narration?.push(delta);
+                        this.broadcast({ type: kind === 'text' ? 'text_delta' : 'thinking_delta', delta });
+                    });
+                    this.inlineThinking.push(e.delta);
                 } else if (e.type === 'thinking_delta') {
                     this.broadcast({ type: 'thinking_delta', delta: e.delta });
                 }

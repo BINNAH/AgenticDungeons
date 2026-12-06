@@ -7,11 +7,12 @@
  * after another app borrowed the GPU.
  */
 import {
-    completeSimple, getEnvApiKey, getModels, getProviders,
+    completeSimple, getEnvApiKey, getModels, getProviders, streamSimple,
     type Api, type AssistantMessage, type Context, type KnownProvider, type Model, type OpenAICompletionsCompat, type SimpleStreamOptions,
 } from '@mariozechner/pi-ai';
 import type { StreamFn } from '@mariozechner/pi-agent-core';
 import type { LlmSettings } from './settings';
+import { splitThinking } from './thinking';
 
 export interface LlmBinding {
     /** The model to use right now. */
@@ -54,7 +55,7 @@ export function resolveModel(s: LlmSettings): Model<Api> {
                 supportsReasoningEffort: false,
                 maxTokensField: 'max_tokens',
                 supportsStrictMode: false,
-                ...(s.thinkingFormat ? { thinkingFormat: s.thinkingFormat } : {}),
+                ...(s.thinkingFormat && s.thinkingFormat !== 'qwen4' ? { thinkingFormat: s.thinkingFormat } : {}),
             },
         };
         return model;
@@ -108,6 +109,27 @@ export function bindingFromSettings(s: LlmSettings): LlmBinding {
     return {
         getModel: () => model,
         getApiKey: () => apiKey,
+        ...(s.provider === OPENAI_COMPATIBLE && s.thinkingFormat === 'qwen4' ? {
+            // Qwen4 has distinct off/low/high/xhigh template efforts. Keep parsing on
+            // even when generation of reasoning is off, so thoughts never become speech.
+            streamFn: ((current, context, options) => streamSimple(current, context, {
+                ...options,
+                onPayload: async (payload, target) => {
+                    const params = payload as Record<string, unknown>;
+                    const effort = !s.reasoning ? 'off'
+                        : options?.reasoning === 'high' || options?.reasoning === 'xhigh' ? options.reasoning : 'low';
+                    const updated = {
+                        ...params,
+                        reasoning_format: 'deepseek',
+                        chat_template_kwargs: {
+                            ...(params.chat_template_kwargs as Record<string, unknown> | undefined),
+                            enable_thinking: effort !== 'off', reasoning_effort: effort,
+                        },
+                    };
+                    return await options?.onPayload?.(updated, target) ?? updated;
+                },
+            })) satisfies StreamFn,
+        } : {}),
     };
 }
 
@@ -130,18 +152,17 @@ export async function completeWith(
 
 /** Text of an assistant message, minus any leaked <think> blocks. */
 export function assistantText(content: unknown): string {
-    if (!Array.isArray(content)) return typeof content === 'string' ? content : '';
+    if (!Array.isArray(content)) return typeof content === 'string' ? splitThinking(content).text : '';
     const text = content
         .filter((c): c is { type: 'text'; text: string } => c?.type === 'text')
         .map(c => c.text)
         .join('\n');
-    const thinkEnd = text.lastIndexOf('</think>');
-    return (thinkEnd === -1 ? text : text.slice(thinkEnd + '</think>'.length)).trim();
+    return splitThinking(text).text;
 }
 
 /** The model's reasoning in an assistant message: thinking blocks plus any <think> text leaked into the reply. */
 export function assistantThinking(content: unknown): string {
-    if (!Array.isArray(content)) return '';
+    if (!Array.isArray(content)) return typeof content === 'string' ? splitThinking(content).thinking : '';
     const parts: string[] = [];
     for (const c of content as { type?: string; thinking?: string; text?: string }[]) {
         if (c?.type === 'thinking' && c.thinking) parts.push(c.thinking);
@@ -150,7 +171,6 @@ export function assistantThinking(content: unknown): string {
         .filter((c): c is { type: 'text'; text: string } => c?.type === 'text')
         .map(c => c.text)
         .join('\n');
-    const thinkEnd = text.lastIndexOf('</think>');
-    if (thinkEnd !== -1) parts.push(text.slice(0, thinkEnd).replace(/<think>/g, ''));
+    parts.push(splitThinking(text).thinking);
     return parts.map(p => p.trim()).filter(Boolean).join('\n\n');
 }
