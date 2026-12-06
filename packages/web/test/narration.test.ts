@@ -260,7 +260,7 @@ describe('Narration', () => {
 });
 
 describe('browser narration after a roll', () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
     function browser(state = 'suspended') {
         const played: string[] = [];
@@ -349,6 +349,101 @@ describe('browser narration after a roll', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(played).toEqual(['/next.wav']);
         expect(oldDone).not.toHaveBeenCalled();
+    });
+
+    it('recovers both DM passages at a custom speed without advancing the dice or losing their speech', async () => {
+        const { player, element, played } = browser();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:intro').mockReturnValueOnce('blob:result');
+        const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const fetchWav = vi.fn(async () => new Response(new Blob(['audio'], { type: 'audio/wav' })));
+        vi.stubGlobal('fetch', fetchWav);
+        let rolling = true;
+        const narration = new Narration({ player, held: key => key === 'result' && rolling });
+        const ticket = narration.start();
+        const intro = '/api/audio/live/0123456789abcdef0123';
+        const result = '/api/audio/live/123456789abcdef01234';
+        narration.push(ticket, 0, intro, 'intro', 1.2, { text: 'Look around.' });
+        narration.push(ticket, 1, result, 'result', 1.2, { text: 'You find tracks.' });
+        element.onerror?.();
+        expect(narration.state).toMatchObject({ key: 'intro', playing: true, speech: null });
+        await vi.waitFor(() => expect(played).toEqual([`${intro}?format=wav`, 'blob:intro']));
+        expect(element.playbackRate).toBe(1.2);
+        element.onplaying?.();
+        expect(narration.state.speech?.text).toBe('Look around.');
+        element.onended?.();
+        expect(narration.state.speech).toBeNull();
+        expect(played).toHaveLength(2); // Result still waits for the dice.
+        expect(revokeUrl).toHaveBeenCalledWith('blob:intro');
+        rolling = false;
+        narration.resume();
+        element.onerror?.();
+        await vi.waitFor(() => expect(played.at(-1)).toBe('blob:result'));
+        element.onplaying?.();
+        expect(narration.state.speech?.text).toBe('You find tracks.');
+        element.onended?.();
+        expect(narration.idle).toBe(true);
+        expect(createUrl).toHaveBeenCalledTimes(2);
+        expect(revokeUrl).toHaveBeenCalledWith('blob:result');
+        expect(fetchWav.mock.calls).toHaveLength(2);
+    });
+
+    it.each(['stop', 'replace'] as const)('cancels buffered recovery on %s and ignores late audio', async action => {
+        const { player, element, played } = browser();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const createUrl = vi.spyOn(URL, 'createObjectURL');
+        let resolve!: (response: Response) => void;
+        const fetchWav = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(done => { resolve = done; }));
+        vi.stubGlobal('fetch', fetchWav);
+        const done = vi.fn();
+        player.play('/api/audio/live/0123456789abcdef0123', done, 1.2);
+        element.onerror?.();
+        if (action === 'stop') player.stop();
+        else player.play('/next.wav', vi.fn());
+        expect(fetchWav.mock.calls[0][1].signal?.aborted).toBe(true);
+        resolve(new Response(new Blob(['late audio'])));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(createUrl).not.toHaveBeenCalled();
+        expect(done).not.toHaveBeenCalled();
+        expect(played).toHaveLength(action === 'stop' ? 1 : 2);
+    });
+
+    it('retries a failed WAV only once even when the media error also rejects play()', async () => {
+        const { player, element } = browser();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:retry');
+        const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        let reject!: (error: Error) => void;
+        vi.spyOn(element, 'play').mockImplementationOnce(() => new Promise<void>((_done, fail) => { reject = fail; }));
+        const fetchWav = vi.fn(async () => new Response(new Blob(['audio'])));
+        vi.stubGlobal('fetch', fetchWav);
+        const done = vi.fn();
+        player.play('/api/audio/live/0123456789abcdef0123', done, 1.2);
+        const failedAttempt = element.onerror;
+        failedAttempt?.();
+        await vi.waitFor(() => expect(element.src).toBe('blob:retry'));
+        reject(new Error('Late play rejection'));
+        failedAttempt?.();
+        await Promise.resolve();
+        expect(fetchWav).toHaveBeenCalledOnce();
+        expect(done).not.toHaveBeenCalled();
+        element.onerror?.(); // The one buffered retry also failed.
+        expect(done).toHaveBeenCalledOnce();
+        expect(revokeUrl).toHaveBeenCalledWith('blob:retry');
+        expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not repeat a passage after it has already started speaking', () => {
+        const { player, element } = browser();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const fetchWav = vi.fn();
+        vi.stubGlobal('fetch', fetchWav);
+        const done = vi.fn();
+        player.play('/api/audio/live/0123456789abcdef0123', done, 1.2);
+        element.onplaying?.();
+        element.onerror?.();
+        expect(done).toHaveBeenCalledOnce();
+        expect(fetchWav).not.toHaveBeenCalled();
     });
 });
 

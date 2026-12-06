@@ -320,13 +320,17 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
     };
     /** Ends the clip playing now. A clip that was cut off can still reject its play() later; that must not end the next one. */
     let current: (() => void) | null = null;
-    let cancelStream: (() => void) | null = null;
+    let cancelSource: (() => void) | null = null;
+
+    const releaseSource = () => {
+        const cancel = cancelSource;
+        cancelSource = null;
+        cancel?.();
+    };
 
     const stopCurrent = () => {
         current = null;
-        const cancel = cancelStream;
-        cancelStream = null;
-        cancel?.();
+        releaseSource();
         if (audio) {
             audio.pause();
             audio.onended = null;
@@ -335,21 +339,73 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
         }
     };
 
-    const playElement = (url: string, rate: number, end: () => void, started: () => void) => {
+    const failClip = (end: () => void, error: unknown) => {
+        if (current !== end) return;
+        console.warn('[tts] Narration playback failed; advancing to the next clip.', error);
+        end();
+    };
+
+    const playElement = (url: string, rate: number, end: () => void, started: () => void,
+        failed = (error: unknown) => failClip(end, error)) => {
         const a = el();
-        a.onended = end;
-        a.onerror = end;
-        a.onplaying = started;
+        // A media error can also reject play(). Settle each attempt just once,
+        // including when a retry is still part of the same narration clip.
+        let active = true;
+        const fail = (error: unknown) => {
+            if (!active || current !== end) return;
+            active = false;
+            failed(error);
+        };
+        a.onended = () => {
+            if (!active || current !== end) return;
+            active = false;
+            end();
+        };
+        a.onerror = () => fail(a.error ?? new Error('Audio element failed'));
+        a.onplaying = () => { if (active && current === end) started(); };
         a.defaultPlaybackRate = rate;
         a.src = url;
         a.playbackRate = rate;
-        a.play().catch(end);
+        a.play().catch(fail);
+    };
+
+    /** All WAV streaming paths share one recovery policy, including custom speeds.
+     * Keep the clip in the queue while fetching the complete WAV for one retry.
+     * Never repeat a passage that has already started speaking.
+     */
+    const playWavStream = (url: string, rate: number, end: () => void, started: () => void) => {
+        let began = false;
+        playElement(url, rate, end, () => { began = true; started(); }, error => {
+            if (began) { failClip(end, error); return; }
+            console.warn('[tts] Streaming WAV playback failed; retrying buffered audio.', error);
+            const abort = new AbortController();
+            const timeout = setTimeout(() => abort.abort(), 20_000);
+            let objectUrl: string | null = null;
+            cancelSource = () => {
+                clearTimeout(timeout);
+                abort.abort();
+                if (objectUrl) URL.revokeObjectURL(objectUrl);
+            };
+            void (async () => {
+                try {
+                    const response = await fetch(url, { signal: abort.signal });
+                    if (!response.ok) throw new Error(`Buffered narration HTTP ${response.status}`);
+                    const wav = await response.blob();
+                    if (abort.signal.aborted || current !== end) return;
+                    clearTimeout(timeout);
+                    objectUrl = URL.createObjectURL(wav);
+                    playElement(objectUrl, rate, end, started);
+                } catch (failure) {
+                    failClip(end, failure);
+                }
+            })();
+        });
     };
 
     const playPcmStream = (url: string, end: () => void, started: () => void) => {
         const ac = ctx();
         if (!ac) {
-            playElement(appendWavFormat(url), 1, end, started);
+            playWavStream(appendWavFormat(url), 1, end, started);
             return;
         }
         const abort = new AbortController();
@@ -367,15 +423,15 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
             }
             active.clear();
         };
-        cancelStream = cancel;
+        cancelSource = cancel;
         const fallback = () => {
             if (stopped || current !== end) return;
             cancel();
-            cancelStream = null;
+            cancelSource = null;
             // Result clips can sit behind automatic dice until their stream has
             // finished. A failed PCM request/decoder must not silently skip that
             // narration: the same endpoint serves its completed WAV too.
-            playElement(appendWavFormat(url), 1, end, started);
+            playWavStream(appendWavFormat(url), 1, end, started);
         };
 
         void (async () => {
@@ -442,10 +498,10 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                     if (!scheduledAny) fallback();
                     else if (active.size === 0) end();
                 }
-            } catch {
+            } catch (error) {
                 if (!stopped && current === end) {
                     if (!scheduledAny) fallback();
-                    else { cancel(); cancelStream = null; end(); }
+                    else failClip(end, error);
                 }
             }
         })();
@@ -460,7 +516,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
             const end = () => {
                 if (current !== end) return;
                 current = null;
-                cancelStream = null;
+                releaseSource();
                 done();
             };
             current = end;
@@ -471,7 +527,7 @@ export function createBrowserPlayer(): ClipPlayer & { unlock(): void } {
                 if (Math.abs(rate - 1) < 0.005) {
                     playPcmStream(url, end, started);
                 } else {
-                    playElement(appendWavFormat(url), rate, end, started);
+                    playWavStream(appendWavFormat(url), rate, end, started);
                 }
                 return;
             }
