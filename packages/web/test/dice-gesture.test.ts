@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { automaticThrow, readThrow, type PointerSample } from '../src/dice/gesture';
+import { automaticThrow, createRecordedThrow, fallbackRecordedThrow, parseRecordedThrow, readThrow, seededRandom, type PointerSample } from '../src/dice/gesture';
+import { simulateThrow } from '../src/dice/physics';
 
 const bounds = { left: 10, top: 20, width: 600, height: 240 };
 const point = (x: number, y: number, time: number): PointerSample => ({ x, y, time });
@@ -79,4 +80,18 @@ it('scales equivalent swipes for smaller phone trays', () => {
     const mobile = readThrow(point(50, 50, 0), [point(50, 50, 0), point(80, 50, 50)], { left: 0, top: 0, width: 300, height: 120 })!;
     expect(mobile.power).toBeCloseTo(desktop.power);
     expect(mobile.direction).toEqual(desktop.direction);
+});
+
+it('replays the exact same physics trajectory when given a stored gesture and seed', () => {
+    const gesture = { origin: { x: 0.22, y: 0.78 }, direction: { x: 0.8, y: -0.6 }, power: 0.85, spin: 0.35 };
+    const recorded = createRecordedThrow(gesture, () => 0.42);
+    const first = simulateThrow([14], 12, seededRandom(recorded.seed), recorded.gesture, [20]);
+    const replay = simulateThrow([14], 12, seededRandom(recorded.seed), recorded.gesture, [20]);
+    expect(replay.frames.length).toBe(first.frames.length);
+    expect(replay.frames[0].positions[0].toArray()).toEqual(first.frames[0].positions[0].toArray());
+    expect(replay.frames.at(-1)!.positions[0].toArray()).toEqual(first.frames.at(-1)!.positions[0].toArray());
+    expect(replay.frames.at(-1)!.rotations[0].toArray()).toEqual(first.frames.at(-1)!.rotations[0].toArray());
+    expect(replay.orientations[0].toArray()).toEqual(first.orientations[0].toArray());
+    expect(parseRecordedThrow(recorded)).toEqual(recorded);
+    expect(fallbackRecordedThrow('tool-old')).toEqual(fallbackRecordedThrow('tool-old'));
 });

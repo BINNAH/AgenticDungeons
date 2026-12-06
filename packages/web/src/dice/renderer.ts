@@ -3,7 +3,7 @@ import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, s
 import { diceBackgrounds, diceThemes, type DiceTheme } from './themes';
 import { DEFAULT_DICE_APPEARANCE, type DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
 import { trayTexture } from './tray-texture';
-import type { ThrowGesture } from './gesture';
+import { seededRandom, type ThrowGesture } from './gesture';
 import { faceAtlas, faceUvs, type FaceLabel } from './face-atlas';
 import { canRenderDice, physicalDice } from './dice-types';
 import { makePolyhedralDie } from './polyhedral-die';
@@ -162,6 +162,8 @@ interface RendererOptions {
     /** Session rolls share a CSS table with their ready prompt; render only dice and shadows over it. */
     sharedTable?: boolean;
     gesture?: ThrowGesture;
+    /** Optional deterministic seed for initial die orientation and button throws. */
+    seed?: number;
     onImpact: (strength: number) => void; onLanded: () => void; onError: (error?: unknown) => void;
 }
 
@@ -201,7 +203,8 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const values = physical.map(d => d.value), sides = physical.map(d => d.sides);
     const columns = Math.min(5, physical.length), rows = Math.ceil(physical.length / columns);
     const width = Math.max(6, columns * 2.2 + .4, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
-    const recording = simulateThrow(values, width, Math.random, options.gesture, sides);
+    const random = options.seed !== undefined ? seededRandom(options.seed) : Math.random;
+    const recording = simulateThrow(values, width, random, options.gesture, sides);
     const centered = centeredDice(values, camera.quaternion, sides);
     const resting = recording.frames.at(-1)!;
     const restingRotations = resting.rotations.map((rotation, i) => rotation.clone().multiply(recording.orientations[i]));

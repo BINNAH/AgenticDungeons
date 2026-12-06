@@ -1,9 +1,11 @@
-import type { CombatEvent, InitiativePrompt } from '../lib/types';
+import type { CombatEvent, InitiativePrompt, RecordedThrow } from '../lib/types';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 
 /** Presentation only: these numbers have already been rolled by the engine. */
 export interface DiceRoll {
     appearance?: DiceAppearance;
+    /** Recorded cosmetic throw parameters so replays reproduce the actual roll. */
+    throw?: RecordedThrow;
     who: string;
     label: string;
     reason?: string;
@@ -51,7 +53,7 @@ export function combatDiceRolls(primary: CombatEvent | undefined, events: readon
     return candidates.flatMap(event => { const roll = eventRoll(event); return roll ? [{ event, roll }] : []; });
 }
 
-export function skillRoll(result: string | null, appearance?: DiceAppearance): DiceRoll | null {
+export function skillRoll(result: string | null, appearance?: DiceAppearance, diceThrow?: RecordedThrow): DiceRoll | null {
     const m = result && CHECK.exec(result);
     if (!m) return null;
     const [, who, skill, dc, mode, reason, pair, natural, mod, guidance, total, outcome] = m;
@@ -61,6 +63,7 @@ export function skillRoll(result: string | null, appearance?: DiceAppearance): D
     const modifier = Number(mod) + (guidance ? Number(guidance) : 0);
     const attempt = /^Attempt: (.+)$/m.exec(result!)?.[1].trim();
     return { who, label: `${skill} check`, values, kept, modifier, total: Number(total), ...(appearance && { appearance }),
+        ...(diceThrow && { throw: diceThrow }),
         ...(attempt && { reason: attempt }),
         target: `DC ${dc}`, outcome: outcome === 'PASS' ? 'Success' : 'Failure', success: outcome === 'PASS',
         ...(reason && { advantage: reason }),
@@ -68,20 +71,21 @@ export function skillRoll(result: string | null, appearance?: DiceAppearance): D
 }
 
 /** Parse a `saving_throw` tool's save event into an inline dice roll card. */
-export function saveRoll(events: readonly CombatEvent[], args?: unknown): DiceRoll | null {
+export function saveRoll(events: readonly CombatEvent[], args?: unknown, diceThrow?: RecordedThrow): DiceRoll | null {
     const event = events.find((e): e is Extract<CombatEvent, { type: 'save' }> => e.type === 'save');
     const roll = eventRoll(event);
     if (!roll) return null;
     const reason = typeof (args as { reason?: unknown } | undefined)?.reason === 'string'
         ? (args as { reason: string }).reason.trim()
         : '';
-    return reason ? { ...roll, label: `${roll.label} · ${reason}` } : roll;
+    const withReason = reason ? { ...roll, label: `${roll.label} · ${reason}` } : roll;
+    return diceThrow ? { ...withReason, throw: diceThrow } : withReason;
 }
 
 const FREE_GROUP = /^\s+(-?)(\d+)d(\d+)(k[hl]\d+)?:\s*\[([^\]]+)\](?:\s*\(kept:\s*\[([^\]]*)\],\s*dropped:\s*\[([^\]]*)\]\))?\s*=\s*(-?\d+)$/;
 
 /** Parse `roll_dice` tool output (formatted by engine `formatRoll`) into an inline dice card. */
-export function freeRoll(result: string | null, args?: unknown, appearance?: DiceAppearance): DiceRoll | null {
+export function freeRoll(result: string | null, args?: unknown, appearance?: DiceAppearance, diceThrow?: RecordedThrow): DiceRoll | null {
     if (!result) return null;
     const lines = result.split('\n');
     let reason: string | undefined;
@@ -164,6 +168,7 @@ export function freeRoll(result: string | null, args?: unknown, appearance?: Dic
         total,
         ...(rollMode && { rollMode }),
         ...(appearance && { appearance }),
+        ...(diceThrow && { throw: diceThrow }),
     };
 }
 

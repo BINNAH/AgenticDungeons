@@ -10,16 +10,17 @@ import { reducedDiceMotion } from './presentation';
 import type { DiceRenderer } from './renderer';
 import { diceNotation, type DiceRoll } from './rolls';
 import { canRenderDice } from './dice-types';
-import { diceSnapshot, diceSnapshotKey, rememberDiceSnapshot } from './snapshots';
+import { diceSnapshot, diceSnapshotKey, recordedDiceThrow, rememberDiceSnapshot, rememberDiceThrow } from './snapshots';
 import { diceAppearanceStyle } from './themes';
 import { useAiRollPreparation } from './use-roll-preparation';
-import { automaticThrow } from './gesture';
+import { fallbackRecordedThrow } from './gesture';
+import type { RecordedThrow } from '../lib/types';
 
 type Phase = 'rolling' | 'die' | 'total' | 'outcome';
 
 /** The throw and its permanent result occupy the same space in the transcript. */
-export function RollCardResult({ roll, animate = false, onDone }: {
-    roll: DiceRoll; animate?: boolean; onDone?: () => void;
+export function RollCardResult({ roll, animate = false, onDone, toolCallId }: {
+    roll: DiceRoll; animate?: boolean; onDone?: () => void; toolCallId?: string;
 }) {
     const mode = useSettings(s => s.dice);
     const keptIndices = roll.keptIndices ?? [roll.kept];
@@ -27,20 +28,24 @@ export function RollCardResult({ roll, animate = false, onDone }: {
     const render3D = canRenderDice(roll.values, roll.sides);
     const natural = roll.values[roll.kept];
     const key = diceSnapshotKey(roll);
-    const [activeKey, setActiveKey] = useState(key);
+    const cardKey = toolCallId ? `${toolCallId}:${key}` : key;
+    const [activeKey, setActiveKey] = useState(cardKey);
     const [replay, setReplay] = useState(0);
-    const [toss, setToss] = useState(automaticThrow);
-    if (activeKey !== key) {
-        setActiveKey(key);
+    const [fallbackThrow, setFallbackThrow] = useState<RecordedThrow>(() =>
+        roll.throw ?? recordedDiceThrow(toolCallId) ?? fallbackRecordedThrow(cardKey));
+    if (activeKey !== cardKey) {
+        setActiveKey(cardKey);
         setReplay(0);
+        setFallbackThrow(roll.throw ?? recordedDiceThrow(toolCallId) ?? fallbackRecordedThrow(cardKey));
     }
+    const recorded = roll.throw ?? recordedDiceThrow(toolCallId) ?? fallbackThrow;
     const replaying = replay > 0;
     const activeAnimate = animate || replaying;
     const canReplay = render3D && mode !== 'off' && !reducedDiceMotion();
     const preparing = useAiRollPreparation(roll.who, animate && !replaying && mode !== 'off' && !reducedDiceMotion(), key);
     const canvas = useRef<HTMLDivElement>(null);
-    const latest = useRef({ roll, onDone });
-    latest.current = { roll, onDone };
+    const latest = useRef({ roll, onDone, recorded, toolCallId });
+    latest.current = { roll, onDone, recorded, toolCallId };
     const skip = useRef(() => {});
     const [phase, setPhase] = useState<Phase>(activeAnimate ? 'rolling' : 'outcome');
     const [image, setImage] = useState(() => !activeAnimate && render3D ? diceSnapshot(roll) : undefined);
@@ -48,7 +53,8 @@ export function RollCardResult({ roll, animate = false, onDone }: {
 
     useEffect(() => {
         if (preparing) return;
-        const currentRoll = latest.current.roll;
+        const { roll: currentRoll, recorded: currentThrow, toolCallId: currentToolId } = latest.current;
+        if (currentToolId) rememberDiceThrow(currentToolId, currentThrow);
         const moving = activeAnimate && mode !== 'off' && !reducedDiceMotion();
         const cached = render3D && !moving ? diceSnapshot(currentRoll) : undefined;
         setImage(cached || undefined);
@@ -106,11 +112,13 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             void import('./renderer').then(({ createDiceRenderer }) => {
                 if (disposed || landed || !canvas.current) return;
                 const { color: theme, background } = currentRoll.appearance ?? DEFAULT_DICE_APPEARANCE;
+                const scale = currentThrow.durationScale ?? 1;
                 renderer = createDiceRenderer(canvas.current, {
                     values: currentRoll.values, kept: currentRoll.kept, sides: currentRoll.sides, keptIndices: currentRoll.keptIndices, theme, background, sharedTable: true,
-                    duration: (mode === 'quick' ? 650 : 1650) * toss.durationScale,
-                    centerDuration: (mode === 'quick' ? 300 : 850) * toss.durationScale,
-                    gesture: toss.gesture,
+                    duration: (mode === 'quick' ? 650 : 1650) * scale,
+                    centerDuration: (mode === 'quick' ? 300 : 850) * scale,
+                    gesture: currentThrow.gesture,
+                    seed: currentThrow.seed,
                     onImpact: moving ? playDiceImpact : () => {}, onLanded: moving ? land : () => {}, onError: fail,
                 });
                 if (!moving) { renderer.finish(); landed = true; capture(); }
@@ -122,12 +130,11 @@ export function RollCardResult({ roll, animate = false, onDone }: {
             media?.removeEventListener('change', motionChanged);
             renderer?.dispose();
         };
-    }, [key, animate, replay, replaying, activeAnimate, mode, render3D, preparing, toss]);
+    }, [cardKey, animate, replay, replaying, activeAnimate, mode, render3D, preparing]);
 
     const startReplay = () => {
         if (!canReplay || phase !== 'outcome') return;
         unlockSfx();
-        setToss(automaticThrow());
         setReplay(count => count + 1);
     };
 

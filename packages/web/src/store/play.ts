@@ -15,7 +15,7 @@ import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
+import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, RecordedThrow, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
 import { withArenaBackgrounds } from '../play/arena-backgrounds';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
@@ -151,7 +151,7 @@ let liveTurnId: string | null = null;
 
 interface PlayState {
     playerRoll: PlayerRollPrompt | null;
-    roll(rollId: string): void;
+    roll(rollId: string, diceThrow?: RecordedThrow): void;
     initiative: InitiativePrompt | null;
     /** Live rolls already shown on the ready-up board; playback starts after those rolls. */
     revealedInitiatives: string[];
@@ -709,10 +709,10 @@ export const usePlay = create<PlayState>((set, get) => {
             unlockSfx();
             socket.send({ type: 'roll_initiative', initiativeId, characterId });
         },
-        roll(rollId) {
+        roll(rollId, diceThrow) {
             browserPlayer.unlock();
             unlockSfx();
-            socket.send({ type: 'roll', rollId });
+            socket.send({ type: 'roll', rollId, ...(diceThrow ? { throw: diceThrow } : {}) });
         },
 
         abort() {

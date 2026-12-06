@@ -43,7 +43,7 @@ export function RollTrayFrame({ prompt, appearance, minimized, onMinimize, actio
                     aria-label="Minimize roll to chat" title="Minimize to chat"><IconX size={16} /></button>
             </div>
         </header>
-        {(showStage || prompt.check || roll) && <RollTable check={prompt.check} dice={prompt.dice} roll={roll} phase={phase} compact={!showStage}>
+        {(showStage || prompt.check || roll) && <RollTable check={prompt.check} dice={prompt.dice} roll={roll} phase={phase} compact={!showStage} showResult>
             {showStage && children}
         </RollTable>}
         {footer && <div className="dice-tray-session-footer">{footer}</div>}

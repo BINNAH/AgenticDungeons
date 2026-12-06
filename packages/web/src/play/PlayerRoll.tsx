@@ -8,11 +8,11 @@ import type { BattleRollMatchup } from '../components/combat/BattleDiceOverlay';
 import { RollTable } from '../dice/RollTable';
 import { RollTrayFrame } from '../dice/RollTrayFrame';
 import { PendingRollCard } from '../dice/DiceRollCard';
-import type { ThrowGesture } from '../dice/gesture';
+import { createRecordedThrow, type ThrowGesture } from '../dice/gesture';
 import { initiativeThrowKey, minimizeRollPrompt, reducedDiceMotion, rememberThrow, useDiceTray, useRollPrompt } from '../dice/presentation';
 import { ThrowSurface } from '../dice/ThrowSurface';
 import { socket } from '../lib/socket';
-import type { PlayerRollPrompt } from '../lib/types';
+import type { PlayerRollPrompt, RecordedThrow } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
@@ -105,7 +105,7 @@ export function PlayerRoll({ battleHost }: { battleHost?: HTMLElement | null }) 
                 playerId={prompt.playerId}
                 appearance={appearance}
                 throwKey={prompt.toolCallId}
-                onRoll={() => { setSubmitted(prompt); roll(prompt.id); }}
+                onRoll={diceThrow => { setSubmitted(prompt); roll(prompt.id, diceThrow); }}
             />
         );
     }
@@ -143,7 +143,7 @@ interface RollPromptProps {
     playerId: string | null;
     appearance: DiceAppearance;
     throwKey: string;
-    onRoll: () => void;
+    onRoll: (diceThrow?: RecordedThrow) => void;
     check?: PlayerRollPrompt['check'];
 }
 
@@ -161,8 +161,9 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
     const triggerRoll = (gesture?: ThrowGesture) => {
         if (!mine || sent) return;
         setSent(true);
-        rememberThrow(throwKey, gesture, frame);
-        onRoll();
+        const recorded = createRecordedThrow(gesture);
+        rememberThrow(throwKey, recorded.gesture, frame, recorded);
+        onRoll(recorded);
     };
 
     if (battleHost) {
@@ -174,7 +175,7 @@ function RollPrompt({ name, label, reason, dice, playerId, appearance, throwKey,
         return createPortal(<BattleDiceFrame matchup={matchup} mine={mine} appearance={appearance} reason={reason}
             target={<span className="battle-dice-need">{dice}</span>}
             footer={<button type="button" className="battle-dice-continue" disabled={sent} onClick={() => triggerRoll()}>{sent ? 'Rolling…' : 'Roll dice'}</button>}>
-            <RollTable check={check} dice={dice} phase={sent ? 'rolling' : 'outcome'} compact={!showStage} stageClassName="battle-dice-stage">
+            <RollTable check={check} dice={dice} phase={sent ? 'rolling' : 'outcome'} compact={!showStage} stageClassName="battle-dice-stage" showResult>
                 {showStage && !sent && <ThrowSurface onThrow={triggerRoll} empty showHint={false} modifier={modifier} dice={readyFormula} theme={appearance.color} />}
                 {sent && <span className="dice-tray-rolling" role="status">Rolling…</span>}
             </RollTable>

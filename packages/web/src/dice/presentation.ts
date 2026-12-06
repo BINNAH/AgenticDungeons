@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { DiceRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
-import type { PlayerRollPrompt } from '../lib/types';
+import type { PlayerRollPrompt, RecordedThrow } from '../lib/types';
 
 /** Carry the ready layout through the server round trip without changing its copy or size. */
 export interface DicePrompt {
@@ -19,6 +19,7 @@ export interface DicePresentation {
     id: number;
     roll: DiceRoll;
     gesture?: ThrowGesture;
+    throw?: RecordedThrow;
     source?: 'initiative';
     characterId?: string;
     toolCallId?: string;
@@ -27,7 +28,7 @@ export interface DicePresentation {
 export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean; handoffId: number | null }>(
     () => ({ queue: [], last: null, minimized: false, handoffId: null }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
-let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt } | null = null;
+let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt; throw?: RecordedThrow } | null = null;
 let serial = 0;
 
 /** Closing a pending roll only hides its modal; the transcript can reopen that same request. */
@@ -46,8 +47,8 @@ export function initiativeThrowKey(initiativeId: string, characterId: string): s
 }
 
 /** Remember a player's swipe/drag so the engine's resulting 3D dice throw uses it. */
-export function rememberThrow(toolCallId: string, gesture: ThrowGesture | undefined, prompt?: DicePrompt): void {
-    pendingThrow = { toolCallId, gesture, prompt };
+export function rememberThrow(toolCallId: string, gesture: ThrowGesture | undefined, prompt?: DicePrompt, recordedThrow?: RecordedThrow): void {
+    pendingThrow = { toolCallId, gesture, prompt, throw: recordedThrow };
 }
 
 export function promptForTool(toolCallId: string): DicePrompt | undefined {
@@ -57,6 +58,11 @@ export function promptForTool(toolCallId: string): DicePrompt | undefined {
 /** Read the remembered swipe/drag for a matching tool call (StrictMode-safe until cleared). */
 export function throwForTool(toolCallId: string | undefined): ThrowGesture | undefined {
     return toolCallId && pendingThrow?.toolCallId === toolCallId ? pendingThrow.gesture : undefined;
+}
+
+/** Read the full recorded throw (gesture + seed) for a matching tool call. */
+export function recordedThrowForTool(toolCallId: string | undefined): RecordedThrow | undefined {
+    return toolCallId && pendingThrow?.toolCallId === toolCallId ? pendingThrow.throw : undefined;
 }
 
 /** Clear the remembered swipe/drag once its tool call's roll finishes or is replaced. */
@@ -103,7 +109,7 @@ export function mountDicePresentation(id: number): () => void {
 export function presentDice(
     roll: DiceRoll,
     gesture?: ThrowGesture,
-    meta?: Pick<DicePresentation, 'source' | 'characterId' | 'toolCallId' | 'prompt'>,
+    meta?: Pick<DicePresentation, 'source' | 'characterId' | 'toolCallId' | 'prompt' | 'throw'>,
 ) {
     const id = ++serial;
     const done = new Promise<void>(resolve => {

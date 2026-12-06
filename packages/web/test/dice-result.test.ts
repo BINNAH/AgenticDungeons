@@ -25,15 +25,17 @@ it('starts a shared throw inside its card without revealing the dice, total, or 
     expect(html).not.toContain('Natural 20');
 });
 
-it('keeps server-supplied character styles in live and reloaded rolls, including instant result cards', () => {
+it('keeps server-supplied character styles and recorded throws in live and reloaded rolls, including instant result cards', () => {
     const appearance = { color: 'ruby', background: 'ocean' } as const;
+    const diceThrow = { seed: 424242, gesture: { origin: { x: 0.25, y: 0.75 }, direction: { x: 1, y: 0 }, power: 0.8, spin: 0.2 } };
     const result = '**Aria** — perception check (DC 12)\nd20: 18 +1 = **19** vs DC 12\n**PASS**\nAttempt: Look for tracks near the well.';
-    const live = applyLive([], { type: 'tool_end', id: 'roll', name: 'skill_check', result, isError: false, diceAppearance: appearance });
-    const saved = fromTranscript([{ kind: 'tool', name: 'skill_check', args: {}, result, isError: false, timestamp: 1, details: { diceAppearance: appearance } }]);
+    const live = applyLive([], { type: 'tool_end', id: 'roll', name: 'skill_check', result, isError: false, diceAppearance: appearance, diceThrow });
+    const saved = fromTranscript([{ kind: 'tool', name: 'skill_check', args: {}, result, isError: false, timestamp: 1, details: { diceAppearance: appearance, diceThrow } }]);
     for (const item of [live[0], saved[0]]) {
         if (item.kind !== 'tool') throw new Error('Expected a roll');
-        const styled = skillRoll(item.result, item.diceAppearance)!;
+        const styled = skillRoll(item.result, item.diceAppearance, item.diceThrow)!;
         expect(styled.appearance).toEqual(appearance);
+        expect(styled.throw).toEqual(diceThrow);
         expect(styled.reason).toBe('Look for tracks near the well.');
         const html = renderToStaticMarkup(createElement(DiceRollCard, { roll: styled }));
         expect(html).toContain(`--dice-body:${diceThemes.ruby.body}`);

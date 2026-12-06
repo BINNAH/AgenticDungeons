@@ -41,7 +41,7 @@ export function DiceRollCard({ roll, holding = false, toolCallId }: { roll: Dice
             check={presentation?.prompt?.check} dice={presentation?.prompt?.dice ?? diceNotation(roll)}
             status={narrationPending ? 'Waiting for narration…' : holding ? 'Rolling…' : `Rolled ${roll.total ?? roll.values[roll.kept]}`}
             appearance={roll.appearance} onOpen={presentation && !handingOff ? () => minimizeDice(false) : undefined} />
-            : <RollCardResult roll={roll} animate={inline && holding && active}
+            : <RollCardResult roll={roll} animate={inline && holding && active} toolCallId={toolCallId}
                 onDone={() => { if (toolCallId) finishAnimation(toolCallId); }} />}
     </div>;
 }

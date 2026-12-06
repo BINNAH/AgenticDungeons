@@ -539,20 +539,20 @@ function ToolShell({ icon, title, tone = 'neutral', children, details }: {
 
 function SkillCheck({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const holding = useAnimations(s => s.queue.includes(item.key));
-    const roll = skillRoll(item.result, item.diceAppearance);
+    const roll = skillRoll(item.result, item.diceAppearance, item.diceThrow);
     if (!roll) return <GenericTool item={item} />;
     return <DiceRollCard roll={roll} holding={holding} toolCallId={item.key} />;
 }
 
 function FreeRoll({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const holding = useAnimations(s => s.queue.includes(item.key));
-    const roll = freeRoll(item.result, item.args, item.diceAppearance);
+    const roll = freeRoll(item.result, item.args, item.diceAppearance, item.diceThrow);
     if (!roll) return <GenericTool item={item} />;
     return <DiceRollCard roll={roll} holding={holding} toolCallId={item.key} />;
 }
 
 function SavingThrowCard({ item, holding }: { item: Extract<Item, { kind: 'tool' }>; holding: boolean }) {
-    const roll = saveRoll(item.events, item.args);
+    const roll = saveRoll(item.events, item.args, item.diceThrow);
     if (!roll) return null;
     const consequences = combatOutcomes(item.events.filter(e => e.type !== 'save'));
     const conditionLines = item.events

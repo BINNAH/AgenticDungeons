@@ -18,14 +18,34 @@ it.each([false, true])('keeps target, dice, and a plain verdict in order (compac
     expect(html).not.toContain('dice-tray-math');
 });
 
-it.each(['rolling', 'die', 'total'] as const)('withholds the verdict during %s and marks only rolling for full-width tuck', phase => {
+it.each(['rolling', 'die', 'total'] as const)('withholds the verdict during %s and keeps the result bar open with its target tickline', phase => {
     const html = renderToStaticMarkup(createElement(RollTable, { roll, phase, children: 'dice' }));
     expect(html).toContain('DC 17');
     expect(html).not.toContain('FAILURE');
     expect(html).not.toContain('is-failure');
+    expect(html).toContain('roll-result-track');
+    expect(html).toContain('style="left:85%"');
     if (phase === 'rolling') expect(html).toContain('is-rolling');
     else expect(html).not.toContain('is-rolling');
-    if (phase !== 'total') expect(html).not.toContain('aria-valuenow');
+    if (phase !== 'total') {
+        expect(html).not.toContain('aria-valuenow');
+        expect(html).toContain('style="width:0%"');
+        expect(html).toContain('roll-result-pending');
+    } else {
+        expect(html).toContain('aria-valuenow="3"');
+        expect(html).toContain('style="width:15%"');
+    }
+});
+
+it('shows the empty roll result bar with the DC tickline before rolling', () => {
+    const html = renderToStaticMarkup(createElement(RollTable, { check: { dc: 17, modifier: 0 }, dice: '1d20', children: 'ready' }));
+    expect(html).toContain('Roll result');
+    expect(html).toContain('/ DC 17');
+    expect(html).toContain('roll-result-track');
+    expect(html).toContain('style="width:0%"');
+    expect(html).toContain('style="left:85%"');
+    expect(html).not.toContain('aria-valuenow');
+    expect(html).not.toContain('role="meter"');
 });
 
 it('uses the engine verdict even when a natural 20 falls short of a check DC', () => {

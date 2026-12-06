@@ -7,10 +7,13 @@
  * receives the DM's streamed reply.
  */
 import type { Character, CombatEvent, DiceAppearance, GameState, InitiativeEntry, PlayerRollRequest } from '@agentic-dungeons/engine';
+import type { RecordedThrow, RecordedThrowGesture } from './dice-throw';
 import type { TranscriptEntry } from './prompt';
 import type { SceneView } from './scene';
 import type { PlayerSpeech } from './tts/player-speech';
 import type { CampaignPortrait } from './images/campaign-portraits';
+
+export type { RecordedThrow, RecordedThrowGesture };
 
 export type ClientMessage =
     /** `name` only shows for a seat without a character: a player goes by their character's name. */
@@ -30,7 +33,7 @@ export type ClientMessage =
     | { type: 'table_chat'; text: string }
     | { type: 'typing'; state: PresenceState }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
-    | { type: 'roll'; rollId: string }
+    | { type: 'roll'; rollId: string; throw?: RecordedThrow }
     | { type: 'abort' }
     | { type: 'retry_turn' }
     | { type: 'undo_turn' }
@@ -179,7 +182,7 @@ export type ServerMessage =
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown; narration?: boolean }
-    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance }
+    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow }
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }

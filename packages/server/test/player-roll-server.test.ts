@@ -144,3 +144,25 @@ it('saves styles through REST and broadcasts the same roll appearance to players
     const character = await (await fetch(`${base}/characters/${ariaId}`)).json();
     expect(character).toMatchObject({ character: { dice_appearance: { color: 'ruby', background: 'forest' } } });
 });
+
+it('records the player throw angle, power, and seed on tool_end and saved history, and generates one for absent rolls', async () => {
+    const { client: alice } = await seat('alice', ariaId);
+    const { client: spectator } = await seat('spectator');
+    const base = ws.replace('ws://', 'http://').replace('/ws', '/api');
+    const playerThrow = {
+        seed: 987654321,
+        gesture: { origin: { x: 0.2, y: 0.85 }, direction: { x: 0.6, y: -0.8 }, power: 0.88, spin: 0.42 },
+    };
+    replies.push({ toolCalls: [{ name: 'skill_check', args: { character_name: 'Aria', skill: 'persuasion', dc: 17 } }] });
+    alice.send({ type: 'say', text: 'I haggle with Elder Maren.' });
+    const prompt = (await alice.waitFor('player_roll', m => !!m.prompt)).prompt!;
+    alice.send({ type: 'roll', rollId: prompt.id, throw: { ...playerThrow, forged: 20 } });
+    const ownerRoll = await alice.waitFor('tool_end');
+    const viewerRoll = await spectator.waitFor('tool_end');
+    expect(ownerRoll.diceThrow).toEqual(playerThrow);
+    expect(viewerRoll.diceThrow).toEqual(playerThrow);
+    await alice.waitFor('dm_done');
+
+    const history = await (await fetch(`${base}/sessions/${sessionId}`)).json() as { transcript: { kind: string; details?: { diceThrow?: unknown } }[] };
+    expect(history.transcript.find(entry => entry.kind === 'tool')?.details?.diceThrow).toEqual(playerThrow);
+});

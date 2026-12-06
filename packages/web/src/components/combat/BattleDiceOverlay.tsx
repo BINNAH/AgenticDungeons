@@ -186,7 +186,7 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
 }
 
 /** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that clears before the attack animates. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, gesture, onDone, check }: {
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, gesture, seed, durationScale, onDone, check }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
@@ -194,6 +194,8 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     confirm?: boolean;
     hidden?: boolean;
     gesture?: ThrowGesture;
+    seed?: number;
+    durationScale?: number;
     onDone: () => void;
     check?: RollCheck;
 }) {
@@ -203,12 +205,14 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const natural = roll.values[roll.kept];
     const isD20 = singleD20(roll);
     const preparing = useAiRollPreparation(roll.who, !mine, diceSnapshotKey(roll));
-    const [{ timing, initialGesture }] = useState(() => {
+    const [{ timing, initialGesture, initialSeed }] = useState(() => {
         const timing = battleDiceTiming(mine, quick);
-        const toss = !mine && !gesture ? automaticThrow() : undefined;
+        const toss = !mine && !gesture && seed === undefined ? automaticThrow() : undefined;
+        const scale = durationScale ?? toss?.durationScale ?? 1;
         return {
-            timing: toss ? { ...timing, throwMs: timing.throwMs * toss.durationScale, centerMs: timing.centerMs * toss.durationScale } : timing,
+            timing: scale !== 1 ? { ...timing, throwMs: timing.throwMs * scale, centerMs: timing.centerMs * scale } : timing,
             initialGesture: gesture ?? toss?.gesture,
+            initialSeed: seed,
         };
     });
     const [phase, setPhase] = useState<'rolling' | 'die' | 'total' | 'outcome'>('rolling');
@@ -274,6 +278,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
                 duration: timing.throwMs,
                 centerDuration: timing.centerMs,
                 gesture: initialGesture,
+                seed: initialSeed,
                 onImpact: playDiceImpact,
                 onLanded: land,
                 onError: fail,
@@ -284,7 +289,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
             timers.forEach(clearTimeout);
             renderer?.dispose();
         };
-    }, [roll, theme, background, timing, initialGesture, preparing]);
+    }, [roll, theme, background, timing, initialGesture, initialSeed, preparing]);
 
     const countdown = useRollCountdown(!confirm && phase === 'outcome', complete, cardRef, !hidden, timing.holdMs);
 

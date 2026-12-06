@@ -7,10 +7,10 @@ import { finishAnimation, useAnimations } from '../store/animation';
 import { socket } from '../lib/socket';
 import { isMyCharacterName, usePlay } from '../store/play';
 import { useSettings } from '../store/settings';
-import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, mountDicePresentation, presentDice, promptForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
+import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, mountDicePresentation, presentDice, promptForTool, recordedThrowForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { RollCountdown, useRollCountdown } from './useRollCountdown';
 import { RollTable } from './RollTable';
-import { rememberDiceSnapshot } from './snapshots';
+import { rememberDiceSnapshot, rememberDiceThrow } from './snapshots';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
 let rendererModule: typeof import('./renderer') | null = null;
@@ -41,9 +41,9 @@ function ChatRollPlayback() {
         const isOutOfCombatSave = item.name === 'saving_throw' && !inCombat;
         const isDmRoll = item.name === 'roll_dice';
         if (!isSkill && !isOutOfCombatSave && !isDmRoll) return;
-        const roll = isDmRoll ? freeRoll(item.result, item.args, item.diceAppearance)
-            : isSkill ? skillRoll(item.result, item.diceAppearance)
-                : saveRoll(item.events, item.args);
+        const roll = isDmRoll ? freeRoll(item.result, item.args, item.diceAppearance, item.diceThrow)
+            : isSkill ? skillRoll(item.result, item.diceAppearance, item.diceThrow)
+                : saveRoll(item.events, item.args, item.diceThrow);
         if (!roll || !enabled || reducedDiceMotion()) {
             clearThrow(key);
             finishAnimation(key);
@@ -57,7 +57,9 @@ function ChatRollPlayback() {
             return () => clearTimeout(timer);
         }
         let active = true;
-        const presentation = presentDice(roll, throwForTool(key), { toolCallId: key, prompt: promptForTool(key) });
+        const recorded = roll.throw ?? recordedThrowForTool(key);
+        if (recorded) rememberDiceThrow(key, recorded);
+        const presentation = presentDice(roll, recorded?.gesture ?? throwForTool(key), { toolCallId: key, prompt: promptForTool(key), throw: recorded });
         void presentation.done.then(() => { clearThrow(key); if (active) finishAnimation(key); });
         return () => { active = false; presentation.cancel(); };
     }, [key, item, party, players, inCombat, enabled, narrationPending]);
@@ -105,10 +107,12 @@ function InitiativeRollPlayback() {
                 clearThrow(key);
                 continue;
             }
-            const presentation = presentDice(roll, throwForTool(key), {
+            const recorded = recordedThrowForTool(key);
+            const presentation = presentDice(roll, recorded?.gesture ?? throwForTool(key), {
                 source: 'initiative',
                 characterId: entry.characterId,
                 prompt: promptForTool(key),
+                throw: recorded,
             });
             void presentation.done.then(() => clearThrow(key));
         }
@@ -149,7 +153,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
                 <div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div>
                 <button type="button" className="dice-tray-roll-btn" onClick={() => onThrow()}>Roll dice</button>
             </header>
-            <RollTable><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></RollTable>
+            <RollTable dice={readyFormula}><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></RollTable>
         </section>)}</>;
 }
 
@@ -159,7 +163,8 @@ function BattleTrayRoll({ job }: { job: DicePresentation }) {
     const quick = useSettings(s => s.dice === 'quick');
     const confirm = useSettings(s => s.battleRollAdvance === 'confirm');
     useEffect(() => mountDicePresentation(job.id), [job.id]);
-    return <BattleDiceOverlay roll={job.roll} check={job.prompt?.check} mine quick={quick} confirm={confirm} gesture={job.gesture}
+    return <BattleDiceOverlay roll={job.roll} check={job.prompt?.check} mine quick={quick} confirm={confirm}
+        gesture={job.gesture ?? job.throw?.gesture} seed={job.throw?.seed} durationScale={job.throw?.durationScale}
         matchup={{ actionLabel: job.roll.label, kind: 'save', left: {
             name: job.roll.who, portrait: member?.portraitUrl ?? null, side: 'pc', mine: true, rolling: true, down: false,
         } }} onDone={() => { finishDice(job.id); dismissDice(job.id); }} />;
@@ -241,10 +246,12 @@ function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentat
         const startRenderer = ({ createDiceRenderer }: typeof import('./renderer')) => {
             if (disposed || landed || !canvas.current) return;
             try {
+                const scale = job.throw?.durationScale ?? 1;
                 renderer = createDiceRenderer(canvas.current, { values: roll.values, kept: roll.kept, theme, background,
                     sides: roll.sides, keptIndices: roll.keptIndices,
-                    duration: mode === 'quick' ? 650 : 1650, centerDuration: mode === 'quick' ? 300 : 850,
-                    gesture: job.gesture, sharedTable: true, onImpact: playDiceImpact, onLanded: land, onError: fail });
+                    duration: (mode === 'quick' ? 650 : 1650) * scale, centerDuration: (mode === 'quick' ? 300 : 850) * scale,
+                    gesture: job.gesture ?? job.throw?.gesture, seed: job.throw?.seed,
+                    sharedTable: true, onImpact: playDiceImpact, onLanded: land, onError: fail });
             } catch (error) { fail(error); }
         };
         if (rendererModule) startRenderer(rendererModule);

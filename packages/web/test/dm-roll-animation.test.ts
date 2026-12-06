@@ -205,11 +205,15 @@ it('keeps historical DM rolls settled when the transcript is reloaded', async ()
     expect(container.textContent).toContain('Natural 1');
 });
 
-it('replays a settled roll card on demand without firing live callbacks or server calls', async () => {
+it('replays a settled roll card using its stored angle, power, and seed without firing live callbacks or server calls', async () => {
     const onDone = vi.fn();
-    const roll = { who: 'Poop Man', label: 'Persuasion Check', values: [3], kept: 0, modifier: 0, total: 3, target: 'DC 17', success: false, outcome: 'Failure' };
+    const storedThrow = {
+        seed: 135792468,
+        gesture: { origin: { x: 0.18, y: 0.82 }, direction: { x: 0.6, y: -0.8 }, power: 0.91, spin: -0.35 },
+    };
+    const roll = { who: 'Poop Man', label: 'Persuasion Check', values: [3], kept: 0, modifier: 0, total: 3, target: 'DC 17', success: false, outcome: 'Failure', throw: storedThrow };
     await act(async () => {
-        root.render(createElement(RollCardResult, { roll, onDone }));
+        root.render(createElement(RollCardResult, { roll, onDone, toolCallId: 'replay-stored' }));
         await vi.dynamicImportSettled();
     });
     const replayButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Replay dice roll"]');
@@ -223,12 +227,33 @@ it('replays a settled roll card on demand without firing live callbacks or serve
     expect(mocks.renderer).toHaveBeenCalledTimes(1);
     const options = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
     expect(options.values).toEqual([3]);
+    expect(options.gesture).toEqual(storedThrow.gesture);
+    expect(options.seed).toBe(storedThrow.seed);
+    expect(options.duration).toBe(1650);
     expect(skipButton()).not.toBeNull();
     expect(replayButton()).toBeNull();
+    // Roll result bar stays mounted with the empty track and DC tickline during replay.
+    expect(container.querySelector('.roll-result-track')).not.toBeNull();
+    expect(container.querySelector('.roll-result-marker')?.getAttribute('style')).toContain('left: 85%');
+    expect(container.querySelector('.roll-result-fill')?.getAttribute('style')).toContain('width: 0%');
+    expect(container.querySelector('[role="meter"]')).toBeNull();
 
     await act(async () => { options.onLanded(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(1250); });
     expect(replayButton()).not.toBeNull();
+    expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('3');
     expect(onDone).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
+
+    // A second replay reuses the exact same gesture, seed, and timing.
+    mocks.renderer.mockClear();
+    await act(async () => {
+        replayButton()!.click();
+        await vi.dynamicImportSettled();
+    });
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+    const second = mocks.renderer.mock.calls[0][1] as DiceRenderOptions;
+    expect(second.gesture).toEqual(storedThrow.gesture);
+    expect(second.seed).toBe(storedThrow.seed);
+    expect(second.duration).toBe(options.duration);
 });

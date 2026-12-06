@@ -8,9 +8,10 @@
  *
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
-import type { CombatEvent, PlayerSpeech, ServerMessage, TranscriptEntry } from '../lib/types';
+import type { CombatEvent, PlayerSpeech, RecordedThrow, ServerMessage, TranscriptEntry } from '../lib/types';
 import type { TableChatMessage } from '../lib/table-chat-types';
 import { isDiceAppearance, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
+import { parseRecordedThrow } from '../dice/gesture';
 
 export type Item =
     | ({ kind: 'table_chat'; key: string } & TableChatMessage)
@@ -26,6 +27,7 @@ export type Item =
         isError: boolean;
         events: CombatEvent[];
         diceAppearance?: DiceAppearance;
+        diceThrow?: RecordedThrow;
         /** Arrived live (play the combat animation), not loaded from history. */
         live: boolean;
         timestamp: number;
@@ -45,6 +47,10 @@ function appearanceFrom(details: unknown): DiceAppearance | undefined {
     return isDiceAppearance(appearance) ? appearance : undefined;
 }
 
+function throwFrom(details: unknown): RecordedThrow | undefined {
+    return parseRecordedThrow((details as { diceThrow?: unknown } | undefined)?.diceThrow);
+}
+
 /** Items for a saved transcript. */
 export function fromTranscript(entries: TranscriptEntry[]): Item[] {
     return entries.map((e, i): Item => {
@@ -58,11 +64,13 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
                 };
             case 'dm':
                 return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
-            case 'tool':
+            case 'tool': {
+                const diceThrow = throwFrom(e.details);
                 return {
                     kind: 'tool', key: e.toolCallId ?? key, name: e.name, args: e.args, result: e.result, isError: e.isError,
-                    events: eventsFrom(e.details), diceAppearance: appearanceFrom(e.details), live: false, timestamp: e.timestamp,
+                    events: eventsFrom(e.details), diceAppearance: appearanceFrom(e.details), ...(diceThrow ? { diceThrow } : {}), live: false, timestamp: e.timestamp,
                 };
+            }
         }
     });
 }
@@ -109,7 +117,8 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
                 events: [], live: true, timestamp: Date.now(),
             }];
         case 'tool_end': {
-            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [], diceAppearance: msg.diceAppearance };
+            const diceThrow = parseRecordedThrow(msg.diceThrow);
+            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [], diceAppearance: msg.diceAppearance, ...(diceThrow ? { diceThrow } : {}) };
             const at = items.findIndex(i => i.kind === 'tool' && i.key === msg.id);
             if (at === -1) {
                 // Joined mid-turn and missed the start: show it anyway.

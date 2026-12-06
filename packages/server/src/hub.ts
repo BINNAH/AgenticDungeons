@@ -171,7 +171,7 @@ export class Hub {
                 return;
             case 'roll':
                 if (typeof msg.rollId !== 'string') throw new Error('Use the Roll dice button for your character.');
-                this.seated(conn).roll(playerId, msg.rollId);
+                this.seated(conn).roll(playerId, msg.rollId, msg.throw);
                 return;
             case 'retry_turn': {
                 const table = this.seated(conn);

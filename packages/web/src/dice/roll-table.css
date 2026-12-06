@@ -34,14 +34,15 @@
 .roll-result:empty { margin: 0; }
 .roll-result-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: #bdc6d0; font-size: 11px; }
 .roll-result-heading strong { color: #f4dbac; font-size: 14px; }
+.roll-result-heading strong.roll-result-pending { color: #7f8b9b; font-weight: 500; }
 .roll-result-heading small, .roll-result-target { color: #aeb9c8; font-size: 10px; }
 .roll-result-track { position: relative; height: 8px; border-radius: 999px; background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff0b; }
-.roll-result-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ad8747, #f0d09a); }
+.roll-result-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ad8747, #f0d09a); transition: width .24s ease-out; }
 .roll-result-marker { position: absolute; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); background: #f4f3ef; box-shadow: 0 0 0 1px #111927; }
 .roll-result.is-success .roll-result-fill { background: linear-gradient(90deg, #26875e, #9bffd0); }
 .roll-result.is-failure .roll-result-fill { background: linear-gradient(90deg, #a23f55, #ffb5bd); }
 @media (prefers-reduced-motion: reduce) {
-    .roll-table-target, .roll-table-verdict, .roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback { transition: none !important; }
+    .roll-table-target, .roll-table-verdict, .roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback, .roll-result-fill { transition: none !important; }
 }
 @container (max-width: 360px) {
     .roll-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); padding: 5px; gap: 4px; }

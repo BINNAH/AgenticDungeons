@@ -16,7 +16,7 @@ export function rollTarget(roll?: DiceRoll) {
 
 /** One table for prompts, live throws, battle rolls, and compact transcript results. */
 export function RollTable({ children, check, dice = '1d20', roll, phase = 'outcome', compact = false,
-    className = '', stageClassName = '', stageProps, showChance = true,
+    className = '', stageClassName = '', stageProps, showChance = true, showResult = Boolean(roll || check),
 }: {
     children: ReactNode;
     check?: RollCheck;
@@ -28,6 +28,7 @@ export function RollTable({ children, check, dice = '1d20', roll, phase = 'outco
     stageClassName?: string;
     stageProps?: HTMLAttributes<HTMLDivElement>;
     showChance?: boolean;
+    showResult?: boolean;
 }) {
     const target = check ?? rollTarget(roll);
     const settled = phase === 'outcome';
@@ -47,6 +48,6 @@ export function RollTable({ children, check, dice = '1d20', roll, phase = 'outco
             </div>
         </div>
         {check && showChance && <RollChance check={check} dice={dice} />}
-        {roll && <DiceResult roll={roll} phase={phase} />}
+        {showResult && <DiceResult roll={roll} check={check} phase={phase} />}
     </div>;
 }

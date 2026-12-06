@@ -42,6 +42,7 @@ import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
 import { rollerAppearance, withDiceAppearance } from './dice-appearance';
+import { withDiceThrow, type RecordedThrow } from './dice-throw';
 import type { PlayerSpeech } from './tts/player-speech';
 import { ThinkingSplitter } from './thinking';
 
@@ -93,6 +94,8 @@ export class Table {
     private illustratedThisTurn = false;
     private initiative: InitiativeGate | null = null;
     private playerRoll: PlayerRollGate | null = null;
+    /** toolCallId → cosmetic throw recorded when a player rolled for that tool. */
+    private readonly toolThrows = new Map<string, RecordedThrow>();
     private turnAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
     private inlineThinking: ThinkingSplitter | null = null;
@@ -392,11 +395,11 @@ export class Table {
         this.initiative.roll(playerId, characterId);
     }
 
-    roll(playerId: string, rollId: string): void {
+    roll(playerId: string, rollId: string, diceThrow?: unknown): void {
         if (!this.playerRoll || this.playerRoll.id !== rollId) {
             throw new Error('That roll has finished. Use the current Roll dice button.');
         }
-        this.playerRoll.roll(playerId);
+        this.playerRoll.roll(playerId, diceThrow);
     }
 
     private async waitForPlayerRoll(toolCallId: string, request: PlayerRollRequest): Promise<void> {
@@ -406,7 +409,10 @@ export class Table {
         const gate = new PlayerRollGate(toolCallId, request, ownerOf, prompt => this.broadcast({ type: 'player_roll', prompt }));
         this.playerRoll = gate;
         this.broadcast({ type: 'player_roll', prompt: gate.snapshot() });
-        try { await gate.done; }
+        try {
+            await gate.done;
+            if (gate.recordedThrow) this.toolThrows.set(toolCallId, gate.recordedThrow);
+        }
         finally {
             if (this.playerRoll === gate) {
                 this.playerRoll = null;
@@ -666,11 +672,14 @@ export class Table {
                 try {
                     const result = await action.execute(getContext(id), params);
                     const initiative = this.initiative?.toolCallId === id ? this.initiative.snapshot().entries : undefined;
-                    return withDiceAppearance(result, db.getCampaignCharacters(this.campaignId), this.campaignId, action.name, params, initiative);
+                    const styled = withDiceAppearance(result, db.getCampaignCharacters(this.campaignId), this.campaignId, action.name, params, initiative);
+                    return withDiceThrow(styled, action.name, this.toolThrows.get(id));
                 } catch (err) {
                     if (this.turnAbort?.signal.aborted) throw err;
                     const message = err instanceof Error ? err.message : String(err);
                     throw new Error(`[SYSTEM ERROR] Tool ${action.name} crashed: ${message}`);
+                } finally {
+                    this.toolThrows.delete(id);
                 }
             },
         }));
@@ -1236,7 +1245,7 @@ export class Table {
                 break;
             case 'tool_execution_end': {
                 if (this.initiative?.toolCallId === event.toolCallId) this.initiative = null;
-                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[]; diceAppearance?: DiceAppearance } } | undefined;
+                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow } } | undefined;
                 const text = (result?.content ?? []).map(c => c.text ?? '').join('\n');
                 this.broadcast({
                     type: 'tool_end',
@@ -1246,6 +1255,7 @@ export class Table {
                     result: text,
                     events: result?.details?.events,
                     diceAppearance: result?.details?.diceAppearance,
+                    ...(result?.details?.diceThrow ? { diceThrow: result.details.diceThrow } : {}),
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
                 if (!event.isError) {
