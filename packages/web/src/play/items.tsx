@@ -20,7 +20,7 @@ import { useNarration, usePlay } from '../store/play';
 import { useSettings, type DmThinkingMode } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
-import { DEFAULT_DM_PORTRAIT, narrationDirection, portraitForCue, speakerPortrait } from './portrait-expressions';
+import { portraitForCue, speakerPortrait } from './portrait-expressions';
 import type { Encounter } from './encounters';
 import { LocationPicture } from './LocationPicture';
 import { CombatArtwork } from './CombatArtwork';
@@ -117,34 +117,38 @@ function TurnActionButtons({ actions }: { actions: TurnActions }) {
 
 // ── Chat portraits & Player ──────────────────────────────────────────
 
+type SpeakerTone = 'pc' | 'other' | 'ally' | 'npc';
+
 function ChatPortrait({ name, url, tone, onOpen }: {
     name: string;
     url: string | null;
-    tone: 'pc' | 'other' | 'dm';
+    tone: SpeakerTone;
     onOpen: () => void;
 }) {
     if (!url) {
-        return <Avatar name={name} size="lg" tone={tone === 'dm' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
+        return <Avatar name={name} size="lg" tone={tone === 'npc' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
     }
-    const frameTone = tone === 'dm'
+    const frameTone = tone === 'npc'
         ? 'border-gold/35 hover:border-gold/65'
-        : tone === 'pc'
-            ? 'border-sky-400/35 hover:border-sky-300/65'
-            : 'border-line hover:border-ink/40';
+        : tone === 'ally'
+            ? 'border-[#8fc4a3]/35 hover:border-[#8fc4a3]/65'
+            : tone === 'pc'
+                ? 'border-sky-400/30 hover:border-sky-300/65'
+                : 'border-line hover:border-ink/40';
     return (
         <button
             type="button"
             onClick={onOpen}
             aria-label={`View ${name}'s portrait`}
             className={cx(
-                'chat-portrait-frame group shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/30 transition-colors cursor-zoom-in',
+                'chat-portrait-frame group shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/40 transition-colors cursor-zoom-in',
                 frameTone,
             )}
         >
             <img
                 src={url}
                 alt={name}
-                className="chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200 size-[clamp(6rem,24cqw,11rem)]"
+                className="chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200 size-[clamp(4.5rem,14cqw,6rem)]"
                 loading="lazy"
                 draggable={false}
             />
@@ -172,43 +176,38 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl, on
     const hasActions = hasVoicePlay || hasVoiceSettings || !!onRewind || !!turnActions;
     return (
         <>
-            <div className={cx('group/player flex flex-col', mine ? 'items-end' : 'items-start', speech && 'speech-active')}>
-                <div className={cx('flex flex-wrap items-center gap-1 mb-1.5 px-1', mine && 'flex-row-reverse')}>
-                    <span className={cx('chat-message-heading font-display text-[13.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-dim')}>
-                        {item.speaker}
-                    </span>
-                    {hasActions && (
-                        <span className={cx(
-                            'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
-                            voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/player:opacity-100 focus-within:opacity-100',
-                        )}>
-                            <PlayerVoiceButton item={item} />
-                            <VoiceSettingsButton speaker={item.speaker} />
-                            {onRewind && (
-                                <button
-                                    type="button"
-                                    onClick={onRewind}
-                                    aria-label="Rewind to before this turn"
-                                    title="Rewind to before this turn"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
-                                >
-                                    <IconRewind size={12} />
-                                    <span>Rewind</span>
-                                </button>
-                            )}
-                            {turnActions && <TurnActionButtons actions={turnActions} />}
+            <div className={cx('group/player chat-player flex w-full items-start gap-3.5 sm:gap-4 py-1', speech && 'speech-active')}>
+                <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
+                <div className="min-w-0 flex-1 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                        <span className={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-ink/80')}>
+                            {item.speaker}
                         </span>
-                    )}
-                </div>
-                <div className={cx('chat-player flex w-full gap-3 sm:gap-3.5 items-start', mine && 'flex-row-reverse')}>
-                    <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
-                    <div className={cx('max-w-[85%] sm:max-w-[75%] min-w-0 flex flex-col', mine ? 'items-end' : 'items-start')}>
-                        <div className={cx(
-                            'chat-player-text max-w-full px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap break-words',
-                            mine ? 'bg-sky-500/15 border border-sky-400/20 rounded-tr-md' : 'bg-surface2 border border-line rounded-tl-md',
-                        )}>
-                            <SpokenPlainText text={item.text} highlight={passage?.highlight} />
-                        </div>
+                        {hasActions && (
+                            <span className={cx(
+                                'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
+                                voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/player:opacity-100 focus-within:opacity-100',
+                            )}>
+                                <PlayerVoiceButton item={item} />
+                                <VoiceSettingsButton speaker={item.speaker} />
+                                {onRewind && (
+                                    <button
+                                        type="button"
+                                        onClick={onRewind}
+                                        aria-label="Rewind to before this turn"
+                                        title="Rewind to before this turn"
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
+                                    >
+                                        <IconRewind size={12} />
+                                        <span>Rewind</span>
+                                    </button>
+                                )}
+                                {turnActions && <TurnActionButtons actions={turnActions} />}
+                            </span>
+                        )}
+                    </div>
+                    <div className="chat-player-text text-[15px] leading-[1.6] text-ink/90 whitespace-pre-wrap break-words">
+                        <SpokenPlainText text={item.text} highlight={passage?.highlight} />
                     </div>
                 </div>
             </div>
@@ -283,10 +282,11 @@ function VoiceButton({ itemKey, text, streaming, idleLabel = 'Read aloud', class
     );
 }
 
-function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceText, activeBeat, highlight, through }: {
+function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, voiceKey, voiceText, activeBeat, highlight, through }: {
     speaker: string;
     beats: DialogueBeat[];
     portraitUrl: string | null;
+    side?: 'pc' | 'ally' | 'npc';
     streaming: boolean;
     voiceKey: string;
     voiceText: string;
@@ -304,48 +304,47 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     const voiceActive = useNarration(s => s.key === voiceKey);
     const hasVoicePlay = serverVoice && campaignVoice && !!voiceText.trim() && (!streaming || voiceActive);
     const hasVoiceSettings = serverVoice && !!campaignId;
+    const nameTone = side === 'ally' ? 'text-[#8fc4a3]' : side === 'pc' ? 'text-sky-300' : 'text-gold';
     return (
         <>
-            <div className={cx('group/dialogue flex flex-col items-start', highlight && 'speech-active')}>
-                <div className="flex items-center gap-1 mb-1.5 px-1 flex-wrap">
-                    <div className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold leading-tight truncate">
-                        {speaker}
-                    </div>
-                    {(hasVoicePlay || hasVoiceSettings) && (
-                        <span className={cx(
-                            'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
-                            voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-within:opacity-100',
-                        )}>
-                            <VoiceButton
-                                itemKey={voiceKey}
-                                text={voiceText}
-                                streaming={streaming}
-                                idleLabel={`Read ${speaker}'s line aloud`}
-                            />
-                            <VoiceSettingsButton speaker={speaker} />
-                        </span>
-                    )}
-                </div>
-                <div className="chat-dialogue flex w-full items-start gap-3 sm:gap-3.5">
-                    <ChatPortrait name={speaker} url={url} tone="dm" onOpen={() => setOpen(true)} />
-                    <div className="max-w-[85%] sm:max-w-[80%] min-w-0 flex flex-col items-start">
-                        <div className="chat-dialogue-bubble max-w-full rounded-2xl rounded-tl-md bg-gold/[0.08] border border-gold/25 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm space-y-2.5">
-                            {beats.map((beat, idx) => (
-                                <div key={idx}>
-                                    {beat.direction && (
-                                        <div className="text-[12px] italic text-dim/85 leading-snug mb-0.5">
-                                            ({beat.direction})
-                                        </div>
-                                    )}
-                                    <MarkdownText
-                                        text={beat.text}
-                                        through={idx === beats.length - 1 ? through : undefined}
-                                        highlight={activeBeat === idx ? highlight : undefined}
-                                        className={cx('text-[15px] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
-                                    />
-                                </div>
-                            ))}
+            <div className={cx('group/dialogue chat-dialogue flex w-full items-start gap-3.5 sm:gap-4 py-1', highlight && 'speech-active', side === 'ally' && 'is-ally')}>
+                <ChatPortrait name={speaker} url={url} tone={side} onOpen={() => setOpen(true)} />
+                <div className="min-w-0 flex-1 pt-0.5">
+                    <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                        <div className={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', nameTone)}>
+                            {speaker}
                         </div>
+                        {(hasVoicePlay || hasVoiceSettings) && (
+                            <span className={cx(
+                                'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
+                                voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-within:opacity-100',
+                            )}>
+                                <VoiceButton
+                                    itemKey={voiceKey}
+                                    text={voiceText}
+                                    streaming={streaming}
+                                    idleLabel={`Read ${speaker}'s line aloud`}
+                                />
+                                <VoiceSettingsButton speaker={speaker} />
+                            </span>
+                        )}
+                    </div>
+                    <div className="chat-dialogue-body space-y-2.5">
+                        {beats.map((beat, idx) => (
+                            <div key={idx}>
+                                {beat.direction && (
+                                    <div className="text-[12.5px] italic text-dim leading-snug mb-0.5">
+                                        ({beat.direction})
+                                    </div>
+                                )}
+                                <MarkdownText
+                                    text={beat.text}
+                                    through={idx === beats.length - 1 ? through : undefined}
+                                    highlight={activeBeat === idx ? highlight : undefined}
+                                    className={cx('text-[15px] leading-[1.6] text-ink/95', streaming && idx === beats.length - 1 && 'stream-caret')}
+                                />
+                            </div>
+                        ))}
                     </div>
                 </div>
             </div>
@@ -356,27 +355,15 @@ function DialogueCard({ speaker, beats, portraitUrl, streaming, voiceKey, voiceT
     );
 }
 
-function NarrationPortrait({ url, children }: { url: string | null; children: ReactNode }) {
-    const [open, setOpen] = useState(false);
-    return <>
-        <div className="chat-narration flex items-start gap-3 sm:gap-3.5">
-            {url && <ChatPortrait name="Dungeon Master" url={url} tone="dm" onOpen={() => setOpen(true)} />}
-            <div className="flex-1 min-w-0">{children}</div>
-        </div>
-        {open && url && <Lightbox images={[{ key: 'dm', label: 'Dungeon Master', url }]} start={0} onClose={() => setOpen(false)} />}
-    </>;
-}
-
-export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, reveal }: {
+export const DmMessage = memo(function DmMessage({ item, portrait, side, turnActions, reveal }: {
     item: Extract<Item, { kind: 'dm' }>;
     portrait?: (name: string) => string | null;
+    side?: (name: string) => 'pc' | 'ally' | 'npc';
     turnActions?: TurnActions;
     reveal?: ActiveSpeech | null;
 }) {
     const dmThinking = useSettings(s => s.dmThinking);
-    const dmPortrait = usePlay(s => s.campaignPortraits.find(p => p.subject === 'dm'));
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
-    const campaignId = usePlay(s => s.campaignId);
     const campaignVoice = usePlay(s => s.ttsEnabled);
     const voiceActive = useNarration(s => s.key === item.key);
     const [thinkingToggle, setThinkingToggle] = useState<{ mode: DmThinkingMode; open: boolean } | null>(null);
@@ -392,42 +379,15 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
     const visibleBlocks = reveal === undefined ? blocks : through ? blocks.slice(0, through.block + 1) : [];
 
     const singleDialogue = blocks.length === 1 && blocks[0].kind === 'dialogue';
-    const firstNarrationIdx = blocks.findIndex(block => block.kind === 'narration');
-    const startsWithNarration = firstNarrationIdx === 0;
 
     const showThinking = dmThinking !== 'hidden' && !!thinking;
     const thinkingOpen = showThinking && (thinkingToggle?.mode === dmThinking ? thinkingToggle.open : dmThinking === 'expanded');
     const toggleThinking = () => setThinkingToggle({ mode: dmThinking, open: !thinkingOpen });
 
     const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && ((!item.streaming && reveal === undefined) || voiceActive);
-    const hasTurnVoiceSettings = !singleDialogue && blocks.length > 0 && serverVoice && !!campaignId;
-    const hasTurnActions = hasTurnVoicePlay || hasTurnVoiceSettings;
+    const showTurnActions = !!turnActions && !item.streaming && reveal === undefined;
 
     if (!blocks.length && !showThinking && !item.streaming) return null;
-
-    const renderDmHeader = (inlineThinking: boolean) => (
-        <div className="dm-header flex items-center gap-1 mb-1.5 px-1 flex-wrap">
-            <span className="chat-message-heading font-display text-[13.5px] font-semibold tracking-wide text-gold/80 leading-tight">
-                Dungeon Master
-            </span>
-            {inlineThinking && showThinking && (
-                <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} />
-            )}
-            {hasTurnActions && (
-                <span className={cx(
-                    'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
-                    voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100',
-                )}>
-                    {hasTurnVoicePlay && (
-                        <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />
-                    )}
-                    {hasTurnVoiceSettings && (
-                        <VoiceSettingsButton speaker={null} />
-                    )}
-                </span>
-            )}
-        </div>
-    );
 
     const thinkingBody = thinkingOpen && (
         <div className="dm-thinking-body mb-2.5 mx-1 pl-3 border-l-2 border-violet-400/25 text-[13px] text-dim italic whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
@@ -436,22 +396,17 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
     );
 
     return (
-        <div className={cx('group/dm', (startsWithNarration || showThinking) && 'pt-1')}>
-            {startsWithNarration && visibleBlocks.length > 0 ? (
+        <div className={cx('group/dm', showThinking && 'pt-1')}>
+            {showThinking && (
                 <>
-                    {renderDmHeader(true)}
-                    {thinkingBody}
-                </>
-            ) : showThinking && (
-                <>
-                    <div className={cx('px-1', thinkingOpen ? 'mb-1.5' : blocks.length > 0 ? 'mb-2' : '')}>
+                    <div className={cx('px-0.5', thinkingOpen ? 'mb-1.5' : blocks.length > 0 ? 'mb-2' : '')}>
                         <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} className="-ml-1.5" />
                     </div>
                     {thinkingBody}
                 </>
             )}
             {visibleBlocks.length > 0 ? (
-                <div className="space-y-3">
+                <div className="dm-blocks space-y-4">
                     {visibleBlocks.map((block, idx) => {
                         const isLastStreaming = (item.streaming || reveal !== undefined) && idx === visibleBlocks.length - 1;
                         const limit = through?.block === idx ? through : undefined;
@@ -463,6 +418,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
                                     beats={limit ? block.beats.slice(0, (limit.beat ?? 0) + 1) : block.beats}
                                     through={limit?.highlight}
                                     portraitUrl={portrait?.(block.speaker) ?? null}
+                                    side={side?.(block.speaker)}
                                     streaming={isLastStreaming}
                                     voiceKey={singleDialogue ? item.key : `${item.key}:b${idx}`}
                                     voiceText={singleDialogue ? text : dialogueVoiceText(block.speaker, block.beats)}
@@ -471,33 +427,28 @@ export const DmMessage = memo(function DmMessage({ item, portrait, turnActions, 
                                 />
                             );
                         }
-                        const prose = (
-                            <NarrationPortrait url={dmPortrait?.enabled === false ? null : portraitForCue(dmPortrait?.portraits ?? [], narrationDirection(block.text), DEFAULT_DM_PORTRAIT)}>
+                        return (
+                            <div key={idx} className="chat-narration py-1 px-0.5">
                                 <MarkdownText
                                     text={block.text}
                                     through={limit?.highlight}
                                     highlight={passage?.block === idx ? passage.highlight : undefined}
-                                    className={cx('px-1 text-[15px] leading-[1.68] text-ink/95', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
+                                    className={cx('text-[15px] leading-[1.68] text-ink/90', isLastStreaming && 'stream-caret', passage?.block === idx && 'speech-narration-active')}
                                 />
-                            </NarrationPortrait>
+                            </div>
                         );
-                        if (idx === firstNarrationIdx && !startsWithNarration) {
-                            return (
-                                <div key={idx}>
-                                    {renderDmHeader(false)}
-                                    {prose}
-                                </div>
-                            );
-                        }
-                        return <div key={idx}>{prose}</div>;
                     })}
                 </div>
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
             )}
-            {turnActions && !item.streaming && reveal === undefined && (
-                <div className="dm-turn-actions mt-1.5 px-1 flex items-center gap-1 opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100 transition-opacity">
-                    <TurnActionButtons actions={turnActions} />
+            {(hasTurnVoicePlay || showTurnActions) && (
+                <div className={cx(
+                    'dm-turn-actions mt-1.5 px-0.5 flex items-center gap-1 transition-opacity',
+                    voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100',
+                )}>
+                    {hasTurnVoicePlay && <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />}
+                    {showTurnActions && <TurnActionButtons actions={turnActions} />}
                 </div>
             )}
         </div>

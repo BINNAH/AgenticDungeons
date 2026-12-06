@@ -40,13 +40,11 @@
     .play-workspace.is-battle .transcript-footer { min-height: 8px; padding: 0 10px 6px; }
     .play-workspace.is-battle .play-story :is(.prose-dm, .chat-player-text, .chat-combat-outcome) { font-size: 12px; line-height: 1.45; }
     .play-workspace.is-battle .combat-replay-button { min-height: 28px; padding: 3px 8px; font-size: 11px; }
-    .play-workspace.is-battle .chat-player { gap: 7px; }
-    .play-workspace.is-battle .chat-player-text { padding: 6px 9px; border-radius: 10px; }
-    .play-workspace.is-battle .chat-portrait { width: 28px; height: 28px; font-size: 12px; }
+    .play-workspace.is-battle .chat-player { gap: 8px; padding-block: 2px; }
+    .play-workspace.is-battle .chat-portrait { width: 32px; height: 32px; font-size: 12px; }
     .play-workspace.is-battle .chat-portrait-frame { border-radius: 8px; }
-    .play-workspace.is-battle .chat-dialogue { gap: 7px; }
-    .play-workspace.is-battle .chat-dialogue-bubble { padding: 6px 9px; border-radius: 10px; }
-    .play-workspace.is-battle .chat-message-heading { font-size: 10px; }
+    .play-workspace.is-battle .chat-dialogue { gap: 8px; padding-block: 2px; }
+    .play-workspace.is-battle .chat-message-heading { font-size: 11px; }
     .play-workspace.is-battle .transcript-latest { bottom: 6px; padding: 4px 10px; font-size: 10px; }
 }
 @media (pointer: coarse), (max-width: 640px) {

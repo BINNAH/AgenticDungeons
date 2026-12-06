@@ -220,6 +220,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
                     <DmMessage
                         item={item}
                         portrait={cast.portrait}
+                        side={cast.side}
                         reveal={dmReveal?.key === item.key ? dmReveal.speech : undefined}
                         turnActions={canActOnCheckpoints && latestDmKey === item.key ? latestTurnActions : undefined}
                     />
@@ -252,7 +253,7 @@ export function Transcript({ onOpenEncounter, onOpenLiveBattle, battleControlsId
                 atBottomStateChange={bottom => { if (bottom) restick(); }}
                 atBottomThreshold={12}
                 increaseViewportBy={{ top: 800, bottom: 400 }}
-                itemContent={(_, item) => <div className="transcript-item max-w-3xl mx-auto px-3 sm:px-5 py-1.5">
+                itemContent={(_, item) => <div className="transcript-item max-w-3xl mx-auto px-3 sm:px-5 py-2.5">
                     {render(item)}
                 </div>}
                 components={{ Header, Footer }}

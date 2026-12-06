@@ -96,7 +96,7 @@ it('renders merged same-speaker beats in one card and highlights only the active
         },
     };
     const html = renderToStaticMarkup(createElement(DmMessage, { item: mergedItem }));
-    expect(html.match(/chat-dialogue-bubble/g)).toHaveLength(1);
+    expect(html.match(/chat-dialogue-body/g)).toHaveLength(1);
     expect(html).toContain('(flat, one-eyed stare)');
     expect(html).toContain('(taps her stick)');
     expect(html.match(/<mark class="spoken-text">Come closer\.<\/mark>/g)).toHaveLength(1);

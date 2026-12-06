@@ -1,21 +1,15 @@
 .transcript-item,
-.group\/dm > .dm-header,
 .group\/dm > .dm-thinking-body,
-.group\/dm > .space-y-3 > *,
-.chat-dialogue-bubble > div {
+.group\/dm > .dm-blocks > *,
+.chat-dialogue-body > div {
     transition: opacity 280ms ease;
 }
 
-.chat-dialogue-bubble .prose-dm,
+.chat-dialogue-body .prose-dm,
 .chat-player-text,
 .prose-dm,
 .chat-message-heading {
     transition: color 220ms ease;
-}
-
-.chat-dialogue-bubble,
-.chat-player-text {
-    transition: color 220ms ease, background-color 260ms ease, border-color 260ms ease, box-shadow 260ms ease;
 }
 
 .chat-portrait-frame,
@@ -26,52 +20,52 @@
 /* Global stage-light: softly step back silent messages and inactive DM blocks while someone is speaking. */
 /* Announcements keep their own five-second spotlight, independent of the speaker. */
 .play-story:has(.speech-active, .speech-narration-active) .transcript-item:not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
-.group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not([data-event-highlight]):not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
-.group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > :is(.dm-header, .dm-thinking-body) {
-    opacity: 0.6;
+.group\/dm:has(.speech-active, .speech-narration-active) > .dm-blocks > :not(.speech-active):not([data-event-highlight]):not(:has(.speech-active, .speech-narration-active, [data-event-highlight])),
+.group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > .dm-thinking-body {
+    opacity: 0.55;
 }
 
 .play-story:has(.speech-active, .speech-narration-active) .transcript-item:not(:has(.speech-active, .speech-narration-active)):is(:hover, :focus-within),
-.group\/dm:has(.speech-active, .speech-narration-active) > .space-y-3 > :not(.speech-active):not(:has(.speech-active, .speech-narration-active)):is(:hover, :focus-within),
-.group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > :is(.dm-header, .dm-thinking-body):is(:hover, :focus-within) {
+.group\/dm:has(.speech-active, .speech-narration-active) > .dm-blocks > :not(.speech-active):not(:has(.speech-active, .speech-narration-active)):is(:hover, :focus-within),
+.group\/dm:has(.speech-active):not(:has(.speech-narration-active)) > .dm-thinking-body:is(:hover, :focus-within) {
     opacity: 1;
 }
 
 /* Remove any in-flight dimming immediately when an announcement appears. */
 .play-story .transcript-item:has([data-event-highlight]),
-.group\/dm > .space-y-3 > :is([data-event-highlight], :has([data-event-highlight])) {
+.group\/dm > .dm-blocks > :is([data-event-highlight], :has([data-event-highlight])) {
     opacity: 1;
     transition: none;
 }
 
 /* Local spotlight: gently recede unspoken beats and sentences while the active line stays crisp. */
-.speech-active .chat-dialogue-bubble:has(.spoken-text) > div:not(:has(.spoken-text)) {
+.speech-active .chat-dialogue-body:has(.spoken-text) > div:not(:has(.spoken-text)) {
     opacity: 0.48;
 }
 
-.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm,
+.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm,
 .speech-active .chat-player-text:has(.spoken-text),
 .speech-narration-active:has(.spoken-text) {
     color: rgb(233 230 225 / 48%);
 }
 
-:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) strong {
+:is(.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) strong {
     color: rgb(255 255 255 / 52%);
 }
 
-:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) em {
-    color: rgb(230 214 194 / 48%);
+:is(.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) em {
+    color: rgb(216 199 178 / 48%);
 }
 
-:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) a {
+:is(.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) a {
     color: color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 
-:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) code {
+:is(.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) code {
     color: rgb(233 230 225 / 48%);
 }
 
-:is(.speech-active .chat-dialogue-bubble > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) :is(h1, h2, h3) {
+:is(.speech-active .chat-dialogue-body > div:has(.spoken-text) .prose-dm, .speech-narration-active:has(.spoken-text)) :is(h1, h2, h3) {
     color: color-mix(in srgb, var(--color-gold) 50%, transparent);
 }
 
@@ -95,9 +89,16 @@
     }
 }
 
-.speech-active .chat-message-heading,
-.group\/dm:has(.speech-narration-active) .dm-header .chat-message-heading {
+.speech-active .chat-message-heading {
     color: #f0c489;
+}
+
+.speech-active.is-ally .chat-message-heading {
+    color: #a7d9b9;
+}
+
+.speech-active.chat-player .chat-message-heading {
+    color: #a5dcff;
 }
 
 .speech-active :is(.chat-portrait-frame, .chat-portrait:not(img)) {
@@ -107,25 +108,21 @@
     animation: speaking-glow 2.6s ease-in-out infinite alternate;
 }
 
+.speech-active.is-ally :is(.chat-portrait-frame, .chat-portrait:not(img)) {
+    outline-color: rgb(143 196 163 / 85%);
+    box-shadow: 0 0 18px rgb(143 196 163 / 30%);
+    animation: none;
+}
+
+.speech-active.chat-player :is(.chat-portrait-frame, .chat-portrait:not(img)) {
+    outline-color: rgb(125 211 252 / 82%);
+    box-shadow: 0 0 18px rgb(125 211 252 / 28%);
+    animation: none;
+}
+
 @keyframes speaking-glow {
     from { box-shadow: 0 0 12px rgb(217 173 124 / 18%); }
     to { box-shadow: 0 0 24px rgb(217 173 124 / 36%); }
-}
-
-.speech-active .chat-dialogue-bubble {
-    background-color: rgb(217 173 124 / 12%);
-    border-color: rgb(217 173 124 / 58%);
-    box-shadow: 0 4px 24px rgb(0 0 0 / 28%), 0 0 22px rgb(217 173 124 / 12%);
-}
-
-.speech-active .chat-player-text {
-    background-image: linear-gradient(135deg, rgb(217 173 124 / 11%), rgb(217 173 124 / 4%));
-    border-color: rgb(217 173 124 / 55%);
-    box-shadow: 0 4px 24px rgb(0 0 0 / 28%), 0 0 22px rgb(217 173 124 / 12%);
-}
-
-.speech-narration-active {
-    box-shadow: -2.5px 0 0 rgb(217 173 124 / 75%);
 }
 
 .voice-playing > svg {
@@ -139,12 +136,10 @@
 
 @media (prefers-reduced-motion: reduce) {
     .transcript-item,
-    .group\/dm > .dm-header,
     .group\/dm > .dm-thinking-body,
-    .group\/dm > .space-y-3 > *,
-    .chat-dialogue-bubble > div,
-    .chat-dialogue-bubble .prose-dm,
-    .chat-dialogue-bubble,
+    .group\/dm > .dm-blocks > *,
+    .chat-dialogue-body > div,
+    .chat-dialogue-body .prose-dm,
     .chat-player-text,
     .prose-dm,
     .chat-message-heading,

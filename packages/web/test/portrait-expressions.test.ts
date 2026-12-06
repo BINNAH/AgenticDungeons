@@ -52,17 +52,15 @@ it('shows campaign portrait controls even without an image provider', () => {
     expect(html).toContain('Settings → Providers');
 });
 
-it('uses narrator and NPC cues on replay and respects the DM visibility setting', async () => {
+it('uses NPC expression cues on dialogue while rendering narration without a DM portrait', async () => {
     usePlay.setState({ campaignPortraits: [dm, npc] });
     const item = { kind: 'dm' as const, key: 'dm1', text: '*(warm)* Welcome back.\n\n**Maren** *(panicked, shouting)*: "Run!"', thinking: '', streaming: false, timestamp: 1 };
     await act(async () => root.render(createElement(DmMessage, { item })));
     const html = container.innerHTML;
-    expect(html).toContain('/dm-happy.png');
+    expect(html).not.toContain('/dm-happy.png');
+    expect(html).not.toContain('/dm.png');
+    expect(html).toContain('Welcome back.');
     expect(html).toContain('/maren-scared.png');
-    await act(async () => { usePlay.setState({ campaignPortraits: [{ ...dm, enabled: false }, npc] }); });
-    const hidden = container.innerHTML;
-    expect(hidden).not.toContain('/dm-happy.png');
-    expect(hidden).toContain('/maren-scared.png');
 });
 
 it('follows the currently spoken beat without choosing an emotion from the dialogue text', async () => {

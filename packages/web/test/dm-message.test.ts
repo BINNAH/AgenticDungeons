@@ -40,7 +40,7 @@ afterEach(() => {
     state.ttsEnabled = true;
 });
 
-describe('DmMessage header, inline hover actions, and DM thinking setting', () => {
+describe('DmMessage visual-novel prose, inline hover actions, and DM thinking setting', () => {
     const dialogueFirstItem: Extract<Item, { kind: 'dm' }> = {
         kind: 'dm',
         key: 'dm-dialogue-first',
@@ -54,7 +54,7 @@ describe('DmMessage header, inline hover actions, and DM thinking setting', () =
         timestamp: 4,
     };
 
-    it('avoids a double header when a turn starts with NPC dialogue and places DM actions next to the DM label above trailing narration', () => {
+    it('renders DM narration as clean prose without a Dungeon Master label, portrait, or inline DM voice settings gear', () => {
         const html = renderToStaticMarkup(
             createElement(DmMessage, {
                 item: dialogueFirstItem,
@@ -64,26 +64,22 @@ describe('DmMessage header, inline hover actions, and DM thinking setting', () =
         expect(html).not.toContain('Thought');
         expect(html).not.toContain('dm-thinking-body');
         expect(html).toContain('Elder Maren');
-        expect(html).toContain('>Dungeon Master<');
+        expect(html).not.toContain('>Dungeon Master<');
+        expect(html).not.toContain('aria-label="Edit Dungeon Master voice"');
         expect(html).toContain('aria-label="Read aloud"');
-        expect(html).toContain('aria-label="Edit Dungeon Master voice"');
         expect(html).toContain('sm:group-hover/dm:opacity-100');
         expect(html).toContain('sm:group-hover/dialogue:opacity-100');
-        // Elder Maren opens the turn; Dungeon Master sits above the trailing narration, not stacked on top of Elder Maren.
+        // Elder Maren dialogue renders before trailing narration, with turn playback action tucked below on hover.
         const marenIdx = html.indexOf('Elder Maren');
         const dairyCowIdx = html.indexOf('best dairy cow');
-        const dmHeaderIdx = html.indexOf('>Dungeon Master<');
-        const dmPlayIdx = html.indexOf('aria-label="Read aloud"');
-        const dmVoiceIdx = html.indexOf('aria-label="Edit Dungeon Master voice"');
         const trailingIdx = html.indexOf('You four look like you can handle it');
+        const dmPlayIdx = html.indexOf('aria-label="Read aloud"');
         expect(marenIdx).toBeLessThan(dairyCowIdx);
-        expect(dairyCowIdx).toBeLessThan(dmHeaderIdx);
-        expect(dmHeaderIdx).toBeLessThan(dmPlayIdx);
-        expect(dmPlayIdx).toBeLessThan(dmVoiceIdx);
-        expect(dmVoiceIdx).toBeLessThan(trailingIdx);
+        expect(dairyCowIdx).toBeLessThan(trailingIdx);
+        expect(trailingIdx).toBeLessThan(dmPlayIdx);
     });
 
-    it('keeps Dungeon Master and its hover actions beside the name on narration-first turns', () => {
+    it('renders narration-first turns as bare prose with hover playback actions underneath', () => {
         const item: Extract<Item, { kind: 'dm' }> = {
             kind: 'dm',
             key: 'dm-narration-first',
@@ -93,11 +89,11 @@ describe('DmMessage header, inline hover actions, and DM thinking setting', () =
             timestamp: 5,
         };
         const html = renderToStaticMarkup(createElement(DmMessage, { item }));
-        expect(html).toContain('>Dungeon Master<');
-        expect(html).toContain('chat-header-actions');
+        expect(html).not.toContain('>Dungeon Master<');
+        expect(html).not.toContain('chat-portrait-frame');
+        expect(html).toContain('dm-turn-actions');
         expect(html).toContain('sm:group-hover/dm:opacity-100');
-        expect(html.indexOf('>Dungeon Master<')).toBeLessThan(html.indexOf('aria-label="Read aloud"'));
-        expect(html.indexOf('aria-label="Read aloud"')).toBeLessThan(html.indexOf('Rain drums on the tavern roof.'));
+        expect(html.indexOf('Rain drums on the tavern roof.')).toBeLessThan(html.indexOf('aria-label="Read aloud"'));
     });
 
     it('renders the Thought toggle in collapsed mode and opens the thinking block in expanded mode', () => {
