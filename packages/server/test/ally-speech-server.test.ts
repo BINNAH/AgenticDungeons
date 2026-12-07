@@ -388,6 +388,10 @@ describe('AI ally chattiness and direct replies', () => {
                 gold: 10,
             },
         });
+        game.db.updateCharacter(heroId, {
+            appearance: 'A three-foot frog knight in gleaming tin armor.',
+            appearance_expanded: '8k studio render frog portrait prompt',
+        });
         game.db.setHpCurrent(heroId, 5);
         const state = game.db.loadGameState(campaignId);
         state.quests = [{
@@ -422,6 +426,8 @@ describe('AI ally chattiness and direct replies', () => {
         expect(captured!.activeQuests).toEqual(['Clear the Goblin Cave (Find the cave)']);
         expect(captured!.lootHere).toContain('Dented Dagger (by the well)');
         expect(captured!.sessionSummary).toBe('The party met at the town square.');
-        expect(captured!.partyMembers?.some(m => m.includes('Aria') && m.includes('5/'))).toBe(true);
+        expect(captured!.partyMembers?.some(m => m.includes('Aria') && m.includes('5/') && m.includes('three-foot frog knight'))).toBe(true);
+        expect(captured!.partyMembers?.some(m => m.includes('8k studio render'))).toBe(false);
+        expect(captured!.partyMembers?.find(m => m.startsWith('Mira '))).not.toContain('Bright red hair');
     });
 });
