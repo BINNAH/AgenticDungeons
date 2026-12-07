@@ -121,6 +121,8 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
             }];
         case 'player_speech':
             return items.map(item => item.kind === 'player' && item.key === msg.speech.id ? { ...item, speech: msg.speech } : item);
+        case 'player_portrait':
+            return items.map(item => item.kind === 'player' && item.key === msg.messageId ? { ...item, portraitUrl: msg.portraitUrl } : item);
         case 'text_delta':
             return appendToSegment(items, 'text', msg.delta);
         case 'thinking_delta':

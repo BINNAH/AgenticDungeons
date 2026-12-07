@@ -621,6 +621,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     : state.allyReveal });
                 return;
             }
+            case 'player_portrait':
             case 'text_delta':
             case 'thinking_delta':
                 set({ items: applyLive(state.items, msg) });

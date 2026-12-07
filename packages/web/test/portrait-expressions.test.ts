@@ -9,6 +9,7 @@ import type { CampaignPortrait } from '../src/lib/types';
 import { DmMessage } from '../src/play/items';
 import { splitDialogueBlocks } from '../src/play/dialogue';
 import { narrationDirection, portraitForCue, speakerPortrait } from '../src/play/portrait-expressions';
+import { applyLive } from '../src/play/transcript';
 import { usePlay, useNarration } from '../src/store/play';
 import { useApp } from '../src/store/app';
 import { api } from '../src/lib/api';
@@ -37,6 +38,12 @@ it('separates visible emotion from delivery and falls back to available portrait
     expect(expressionForDirection('shouting', available)).toBeNull();
     expect(expressionForDirection('not angry, quietly', available)).toBeNull();
     expect(expressionForDirection('neutral', available)).toBeNull();
+    expect(expressionForDirection('flat, one eye boring into you', available)).toBe('skeptical');
+    expect(expressionForDirection('dry, unimpressed', available)).toBe('skeptical');
+    expect(expressionForDirection('seething', available)).toBe('angry');
+    expect(expressionForDirection('growling', available)).toBe('angry');
+    expect(expressionForDirection('bellowing', available)).toBe('angry');
+    expect(expressionForDirection('hard as flint', available)).toBe('determined');
     expect(portraitForCue(dm.portraits, 'afraid')).toBe('/dm.png');
     expect(portraitForCue(dm.portraits, 'warm smile')).toBe('/dm-happy.png');
     expect(speakerPortrait('Maren', [dm, npc])?.subject).toBe(npc.subject);
@@ -98,4 +105,16 @@ it('clears stale progress when reconnecting after a missed completion event', as
     await act(async () => root.render(createElement(CampaignPortraitSettings, { campaignId: 'c', initial: [{ ...dm, generating: true }] })));
     expect(useApp.getState().portraits[dm.progressId]).toBeUndefined();
     expect(container.querySelector('progress')).toBeNull();
+});
+
+it('applies live player_portrait updates to the matching player transcript item', () => {
+    const start = applyLive([], {
+        type: 'player_message', messageId: 'm1', playerId: 'p1', speaker: 'Poop Man',
+        text: 'I tell a super funny joke', portraitUrl: '/portraits/main.png', timestamp: 1,
+    });
+    const updated = applyLive(start, {
+        type: 'player_portrait', messageId: 'm1', portraitUrl: '/portraits/laughing.png',
+    });
+    expect(updated).toHaveLength(1);
+    expect(updated[0].kind === 'player' && updated[0].portraitUrl).toBe('/portraits/laughing.png');
 });

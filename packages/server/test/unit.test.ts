@@ -8,7 +8,7 @@ import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { GameDB, startCampaignFromTemplate, type CampaignCharacter, type Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
-import { expandAppearance, MAIN_VARIANT, matchExpression, pickStyle, portraitPrompt } from '../src/images/portraits';
+import { classifyPlayerExpression, expandAppearance, MAIN_VARIANT, matchExpression, pickStyle, portraitPrompt } from '../src/images/portraits';
 import { PortraitService } from '../src/images/service';
 import { bindingFromSettings, completeWith, resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
@@ -693,6 +693,28 @@ describe('matchExpression', () => {
         expect(matchExpression('I tell the guard about the angry dragon.', all)).toBeNull();
         expect(matchExpression('I am not scared.', all)).toBeNull();
         expect(matchExpression('*smiles* Thank you.', all)).toBe('happy');
+    });
+});
+
+describe('classifyPlayerExpression', () => {
+    const all = new Set(['main', 'laughing', 'happy', 'angry', 'skeptical', 'hurt']);
+
+    it('returns the classified expression from a tiny non-reasoning LLM call', async () => {
+        const llm = scriptedLlm(() => ({ text: 'Laughing.' }));
+        const key = await classifyPlayerExpression(llm.binding, 'I tell WizardGuy a super funny joke', all);
+        expect(key).toBe('laughing');
+        expect(llm.calls).toHaveLength(1);
+    });
+
+    it('returns null for neutral, unknown labels, or characters with no emotion variants', async () => {
+        const neutralLlm = scriptedLlm(() => ({ text: 'neutral' }));
+        expect(await classifyPlayerExpression(neutralLlm.binding, 'I walk north.', all)).toBeNull();
+        expect(await classifyPlayerExpression(neutralLlm.binding, 'I tell a joke!', new Set(['main', 'hurt']))).toBeNull();
+        // Skips the LLM completely when there are no emotion variants.
+        expect(neutralLlm.calls).toHaveLength(1);
+
+        const unknownLlm = scriptedLlm(() => ({ text: 'smug' }));
+        expect(await classifyPlayerExpression(unknownLlm.binding, 'Haha.', all)).toBeNull();
     });
 });
 

@@ -25,7 +25,8 @@ import {
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { createCompactor } from './compaction';
-import { matchExpression } from './images/portraits';
+import { classifyPlayerExpression, matchExpression } from './images/portraits';
+import { expressionForDirection } from './portrait-expressions';
 import type { CombatPictures, CombatSnapshot } from './images/combat';
 import type { ArenaBackgrounds } from './images/arenas';
 import {
@@ -37,7 +38,7 @@ import { assistantText, assistantThinking, type LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { CampaignLiveStatus, PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
-import type { CharacterSnapshot, SessionStore, TurnCheckpoint } from './store';
+import type { CharacterSnapshot, PortraitVariant, SessionStore, TurnCheckpoint } from './store';
 import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } from './tts';
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
@@ -901,17 +902,71 @@ export class Table {
             : { speaker: this.seats.get(playerId)?.name ?? 'Player', characterIds: [] };
     }
 
-    /** The portrait to show with a player's message: the matching expression, else the main portrait. */
-    private portraitFor(characterId: string | undefined, text: string): string | null {
-        if (!characterId) return null;
+    /** Resolve a character's portrait plus metadata for optional async expression classification. */
+    private resolvePortrait(
+        characterId: string | undefined,
+        text: string,
+        hint?: { expression?: string; tone?: string },
+    ): {
+        url: string | null;
+        matchedKey: string | null;
+        forcedByHp: boolean;
+        hasEmotionVariants: boolean;
+        variants: PortraitVariant[];
+    } {
+        if (!characterId) return { url: null, matchedKey: null, forcedByHp: false, hasEmotionVariants: false, variants: [] };
         const character = this.deps.db.getCharacter(characterId);
-        if (!character) return null;
+        if (!character) return { url: null, matchedKey: null, forcedByHp: false, hasEmotionVariants: false, variants: [] };
         const variants = this.deps.store.listPortraits(characterId);
+        const available = new Set(variants.map(v => v.variant_key));
         const hp = { current: character.hp_current ?? character.hp_max ?? 0, max: character.hp_max ?? 0 };
-        const key = matchExpression(text, new Set(variants.map(v => v.variant_key)), hp);
+        const forcedByHp = available.has('hurt') && hp.max > 0 && hp.current / hp.max < 0.5;
+        let key: string | null = null;
+        if (forcedByHp) {
+            key = 'hurt';
+        } else if (hint?.expression && hint.expression !== 'neutral' && available.has(hint.expression)) {
+            key = hint.expression;
+        } else if (hint?.tone) {
+            key = expressionForDirection(hint.tone, available) ?? matchExpression(text, available, hp);
+        } else {
+            key = matchExpression(text, available, hp);
+        }
         const variant = variants.find(v => v.variant_key === key) ?? variants.find(v => v.variant_key === 'main');
-        if (variant) return this.deps.portraitUrl(variant.file_path, variant.created_at);
-        return character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
+        const url = variant
+            ? this.deps.portraitUrl(variant.file_path, variant.created_at)
+            : character.portrait ? this.deps.portraitUrl(character.portrait, character.updated_at) : null;
+        const hasEmotionVariants = variants.some(v => v.variant_key !== 'main' && v.variant_key !== 'hurt');
+        return { url, matchedKey: key, forcedByHp, hasEmotionVariants, variants };
+    }
+
+    /** The portrait to show with a player's or ally's message: the matching expression, else the main portrait. */
+    private portraitFor(characterId: string | undefined, text: string, hint?: { expression?: string; tone?: string }): string | null {
+        return this.resolvePortrait(characterId, text, hint).url;
+    }
+
+    /** Classify a player message in parallel with the DM turn and push a live portrait update if an emotion fits. */
+    private async classifyPlayerPortrait(
+        llm: LlmBinding,
+        messageId: string,
+        text: string,
+        variants: PortraitVariant[],
+        hasSavedSpeech: boolean,
+    ): Promise<void> {
+        const key = await classifyPlayerExpression(llm, text, new Set(variants.map(v => v.variant_key)));
+        if (!key) return;
+        const variant = variants.find(v => v.variant_key === key);
+        if (!variant) return;
+        const portraitUrl = this.deps.portraitUrl(variant.file_path, variant.created_at);
+        try {
+            if (hasSavedSpeech) {
+                const saved = this.deps.store.getPlayerSpeech(messageId);
+                if (!saved || saved.portraitUrl === portraitUrl) return;
+                this.deps.store.savePlayerSpeech({ ...saved, portraitUrl });
+            }
+            this.broadcast({ type: 'player_portrait', messageId, portraitUrl });
+        } catch {
+            // Table/DB may have closed while the background classifier was in flight.
+        }
     }
 
     /** Player-visible table context for AI allies (never DM secrets or dm_notes). */
@@ -1082,13 +1137,14 @@ export class Table {
 
         const allyMessageId = randomUUID();
         const allyTimestamp = Date.now();
+        const allyPortraitUrl = this.portraitFor(ally.id, reply.text, { expression: reply.expression, tone: reply.tone });
         this.broadcast({
             type: 'player_message',
             messageId: allyMessageId,
             playerId: `ally:${ally.id}`,
             speaker: ally.name,
             text: reply.text,
-            portraitUrl: this.portraitFor(ally.id, reply.text),
+            portraitUrl: allyPortraitUrl,
             timestamp: allyTimestamp,
         });
         const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
@@ -1097,7 +1153,7 @@ export class Table {
             sessionId: this.sessionId,
             messageIndex: agent.state.messages.length,
             text: reply.text,
-            portraitUrl: this.portraitFor(ally.id, reply.text),
+            portraitUrl: allyPortraitUrl,
         });
 
         if (reply.mode === 'reply_to_party') {
@@ -1268,6 +1324,7 @@ export class Table {
         const messageIndex = (this.agent?.state.messages ?? store.getSession(this.sessionId)?.messages ?? []).length;
         this.narrationTurnId = messageId;
 
+        const initialPortrait = this.resolvePortrait(characterIds[0], text);
         this.broadcast({
             type: 'player_message',
             messageId,
@@ -1275,7 +1332,7 @@ export class Table {
             playerId,
             speaker,
             text,
-            portraitUrl: this.portraitFor(characterIds[0], text),
+            portraitUrl: initialPortrait.url,
             timestamp,
         });
 
@@ -1314,8 +1371,11 @@ export class Table {
                 ? { id: messageId, characterId: characterIds[0] }
                 : null;
             if (speech) {
-                store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text, portraitUrl: this.portraitFor(characterIds[0], text) });
+                store.savePlayerSpeech({ ...speech, sessionId: this.sessionId, messageIndex: agent.state.messages.length, text, portraitUrl: initialPortrait.url });
                 this.broadcast({ type: 'player_speech', speech });
+            }
+            if (characterIds[0] && initialPortrait.hasEmotionVariants && !initialPortrait.forcedByHp && !initialPortrait.matchedKey) {
+                void this.classifyPlayerPortrait(llm, messageId, text, initialPortrait.variants, Boolean(speech));
             }
 
             let promptSpeaker = speaker;
@@ -1334,13 +1394,14 @@ export class Table {
                 ];
                 const allyMessageId = randomUUID();
                 const allyTimestamp = Date.now();
+                const allyPortraitUrl = this.portraitFor(ally.id, reply.text, { expression: reply.expression, tone: reply.tone });
                 this.broadcast({
                     type: 'player_message',
                     messageId: allyMessageId,
                     playerId: `ally:${ally.id}`,
                     speaker: ally.name,
                     text: reply.text,
-                    portraitUrl: this.portraitFor(ally.id, reply.text),
+                    portraitUrl: allyPortraitUrl,
                     timestamp: allyTimestamp,
                 });
                 const allySpeech: PlayerSpeech = { id: allyMessageId, characterId: ally.id };
@@ -1349,7 +1410,7 @@ export class Table {
                     sessionId: this.sessionId,
                     messageIndex: agent.state.messages.length,
                     text: reply.text,
-                    portraitUrl: this.portraitFor(ally.id, reply.text),
+                    portraitUrl: allyPortraitUrl,
                 });
 
                 if (reply.mode === 'reply_to_party') {

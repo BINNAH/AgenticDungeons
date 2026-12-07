@@ -12,18 +12,18 @@ export const MAIN_VARIANT: PortraitVariantDef = {
 
 /** Eleven emotions plus neutral; wounded remains a separate, backwards-compatible condition. */
 export const EXPRESSION_VARIANTS: PortraitVariantDef[] = [
-    { key: 'laughing', label: 'Laughing', mood: 'laughing openly, joyful eyes, broad natural smile', keywords: /\b(laugh\w*|chuckl\w*|giggl\w*|amused|amusement)\b/i },
-    { key: 'excited', label: 'Excited', mood: 'bright eager eyes, delighted excited smile', keywords: /\b(excit\w*|eager\w*|enthusias\w*|elated|cheer\w*|celebrat\w*)\b/i },
-    { key: 'happy', label: 'Happy', mood: 'warm gentle smile, relaxed eyes', keywords: /\b(smil\w*|grin\w*|happy|joy\w*|warm|friendly|grateful|relieved|hug\w*|toast\w*|thank\w*)\b/i },
-    { key: 'sad', label: 'Sad', mood: 'sorrowful eyes, lowered mouth, subdued sadness', keywords: /\b(sad\w*|sorrow\w*|mourn\w*|grie\w*|cry\w*|cries|tearful|dejected|disappointed)\b/i },
-    { key: 'angry', label: 'Angry', mood: 'angry furrowed brow, tense jaw, narrowed eyes', keywords: /\b(angry|anger|furious|fury|rage|irate|annoyed|impatient|threaten\w*|intimidat\w*)\b/i },
-    { key: 'scared', label: 'Scared', mood: 'frightened wide eyes, tense worried expression', keywords: /\b(scar\w*|afraid|fear\w*|fright\w*|terrif\w*|panic\w*|nervous|anxious|worried|concerned)\b/i },
-    { key: 'surprised', label: 'Surprised', mood: 'raised eyebrows, widened eyes, mouth slightly open in surprise', keywords: /\b(surpris\w*|astonish\w*|shock\w*|startl\w*|awe|awestruck|wonder)\b/i },
-    { key: 'confused', label: 'Confused', mood: 'puzzled brow, uncertain questioning expression', keywords: /\b(confus\w*|puzzl\w*|bewilder\w*|perplex\w*|uncertain)\b/i },
-    { key: 'thoughtful', label: 'Thoughtful', mood: 'thoughtful contemplative eyes, subtly furrowed brow', keywords: /\b(thoughtful|pensive|ponder\w*|contemplat\w*|reflective|hushed|ominous|mysterious)\b/i },
-    { key: 'skeptical', label: 'Skeptical', mood: 'one eyebrow raised, doubtful skeptical expression', keywords: /\b(s[ck]epti\w*|dubious|doubtful|suspicious|incredulous|wry|sarcastic)\b/i },
-    { key: 'determined', label: 'Determined', mood: 'steady focused eyes, resolute confident expression', keywords: /\b(determin\w*|resolute|confident|defiant|stern|firm|focused|urgent)\b/i },
-    { key: 'hurt', label: 'Wounded', mood: 'grimacing in pain, exhausted expression, no new scars or changes to clothing', keywords: /\b(pained|winc\w*|grimac\w*|hurt|wounded)\b/i },
+    { key: 'laughing', label: 'Laughing', mood: 'laughing openly, joyful eyes, broad natural smile', keywords: /\b(laugh\w*|chuckl\w*|giggl\w*|amused|amusement|cackl\w*|snicker\w*|chortl\w*|mirth\w*|jovial|cracking up)\b/i },
+    { key: 'excited', label: 'Excited', mood: 'bright eager eyes, delighted excited smile', keywords: /\b(excit\w*|eager\w*|enthusias\w*|elated|cheer\w*|celebrat\w*|thrill\w*|gleeful\w*|exuberan\w*|triumph\w*|beaming|ecstatic)\b/i },
+    { key: 'happy', label: 'Happy', mood: 'warm gentle smile, relaxed eyes', keywords: /\b(smil\w*|grin\w*|happy|joy\w*|warm\w*|friendly|grateful|relieved|hug\w*|toast\w*|thank\w*|pleased|fond\w*|kind\w*|gentle|genial|affection\w*|delight\w*|bright\w*|hearty)\b/i },
+    { key: 'sad', label: 'Sad', mood: 'sorrowful eyes, lowered mouth, subdued sadness', keywords: /\b(sad\w*|sorrow\w*|mourn\w*|grie\w*|cry\w*|cries|tearful|dejected|disappointed|somber|melanchol\w*|regret\w*|remorse\w*|wistful\w*|solemn\w*|forlorn|heartbroken|weary|wearily|defeated|resigned|bleak|heavy[- ]hearted|glum\w*)\b/i },
+    { key: 'angry', label: 'Angry', mood: 'angry furrowed brow, tense jaw, narrowed eyes', keywords: /\b(angry|anger|furious|fury|rage|raging|irate|annoyed|impatient|threaten\w*|intimidat\w*|seeth\w*|growl\w*|snarl\w*|glar\w*|glower\w*|scowl\w*|hostil\w*|livid|incensed|indignan\w*|enraged|fuming|bellow\w*|bark(?:ing|ed)|venom\w*|wrath\w*|harsh\w*|snapp\w*|bitter\w*|irritat\w*|cross(?:ly)?|icy|icily|cold(?:ly)?)\b/i },
+    { key: 'scared', label: 'Scared', mood: 'frightened wide eyes, tense worried expression', keywords: /\b(scar\w*|afraid|fear\w*|fright\w*|terrif\w*|panic\w*|nervous|anxious|worried|concerned|uneasy|alarm\w*|dread\w*|trembl\w*|shaken|frantic\w*|timid\w*|cower\w*|tense|apprehensiv\w*|spooked|rattled|jumpy)\b/i },
+    { key: 'surprised', label: 'Surprised', mood: 'raised eyebrows, widened eyes, mouth slightly open in surprise', keywords: /\b(surpris\w*|astonish\w*|shock\w*|startl\w*|awe|awestruck|wonder|stunn\w*|amaze\w*|gasp\w*|flabbergast\w*|wide[- ]eyed|taken aback|dumbfound\w*|aghast|disbelief)\b/i },
+    { key: 'confused', label: 'Confused', mood: 'puzzled brow, uncertain questioning expression', keywords: /\b(confus\w*|puzzl\w*|bewilder\w*|perplex\w*|uncertain|baffl\w*|bemus\w*|stumped|mystif\w*|unsure|hesitan\w*|frowning|squinting)\b/i },
+    { key: 'thoughtful', label: 'Thoughtful', mood: 'thoughtful contemplative eyes, subtly furrowed brow', keywords: /\b(thoughtful|pensive|ponder\w*|contemplat\w*|reflective|hushed|ominous|mysterious|musing|brooding|cryptic|measured|studying|calculating|considering|faraway)\b/i },
+    { key: 'skeptical', label: 'Skeptical', mood: 'one eyebrow raised, doubtful skeptical expression', keywords: /\b(s[ck]epti\w*|dubious|doubtful|suspicious|incredulous|wry\w*|sarcastic|unimpressed|unamused|dry|drily|dryly|flat|flatly|unconvinced|cynic\w*|disapprov\w*|judg\w*|raised brow|raising a brow|eyebrow raised|scoff\w*|dismissiv\w*|pointed\w*|boring into|side[- ]eye)\b/i },
+    { key: 'determined', label: 'Determined', mood: 'steady focused eyes, resolute confident expression', keywords: /\b(determin\w*|resolute|confident|defiant|stern|firm\w*|focused|urgent|serious\w*|grim\w*|steely|fierce\w*|bold\w*|steady|steadfast|unyielding|hard as|resolved|commanding|authoritative|grave\w*|earnest\w*|gruff\w*)\b/i },
+    { key: 'hurt', label: 'Wounded', mood: 'grimacing in pain, exhausted expression, no new scars or changes to clothing', keywords: /\b(pained|winc\w*|grimac\w*|hurt|wounded|groan\w*|agony|exhausted|strained|bleeding|weakly)\b/i },
 ];
 
 /** Only classify the public acting cue, never the subject matter or an NPC's private motives. */

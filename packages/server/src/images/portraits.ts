@@ -7,7 +7,7 @@
 import type { Character } from '@agentic-dungeons/engine';
 import { randomInt } from 'node:crypto';
 import { assistantText, completeWith, type LlmBinding } from '../llm';
-import { expressionForDirection, type PortraitVariantDef } from '../portrait-expressions';
+import { EXPRESSION_VARIANTS, expressionForDirection, type PortraitVariantDef } from '../portrait-expressions';
 export { EXPRESSION_VARIANTS, MAIN_VARIANT, type PortraitVariantDef } from '../portrait-expressions';
 
 // ── Appearance expansion ─────────────────────────────────────────────
@@ -165,4 +165,55 @@ export function matchExpression(
     if (available.has('angry') && /\b(?:I|we)\s+(?:attack|charge|strike|smash|slash|stab)\b/i.test(text)) return 'angry';
     if (available.has('scared') && /\b(?:I|we)\s+(?:flee|retreat|panic)\b/i.test(text)) return 'scared';
     return null;
+}
+
+const CLASSIFY_EXPRESSION_PROMPT = `Pick the single best facial expression for a tabletop RPG character based on what their player just wrote.
+Reply with ONLY ONE word from the allowed list — no punctuation, no explanation.
+Choose "neutral" only for plain, matter-of-fact actions with no clear emotion or attitude. Prefer an expressive emotion whenever the line conveys humor, mischief, excitement, warmth, anger, aggression, fear, surprise, confusion, curiosity, skepticism, sadness, or grit.`;
+
+/**
+ * Tiny non-blocking LLM classifier for player messages that didn't hit an explicit
+ * emote or HP threshold. Returns an available expression key, or null for neutral / error.
+ */
+export async function classifyPlayerExpression(
+    llm: LlmBinding,
+    text: string,
+    available: ReadonlySet<string>,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<string | null> {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+    const allowed = [
+        'neutral',
+        ...EXPRESSION_VARIANTS.map(v => v.key).filter(k => k !== 'hurt' && available.has(k)),
+    ];
+    if (allowed.length <= 1) return null;
+
+    const timeout = AbortSignal.timeout(opts.timeoutMs ?? 4000);
+    const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
+    const model = { ...llm.getModel(), reasoning: false };
+    try {
+        const result = await completeWith(
+            llm,
+            model,
+            {
+                systemPrompt: CLASSIFY_EXPRESSION_PROMPT,
+                messages: [{
+                    role: 'user',
+                    content: `Allowed: ${allowed.join(', ')}\nMessage: ${trimmed.slice(0, 400)}`,
+                    timestamp: Date.now(),
+                }],
+            },
+            { maxTokens: 16, signal },
+        );
+        if (result.stopReason === 'error' || result.stopReason === 'aborted') return null;
+        const raw = assistantText(result.content).toLowerCase();
+        const allowedSet = new Set(allowed);
+        for (const word of raw.match(/[a-z]+/g) ?? []) {
+            if (allowedSet.has(word)) return word === 'neutral' ? null : word;
+        }
+        return null;
+    } catch {
+        return null;
+    }
 }

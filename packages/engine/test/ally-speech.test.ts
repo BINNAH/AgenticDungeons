@@ -50,9 +50,9 @@ describe('AI ally speech parsing and targeting', () => {
     });
 
     it('parses ally chat tool calls (reply_to_party, reply_and_act, stay_quiet)', () => {
-        expect(parseAllyChatReply('reply_to_party', { text: '"Looks sketchy to me!"', tone: 'skeptical' }))
-            .toEqual({ mode: 'reply_to_party', text: 'Looks sketchy to me!', tone: 'skeptical' });
-        expect(parseAllyChatReply('reply_and_act', { text: 'DM, can I roll Insight on him?' }))
+        expect(parseAllyChatReply('reply_to_party', { text: '"Looks sketchy to me!"', tone: 'skeptical', expression: 'Skeptical' }))
+            .toEqual({ mode: 'reply_to_party', text: 'Looks sketchy to me!', tone: 'skeptical', expression: 'skeptical' });
+        expect(parseAllyChatReply('reply_and_act', { text: 'DM, can I roll Insight on him?', expression: 'not-a-real-mood' }))
             .toEqual({ mode: 'reply_and_act', text: 'DM, can I roll Insight on him?' });
         expect(parseAllyChatReply('stay_quiet', {})).toBeNull();
     });

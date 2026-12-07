@@ -226,6 +226,7 @@ export type ServerMessage =
         portraitUrl: string | null;
         timestamp: number;
     }
+    | { type: 'player_portrait'; messageId: string; portraitUrl: string }
     | {
         type: 'player_speech';
         speech: PlayerSpeech;

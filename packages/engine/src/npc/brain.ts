@@ -129,11 +129,30 @@ export interface AllyProactiveInput extends AllyContextInput {
     recentHighlights?: string[];
 }
 
+export const ALLY_EXPRESSIONS = [
+    'neutral',
+    'laughing',
+    'excited',
+    'happy',
+    'sad',
+    'angry',
+    'scared',
+    'surprised',
+    'confused',
+    'thoughtful',
+    'skeptical',
+    'determined',
+] as const;
+
+export type AllyExpression = (typeof ALLY_EXPRESSIONS)[number];
+
 export interface AllyChatReply {
     /** `reply_to_party`: casual table-talk only (no DM turn needed). `reply_and_act`: also hand off to the DM. */
     mode: 'reply_to_party' | 'reply_and_act';
     text: string;
     tone?: string;
+    /** Optional facial expression for the ally's chat portrait. */
+    expression?: AllyExpression;
 }
 
 export interface AllyVoteInput extends AllyContextInput {
@@ -191,6 +210,7 @@ export const ALLY_CHAT_TOOLS = [
         parameters: Type.Object({
             text: Type.String({ description: '1-2 short, natural sentences of tabletop friend banter or advice.' }),
             tone: Type.Optional(Type.String({ description: 'Optional 1-3 word voice tone cue (e.g. "skeptical", "amused", "cautious")' })),
+            expression: Type.Optional(Type.String({ description: 'Facial expression matching your reply: neutral, laughing, excited, happy, sad, angry, scared, surprised, confused, thoughtful, skeptical, or determined.' })),
         }),
     },
     {
@@ -199,6 +219,7 @@ export const ALLY_CHAT_TOOLS = [
         parameters: Type.Object({
             text: Type.String({ description: '1-2 short sentences: answer your friend and clearly tell the DM what you want to do or check (e.g. "He seems super shady—DM, can I roll Insight on him?").' }),
             tone: Type.Optional(Type.String({ description: 'Optional 1-3 word voice tone cue (e.g. "suspicious", "helpful", "curious")' })),
+            expression: Type.Optional(Type.String({ description: 'Facial expression matching your reply: neutral, laughing, excited, happy, sad, angry, scared, surprised, confused, thoughtful, skeptical, or determined.' })),
         }),
     },
     {
@@ -272,6 +293,7 @@ Rules:
   - Call \`stay_quiet\` if the player only mentioned you in passing while talking to the DM/world (e.g. "I stand next to Mira and open the door").
   - Call \`reply_to_party\` ONLY if the player was just chatting with you or asking your opinion and NOTHING in either message needs the DM to roll dice, resolve an action, or advance the scene.
   - Call \`reply_and_act\` if you want to ask the DM for a check/spell/action (like Insight, Perception, Cure Wounds, Help) OR if the player's message ALSO included an action/question for the DM or an NPC.
+- When speaking, include \`expression\` matching your mood (neutral, laughing, excited, happy, sad, angry, scared, surprised, confused, thoughtful, skeptical, or determined).
 - You MUST call one of the tools — do not output plain text.`;
 
 export const ALLY_PROACTIVE_SYSTEM_PROMPT = `You are a friendly tabletop RPG player playing an AI ally character alongside your friends.
@@ -291,6 +313,7 @@ Rules:
   - Call \`stay_quiet\` by default whenever nothing strongly calls for a reaction, or if the moment belongs to a human player.
   - Call \`reply_to_party\` (strongly preferred when speaking) for a quick tabletop reaction, joke, warning, or suggestion to the party — NO extra DM turn will run afterwards.
   - Call \`reply_and_act\` ONLY rarely, when your character naturally offers to take a concrete helpful action right now (like checking a suspicious lock, rolling Insight on a shady NPC, or healing a badly hurt ally) and clearly tells the DM what you want to do.
+- When speaking, include \`expression\` matching your mood (neutral, laughing, excited, happy, sad, angry, scared, surprised, confused, thoughtful, skeptical, or determined).
 - You MUST call one of the tools — do not output plain text.`;
 
 export const ALLY_VOTE_SYSTEM_PROMPT = `You are a tabletop player voting in character as your AI ally during an open group vote.
@@ -674,7 +697,11 @@ export function parseAllyChatReply(toolName: string, args: Record<string, unknow
     const text = cleanLine(args?.text, 320);
     if (!text) return null;
     const tone = cleanLine(args?.tone, 60);
-    return { mode: toolName, text, ...(tone ? { tone } : {}) };
+    const rawExpr = typeof args?.expression === 'string' ? args.expression.trim().toLowerCase() : '';
+    const expression = (ALLY_EXPRESSIONS as readonly string[]).includes(rawExpr)
+        ? (rawExpr as AllyExpression)
+        : undefined;
+    return { mode: toolName, text, ...(tone ? { tone } : {}), ...(expression ? { expression } : {}) };
 }
 
 /** Turn an ally vote model's tool call into a ballot choice, or null when invalid. */
