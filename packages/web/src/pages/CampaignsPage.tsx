@@ -162,7 +162,7 @@ export function CampaignsPage() {
                 title="Open lobby"
                 subtitle={me ? `Playing as ${me.name}. Jump into any live table, continue a campaign, or start a new adventure.` : 'Open tables and ongoing adventures.'}
                 actions={
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Button tone="neutral" onClick={() => setInviting(true)}>
                             <IconQrCode size={15} /> Join on phone
                         </Button>

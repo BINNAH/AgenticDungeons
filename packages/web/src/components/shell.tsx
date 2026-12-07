@@ -204,11 +204,11 @@ export function PageHeader({ title, subtitle, back, backLabel, actions }: {
                 </Link>
             )}
             <div className="flex items-start justify-between gap-4 flex-wrap">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-full sm:basis-64">
                     <h1 className="font-display text-2xl sm:text-3xl text-ink leading-tight">{title}</h1>
                     {subtitle && <p className="text-sm text-dim mt-1">{subtitle}</p>}
                 </div>
-                {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+                {actions && <div className="flex max-w-full flex-wrap items-center gap-2 shrink-0">{actions}</div>}
             </div>
         </div>
     );
