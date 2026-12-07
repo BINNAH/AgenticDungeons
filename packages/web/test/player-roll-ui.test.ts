@@ -214,7 +214,7 @@ it('includes bonus dice in the chance and does not claim a bare d20 is enough', 
     expect(renderToStaticMarkup(createElement(PlayerRoll))).not.toContain('roll-chance');
 });
 
-it('makes the owning player’s compact waiting card a keyboard-accessible modal launcher', () => {
+it('shows a text placeholder for the owning player with a keyboard-accessible modal launcher', () => {
     state.playerRoll!.check = { dc: 15, modifier: 2 };
     const html = renderToStaticMarkup(createElement(PendingRollCard, { prompt: state.playerRoll! }));
     expect(html).toContain('Waiting for roll…');
@@ -222,9 +222,9 @@ it('makes the owning player’s compact waiting card a keyboard-accessible modal
     expect(html).toContain('Aria');
     expect(html).toContain('Perception check');
     expect(html).not.toContain('dice-roll-card');
-    expect(html).toContain('Roll needed to pass');
-    expect(html).toContain('DC 15');
-    expect(html.indexOf('roll-table-target')).toBeLessThan(html.indexOf('roll-table-dice'));
+    expect(html).not.toContain('roll-table');
+    expect(html).not.toContain('dice-ready');
+    expect(html).not.toContain('dice-throw-surface');
     expect(html).toContain('<button');
     expect(html).toContain('aria-label="Open dice roll for Aria: Perception check"');
 });
