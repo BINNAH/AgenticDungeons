@@ -39,6 +39,7 @@ it('separates visible emotion from delivery and falls back to available portrait
     expect(expressionForDirection('not angry, quietly', available)).toBeNull();
     expect(expressionForDirection('neutral', available)).toBeNull();
     expect(expressionForDirection('flat, one eye boring into you', available)).toBe('skeptical');
+    expect(expressionForDirection('flat, dangerous', available)).toBe('angry');
     expect(expressionForDirection('dry, unimpressed', available)).toBe('skeptical');
     expect(expressionForDirection('seething', available)).toBe('angry');
     expect(expressionForDirection('growling', available)).toBe('angry');

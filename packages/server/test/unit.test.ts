@@ -700,9 +700,16 @@ describe('classifyPlayerExpression', () => {
     const all = new Set(['main', 'laughing', 'happy', 'angry', 'skeptical', 'hurt']);
 
     it('returns the classified expression from a tiny non-reasoning LLM call', async () => {
+        let seenMaxTokens: number | undefined;
         const llm = scriptedLlm(() => ({ text: 'Laughing.' }));
+        const origStream = llm.binding.streamFn!;
+        llm.binding.streamFn = (m, ctx, opts) => {
+            seenMaxTokens = opts?.maxTokens;
+            return origStream(m, ctx, opts);
+        };
         const key = await classifyPlayerExpression(llm.binding, 'I tell WizardGuy a super funny joke', all);
         expect(key).toBe('laughing');
+        expect(seenMaxTokens).toBeGreaterThanOrEqual(1000);
         expect(llm.calls).toHaveLength(1);
     });
 

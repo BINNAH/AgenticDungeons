@@ -189,7 +189,7 @@ export async function classifyPlayerExpression(
     ];
     if (allowed.length <= 1) return null;
 
-    const timeout = AbortSignal.timeout(opts.timeoutMs ?? 4000);
+    const timeout = AbortSignal.timeout(opts.timeoutMs ?? 10_000);
     const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
     const model = { ...llm.getModel(), reasoning: false };
     try {
@@ -204,7 +204,8 @@ export async function classifyPlayerExpression(
                     timestamp: Date.now(),
                 }],
             },
-            { maxTokens: 16, signal },
+            // Plenty of room for reasoning models (e.g. deepseek-v4.1-flash) that still think first even with reasoning: false.
+            { maxTokens: 1500, signal },
         );
         if (result.stopReason === 'error' || result.stopReason === 'aborted') return null;
         const raw = assistantText(result.content).toLowerCase();
