@@ -155,16 +155,16 @@ describe('checkpoints store and UI', () => {
         expect(usePlay.getState().restoredDraft!.seq).toBeGreaterThan(draft1!.seq);
     });
 
-    it('renders Retry/Undo on completed latest DmMessage and Rewind on past PlayerLine', () => {
+    it('offers checkpoint action menus on completed turns even without voice', () => {
         const dmHtml = renderToStaticMarkup(
             createElement(DmMessage, {
                 item: { kind: 'dm', key: 'dm-1', text: 'A cold wind blows.', thinking: '', streaming: false, timestamp: 2 },
                 turnActions: { onRetry: () => {}, onUndo: () => {} },
             }),
         );
-        expect(dmHtml).toContain('aria-label="Retry turn"');
-        expect(dmHtml).toContain('aria-label="Undo turn"');
-        expect(dmHtml).toContain('sm:group-hover/dm:opacity-100');
+        expect(dmHtml).toContain('aria-label="DM response actions"');
+        expect(dmHtml).not.toContain('aria-label="Retry turn"');
+        expect(dmHtml).not.toContain('aria-label="Undo turn"');
 
         const streamingHtml = renderToStaticMarkup(
             createElement(DmMessage, {
@@ -174,6 +174,7 @@ describe('checkpoints store and UI', () => {
         );
         expect(streamingHtml).not.toContain('aria-label="Retry turn"');
         expect(streamingHtml).not.toContain('aria-label="Undo turn"');
+        expect(streamingHtml).not.toContain('aria-label="DM response actions"');
 
         const playerHtml = renderToStaticMarkup(
             createElement(PlayerLine, {
@@ -183,7 +184,7 @@ describe('checkpoints store and UI', () => {
                 onRewind: () => {},
             }),
         );
-        expect(playerHtml).toContain('aria-label="Rewind to before this turn"');
-        expect(playerHtml).toContain('sm:group-hover/player:opacity-100');
+        expect(playerHtml).toContain('aria-label="Actions for Aria"');
+        expect(playerHtml).not.toContain('Rewind to before this turn');
     });
 });

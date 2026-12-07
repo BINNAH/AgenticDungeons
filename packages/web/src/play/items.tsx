@@ -9,14 +9,14 @@ import type { ActiveSpeech } from '../audio/narration';
 import { combatOutcomes } from '@agentic-dungeons/engine/combat-outcomes';
 import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
-import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin, IconPlay, IconRefresh, IconStop } from '../components/icons';
+import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { socket } from '../lib/socket';
 import type { StartLocation } from '../lib/types';
 import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
-import { useNarration, usePlay } from '../store/play';
+import { usePlay } from '../store/play';
 import { useSettings, type DmThinkingMode } from '../store/settings';
 import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
@@ -27,7 +27,7 @@ import { StoryTiles } from './StoryTiles';
 import { CombatChronicleCard, type CombatBattleAction } from './CombatOutcomeTiles';
 import { isStoryTile } from './story-tiles';
 import { splitThink, type Item } from './transcript';
-import { VoiceSettingsButton } from './VoiceEditor';
+import { MessageActions, type TurnActions } from './MessageActions';
 import { SpokenPlainText, useSpeaking } from './Speaking';
 import { rehypeSpokenHighlight, rehypeSpokenReveal, spokenPassage, type SpokenHighlight } from './spoken-text';
 
@@ -56,61 +56,6 @@ export const TableChatLine = memo(function TableChatLine({ item }: { item: Extra
         </aside>
     );
 });
-
-// ── Checkpoint Action Icons ──────────────────────────────────────────
-
-function IconUndo({ size = 13 }: { size?: number }) {
-    return (
-        <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M9 14 4 9l5-5" />
-            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
-        </svg>
-    );
-}
-
-function IconRewind({ size = 13 }: { size?: number }) {
-    return (
-        <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-            <path d="M3 3v5h5" />
-            <path d="M12 7v5l3 2" />
-        </svg>
-    );
-}
-
-export interface TurnActions {
-    onRetry: () => void;
-    onUndo: () => void;
-}
-
-function TurnActionButtons({ actions }: { actions: TurnActions }) {
-    return (
-        <>
-            <button
-                type="button"
-                onClick={actions.onRetry}
-                aria-label="Retry turn"
-                title="Retry turn (re-roll DM response)"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
-            >
-                <IconRefresh size={12} />
-                <span>Retry</span>
-            </button>
-            <button
-                type="button"
-                onClick={actions.onUndo}
-                aria-label="Undo turn"
-                title="Undo turn (restore message to input)"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
-            >
-                <IconUndo size={12} />
-                <span>Undo</span>
-            </button>
-        </>
-    );
-}
 
 // ── Chat portraits & Player ──────────────────────────────────────────
 
@@ -162,46 +107,22 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl, on
 }) {
     const [open, setOpen] = useState(false);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
-    const campaignId = usePlay(s => s.campaignId);
     const campaignVoice = usePlay(s => s.ttsEnabled);
-    const voiceActive = useNarration(s => s.key === item.key);
+    const narratePlayer = usePlay(s => s.narratePlayer);
     const url = item.portraitUrl ?? portraitUrl;
     const { speech } = useSpeaking(item.key);
     const passage = spokenPassage([{ kind: 'dialogue', speaker: speech?.speaker ?? item.speaker, beats: [{ text: item.text }] }], speech);
     const hasVoicePlay = serverVoice && campaignVoice && !!item.speech;
-    const hasVoiceSettings = serverVoice && !!campaignId;
-    const hasActions = hasVoicePlay || hasVoiceSettings || !!onRewind || !!turnActions;
     return (
         <>
             <div className={cx('group/player chat-player flex w-full items-start gap-3.5 sm:gap-4 py-1', speech && 'speech-active')}>
                 <ChatPortrait name={item.speaker} url={url} tone={mine ? 'pc' : 'other'} onOpen={() => setOpen(true)} />
                 <div className="min-w-0 flex-1 pt-0.5">
                     <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                        <span className={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-ink/80')}>
-                            {item.speaker}
-                        </span>
-                        {hasActions && (
-                            <span className={cx(
-                                'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
-                                voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/player:opacity-100 focus-within:opacity-100',
-                            )}>
-                                <PlayerVoiceButton item={item} />
-                                <VoiceSettingsButton speaker={item.speaker} />
-                                {onRewind && (
-                                    <button
-                                        type="button"
-                                        onClick={onRewind}
-                                        aria-label="Rewind to before this turn"
-                                        title="Rewind to before this turn"
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-dim/85 hover:text-ink hover:bg-surface2/80 transition-colors"
-                                    >
-                                        <IconRewind size={12} />
-                                        <span>Rewind</span>
-                                    </button>
-                                )}
-                                {turnActions && <TurnActionButtons actions={turnActions} />}
-                            </span>
-                        )}
+                        <MessageActions speaker={item.speaker}
+                            nameClassName={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', mine ? 'text-sky-300' : 'text-ink/80')}
+                            onRead={hasVoicePlay ? () => narratePlayer(item.key, item.speech!) : undefined}
+                            onRewind={onRewind} turnActions={turnActions} />
                     </div>
                     <div className="chat-player-text text-[15px] leading-[1.6] text-ink/90 whitespace-pre-wrap break-words">
                         <SpokenPlainText text={item.text} highlight={passage?.highlight} />
@@ -213,26 +134,6 @@ export const PlayerLine = memo(function PlayerLine({ item, mine, portraitUrl, on
     );
 });
 
-function PlayerVoiceButton({ item }: { item: Extract<Item, { kind: 'player' }> }) {
-    const serverVoice = useApp(s => !!s.status?.tts.enabled);
-    const campaignVoice = usePlay(s => s.ttsEnabled);
-    const read = usePlay(s => s.narratePlayer);
-    const stop = usePlay(s => s.stopNarration);
-    const active = useNarration(s => s.key === item.key);
-    const playing = useNarration(s => s.key === item.key && s.playing);
-    const speech = item.speech;
-    if (!serverVoice || !campaignVoice || !speech) return null;
-    const label = active ? 'Stop reading' : `Read ${item.speaker}’s message aloud`;
-    return <button type="button" aria-label={label} title={label} onClick={() => active ? stop() : read(item.key, speech)}
-        className={cx(
-            'inline-flex items-center justify-center w-6 h-6 rounded-full transition-colors',
-            active ? 'text-gold bg-surface2/70 hover:bg-surface2' : 'text-dim/80 hover:text-ink hover:bg-surface2/80',
-            playing && 'voice-playing',
-        )}>
-        {active ? <IconStop size={13} /> : <IconPlay size={13} />}
-    </button>;
-}
-
 // ── DM ───────────────────────────────────────────────────────────────
 
 function ThinkingToggle({ live, open, onToggle, className }: { live: boolean; open: boolean; onToggle: () => void; className?: string }) {
@@ -242,39 +143,6 @@ function ThinkingToggle({ live, open, onToggle, className }: { live: boolean; op
             <IconBrain size={13} className={live ? 'animate-pulse text-violet-300' : ''} />
             <span>{live ? 'Thinking…' : 'Thought'}</span>
             {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-        </button>
-    );
-}
-
-/** Read this message (or character line) aloud, or stop. Shown when the campaign's narration is on. */
-function VoiceButton({ itemKey, text, streaming, idleLabel = 'Read aloud', className }: {
-    itemKey: string;
-    text: string;
-    streaming: boolean;
-    idleLabel?: string;
-    className?: string;
-}) {
-    const serverVoice = useApp(s => !!s.status?.tts.enabled);
-    const campaignVoice = usePlay(s => s.ttsEnabled);
-    const narrate = usePlay(s => s.narrate);
-    const stop = usePlay(s => s.stopNarration);
-    const state = useNarration(s => (s.key !== itemKey ? 'idle' : s.playing ? 'playing' : 'loading'));
-    if (!serverVoice || !campaignVoice || !text.trim()) return null;
-    // The live narration can start before the message has finished streaming: it can be stopped, not replayed yet.
-    if (state === 'idle' && streaming) return null;
-    const label = state === 'idle' ? idleLabel : 'Stop reading';
-    return (
-        <button type="button" aria-label={label} title={label}
-            onClick={() => (state === 'idle' ? narrate(itemKey, text) : stop())}
-            className={cx(
-                'inline-flex items-center justify-center w-6 h-6 rounded-full transition-colors',
-                state === 'idle'
-                    ? 'text-dim/80 hover:text-ink hover:bg-surface2/80'
-                    : 'text-gold bg-surface2/70 hover:bg-surface2',
-                state === 'playing' && 'voice-playing',
-                className,
-            )}>
-            {state === 'idle' ? <IconPlay size={13} /> : state === 'loading' ? <Spinner size={13} /> : <IconStop size={13} />}
         </button>
     );
 }
@@ -296,11 +164,9 @@ function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, vo
     const profile = speakerPortrait(speaker, profiles);
     const url = profile?.enabled ? portraitForCue(profile.portraits, beats[activeBeat ?? beats.length - 1]?.direction, portraitUrl) : portraitUrl;
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
-    const campaignId = usePlay(s => s.campaignId);
     const campaignVoice = usePlay(s => s.ttsEnabled);
-    const voiceActive = useNarration(s => s.key === voiceKey);
-    const hasVoicePlay = serverVoice && campaignVoice && !!voiceText.trim() && (!streaming || voiceActive);
-    const hasVoiceSettings = serverVoice && !!campaignId;
+    const narrate = usePlay(s => s.narrate);
+    const hasVoicePlay = serverVoice && campaignVoice && !!voiceText.trim() && !streaming;
     const nameTone = side === 'ally' ? 'text-[#8fc4a3]' : side === 'pc' ? 'text-sky-300' : 'text-gold';
     return (
         <>
@@ -308,23 +174,9 @@ function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, vo
                 <ChatPortrait name={speaker} url={url} tone={side} onOpen={() => setOpen(true)} />
                 <div className="min-w-0 flex-1 pt-0.5">
                     <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                        <div className={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', nameTone)}>
-                            {speaker}
-                        </div>
-                        {(hasVoicePlay || hasVoiceSettings) && (
-                            <span className={cx(
-                                'chat-header-actions inline-flex items-center gap-0.5 -my-1 transition-opacity',
-                                voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dialogue:opacity-100 focus-within:opacity-100',
-                            )}>
-                                <VoiceButton
-                                    itemKey={voiceKey}
-                                    text={voiceText}
-                                    streaming={streaming}
-                                    idleLabel={`Read ${speaker}'s line aloud`}
-                                />
-                                <VoiceSettingsButton speaker={speaker} />
-                            </span>
-                        )}
+                        <MessageActions speaker={speaker}
+                            nameClassName={cx('chat-message-heading font-display text-[14.5px] font-semibold tracking-wide leading-tight truncate', nameTone)}
+                            onRead={hasVoicePlay ? () => narrate(voiceKey, voiceText) : undefined} />
                     </div>
                     <div className="chat-dialogue-body space-y-2.5">
                         {beats.map((beat, idx) => (
@@ -362,7 +214,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
     const dmThinking = useSettings(s => s.dmThinking);
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignVoice = usePlay(s => s.ttsEnabled);
-    const voiceActive = useNarration(s => s.key === item.key);
+    const narrate = usePlay(s => s.narrate);
     const [thinkingToggle, setThinkingToggle] = useState<{ mode: DmThinkingMode; open: boolean } | null>(null);
 
     const inline = splitThink(item.text);
@@ -381,8 +233,9 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
     const thinkingOpen = showThinking && (thinkingToggle?.mode === dmThinking ? thinkingToggle.open : dmThinking === 'expanded');
     const toggleThinking = () => setThinkingToggle({ mode: dmThinking, open: !thinkingOpen });
 
-    const hasTurnVoicePlay = !singleDialogue && serverVoice && campaignVoice && !!text.trim() && ((!item.streaming && reveal === undefined) || voiceActive);
+    const hasTurnVoicePlay = serverVoice && campaignVoice && !!text.trim() && !item.streaming && reveal === undefined;
     const showTurnActions = !!turnActions && !item.streaming && reveal === undefined;
+    const hasActions = hasTurnVoicePlay || showTurnActions;
 
     if (!blocks.length && !showThinking && !item.streaming) return null;
 
@@ -393,17 +246,21 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
     );
 
     return (
-        <div className={cx('group/dm', showThinking && 'pt-1')}>
+        <div className={cx('group/dm relative', showThinking && 'pt-1')}>
+            {hasActions && <div className="absolute right-0 top-0">
+                <MessageActions onRead={hasTurnVoicePlay ? () => narrate(item.key, text) : undefined}
+                    turnActions={showTurnActions ? turnActions : undefined} />
+            </div>}
             {showThinking && (
                 <>
-                    <div className={cx('px-0.5', thinkingOpen ? 'mb-1.5' : blocks.length > 0 ? 'mb-2' : '')}>
+                    <div className={cx('px-0.5', hasActions && 'pr-12 min-h-11 flex items-center', thinkingOpen ? 'mb-1.5' : blocks.length > 0 ? 'mb-2' : '')}>
                         <ThinkingToggle live={stillThinking} open={thinkingOpen} onToggle={toggleThinking} className="-ml-1.5" />
                     </div>
                     {thinkingBody}
                 </>
             )}
             {visibleBlocks.length > 0 ? (
-                <div className="dm-blocks space-y-4">
+                <div className={cx('dm-blocks space-y-4', hasActions && !showThinking && '[&>:first-child]:pr-12 [&>:first-child]:min-h-11')}>
                     {visibleBlocks.map((block, idx) => {
                         const isLastStreaming = (item.streaming || reveal !== undefined) && idx === visibleBlocks.length - 1;
                         const limit = through?.block === idx ? through : undefined;
@@ -438,15 +295,6 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
                 </div>
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
-            )}
-            {(hasTurnVoicePlay || showTurnActions) && (
-                <div className={cx(
-                    'dm-turn-actions mt-1.5 px-0.5 flex items-center gap-1 transition-opacity',
-                    voiceActive ? 'opacity-100' : 'opacity-60 sm:opacity-0 sm:group-hover/dm:opacity-100 focus-within:opacity-100',
-                )}>
-                    {hasTurnVoicePlay && <VoiceButton itemKey={item.key} text={text} streaming={item.streaming} />}
-                    {showTurnActions && <TurnActionButtons actions={turnActions} />}
-                </div>
             )}
         </div>
     );

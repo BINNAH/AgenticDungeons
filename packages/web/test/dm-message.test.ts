@@ -40,7 +40,7 @@ afterEach(() => {
     state.ttsEnabled = true;
 });
 
-describe('DmMessage visual-novel prose, inline hover actions, and DM thinking setting', () => {
+describe('DmMessage prose, action menus, and DM thinking setting', () => {
     const dialogueFirstItem: Extract<Item, { kind: 'dm' }> = {
         kind: 'dm',
         key: 'dm-dialogue-first',
@@ -66,20 +66,19 @@ describe('DmMessage visual-novel prose, inline hover actions, and DM thinking se
         expect(html).toContain('Elder Maren');
         expect(html).not.toContain('>Dungeon Master<');
         expect(html).not.toContain('aria-label="Edit Dungeon Master voice"');
-        expect(html).toContain('aria-label="Read aloud"');
-        expect(html).toContain('sm:group-hover/dm:opacity-100');
-        expect(html).toContain('sm:group-hover/dialogue:opacity-100');
-        // Elder Maren dialogue renders before trailing narration, with turn playback action tucked below on hover.
+        expect(html).toContain('aria-label="DM response actions"');
+        expect(html).toContain('aria-label="Actions for Elder Maren"');
+        expect(html).not.toContain('aria-label="Read aloud"');
+        expect(html).not.toContain('dm-turn-actions');
+        // Elder Maren dialogue still renders before trailing narration.
         const marenIdx = html.indexOf('Elder Maren');
         const dairyCowIdx = html.indexOf('best dairy cow');
         const trailingIdx = html.indexOf('You four look like you can handle it');
-        const dmPlayIdx = html.indexOf('aria-label="Read aloud"');
         expect(marenIdx).toBeLessThan(dairyCowIdx);
         expect(dairyCowIdx).toBeLessThan(trailingIdx);
-        expect(trailingIdx).toBeLessThan(dmPlayIdx);
     });
 
-    it('renders narration-first turns as bare prose with hover playback actions underneath', () => {
+    it('renders narration-first turns with one menu above the prose and no trailing toolbar', () => {
         const item: Extract<Item, { kind: 'dm' }> = {
             kind: 'dm',
             key: 'dm-narration-first',
@@ -91,9 +90,9 @@ describe('DmMessage visual-novel prose, inline hover actions, and DM thinking se
         const html = renderToStaticMarkup(createElement(DmMessage, { item }));
         expect(html).not.toContain('>Dungeon Master<');
         expect(html).not.toContain('chat-portrait-frame');
-        expect(html).toContain('dm-turn-actions');
-        expect(html).toContain('sm:group-hover/dm:opacity-100');
-        expect(html.indexOf('Rain drums on the tavern roof.')).toBeLessThan(html.indexOf('aria-label="Read aloud"'));
+        expect(html).not.toContain('dm-turn-actions');
+        expect(html).not.toContain('aria-label="Read aloud"');
+        expect(html.indexOf('aria-label="DM response actions"')).toBeLessThan(html.indexOf('Rain drums on the tavern roof.'));
     });
 
     it('renders the Thought toggle in collapsed mode and opens the thinking block in expanded mode', () => {
@@ -130,7 +129,7 @@ describe('DmMessage visual-novel prose, inline hover actions, and DM thinking se
         expect(collapsedHtml).not.toContain('>Dungeon Master<');
     });
 
-    it('omits the Dungeon Master header on single-dialogue turns and reveals player actions on message hover', () => {
+    it('uses speaker names for actions without inline play or gear buttons', () => {
         const singleDialogue: Extract<Item, { kind: 'dm' }> = {
             kind: 'dm',
             key: 'dm-single-dialogue',
@@ -141,7 +140,7 @@ describe('DmMessage visual-novel prose, inline hover actions, and DM thinking se
         };
         const dmHtml = renderToStaticMarkup(createElement(DmMessage, { item: singleDialogue }));
         expect(dmHtml).not.toContain('>Dungeon Master<');
-        expect(dmHtml).toContain('sm:group-hover/dialogue:opacity-100');
+        expect(dmHtml).toContain('aria-label="Actions for Elder Maren"');
 
         const playerItem: Extract<Item, { kind: 'player' }> = {
             kind: 'player',
@@ -155,9 +154,9 @@ describe('DmMessage visual-novel prose, inline hover actions, and DM thinking se
         };
         const playerHtml = renderToStaticMarkup(createElement(PlayerLine, { item: playerItem, mine: true, portraitUrl: null }));
         expect(playerHtml).toContain('group/player');
-        expect(playerHtml).toContain('chat-header-actions');
-        expect(playerHtml).toContain('sm:group-hover/player:opacity-100');
-        expect(playerHtml).toContain('aria-label="Read Aria’s message aloud"');
-        expect(playerHtml).toContain('aria-label="Edit Aria&#x27;s voice"');
+        expect(playerHtml).toContain('aria-label="Actions for Aria"');
+        expect(playerHtml).not.toContain('chat-header-actions');
+        expect(playerHtml).not.toContain('aria-label="Read Aria’s message aloud"');
+        expect(playerHtml).not.toContain('aria-label="Edit Aria&#x27;s voice"');
     });
 });
