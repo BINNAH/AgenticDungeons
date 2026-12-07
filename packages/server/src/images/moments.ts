@@ -21,10 +21,11 @@ Say "illustrate": false for ordinary turns:
 
 When "illustrate": true, write the visual brief directly:
 - "caption": short, punchy 3-7 word title (funny or dramatic to match the moment).
-- "description": 2-4 concrete visual sentences describing ONLY what is physically visible right now (poses, expressions, action, props, lighting, camera framing, environment).
+- "description": 2-4 concrete visual sentences (60-110 words) opening with explicit camera framing and focal prop/action (e.g. "Medium three-quarter shot centered on a mossy stone village well..."), describing ONLY what is physically visible right now (poses, expressions, action, props, lighting, environment).
+  - Ground relative scale explicitly for non-humanoid or whimsical heroes (e.g. "human-sized", "waist-high stone well") so nobody balloons out of proportion, and spotlight the 1-3 central characters with at most 2-3 reacting bystanders rather than a huge mob.
   - For gross-out or chaotic humor, frame it as hilarious PG-13 fantasy slapstick (e.g. absurd perched posture, shocked gasping villagers, dropped buckets, comedic timing) — unmistakable and funny, never explicit or graphic.
   - Keep non-humanoid or whimsical hero appearances faithful; never include character names, proper place names, game numbers, or negative "do not" phrasing in "description".
-- "characters": array of exact names of the PCs and known NPCs visible in the scene (so their saved portraits are used).
+- "characters": array of 1-3 exact names of the key PCs or known NPCs driving the moment (most central subject first, so their saved portraits are used cleanly without crowding the shot).
 - "includeLocation": true if set in the current location's surroundings, false for an isolated close-up of a small object/clue.
 
 Respond with ONLY valid JSON:

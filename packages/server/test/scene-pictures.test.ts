@@ -65,7 +65,7 @@ function setup(generate: (request: ImageRequest) => Promise<Buffer> = async () =
 }
 
 describe('scenePrompt', () => {
-    it('includes style, real location visuals, and matched PC/NPC descriptions without raw headers, names, or secrets', () => {
+    it('includes style, real location visuals, and matched PC/NPC descriptions without raw headers, names, combat gear, or secrets', () => {
         const prompt = scenePrompt({
             caption: 'The Obsidian Key',
             description: 'A glowing obsidian key resting on a cracked altar beside a weathered lantern.',
@@ -77,8 +77,8 @@ describe('scenePrompt', () => {
         expect(prompt).not.toContain('Setting context:');
         expect(prompt).toContain('village square with a well');
         expect(prompt).toContain('copper braid, green eyes');
-        expect(prompt).toContain('wearing Chain Mail');
-        expect(prompt).toContain('carrying a Longsword and a shield');
+        expect(prompt).not.toContain('wearing Chain Mail');
+        expect(prompt).not.toContain('carrying a Longsword and a shield');
         expect(prompt).toContain('faded green shawl');
         expect(prompt).not.toContain('Elder Maren');
         expect(prompt).not.toContain('Unnamed Peddler');
@@ -301,23 +301,25 @@ describe('ScenePictures', () => {
         });
     });
 
-    it('uses reference portraits and location background when the image provider supports editing', async () => {
+    it('uses up to 3 individual portrait refs for character scenes without locking to the wide location shot, and uses location ref for scenery-only scenes', async () => {
         const portraitDir = join(dir, 'portraits');
         const locFile = join(dir, 'millhaven.png');
         const ariaPortrait = join(portraitDir, 'aria.png');
         const ally1Portrait = join(portraitDir, 'ally1.png');
         const ally2Portrait = join(portraitDir, 'ally2.png');
+        const ally3Portrait = join(portraitDir, 'ally3.png');
         const locBuf = Buffer.from([1, 2, 3, 4]);
         const p1 = Buffer.from([10, 11, 12]);
         const p2 = Buffer.from([20, 21, 22]);
         const p3 = Buffer.from([30, 31, 32]);
-        const stripBuf = Buffer.from([99, 98, 97]);
+        const p4 = Buffer.from([40, 41, 42]);
         const { mkdirSync } = await import('node:fs');
         mkdirSync(portraitDir, { recursive: true });
         writeFileSync(locFile, locBuf);
         writeFileSync(ariaPortrait, p1);
         writeFileSync(ally1Portrait, p2);
         writeFileSync(ally2Portrait, p3);
+        writeFileSync(ally3Portrait, p4);
 
         const richSnapshot: ScenePictureSnapshot = {
             ...snapshot,
@@ -325,37 +327,59 @@ describe('ScenePictures', () => {
                 { ...snapshot.party[0], portrait: 'portraits/aria.png' },
                 { ...snapshot.party[0], id: 'p2', name: 'Bram', appearance: 'stocky dwarf', portrait: 'portraits/ally1.png' },
                 { ...snapshot.party[0], id: 'p3', name: 'Pip', appearance: 'nimble halfling', portrait: 'portraits/ally2.png' },
+                { ...snapshot.party[0], id: 'p4', name: 'Dax', appearance: 'tall elf mage', portrait: 'portraits/ally3.png' },
             ],
         };
         const images = { name: 'flux-klein', supportsEdit: true, generate: vi.fn(async (_req: ImageRequest) => TINY_PNG) };
-        const composeStrip = vi.fn(async () => stripBuf);
+        const llm = scriptedLlm(ctx => {
+            const input = ctx.messages.map(m => typeof m.content === 'string' ? m.content : '').join('\n');
+            expect(input).toContain('[reference: image 1]');
+            expect(input).toContain('[reference: image 2]');
+            expect(input).toContain('[reference: image 3]');
+            expect(input).not.toContain('tall elf mage');
+            return {
+                text: 'Medium three-quarter shot centered on a mossy stone village well. The copper-braided warrior from image 1 argues beside the stocky dwarf from image 2 while the nimble halfling from image 3 recoils.',
+            };
+        });
         const queue = new ImageQueue(images);
         const pictures = new ScenePictures({
-            store, queue, portraitDir, locationFileFor: () => locFile, composeStrip,
+            store, queue, llm: llm.binding, portraitDir, locationFileFor: () => locFile,
             dir, width: 128, height: 72, urlFor: f => `/scenes/${f}`, onUpdate: vi.fn(),
         });
 
         pictures.request(sessionId, 'edit-scene', {
             caption: 'Town Square Chaos',
-            description: 'Aria, Bram, and Pip cause a commotion around the stone well.',
-            characters: ['Aria', 'Bram', 'Pip'],
+            description: 'Aria, Bram, Pip, and Dax cause a commotion around the stone well.',
+            characters: ['Aria', 'Bram', 'Pip', 'Dax'],
         }, richSnapshot);
         await pictures.idle();
 
-        expect(composeStrip).toHaveBeenCalledWith([p2, p3]);
         const req = images.generate.mock.calls[0][0];
-        expect(req.images).toEqual([locBuf, p1, stripBuf]);
-        expect(req.prompt).toContain('environment and painterly style of image 1');
-        expect(req.prompt).toContain('strictly matching image 2');
-        expect(req.prompt).toContain('left panel of image 3');
-        expect(req.prompt).toContain('right panel of image 3');
+        // Character scenes pass individual portrait refs (capped at 3) and omit the wide location shot.
+        expect(req.images).toEqual([p1, p2, p3]);
+        expect(req.prompt).toContain('from image 1');
+        expect(req.prompt).toContain('from image 2');
+        expect(req.prompt).toContain('from image 3');
+        // Inline references are not duplicated in a trailing cast list.
+        expect(req.prompt).not.toContain('Character references:');
+        expect(req.prompt).not.toContain('No text, letters');
+
+        // Scenery-only beat with no pictured characters uses the location reference image.
+        pictures.request(sessionId, 'scenery-beat', {
+            caption: 'Eerie Fog Over Millhaven',
+            description: 'A strange pale mist creeps across the empty village square at dusk.',
+        }, richSnapshot, { prewrittenBrief: true });
+        await pictures.idle();
+        const sceneryReq = images.generate.mock.calls[1][0];
+        expect(sceneryReq.images).toEqual([locBuf]);
+        expect(sceneryReq.prompt).toContain('environment and painterly style of image 1');
 
         // Isolated object close-up with no characters skips edit mode so the location isn't pasted in.
         pictures.request(sessionId, 'closeup-item', {
             caption: 'The Obsidian Key',
             description: 'A close-up of a dark obsidian key etched with runes lying on velvet.',
-        }, richSnapshot);
+        }, richSnapshot, { prewrittenBrief: true });
         await pictures.idle();
-        expect(images.generate.mock.calls[1][0].images).toBeUndefined();
+        expect(images.generate.mock.calls[2][0].images).toBeUndefined();
     });
 });

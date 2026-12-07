@@ -11,7 +11,6 @@ import { getCampaignTemplate, resolveCampaignAsset, type CampaignCharacter, type
 import { assistantText, completeWith, type LlmBinding } from '../llm';
 import type { PictureProgress, ScenePicture } from '../protocol';
 import type { SavedScenePicture, SessionStore } from '../store';
-import { composeContactStrip } from './combat';
 import type { ImageProvider } from './comfyui';
 import { stageProgress } from './progress';
 import type { ImageQueue } from './queue';
@@ -19,20 +18,20 @@ import type { ImageQueue } from './queue';
 export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 
 export const GENERATE_IMAGE_RULES = `## Images
-- **${GENERATE_IMAGE_TOOL_NAME}**: paint an inline fantasy illustration for the players of any memorable **non-combat** moment — hilarious or chaotic player shenanigans, absurd antics, wild nat-20 triumphs or catastrophic nat-1 fumbles, big story reveals, eerie discoveries, eccentric improvised NPCs, striking items/clues, or dramatic social confrontations. Don't wait to be asked: when something genuinely funny, outrageous, dramatic, or visually iconic happens outside combat (or whenever a player asks to see something), call it (max 1 per turn). Always pass \`characters\` for any party members or known NPCs in the shot so their saved portraits and appearances are matched. Skip active combat highlights and plain routine location arrivals (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls. If it returns a \`[SYSTEM ERROR]\`, follow the System Errors rule — do NOT pretend it worked or is still painting.`;
+- **${GENERATE_IMAGE_TOOL_NAME}**: paint an inline fantasy illustration for the players of any memorable **non-combat** moment — hilarious or chaotic player shenanigans, absurd antics, wild nat-20 triumphs or catastrophic nat-1 fumbles, big story reveals, eerie discoveries, eccentric improvised NPCs, striking items/clues, or dramatic social confrontations. Don't wait to be asked: when something genuinely funny, outrageous, dramatic, or visually iconic happens outside combat (or whenever a player asks to see something), call it (max 1 per turn). Pass \`characters\` with only the 1-3 key party members or known NPCs driving the moment (most central subject first) so their saved portraits are matched without crowding the frame. Skip active combat highlights and plain routine location arrivals (those are already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls. If it returns a \`[SYSTEM ERROR]\`, follow the System Errors rule — do NOT pretend it worked or is still painting.`;
 
 export const GENERATE_IMAGE_DESCRIPTION =
-    'Generate a custom fantasy illustration shown inline in chat for any memorable non-combat moment: hilarious or chaotic player antics, wild nat-20s or nat-1 fumbles, big reveals, striking items/clues, eccentric improvised NPCs, or dramatic scenes — or whenever a player asks to see something. Proactively use for vivid, funny, or iconic moments (max 1 per turn). Pass `characters` for any PCs/NPCs in the frame so their portraits are matched. Do NOT use for combat highlights or routine location arrivals (already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls.';
+    'Generate a custom fantasy illustration shown inline in chat for any memorable non-combat moment: hilarious or chaotic player antics, wild nat-20s or nat-1 fumbles, big reveals, striking items/clues, eccentric improvised NPCs, or dramatic scenes — or whenever a player asks to see something. Proactively use for vivid, funny, or iconic moments (max 1 per turn). Pass `characters` with only the 1-3 key PCs/NPCs driving the moment (most central first) so their portraits are matched cleanly. Do NOT use for combat highlights or routine location arrivals (already illustrated automatically). Only depict what is already true and visible right now, after any needed rolls.';
 
 export const generateImageParameters = Type.Object({
     caption: Type.String({
         description: 'Short punchy player-facing title shown under the picture (3-8 words, e.g. "The Obsidian Key", "The Midnight Well Incident", or "Chaos at the Tavern")',
     }),
     description: Type.String({
-        description: 'Concrete visual description of what is visible right now: action, expressions, framing/details, lighting, setting, and mood. Focus on visible details (frame absurd or gross-out comedy as vivid slapstick); avoid text or letters in the artwork.',
+        description: 'Concrete visual description of what is visible right now: shot framing (e.g. medium shot centered on a stone well), focal action and props, expressions, relative scale, lighting, and setting. Spotlight 1-3 key characters (frame absurd or gross-out comedy as vivid slapstick); avoid text or letters in the artwork.',
     }),
     characters: Type.Optional(Type.Array(Type.String(), {
-        description: 'Names of all party members or known NPCs visible in the picture, so their saved portraits, appearances, and gear are matched.',
+        description: 'Names of the 1-3 key party members or known NPCs driving the moment (most central subject first), so their saved portraits and appearances are matched cleanly without crowding the shot.',
     })),
 });
 
@@ -67,17 +66,19 @@ export type ScenePictureRequestResult =
 const MAX_CAPTION_CHARS = 120;
 const MAX_DESCRIPTION_CHARS = 1000;
 const MAX_QUEUED_JOBS = 8;
-const MAX_PORTRAIT_REFS = 4;
+const MAX_SCENE_CAST = 3;
 
 const SCENE_BRIEF_PROMPT = `You are an art director writing a single visual scene prompt for an image generator that paints fantasy tabletop RPG illustrations.
 
-Rewrite the structured scene notes into ONE vivid, concrete painting description (2-4 sentences, one paragraph).
+Rewrite the structured scene notes into ONE tight, vivid painting description (2-4 sentences, 60-110 words, one paragraph).
 
 RULES:
-- Describe ONLY what is physically visible in the frame: subjects, poses, facial expressions, gestures, props, lighting, camera angle, and surroundings.
-- Match the tone of the moment: for hilarious, chaotic, or outrageous shenanigans, emphasize expressive comedy, shocked bystanders, dynamic timing, and PG-13 fantasy slapstick (make the joke unmistakable visually without anything explicit or graphic); for dramatic reveals, lean into moody atmospheric framing; for a lone item, symbol, or clue, use a focused close-up shot.
-- Keep every character's described species, creature form, build, features, and clothing strictly faithful (including non-humanoid heroes like animals, monsters, or constructs — never turn them into humans). Only mention weapons or shields if they naturally belong in the scene.
-- Turn location notes into pure visible environment (stone, timber, lanterns, weather, props). Omit backstory, rumors, smells, or threats that aren't visibly happening in this moment.
+- Open with explicit camera framing and the main focal prop or action (e.g. "Medium three-quarter shot centered on a mossy stone village well..." or "Tight close-up of..."), never a distant wide landscape unless the moment is purely scenic.
+- Keep the composition uncluttered: spotlight only the 1-3 featured characters listed, placing their poses, expressions, and interaction clearly in the foreground/midground. Compress any extra onlookers into at most 2-3 small background bystanders.
+- Ground relative scale explicitly when non-humanoid or whimsical characters appear (e.g. "human-sized", "waist-high stone well") so nobody balloons out of proportion. Keep every character's species, creature form, build, features, and clothing faithful — never humanize non-humanoids, and only mention weapons or shields if actively used in this moment.
+- When a character or place includes a tag like "[reference: image 1]", refer to it inline ONCE using that exact tag (e.g. "the grinning brown creature from image 1") and integrate every referenced figure into the same unified painterly lighting and brushwork as the rest of the scene.
+- Match the tone of the moment: for hilarious, chaotic, or outrageous shenanigans, emphasize expressive comedy, stunned reactions, dropped props, dynamic timing, and PG-13 fantasy slapstick (make the joke unmistakable visually without anything explicit or graphic); for dramatic reveals, lean into moody atmospheric framing; for a lone item, symbol, or clue, use a focused close-up shot.
+- Turn location notes into concrete background cues (timber cottages, cobblestones, warm afternoon light) that frame the action without overpowering it. Omit backstory, rumors, smells, or threats that aren't visibly happening in this moment.
 - NEVER include character names, proper place names, game terms, captions, or negative "do not" phrasing.
 - Output ONLY the paragraph. No preamble, labels, or bullet points.`;
 
@@ -121,10 +122,6 @@ function trimAtWord(text: string, max: number): string {
     return (lastSpace > max * 0.5 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\-—\s]+$/, '');
 }
 
-function formatGearLabel(raw: string): string {
-    return raw.trim().replace(/[-_]+/g, ' ');
-}
-
 function compactPcAppearance(pc: CampaignCharacter): string {
     const expanded = pc.appearance_expanded?.trim();
     if (expanded) {
@@ -138,14 +135,7 @@ function compactPcAppearance(pc: CampaignCharacter): string {
 function describePcVisual(pc: CampaignCharacter): string {
     const look = compactPcAppearance(pc);
     const role = [pc.gender, pc.race, pc.class].filter(Boolean).join(' ').trim().toLowerCase() || 'adventurer';
-    const gear = pc.inventory?.equipped;
-    const gearParts: string[] = [];
-    if (gear?.armor) gearParts.push(`wearing ${formatGearLabel(gear.armor)}`);
-    if (gear?.weapon && gear?.shield) gearParts.push(`carrying ${articleFor(formatGearLabel(gear.weapon))} and a shield`);
-    else if (gear?.weapon) gearParts.push(`carrying ${articleFor(formatGearLabel(gear.weapon))}`);
-    else if (gear?.shield) gearParts.push('carrying a shield');
-    const head = look || articleFor(role);
-    return gearParts.length ? `${head}, ${gearParts.join(', ')}` : head;
+    return look || articleFor(role);
 }
 
 function readExistingFile(path: string | null | undefined): Buffer | null {
@@ -180,12 +170,6 @@ function resolveNpcPortraitFile(
         if (bundled && existsSync(bundled)) return bundled;
     }
     return null;
-}
-
-function panelPositionLabel(index: number, total: number): string {
-    if (total === 2) return index === 0 ? 'left panel' : 'right panel';
-    if (total === 3) return index === 0 ? 'left panel' : index === 1 ? 'middle panel' : 'right panel';
-    return `panel ${index + 1} of ${total} from the left`;
 }
 
 function matchByNameOrToken<T extends { name: string }>(needle: string, items: readonly T[]): T | undefined {
@@ -291,7 +275,11 @@ function resolveSceneCast(
 }
 
 /** Replace known character names in prose with visual references so literal names don't leak into diffusion prompts. */
-function stripCastNamesFromProse(description: string, cast: readonly ResolvedCastMember[]): { text: string; unmentioned: ResolvedCastMember[] } {
+function stripCastNamesFromProse(
+    description: string,
+    cast: readonly ResolvedCastMember[],
+    refByName?: ReadonlyMap<string, string>,
+): { text: string; unmentioned: ResolvedCastMember[] } {
     let text = description.trim();
     const unmentioned: ResolvedCastMember[] = [];
     // Replace longer names first so "Elder Maren" matches before "Maren".
@@ -300,10 +288,11 @@ function stripCastNamesFromProse(description: string, cast: readonly ResolvedCas
         const fullRe = new RegExp(`\\b${escapeRegExp(member.name.trim())}\\b`, 'i');
         if (fullRe.test(text)) {
             let replacedFirst = false;
+            const ref = refByName?.get(member.name);
             text = text.replace(new RegExp(`\\b${escapeRegExp(member.name.trim())}\\b`, 'gi'), () => {
                 if (!replacedFirst) {
                     replacedFirst = true;
-                    return member.desc;
+                    return ref ? `${member.desc} (${ref})` : member.desc;
                 }
                 return 'the figure';
             });
@@ -320,29 +309,89 @@ function isIsolatedCloseup(description: string, castCount: number): boolean {
     return castCount === 0 && CLOSEUP_HINT.test(description);
 }
 
+export interface SceneEditRefs {
+    images: Buffer[];
+    locationIdx: number | null;
+    pictured: Array<{ member: ResolvedCastMember; ref: string }>;
+    refByName: Map<string, string>;
+}
+
+/**
+ * Resolve reference images for native multi-reference editing:
+ * - Character-focused scenes get up to 3 individual portrait refs (`image 1`..`image 3`) and NO wide
+ *   location canvas, so edit models can frame a tight medium shot instead of pixel-copying a distant establishing shot.
+ * - Environment-only scenes (no pictured characters, not an isolated close-up) use the location PNG as `image 1`.
+ */
+export function resolveSceneEditRefs(
+    snap: Pick<ResolvedSceneSnapshot, 'cast' | 'description' | 'includeLocation'>,
+    locationPng: Buffer | null,
+): SceneEditRefs | null {
+    const featured = snap.cast.slice(0, MAX_SCENE_CAST);
+    const picturedEntries = featured
+        .map(member => ({ member, buf: readExistingFile(member.portraitFile) }))
+        .filter((entry): entry is { member: ResolvedCastMember; buf: Buffer } => entry.buf !== null);
+
+    const closeup = isIsolatedCloseup(snap.description, snap.cast.length);
+    const useLocation = picturedEntries.length === 0 && Boolean(locationPng) && snap.includeLocation && !closeup;
+
+    if (picturedEntries.length === 0 && !useLocation) return null;
+
+    const images: Buffer[] = [];
+    let locationIdx: number | null = null;
+    if (useLocation && locationPng) {
+        images.push(locationPng);
+        locationIdx = images.length;
+    }
+
+    const pictured: Array<{ member: ResolvedCastMember; ref: string }> = [];
+    const refByName = new Map<string, string>();
+    for (const entry of picturedEntries) {
+        images.push(entry.buf);
+        const ref = `image ${images.length}`;
+        pictured.push({ member: entry.member, ref });
+        refByName.set(entry.member.name, ref);
+    }
+
+    return { images, locationIdx, pictured, refByName };
+}
+
+function buildSceneBriefInputFromParts(
+    caption: string,
+    description: string,
+    location: CampaignLocation | null | undefined,
+    cast: readonly ResolvedCastMember[],
+    editRefs?: Pick<SceneEditRefs, 'refByName' | 'locationIdx'> | null,
+): string {
+    const featured = cast.slice(0, MAX_SCENE_CAST);
+    const lines = [
+        `Moment title: ${caption.trim().slice(0, MAX_CAPTION_CHARS)}`,
+        `What is happening: ${description.trim().slice(0, MAX_DESCRIPTION_CHARS)}`,
+    ];
+    if (location) {
+        const locTag = editRefs?.locationIdx ? ` [reference: image ${editRefs.locationIdx}]` : '';
+        lines.push(`Current place (${location.type})${locTag}: ${location.description.trim()}`);
+    }
+    if (featured.length) {
+        lines.push(`Featured characters (spotlight these 1-${MAX_SCENE_CAST} visually, do not output their names):`);
+        for (const member of featured) {
+            const ref = editRefs?.refByName.get(member.name);
+            lines.push(`- ${member.name}: ${ref ? `[reference: ${ref}] ` : ''}${member.desc}`);
+        }
+    }
+    return lines.join('\n');
+}
+
 /** Structured art-director notes handed to `writeSceneBrief` before rendering. */
 export function buildSceneBriefInput(
     input: ScenePictureInput,
     snapshot: ScenePictureSnapshot,
     ctx: SceneLookupContext = {},
+    editRefs?: Pick<SceneEditRefs, 'refByName' | 'locationIdx'> | null,
 ): string {
     const template = snapshot.state.templateId ? getCampaignTemplate(snapshot.state.templateId) : undefined;
     const location = template?.locations.find(l => l.id === snapshot.state.currentLocationId);
     const cast = resolveSceneCast(input, snapshot, ctx);
-    const lines = [
-        `Moment title: ${input.caption.trim().slice(0, MAX_CAPTION_CHARS)}`,
-        `What is happening: ${input.description.trim().slice(0, MAX_DESCRIPTION_CHARS)}`,
-    ];
-    if (location) {
-        lines.push(`Current place (${location.type}): ${location.description.trim()}`);
-    }
-    if (cast.length) {
-        lines.push(`Characters visible (preserve every visual trait faithfully, do not output their names):`);
-        for (const member of cast) {
-            lines.push(`- ${member.name}: ${member.desc}`);
-        }
-    }
-    return lines.join('\n');
+    return buildSceneBriefInputFromParts(input.caption, input.description, location, cast, editRefs);
 }
 
 /** Rewrite structured scene notes into a single name-free visual painting paragraph. */
@@ -375,12 +424,14 @@ export function scenePrompt(input: ScenePictureInput, snapshot: ScenePictureSnap
     const template = snapshot.state.templateId ? getCampaignTemplate(snapshot.state.templateId) : undefined;
     const location = template?.locations.find(l => l.id === snapshot.state.currentLocationId);
     const cast = resolveSceneCast(input, snapshot, ctx);
+    const featuredNames = new Set(cast.slice(0, MAX_SCENE_CAST).map(c => c.name));
     const rawDesc = input.description.trim().slice(0, MAX_DESCRIPTION_CHARS);
     const { text: visualDesc, unmentioned } = stripCastNamesFromProse(rawDesc, cast);
+    const featuredUnmentioned = unmentioned.filter(c => featuredNames.has(c.name));
 
     const parts: string[] = [visualDesc];
-    if (unmentioned.length) {
-        parts.push(`Also visible in the scene: ${unmentioned.map(c => c.desc).join('; ')}.`);
+    if (featuredUnmentioned.length) {
+        parts.push(`Also visible in the scene: ${featuredUnmentioned.map(c => c.desc).join('; ')}.`);
     }
     if (location && !isIsolatedCloseup(rawDesc, cast.length)) {
         const settingSnippet = trimAtWord(location.description, 220);
@@ -394,85 +445,47 @@ export interface SceneEditStep {
     images: Buffer[];
 }
 
-/** Build a multi-reference edit request pairing portrait refs (and optional location ref) with the scene brief. */
+function mentionsImageRef(text: string, ref: string): boolean {
+    return new RegExp(`\\b${escapeRegExp(ref)}\\b`, 'i').test(text);
+}
+
+/** Build a multi-reference edit request pairing portrait refs (or location ref for scenery beats) with the scene brief. */
 export async function buildSceneEdit(
     snap: ResolvedSceneSnapshot,
     brief: string,
     locationPng: Buffer | null,
-    composeStrip: (portraits: Buffer[]) => Promise<Buffer | null> = composeContactStrip,
+    preResolvedRefs?: SceneEditRefs | null,
 ): Promise<SceneEditStep | null> {
-    const pictured = snap.cast
-        .map(member => ({ member, buf: readExistingFile(member.portraitFile) }))
-        .filter((entry): entry is { member: ResolvedCastMember; buf: Buffer } => entry.buf !== null)
-        .slice(0, MAX_PORTRAIT_REFS);
+    const refs = preResolvedRefs ?? resolveSceneEditRefs(snap, locationPng);
+    if (!refs) return null;
 
-    const closeup = isIsolatedCloseup(snap.description, snap.cast.length);
-    const useLocation = Boolean(locationPng) && snap.includeLocation && !closeup;
+    const trimmedBrief = brief.trim();
 
-    // Only use edit mode when we have at least one portrait reference, or a location reference for an environment scene.
-    if (pictured.length === 0 && !useLocation) return null;
-
-    const images: Buffer[] = [];
-    let locationIdx: number | null = null;
-    if (useLocation && locationPng) {
-        images.push(locationPng);
-        locationIdx = images.length;
+    if (refs.locationIdx !== null) {
+        const settingPrefix = `Expressive fantasy tabletop RPG illustration set in the environment and painterly style of image ${refs.locationIdx}, preserving its architecture, terrain, and lighting.`;
+        const prompt = [
+            settingPrefix,
+            trimmedBrief,
+            'Keep the composition cohesive with the setting and lighting. Clean full-bleed illustration.',
+        ].filter(Boolean).join(' ');
+        return { prompt, images: refs.images };
     }
 
-    const refByName = new Map<string, string>();
-    let stripIdx: number | null = null;
-    if (pictured.length === 1) {
-        images.push(pictured[0].buf);
-        refByName.set(pictured[0].member.name, `image ${images.length}`);
-    } else if (pictured.length === 2) {
-        images.push(pictured[0].buf);
-        refByName.set(pictured[0].member.name, `image ${images.length}`);
-        images.push(pictured[1].buf);
-        refByName.set(pictured[1].member.name, `image ${images.length}`);
-    } else if (pictured.length >= 3) {
-        // Keep the primary character as its own image and stitch supporting portraits into a contact strip.
-        images.push(pictured[0].buf);
-        refByName.set(pictured[0].member.name, `image ${images.length}`);
-        const extras = pictured.slice(1);
-        const strip = await composeStrip(extras.map(e => e.buf));
-        if (strip) {
-            images.push(strip);
-            stripIdx = images.length;
-            extras.forEach((entry, i) => {
-                refByName.set(entry.member.name, `${panelPositionLabel(i, extras.length)} of image ${stripIdx}`);
-            });
-        } else {
-            for (const entry of extras.slice(0, 2)) {
-                images.push(entry.buf);
-                refByName.set(entry.member.name, `image ${images.length}`);
-            }
-        }
-    }
-
-    const settingPrefix = locationIdx
-        ? `Expressive fantasy tabletop RPG illustration set in the environment and painterly style of image ${locationIdx}, preserving its architecture, terrain, and lighting.`
-        : 'Expressive fantasy tabletop RPG illustration, detailed digital painting, cinematic lighting, rich color, wide composition.';
-
-    const castClauses = snap.cast.map(member => {
-        const ref = refByName.get(member.name);
-        return ref ? `${member.desc} (strictly matching ${ref})` : member.desc;
-    });
-    const castLine = castClauses.length
-        ? `Characters in the scene${stripIdx ? ` (supporting character references arranged left-to-right in image ${stripIdx})` : ''}: ${castClauses.join('; ')}.`
+    const missingBindings = refs.pictured
+        .filter(({ ref }) => !mentionsImageRef(trimmedBrief, ref))
+        .map(({ member, ref }) => `${ref} is ${member.desc}`);
+    const refLine = missingBindings.length
+        ? `Character references: ${missingBindings.join('; ')}.`
         : '';
 
-    const refRule = pictured.length > 0
-        ? 'Keep every pictured character strictly faithful to their reference portrait in natural, expressive poses suited to the action.'
-        : 'Keep the composition cohesive with the setting and lighting.';
-
     const prompt = [
-        settingPrefix,
-        brief.trim(),
-        castLine,
-        `${refRule} No text, letters, numbers, captions, watermark, border, or graphic gore.`,
+        'Expressive fantasy tabletop RPG illustration, detailed digital painting, cohesive cinematic lighting and brushwork.',
+        trimmedBrief,
+        refLine,
+        'Blend every referenced character naturally into the scene with unified painterly lighting, natural proportions, and expressive full-body poses suited to the action. Clean full-bleed illustration.',
     ].filter(Boolean).join(' ');
 
-    return { prompt, images };
+    return { prompt, images: refs.images };
 }
 
 export interface ScenePicturesDeps {
@@ -484,8 +497,6 @@ export interface ScenePicturesDeps {
     portraitDir?: string;
     /** Resolves a cached setting PNG (location picture or arena background) on disk for reference editing. */
     locationFileFor?(state: GameState): string | null;
-    /** Optional horizontal strip composer for 3+ character portraits (defaults to sharp when available). */
-    composeStrip?(portraits: Buffer[]): Promise<Buffer | null>;
     dir: string;
     width: number;
     height: number;
@@ -593,9 +604,14 @@ export class ScenePictures {
         const fallbackPrompt = options.prewrittenBrief
             ? scenePromptFromBrief(description, { closeup: isIsolatedCloseup(description, resolvedSnap.cast.length) })
             : scenePrompt(cleanInput, snapshot, lookupCtx);
-        const draftNotes = shouldRewrite ? buildSceneBriefInput(cleanInput, snapshot, lookupCtx) : null;
+        const editRefs = this.deps.queue.supportsEdit
+            ? resolveSceneEditRefs(resolvedSnap, readExistingFile(this.deps.locationFileFor?.(resolvedSnap.locationState)))
+            : null;
+        const draftNotes = shouldRewrite
+            ? buildSceneBriefInputFromParts(caption, description, location, resolvedSnap.cast, editRefs)
+            : null;
 
-        const job = this.paintJob(sessionId, picture, resolvedSnap, fallbackPrompt, draftNotes, resolveOutcome)
+        const job = this.paintJob(sessionId, picture, resolvedSnap, fallbackPrompt, draftNotes, editRefs, resolveOutcome)
             .finally(() => {
                 this.jobs.delete(job);
                 if (this.activeOutcomes.get(toolCallId) === outcomePromise) this.activeOutcomes.delete(toolCallId);
@@ -612,11 +628,12 @@ export class ScenePictures {
         snap: ResolvedSceneSnapshot,
         fallbackPrompt: string,
         draftNotes: string | null,
+        editRefs: SceneEditRefs | null,
         resolveOutcome: (error: string | null) => void,
     ): Promise<void> {
         let brief = snap.prewrittenBrief
             ? snap.description
-            : stripCastNamesFromProse(snap.description, snap.cast).text;
+            : stripCastNamesFromProse(snap.description, snap.cast, editRefs?.refByName).text;
         let prompt = fallbackPrompt;
 
         // Rewrite into a clean visual brief BEFORE entering the GPU queue so a shared local LLM finishes first.
@@ -644,7 +661,7 @@ export class ScenePictures {
                     resolveOutcome(error);
                     return;
                 }
-                const png = await this.renderImage(sessionId, picture, images, snap, brief, prompt);
+                const png = await this.renderImage(sessionId, picture, images, snap, brief, prompt, editRefs);
                 if (!png || this.closed || !this.deps.store.getSession(sessionId)) {
                     resolveOutcome(null);
                     return;
@@ -675,16 +692,12 @@ export class ScenePictures {
         snap: ResolvedSceneSnapshot,
         brief: string,
         fallbackPrompt: string,
+        editRefs: SceneEditRefs | null,
     ): Promise<Buffer> {
         const { width, height } = this.deps;
         if (images.supportsEdit) {
-            const locationPng = readExistingFile(this.deps.locationFileFor?.(snap.locationState));
-            const edit = await buildSceneEdit(
-                snap,
-                brief,
-                locationPng,
-                this.deps.composeStrip ?? composeContactStrip,
-            );
+            const locationPng = editRefs ? null : readExistingFile(this.deps.locationFileFor?.(snap.locationState));
+            const edit = await buildSceneEdit(snap, brief, locationPng, editRefs);
             if (edit) {
                 return images.generate({
                     prompt: edit.prompt,

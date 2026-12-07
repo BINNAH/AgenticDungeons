@@ -327,19 +327,24 @@ def get_img2img_pipe() -> Any:
 def decode_reference_images(encoded: list[str], width: int, height: int) -> list[Image.Image]:
     out: list[Image.Image] = []
     multi = len(encoded) > 1
+    landscape_output = width > height * 1.25
     for idx, raw in enumerate(encoded):
         data = base64.b64decode(raw)
         img = Image.open(io.BytesIO(data)).convert("RGB")
-        # In multi-reference edit mode, cap secondary portrait/strip references so raw 1024x1024
-        # portraits don't flood attention tokens while keeping contact strips (e.g. 1152x384) crisp.
-        if multi and idx >= 1:
+        is_portrait_like = img.height > 512 and img.width <= img.height * 1.25
+        # Cap square/portrait refs to 512px in multi-ref or wide landscape scenes so one
+        # 1024x1024 portrait doesn't flood attention tokens or lock a wide scene into a portrait crop,
+        # while keeping wide 1344x768 arena/location canvases (idx == 0) and 1:1 portrait edits crisp.
+        if (multi or landscape_output) and is_portrait_like:
+            scale = 512 / img.height
+            img = img.resize(
+                (max(64, int(round(img.width * scale))), max(64, int(round(img.height * scale)))),
+                Image.Resampling.LANCZOS,
+            )
+        elif multi and idx >= 1:
             max_pixels = 512 * 512 * 2
-            scale = 1.0
-            if img.height > 512 and img.width <= img.height * 1.25:
-                scale = min(scale, 512 / img.height)
-            elif img.width * img.height > max_pixels:
-                scale = min(scale, (max_pixels / (img.width * img.height)) ** 0.5)
-            if scale < 1.0:
+            if img.width * img.height > max_pixels:
+                scale = (max_pixels / (img.width * img.height)) ** 0.5
                 img = img.resize(
                     (max(64, int(round(img.width * scale))), max(64, int(round(img.height * scale)))),
                     Image.Resampling.LANCZOS,

@@ -373,7 +373,7 @@ it('automatically captures hilarious non-combat moments with portrait refs, resp
     expect(images.generate).toHaveBeenCalledOnce();
     const firstReq = (images.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as ImageRequest;
     expect(firstReq.images).toEqual([portraitBuf]);
-    expect(firstReq.prompt).toContain('strictly matching image 1');
+    expect(firstReq.prompt).toContain('Character references: image 1 is copper braid, green eyes.');
 
     // Reload preserves both dm messageIndex and auto scene picture metadata.
     const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { scenePictures: ScenePicture[]; transcript: TranscriptEntry[] };
