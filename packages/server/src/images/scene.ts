@@ -242,22 +242,49 @@ function resolveSceneCast(
         });
     };
 
+    const customNpcs = lookupCtx.store && lookupCtx.campaignId
+        ? lookupCtx.store.listCustomCampaignPortraits(lookupCtx.campaignId).filter(c => c.enabled)
+        : [];
+
+    const addCustomNpc = (entry: { subject: string; name: string; appearance: string }) => {
+        if (seenIds.has(entry.subject)) return;
+        seenIds.add(entry.subject);
+        let portraitFile: string | null = null;
+        if (lookupCtx.store && lookupCtx.campaignId && lookupCtx.portraitDir) {
+            const saved = lookupCtx.store.listPortraits(`campaign:${lookupCtx.campaignId}:${entry.subject}`).find(p => p.variant_key === 'main');
+            if (saved?.file_path) {
+                const candidate = join(lookupCtx.portraitDir, basename(saved.file_path));
+                if (existsSync(candidate)) portraitFile = candidate;
+            }
+        }
+        cast.push({
+            name: entry.name,
+            desc: trimAtWord(entry.appearance, 240),
+            portraitFile,
+        });
+    };
+
     for (const rawName of input.characters ?? []) {
         const needle = rawName.trim().toLowerCase();
         if (!needle) continue;
         const pc = matchByNameOrToken(needle, snapshot.party);
         if (pc) { addPc(pc); continue; }
         const npc = template ? matchByNameOrToken(needle, template.npcs) : undefined;
-        if (npc) addNpc(npc);
+        if (npc) { addNpc(npc); continue; }
+        const custom = matchByNameOrToken(needle, customNpcs);
+        if (custom) addCustomNpc(custom);
     }
 
-    // Also pick up any party member or template NPC mentioned by full name in the description.
+    // Also pick up any party member, template NPC, or improvised NPC mentioned by full name in the description.
     const desc = input.description ?? '';
     for (const pc of snapshot.party) {
         if (mentionsName(desc, pc.name)) addPc(pc);
     }
     for (const npc of template?.npcs ?? []) {
         if (mentionsName(desc, npc.name)) addNpc(npc);
+    }
+    for (const custom of customNpcs) {
+        if (mentionsName(desc, custom.name)) addCustomNpc(custom);
     }
 
     return cast;

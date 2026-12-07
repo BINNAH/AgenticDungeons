@@ -533,6 +533,18 @@ function resolveEnemyPortraitFile(
         return null;
     }
 
+    if (ctx.store && ctx.campaignId && ctx.portraitDir) {
+        const customNpc = ctx.store.listCustomCampaignPortraits(ctx.campaignId)
+            .find(c => c.enabled && (c.name.toLowerCase() === lower || c.name.toLowerCase() === baseLower));
+        if (customNpc) {
+            const saved = ctx.store.listPortraits(`campaign:${ctx.campaignId}:${customNpc.subject}`).find(p => p.variant_key === 'main');
+            if (saved?.file_path) {
+                const customPath = join(ctx.portraitDir, basename(saved.file_path));
+                if (existsSync(customPath)) return customPath;
+            }
+        }
+    }
+
     if (!template) return null;
     const templateEnemies = template.locations.flatMap(l => l.encounter?.enemies ?? []);
     const srdLower = liveEnemy?.srd_index?.toLowerCase();

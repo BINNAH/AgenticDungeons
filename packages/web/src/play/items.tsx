@@ -64,13 +64,31 @@ export const TableChatLine = memo(function TableChatLine({ item }: { item: Extra
 
 type SpeakerTone = 'pc' | 'other' | 'ally' | 'npc';
 
-function ChatPortrait({ name, url, tone, onOpen }: {
+function ChatPortrait({ name, url, tone, painting, onOpen }: {
     name: string;
     url: string | null;
     tone: SpeakerTone;
+    painting?: boolean;
     onOpen: () => void;
 }) {
     if (!url) {
+        if (painting) {
+            return (
+                <div
+                    role="status"
+                    aria-label={`Painting portrait for ${name}`}
+                    title={`Painting portrait for ${name}…`}
+                    className="relative shrink-0"
+                >
+                    <Avatar
+                        name={name}
+                        size="lg"
+                        tone={tone === 'npc' ? 'dm' : 'pc'}
+                        className="chat-portrait sm:w-14 sm:h-14 animate-pulse ring-2 ring-gold/45"
+                    />
+                </div>
+            );
+        }
         return <Avatar name={name} size="lg" tone={tone === 'npc' ? 'dm' : 'pc'} className="chat-portrait sm:w-14 sm:h-14" />;
     }
     const frameTone = tone === 'npc'
@@ -166,6 +184,7 @@ function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, vo
     const profiles = usePlay(s => s.campaignPortraits);
     const profile = speakerPortrait(speaker, profiles);
     const url = profile?.enabled ? portraitForCue(profile.portraits, beats[activeBeat ?? beats.length - 1]?.direction, portraitUrl) : portraitUrl;
+    const painting = !url && !!profile?.generating;
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignVoice = usePlay(s => s.ttsEnabled);
     const narrate = usePlay(s => s.narrate);
@@ -174,7 +193,7 @@ function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, vo
     return (
         <>
             <div className={cx('group/dialogue chat-dialogue flex w-full items-start gap-3.5 sm:gap-4 py-1', highlight && 'speech-active', side === 'ally' && 'is-ally')}>
-                <ChatPortrait name={speaker} url={url} tone={side} onOpen={() => setOpen(true)} />
+                <ChatPortrait name={speaker} url={url} tone={side} painting={painting} onOpen={() => setOpen(true)} />
                 <div className="min-w-0 flex-1 pt-0.5">
                     <div className="flex items-center gap-1.5 mb-1 flex-wrap">
                         <MessageActions speaker={speaker}

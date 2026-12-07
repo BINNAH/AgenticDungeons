@@ -139,6 +139,8 @@ export class SessionStore {
             campaign_id TEXT NOT NULL, subject TEXT NOT NULL, appearance TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (campaign_id, subject)
         )`);
+        const portraitSettingsCols = new Set((db.pragma('table_info(campaign_portrait_settings)') as { name: string }[]).map(c => c.name));
+        if (!portraitSettingsCols.has('name')) db.exec('ALTER TABLE campaign_portrait_settings ADD COLUMN name TEXT');
         db.exec(`
             CREATE TABLE IF NOT EXISTS combat_pictures (
                 session_id TEXT NOT NULL,
@@ -466,16 +468,29 @@ export class SessionStore {
 
     // ── Portraits ─────────────────────────────────────────────
 
-    getCampaignPortraitSettings(campaignId: string, subject: string): { appearance: string; enabled: boolean } | null {
-        const row = this.db.prepare('SELECT appearance, enabled FROM campaign_portrait_settings WHERE campaign_id = ? AND subject = ?')
-            .get(campaignId, subject) as { appearance: string; enabled: number } | undefined;
-        return row ? { appearance: row.appearance, enabled: !!row.enabled } : null;
+    getCampaignPortraitSettings(campaignId: string, subject: string): { appearance: string; enabled: boolean; name?: string } | null {
+        const row = this.db.prepare('SELECT appearance, enabled, name FROM campaign_portrait_settings WHERE campaign_id = ? AND subject = ?')
+            .get(campaignId, subject) as { appearance: string; enabled: number; name: string | null } | undefined;
+        if (!row) return null;
+        return { appearance: row.appearance, enabled: !!row.enabled, ...(row.name ? { name: row.name } : {}) };
     }
 
-    setCampaignPortraitSettings(campaignId: string, subject: string, settings: { appearance: string; enabled: boolean }): void {
-        this.db.prepare(`INSERT INTO campaign_portrait_settings (campaign_id, subject, appearance, enabled) VALUES (?, ?, ?, ?)
-            ON CONFLICT(campaign_id, subject) DO UPDATE SET appearance = excluded.appearance, enabled = excluded.enabled`)
-            .run(campaignId, subject, settings.appearance, settings.enabled ? 1 : 0);
+    setCampaignPortraitSettings(campaignId: string, subject: string, settings: { appearance: string; enabled: boolean; name?: string | null }): void {
+        this.db.prepare(`INSERT INTO campaign_portrait_settings (campaign_id, subject, appearance, enabled, name) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(campaign_id, subject) DO UPDATE SET
+                appearance = excluded.appearance,
+                enabled = excluded.enabled,
+                name = COALESCE(excluded.name, campaign_portrait_settings.name)`)
+            .run(campaignId, subject, settings.appearance, settings.enabled ? 1 : 0, settings.name ?? null);
+    }
+
+    listCustomCampaignPortraits(campaignId: string): { subject: string; name: string; appearance: string; enabled: boolean }[] {
+        const rows = this.db.prepare(
+            `SELECT subject, name, appearance, enabled FROM campaign_portrait_settings
+             WHERE campaign_id = ? AND subject LIKE 'custom:%' AND name IS NOT NULL AND name != ''
+             ORDER BY rowid ASC`
+        ).all(campaignId) as { subject: string; name: string; appearance: string; enabled: number }[];
+        return rows.map(r => ({ subject: r.subject, name: r.name, appearance: r.appearance, enabled: !!r.enabled }));
     }
 
     upsertPortrait(v: Omit<PortraitVariant, 'created_at'>): void {

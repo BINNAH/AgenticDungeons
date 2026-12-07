@@ -119,3 +119,45 @@ it('applies live player_portrait updates to the matching player transcript item'
     expect(updated).toHaveLength(1);
     expect(updated[0].kind === 'player' && updated[0].portraitUrl).toBe('/portraits/laughing.png');
 });
+
+it('matches numbered improvised enemies via speakerPortrait and shows a live painting state before the portrait arrives', async () => {
+    const militia: CampaignPortrait = {
+        subject: 'custom:millhaven-militia',
+        progressId: 'campaign:c:custom:millhaven-militia',
+        name: 'Millhaven Militia',
+        appearance: 'Grim village guard',
+        enabled: true,
+        generating: false,
+        portraits: [{ key: 'main', label: 'Neutral', url: '/militia.png' }],
+    };
+    expect(speakerPortrait('Millhaven Militia 1', [dm, militia])?.subject).toBe(militia.subject);
+    expect(speakerPortrait('Millhaven Militia 2', [dm, militia])?.subject).toBe(militia.subject);
+
+    const farmerPainting: CampaignPortrait = {
+        subject: 'custom:outraged-farmer',
+        progressId: 'campaign:c:custom:outraged-farmer',
+        name: 'Outraged Farmer',
+        appearance: 'Sun-weathered outraged farmer',
+        enabled: true,
+        generating: true,
+        portraits: [],
+    };
+    usePlay.setState({ campaignPortraits: [farmerPainting] });
+    const item = { kind: 'dm' as const, key: 'dm2', text: '**Outraged Farmer** *(sputtering)*: "Our drinking water!"', thinking: '', streaming: false, timestamp: 2 };
+    await act(async () => root.render(createElement(DmMessage, { item })));
+    expect(container.querySelector('[aria-label="Painting portrait for Outraged Farmer"]')).not.toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+
+    // Once generation finishes and campaignPortraits updates, the finished portrait pops in live.
+    await act(async () => {
+        usePlay.setState({
+            campaignPortraits: [{
+                ...farmerPainting,
+                generating: false,
+                portraits: [{ key: 'main', label: 'Neutral', url: '/farmer.png' }],
+            }],
+        });
+    });
+    expect(container.querySelector('[aria-label="Painting portrait for Outraged Farmer"]')).toBeNull();
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/farmer.png');
+});

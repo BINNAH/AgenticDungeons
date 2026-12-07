@@ -11,10 +11,16 @@ export function portraitForCue(portraits: readonly PortraitInfo[], direction?: s
 
 export function speakerPortrait(speaker: string, portraits: readonly CampaignPortrait[]): CampaignPortrait | undefined {
     const key = speaker.trim().toLowerCase();
+    if (!key) return undefined;
     const npcs = portraits.filter(p => p.subject !== 'dm');
     const exact = npcs.filter(p => p.name.toLowerCase() === key);
     if (exact.length) return exact.length === 1 ? exact[0] : undefined;
-    const words = key.split(/\s+/).filter(Boolean);
+    const base = key.replace(/\s+\d+$/, '');
+    if (base !== key) {
+        const baseExact = npcs.filter(p => p.name.toLowerCase() === base);
+        if (baseExact.length) return baseExact.length === 1 ? baseExact[0] : undefined;
+    }
+    const words = base.split(/\s+/).filter(Boolean);
     const matches = npcs.filter(p => words.length && words.every(w => p.name.toLowerCase().split(/\s+/).includes(w)));
     return matches.length === 1 ? matches[0] : undefined;
 }

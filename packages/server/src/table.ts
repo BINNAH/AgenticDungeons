@@ -34,6 +34,11 @@ import {
     generateImageParameters, type ScenePictures,
 } from './images/scene';
 import { evaluateNonCombatMoment } from './images/moments';
+import type { CampaignPortraitService } from './images/campaign-portraits';
+import {
+    collectImprovisedCharacters, fallbackImprovisedAppearance, writeImprovisedPortraitPrompt,
+    type SpawnedEnemyHint,
+} from './images/improvised-portraits';
 import { assistantText, assistantThinking, type LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { CampaignLiveStatus, PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
@@ -66,6 +71,10 @@ export interface TableDeps {
     scenePictures?: ScenePictures | null;
     /** Automatically illustrate memorable non-combat moments in the background. Default true. */
     autoScenePictures?: boolean;
+    /** Campaign narrator, template NPC, and AI-improvised character portrait service. */
+    campaignPortraits?: CampaignPortraitService | null;
+    /** Automatically generate portraits for AI-improvised characters on the spot. Default true. */
+    autoImprovisedPortraits?: boolean;
     arenaBackgrounds?: ArenaBackgrounds | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
@@ -125,6 +134,12 @@ export class Table {
     private pendingSystemErrors: { toolCallId?: string; message: string }[] = [];
     /** Scene picture tool calls whose failure was already reported synchronously to the DM. */
     private readonly reportedSceneFailures = new Set<string>();
+    /** Newly spawned enemies during the current DM turn (for improvised character portrait detection). */
+    private enemiesBeforeSpawn: Set<string> | null = null;
+    private readonly spawnEnemyArgs = new Map<string, { name?: string; display_name?: string }[]>();
+    private turnSpawnedEnemies: SpawnedEnemyHint[] = [];
+    /** Improvised portrait subjects whose LLM prompt call is currently in flight. */
+    private readonly pendingImprovisedSubjects = new Set<string>();
 
     constructor(private readonly deps: TableDeps, sessionId: string, campaignId: string) {
         this.sessionId = sessionId;
@@ -1175,12 +1190,15 @@ export class Table {
         // (cannot commit human PCs, and never triggers another proactive chime-in).
         this.broadcast({ type: 'player_speech', speech: allySpeech });
         this.narrationTurnId = allyMessageId;
-        await this.executeDmTurn(agent, {
+        const followUp = await this.executeDmTurn(agent, {
             turnId: allyMessageId,
             promptSpeaker: ally.name,
             promptText: reply.text,
             playerTurn: createPlayerTurn(ally.name, [ally.id]),
         });
+        if (followUp.ok && !signal.aborted) {
+            this.maybeGenerateImprovisedPortraits(ally.name, reply.text, followUp);
+        }
     }
 
     private warmAllyCombatSpeech(events: CombatEvent[] | undefined): void {
@@ -1227,6 +1245,7 @@ export class Table {
         movedLocation: boolean;
         momentNotes: string[];
         highPriorityMoment: boolean;
+        spawnedEnemies: SpawnedEnemyHint[];
     }> {
         const { db, store } = this.deps;
         const prevMsgCount = agent.state.messages.length;
@@ -1238,6 +1257,9 @@ export class Table {
         this.turnMomentNotes = [];
         this.highPriorityMoment = false;
         this.turnHighlights = [];
+        this.turnSpawnedEnemies = [];
+        this.enemiesBeforeSpawn = null;
+        this.spawnEnemyArgs.clear();
         this.broadcast({ type: 'dm_start', turnId: opts.turnId, narration: !!narration });
 
         let threw = false;
@@ -1247,6 +1269,7 @@ export class Table {
         let movedLocation = false;
         let momentNotes: string[] = [];
         let highPriorityMoment = false;
+        let spawnedEnemies: SpawnedEnemyHint[] = [];
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
             const systemErrors = this.pendingSystemErrors.splice(0).map(e => e.message);
@@ -1263,11 +1286,15 @@ export class Table {
             movedLocation = this.movedLocationThisTurn;
             momentNotes = this.turnMomentNotes;
             highPriorityMoment = this.highPriorityMoment;
+            spawnedEnemies = this.turnSpawnedEnemies;
             this.illustratedThisTurn = false;
             this.hadCombatThisTurn = false;
             this.movedLocationThisTurn = false;
             this.turnMomentNotes = [];
             this.highPriorityMoment = false;
+            this.turnSpawnedEnemies = [];
+            this.enemiesBeforeSpawn = null;
+            this.spawnEnemyArgs.clear();
             highlights = this.turnHighlights;
             this.turnHighlights = [];
             narration?.flush();
@@ -1313,6 +1340,7 @@ export class Table {
             movedLocation,
             momentNotes,
             highPriorityMoment,
+            spawnedEnemies,
         };
     }
 
@@ -1442,6 +1470,7 @@ export class Table {
             });
             if (dmResult.ok && !turnAbort.signal.aborted) {
                 this.maybeCaptureNonCombatMoment(promptSpeaker, promptText, dmResult);
+                this.maybeGenerateImprovisedPortraits(promptSpeaker, promptText, dmResult);
             }
             if (!fromAlly && dmResult.ok && !turnAbort.signal.aborted) {
                 await this.maybeChimeInProactively(agent, activeTurnId, dmResult, turnAbort.signal);
@@ -1476,6 +1505,16 @@ export class Table {
                 break;
             }
             case 'tool_execution_start':
+                if (event.toolName === 'spawn_enemies') {
+                    this.enemiesBeforeSpawn = new Set((this.deps.db.loadGameState(this.campaignId).enemies ?? []).map(e => e.id));
+                    const rawEnemies = (event.args as { enemies?: unknown } | undefined)?.enemies;
+                    if (Array.isArray(rawEnemies)) {
+                        this.spawnEnemyArgs.set(
+                            event.toolCallId,
+                            rawEnemies.filter((e): e is { name?: string; display_name?: string } => Boolean(e && typeof e === 'object')),
+                        );
+                    }
+                }
                 if (this.deps.combatPictures) {
                     const args = event.args as { character_name?: unknown } | undefined;
                     this.pictureBefore = {
@@ -1505,6 +1544,28 @@ export class Table {
                     ...(result?.details?.voteResult ? { voteResult: result.details.voteResult } : {}),
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
+                if (event.toolName === 'spawn_enemies') {
+                    const beforeIds = this.enemiesBeforeSpawn;
+                    const argEntries = this.spawnEnemyArgs.get(event.toolCallId);
+                    this.enemiesBeforeSpawn = null;
+                    this.spawnEnemyArgs.delete(event.toolCallId);
+                    if (!event.isError && beforeIds) {
+                        const customDisplayNames = new Set(
+                            (argEntries ?? [])
+                                .map(entry => (typeof entry.display_name === 'string' ? entry.display_name.trim().toLowerCase() : ''))
+                                .filter(Boolean),
+                        );
+                        for (const enemy of state.enemies ?? []) {
+                            if (beforeIds.has(enemy.id)) continue;
+                            const baseLower = enemy.name.trim().replace(/\s+\d+$/, '').toLowerCase();
+                            this.turnSpawnedEnemies.push({
+                                name: enemy.name,
+                                ...(enemy.srd_index ? { srdIndex: enemy.srd_index } : {}),
+                                ...(customDisplayNames.has(baseLower) || customDisplayNames.has(enemy.name.trim().toLowerCase()) ? { customName: true } : {}),
+                            });
+                        }
+                    }
+                }
                 if (!event.isError) {
                     this.recordTurnHighlights(event.toolName, text, result?.details?.events, state);
                     this.warmAllyCombatSpeech(result?.details?.events);
@@ -1648,6 +1709,62 @@ export class Table {
                 console.warn(`[images] non-combat moment director skipped: ${(err as Error).message}`);
             }
         })();
+    }
+
+    /**
+     * Spot newly improvised speaking NPCs or custom-named enemies after a DM turn,
+     * ask the LLM to invent a fitting portrait prompt on the spot, and paint it in
+     * the background without delaying `dm_done` or blocking the next turn.
+     */
+    private maybeGenerateImprovisedPortraits(
+        playerSpeaker: string,
+        playerText: string,
+        dmResult: { dmText: string; spawnedEnemies: SpawnedEnemyHint[] },
+    ): void {
+        const { campaignPortraits, llm, db, store } = this.deps;
+        if (!campaignPortraits?.imagesEnabled || !llm || this.deps.autoImprovisedPortraits === false) return;
+        if (!dmResult.dmText.trim() && dmResult.spawnedEnemies.length === 0) return;
+
+        const stateSnapshot = db.loadGameState(this.campaignId);
+        const partySnapshot = db.getCampaignCharacters(this.campaignId);
+        const existingCustom = store.listCustomCampaignPortraits(this.campaignId);
+        const candidates = collectImprovisedCharacters({
+            dmText: dmResult.dmText,
+            spawnedEnemies: dmResult.spawnedEnemies,
+            state: stateSnapshot,
+            party: partySnapshot,
+            existingCustom,
+        }).filter(c => !this.pendingImprovisedSubjects.has(c.subject));
+        if (!candidates.length) return;
+
+        const generation = this.rewindGeneration;
+        const campaignSetting = db.getCampaign(this.campaignId)?.setting ?? null;
+        for (const candidate of candidates) {
+            this.pendingImprovisedSubjects.add(candidate.subject);
+            void (async () => {
+                try {
+                    let appearance: string;
+                    try {
+                        appearance = await writeImprovisedPortraitPrompt(llm, candidate, {
+                            playerSpeaker,
+                            playerText,
+                            dmText: dmResult.dmText,
+                            state: stateSnapshot,
+                            campaignSetting,
+                        });
+                    } catch (err) {
+                        console.warn(`[images] improvised portrait prompt fallback for "${candidate.name}": ${(err as Error).message}`);
+                        appearance = fallbackImprovisedAppearance(candidate);
+                    }
+                    if (this.rewindGeneration !== generation || !store.getSession(this.sessionId)) return;
+                    campaignPortraits.registerAndPaintCustom(this.campaignId, candidate.name, appearance);
+                } catch (err) {
+                    console.warn(`[images] couldn't generate improvised portrait for "${candidate.name}": ${(err as Error).message}`);
+                } finally {
+                    this.pendingImprovisedSubjects.delete(candidate.subject);
+                }
+            })();
+        }
     }
 
     /** Speaker-aware TTS of the DM's narration and NPC dialogue, delivered in order. Null when voice is off. */

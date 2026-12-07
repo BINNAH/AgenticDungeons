@@ -63,6 +63,8 @@ export interface GameServerOptions {
     scenePictures?: boolean;
     /** Automatically illustrate memorable non-combat moments in the background. Default true (needs `scenePictures` + `llm`). */
     autoScenePictures?: boolean;
+    /** Automatically paint portraits for AI-improvised characters on the spot. Default true (needs `images` + `llm`). */
+    autoImprovisedPortraits?: boolean;
     /** Custom scene picture size in pixels. Default 1344×768. */
     scenePictureSize?: { width: number; height: number };
     /** Extra folders of campaign JSON files. */
@@ -165,9 +167,18 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         },
     }) : null;
 
-    const hub = new Hub({
+    let hub!: Hub;
+    const campaignPortraits = new CampaignPortraitService({
+        db, store, llm, images: opts.images ?? null, queue: imageQueue,
+        dir: portraitDir, size: opts.portraitSize ?? 1024, portraitUrl, campaignAssetUrl,
+        emit: msg => hub.broadcastAll(msg),
+    });
+
+    hub = new Hub({
         db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures, arenaBackgrounds,
+        campaignPortraits,
         autoScenePictures: opts.autoScenePictures !== false,
+        autoImprovisedPortraits: opts.autoImprovisedPortraits !== false,
     });
 
     const portraits = new PortraitService({
@@ -177,12 +188,6 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         dir: portraitDir,
         size: opts.portraitSize ?? 1024,
         portraitUrl,
-        emit: msg => hub.broadcastAll(msg),
-    });
-
-    const campaignPortraits = new CampaignPortraitService({
-        db, store, llm, images: opts.images ?? null, queue: imageQueue,
-        dir: portraitDir, size: opts.portraitSize ?? 1024, portraitUrl, campaignAssetUrl,
         emit: msg => hub.broadcastAll(msg),
     });
 
@@ -215,6 +220,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
             });
         },
         close() {
+            campaignPortraits.close();
             arenaBackgrounds?.close();
             scenePictures?.close();
             combatPictures?.close();

@@ -1,12 +1,26 @@
-/** Campaign-specific narrator and encountered NPC portraits. Cosmetic data never enters the DM's context. */
+/** Campaign-specific narrator, encountered NPC, and AI-improvised character portraits. Cosmetic data never enters the DM's context. */
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { getCampaignTemplate, resolveCampaignAsset } from '@agentic-dungeons/engine';
 import { EXPRESSION_VARIANTS, MAIN_VARIANT, expressionEditPrompt } from '../portrait-expressions';
 import type { CampaignAssetUrl } from '../scene';
 import type { PortraitMode, PortraitServiceDeps } from './service';
 import { ImageQueue } from './queue';
+
+export const CUSTOM_NPC_PREFIX = 'custom:';
+
+/** Normalize an improvised character name into a stable per-campaign portrait subject key. */
+export function customNpcSubject(name: string): string | null {
+    const slug = name
+        .trim()
+        .toLowerCase()
+        .replace(/['’]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64);
+    return slug ? `${CUSTOM_NPC_PREFIX}${slug}` : null;
+}
 
 export interface PortraitInfo { key: string; label: string; url: string }
 export interface CampaignPortrait {
@@ -29,14 +43,33 @@ const DEFAULT_DM_APPEARANCE = 'A mischievous cartoon demon storyteller with crim
 export class CampaignPortraitService {
     private readonly running = new Set<string>();
     private chain: Promise<void> = Promise.resolve();
+    private closed = false;
 
-    constructor(private readonly deps: Deps) {}
+    constructor(private readonly deps: Deps) {
+        mkdirSync(deps.dir, { recursive: true });
+    }
+
+    get imagesEnabled(): boolean {
+        return Boolean(this.deps.images);
+    }
+
+    close(): void {
+        this.closed = true;
+    }
 
     private subjects(campaignId: string) {
         const state = this.deps.db.loadGameState(campaignId);
         const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
         const visited = new Set([...(state.visitedLocations ?? []), state.currentLocationId]);
         const knownIds = new Set(template?.locations.filter(l => visited.has(l.id)).flatMap(l => l.npcs ?? []) ?? []);
+        const custom = this.deps.store.listCustomCampaignPortraits(campaignId).map(entry => ({
+            subject: entry.subject,
+            name: entry.name,
+            appearance: entry.appearance,
+            source: undefined as string | undefined,
+            url: undefined as string | undefined,
+            bundled: [] as PortraitInfo[],
+        }));
         return [
             { subject: 'dm', name: 'Dungeon Master', appearance: DEFAULT_DM_APPEARANCE, source: undefined as string | undefined, url: undefined as string | undefined, bundled: [] as PortraitInfo[] },
             ...(template?.npcs.filter(n => knownIds.has(n.id)).map(n => {
@@ -57,6 +90,7 @@ export class CampaignPortraitService {
                     bundled,
                 };
             }) ?? []),
+            ...custom,
         ];
     }
 
@@ -98,8 +132,37 @@ export class CampaignPortraitService {
         return this.list(campaignId);
     }
 
+    /**
+     * Register a newly improvised character and queue their initial portrait in the background.
+     * Returns null if image generation is unavailable, the campaign is gone, or a matching subject already exists.
+     */
+    registerAndPaintCustom(campaignId: string, name: string, appearance: string): CampaignPortrait | null {
+        if (this.closed || !this.deps.images || !this.deps.db.getCampaign(campaignId)) return null;
+        const cleanName = name.trim().slice(0, 64);
+        const cleanAppearance = appearance.trim().slice(0, 4000);
+        const subject = customNpcSubject(cleanName);
+        if (!cleanName || !cleanAppearance || !subject) return null;
+
+        const existing = this.subjects(campaignId);
+        const lower = cleanName.toLowerCase();
+        if (existing.some(s => s.subject === subject || s.name.toLowerCase() === lower)) return null;
+
+        this.deps.store.setCampaignPortraitSettings(campaignId, subject, {
+            name: cleanName,
+            appearance: cleanAppearance,
+            enabled: true,
+        });
+        this.start(campaignId, subject, 'preview');
+        return this.list(campaignId).find(p => p.subject === subject) ?? null;
+    }
+
     private changed(campaignId: string): void {
-        if (this.deps.db.getCampaign(campaignId)) this.deps.emit({ type: 'campaign_portraits', campaignId, portraits: this.list(campaignId) });
+        if (this.closed) return;
+        try {
+            if (this.deps.db.getCampaign(campaignId)) this.deps.emit({ type: 'campaign_portraits', campaignId, portraits: this.list(campaignId) });
+        } catch {
+            // DB may already be closing during shutdown.
+        }
     }
 
     start(campaignId: string, subject: string, mode: PortraitMode): void {
@@ -117,14 +180,15 @@ export class CampaignPortraitService {
         this.deps.emit({ type: 'portrait_progress', characterId: id, done: 0, total: variants.length, variant: variants[0].key, status: 'Starting…' });
         this.changed(campaignId);
         this.chain = this.chain.then(() => this.run(campaignId, current, mode, info.source))
-            .then(() => this.deps.emit({ type: 'portrait_done', characterId: id }))
-            .catch(err => this.deps.emit({ type: 'portrait_done', characterId: id, error: (err as Error).message }))
+            .then(() => { if (!this.closed) this.deps.emit({ type: 'portrait_done', characterId: id }); })
+            .catch(err => { if (!this.closed) this.deps.emit({ type: 'portrait_done', characterId: id, error: (err as Error).message }); })
             .finally(() => { this.running.delete(id); this.changed(campaignId); });
     }
 
     private async run(campaignId: string, current: CampaignPortrait, mode: PortraitMode, source?: string): Promise<void> {
         const { store, images, dir, size, emit } = this.deps;
         const id = current.progressId;
+        const isCustom = current.subject.startsWith(CUSTOM_NPC_PREFIX);
         const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions'
             ? EXPRESSION_VARIANTS.filter(v => v.key !== 'hurt') : [MAIN_VARIANT, ...EXPRESSION_VARIANTS.filter(v => v.key !== 'hurt')];
         const existing = store.listPortraits(id).find(p => p.variant_key === 'main');
@@ -133,17 +197,22 @@ export class CampaignPortraitService {
         const batch = randomUUID();
         await (this.deps.queue ?? new ImageQueue(images!, this.deps.hooks)).run(async provider => {
             for (const [i, variant] of variants.entries()) {
-                if (!this.deps.db.getCampaign(campaignId)) return;
-                const progress = (p: { status?: string; step?: number; totalSteps?: number } = {}) =>
-                    emit({ type: 'portrait_progress', characterId: id, done: i, total: variants.length, variant: variant.key, ...p });
+                if (this.closed || !this.deps.db.getCampaign(campaignId)) return;
+                const progress = (p: { status?: string; step?: number; totalSteps?: number } = {}) => {
+                    if (!this.closed) emit({ type: 'portrait_progress', characterId: id, done: i, total: variants.length, variant: variant.key, ...p });
+                };
                 progress();
+                const prompt = reference && provider.supportsEdit
+                    ? expressionEditPrompt(variant.mood)
+                    : variant.key === 'main' && isCustom
+                        ? `${current.appearance} Single portrait, consistent character design, no text or watermark.`
+                        : `${current.appearance} ${variant.mood}. Single portrait, consistent character design, no text or watermark.`;
                 const png = await provider.generate({
-                    prompt: reference && provider.supportsEdit ? expressionEditPrompt(variant.mood)
-                        : `${current.appearance} ${variant.mood}. Single portrait, consistent character design, no text or watermark.`,
+                    prompt,
                     ...(reference && provider.supportsEdit ? { images: [reference] } : {}),
                     width: size, height: size, onProgress: progress,
                 });
-                if (!this.deps.db.getCampaign(campaignId)) return;
+                if (this.closed || !this.deps.db.getCampaign(campaignId)) return;
                 const file = `portrait-${batch}-${variant.key}.png`;
                 writeFileSync(join(dir, file), png);
                 if (variant.key === 'main') { reference = png; store.deletePortraits(id); }

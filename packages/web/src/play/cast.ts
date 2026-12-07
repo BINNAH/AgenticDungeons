@@ -4,7 +4,11 @@
  */
 import { useMemo } from 'react';
 import type { CombatCast } from '../components/combat/CombatEvents';
+import type { CampaignPortrait } from '../lib/types';
 import { myCharacterIds, usePlay } from '../store/play';
+import { speakerPortrait } from './portrait-expressions';
+
+const EMPTY_PROFILES: readonly CampaignPortrait[] = [];
 
 const STOP_WORDS = new Set(['the', 'of', 'a', 'an', 'and', 'in', 'at', 'by', 'to']);
 
@@ -40,12 +44,16 @@ export function useCast(): CombatCast {
     const party = usePlay(s => s.party);
     const players = usePlay(s => s.players);
     const portraits = usePlay(s => s.portraits);
+    const campaignPortraits = usePlay(s => s.campaignPortraits ?? EMPTY_PROFILES);
     const enemies = usePlay(s => s.gameState?.enemies);
     const combatEnemies = usePlay(s => s.gameState?.combat?.enemies);
     const mine = myCharacterIds(players).join(',');
     // Only identity matters here, not HP, so HP updates don't rebuild combat cards mid-animation.
     const signature = party.map(c => `${c.id}|${c.name}|${c.portraitUrl}|${c.auto_combat}`).join(';');
     const enemySrdSig = [...(enemies ?? []), ...(combatEnemies ?? [])].map(e => `${e.name}|${e.srd_index ?? ''}`).join(';');
+    const campaignPortraitSig = campaignPortraits
+        .map(p => `${p.subject}|${p.name}|${p.enabled}|${p.portraits.find(v => v.key === 'main')?.url ?? ''}`)
+        .join(';');
 
     return useMemo(() => {
         const byName = new Map(party.map(c => [c.name.toLowerCase(), c]));
@@ -59,6 +67,9 @@ export function useCast(): CombatCast {
                 const key = name.toLowerCase();
                 const pc = byName.get(key);
                 if (pc) return pc.portraitUrl ?? null;
+                const custom = speakerPortrait(name, campaignPortraits);
+                const customMain = custom?.enabled ? custom.portraits.find(p => p.key === 'main')?.url : null;
+                if (customMain) return customMain;
                 return findEntityPortrait(name, portraits, enemySrd.get(key));
             },
             side: name => {
@@ -71,5 +82,5 @@ export function useCast(): CombatCast {
             },
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [signature, mine, portraits, enemySrdSig]);
+    }, [signature, mine, portraits, enemySrdSig, campaignPortraitSig]);
 }
