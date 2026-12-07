@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
@@ -19,10 +19,12 @@ let ws: string;
 let llm: ReturnType<typeof scriptedLlm>;
 const clients: TestClient[] = [];
 const replies: Reply[] = [];
+let momentReplies: Reply[] = [];
 
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'agentic-scene-server-'));
     replies.length = 0;
+    momentReplies = [];
 });
 
 afterEach(async () => {
@@ -31,7 +33,17 @@ afterEach(async () => {
 });
 
 async function start(images: ImageProvider | null, scenePictures = true): Promise<void> {
-    llm = scriptedLlm(() => replies.shift() ?? { text: 'The room falls silent.' });
+    llm = scriptedLlm(ctx => {
+        if (ctx.systemPrompt?.includes('art director')) {
+            const text = ctx.messages.map(m => typeof m.content === 'string' ? m.content : '').join('\n');
+            const look = text.match(/copper braid, green eyes/)?.[0] ?? 'adventurer';
+            return { text: `A painterly fantasy scene featuring ${look} in dramatic lighting.` };
+        }
+        if (ctx.systemPrompt?.includes('visual moment director')) {
+            return momentReplies.shift() ?? { text: '{"illustrate": false}' };
+        }
+        return replies.shift() ?? { text: 'The room falls silent.' };
+    });
     game = createGameServer({
         dataDir: dir,
         llm: llm.binding,
@@ -255,7 +267,8 @@ it('broadcasts and persists the failure error and surfaces [SYSTEM ERROR] to the
     const backoffTool = await player.waitFor('tool_end', m => m.name === 'generate_image', since);
     await player.waitFor('dm_done', () => true, since);
 
-    const nextUserMsg = llm.calls[2].messages.filter(m => m.role === 'user').at(-1);
+    const dmCalls = llm.calls.filter(c => c.tools?.some(t => t.name === 'generate_image'));
+    const nextUserMsg = dmCalls[2].messages.filter(m => m.role === 'user').at(-1);
     const nextUserText = typeof nextUserMsg?.content === 'string'
         ? nextUserMsg.content
         : nextUserMsg?.content.map(c => (c.type === 'text' ? c.text : '')).join('') ?? '';
@@ -296,11 +309,12 @@ it('surfaces late background scene_picture failures in <game-state> on the next 
     // Next turn sees the late failure in <game-state>, and the turn after that does not repeat it.
     for (const [text, expectError] of [['Where is the picture?', true], ['Okay, onwards.', false]] as const) {
         const since = player.mark();
-        const callIndex = llm.calls.length;
+        const dmCountBefore = llm.calls.filter(c => c.tools?.some(t => t.name === 'generate_image')).length;
         replies.push({ text: 'Got it.' });
         player.send({ type: 'say', text });
         await player.waitFor('dm_done', () => true, since);
-        const userMsg = llm.calls[callIndex].messages.filter(m => m.role === 'user').at(-1);
+        const dmCall = llm.calls.filter(c => c.tools?.some(t => t.name === 'generate_image'))[dmCountBefore];
+        const userMsg = dmCall.messages.filter(m => m.role === 'user').at(-1);
         const userText = typeof userMsg?.content === 'string'
             ? userMsg.content
             : userMsg?.content.map(c => (c.type === 'text' ? c.text : '')).join('') ?? '';
@@ -315,4 +329,122 @@ it('surfaces late background scene_picture failures in <game-state> on the next 
     const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { transcript: TranscriptEntry[] };
     const playerEntries = history.transcript.filter(e => e.kind === 'player');
     expect(playerEntries.some(e => e.text.includes('Recent system errors'))).toBe(false);
+});
+
+it('automatically captures hilarious non-combat moments with portrait refs, respects cooldown, persists, and cleans up on undo', async () => {
+    const portraitDir = join(dir, 'portraits');
+    mkdirSync(portraitDir, { recursive: true });
+    const portraitBuf = Buffer.from([7, 8, 9, 10]);
+    writeFileSync(join(portraitDir, 'aria.png'), portraitBuf);
+
+    const images: ImageProvider = {
+        name: 'flux-klein',
+        supportsEdit: true,
+        generate: vi.fn(async (_req: ImageRequest) => TINY_PNG),
+    };
+    await start(images);
+    const { sessionId, characterId } = setup();
+    game.db.updateCharacter(characterId, { portrait: 'portraits/aria.png' });
+    const player = await joinTable(sessionId, characterId);
+
+    // Turn 1: hilarious non-combat moment -> Moment Director says YES without DM calling generate_image.
+    replies.push({ text: 'Villagers drop their buckets in horror as Aria perches atop the village well!' });
+    momentReplies.push({
+        text: JSON.stringify({
+            illustrate: true,
+            caption: 'The Village Well Incident',
+            description: 'A mischievous warrior perches absurdly atop a mossy stone well while horrified townsfolk drop their water buckets.',
+            characters: ['Aria'],
+            includeLocation: false,
+        }),
+    });
+
+    player.send({ type: 'say', text: 'I climb on top of the village well and make a scene!' });
+    const done = await player.waitFor('dm_done');
+    expect(done.messageIndex).toBe(1);
+    const autoReady = await player.waitFor('scene_picture', m => m.picture.status === 'ready');
+    expect(autoReady.picture).toMatchObject({
+        toolCallId: 'auto-scene:1',
+        caption: 'The Village Well Incident',
+        status: 'ready',
+        auto: true,
+        messageIndex: 1,
+    });
+    expect(images.generate).toHaveBeenCalledOnce();
+    const firstReq = (images.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as ImageRequest;
+    expect(firstReq.images).toEqual([portraitBuf]);
+    expect(firstReq.prompt).toContain('strictly matching image 1');
+
+    // Reload preserves both dm messageIndex and auto scene picture metadata.
+    const history = await (await fetch(`${base}/game-api/sessions/${sessionId}`)).json() as { scenePictures: ScenePicture[]; transcript: TranscriptEntry[] };
+    expect(history.scenePictures).toEqual([autoReady.picture]);
+    expect(history.transcript.find(e => e.kind === 'dm')).toMatchObject({ kind: 'dm', messageIndex: 1 });
+
+    // Turn 2: immediately following ordinary turn is gated by cooldown (Moment Director is NOT called again yet).
+    const momentCallsBefore = llm.calls.filter(c => c.systemPrompt?.includes('visual moment director')).length;
+    const since = player.mark();
+    replies.push({ text: 'You stroll toward the forge.' });
+    momentReplies.push({
+        text: JSON.stringify({
+            illustrate: true,
+            caption: 'Should Be Skipped By Cooldown',
+            description: 'A quiet walk.',
+            characters: ['Aria'],
+        }),
+    });
+    player.send({ type: 'say', text: 'I walk over to the smithy.' });
+    await player.waitFor('dm_done', () => true, since);
+    await player.waitFor('busy', m => !m.busy, since);
+    await new Promise(r => setTimeout(r, 30));
+    expect(llm.calls.filter(c => c.systemPrompt?.includes('visual moment director')).length).toBe(momentCallsBefore);
+    expect(images.generate).toHaveBeenCalledOnce();
+
+    // Undo turn 2 keeps turn 1's auto scene picture; undo turn 1 removes it cleanly.
+    const undoSince = player.mark();
+    player.send({ type: 'undo_turn' });
+    const afterUndo2 = await player.waitFor('restored', () => true, undoSince);
+    expect(afterUndo2.scenePictures).toEqual([autoReady.picture]);
+
+    const undoSince2 = player.mark();
+    player.send({ type: 'undo_turn' });
+    const afterUndo1 = await player.waitFor('restored', () => true, undoSince2);
+    expect(afterUndo1.scenePictures).toEqual([]);
+});
+
+it('does not inject [SYSTEM ERROR] into <game-state> when an automatic moment illustration fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const images: ImageProvider = {
+        name: 'fake',
+        generate: vi.fn(async () => { throw new Error('GPU temporarily busy'); }),
+    };
+    await start(images);
+    const { sessionId, characterId } = setup();
+    const player = await joinTable(sessionId, characterId);
+
+    replies.push({ text: 'The tavern chandelier crashes into the punch bowl!' });
+    momentReplies.push({
+        text: JSON.stringify({
+            illustrate: true,
+            caption: 'Chandelier Disaster',
+            description: 'A brass chandelier splashes dramatically into a giant tavern punch bowl as patrons dive aside.',
+            characters: ['Aria'],
+        }),
+    });
+    player.send({ type: 'say', text: 'I swing from the tavern chandelier!' });
+    await player.waitFor('dm_done');
+    const failed = await player.waitFor('scene_picture', m => m.picture.status === 'failed');
+    expect(failed.picture.auto).toBe(true);
+
+    // Next DM turn must NOT receive a Recent system errors block for an auto bonus picture.
+    const since = player.mark();
+    const dmCountBefore = llm.calls.filter(c => c.tools?.some(t => t.name === 'generate_image')).length;
+    replies.push({ text: 'The innkeeper glares at you.' });
+    player.send({ type: 'say', text: 'I brush myself off.' });
+    await player.waitFor('dm_done', () => true, since);
+    const dmCall = llm.calls.filter(c => c.tools?.some(t => t.name === 'generate_image'))[dmCountBefore];
+    const userMsg = dmCall.messages.filter(m => m.role === 'user').at(-1);
+    const userText = typeof userMsg?.content === 'string'
+        ? userMsg.content
+        : userMsg?.content.map(c => (c.type === 'text' ? c.text : '')).join('') ?? '';
+    expect(userText).not.toContain('Recent system errors:');
 });

@@ -61,6 +61,8 @@ export interface GameServerOptions {
     combatPictureSize?: { width: number; height: number };
     /** Let the DM paint custom illustrations via `generate_image`. Default true (needs `images`). */
     scenePictures?: boolean;
+    /** Automatically illustrate memorable non-combat moments in the background. Default true (needs `scenePictures` + `llm`). */
+    autoScenePictures?: boolean;
     /** Custom scene picture size in pixels. Default 1344×768. */
     scenePictureSize?: { width: number; height: number };
     /** Extra folders of campaign JSON files. */
@@ -145,17 +147,28 @@ export function createGameServer(opts: GameServerOptions): GameServer {
     }) : null;
 
     const scenePictures = imageQueue && opts.scenePictures !== false ? new ScenePictures({
-        store, queue: imageQueue, dir: scenePictureDir,
+        store, queue: imageQueue, llm, dir: scenePictureDir,
+        portraitDir,
+        locationFileFor: state => {
+            if (locationPictures && state.templateId && state.currentLocationId) {
+                const loc = locationPictures.filePath(state.templateId, state.currentLocationId);
+                if (loc) return loc;
+            }
+            return arenaBackgrounds?.filePath(state) ?? null;
+        },
         width: opts.scenePictureSize?.width ?? 1344, height: opts.scenePictureSize?.height ?? 768,
         urlFor: file => `${mountPath}/scene-pictures/${file}`,
         onUpdate: (sessionId, picture) => {
             const table = hub.activeTable(sessionId);
-            if (picture.status === 'failed') table?.noteSceneFailure(picture);
+            if (picture.status === 'failed' && !picture.auto) table?.noteSceneFailure(picture);
             table?.broadcast({ type: 'scene_picture', sessionId, picture });
         },
     }) : null;
 
-    const hub = new Hub({ db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures, arenaBackgrounds });
+    const hub = new Hub({
+        db, store, llm, npcBrain, tts, audio, audioUrl, portraitUrl, locationPictures, campaignAssetUrl, combatPictures, scenePictures, arenaBackgrounds,
+        autoScenePictures: opts.autoScenePictures !== false,
+    });
 
     const portraits = new PortraitService({
         db, store, llm,

@@ -16,7 +16,7 @@ import { parseRecordedThrow } from '../dice/gesture';
 export type Item =
     | ({ kind: 'table_chat'; key: string } & TableChatMessage)
     | { kind: 'player'; key: string; speaker: string; text: string; portraitUrl: string | null; playerId: string | null; timestamp: number; speech?: PlayerSpeech; messageIndex?: number }
-    | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number }
+    | { kind: 'dm'; key: string; text: string; thinking: string; streaming: boolean; timestamp: number; messageIndex?: number }
     | {
         kind: 'tool';
         key: string;
@@ -63,7 +63,10 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
                     ...(e.messageIndex !== undefined ? { messageIndex: e.messageIndex } : {}),
                 };
             case 'dm':
-                return { kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp };
+                return {
+                    kind: 'dm', key, text: e.text, thinking: e.thinking ?? '', streaming: false, timestamp: e.timestamp,
+                    ...(e.messageIndex !== undefined ? { messageIndex: e.messageIndex } : {}),
+                };
             case 'tool': {
                 const diceThrow = throwFrom(e.details);
                 return {
@@ -128,8 +131,21 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
             next[at] = { ...(items[at] as Extract<Item, { kind: 'tool' }>), ...done };
             return next;
         }
-        case 'dm_done':
-            return closeSegments(items);
+        case 'dm_done': {
+            const closed = closeSegments(items);
+            if (msg.messageIndex === undefined) return closed;
+            // Stamp the assistant messageIndex onto the last DM segment of this turn so auto scene art anchors cleanly.
+            for (let i = closed.length - 1; i >= 0; i--) {
+                const it = closed[i];
+                if (it.kind === 'player') break;
+                if (it.kind === 'dm') {
+                    const next = closed.slice();
+                    next[i] = { ...it, messageIndex: msg.messageIndex };
+                    return next;
+                }
+            }
+            return closed;
+        }
         case 'dm_error':
             return [...closeSegments(items), { kind: 'notice', key: nextKey('n'), tone: 'error', text: msg.error, timestamp: Date.now() }];
         default:

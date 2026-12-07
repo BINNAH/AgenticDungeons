@@ -20,7 +20,7 @@ export function playerMessageForModel(speaker: string, text: string, stateNote: 
 
 export type TranscriptEntry =
     | { kind: 'player'; speaker: string; text: string; timestamp: number; speech?: PlayerSpeech; messageIndex?: number; portraitUrl?: string | null }
-    | { kind: 'dm'; text: string; thinking?: string; timestamp: number }
+    | { kind: 'dm'; text: string; thinking?: string; timestamp: number; messageIndex?: number }
     | { kind: 'tool'; toolCallId?: string; name: string; args: unknown; result: string; isError: boolean; details?: unknown; timestamp: number };
 
 const PLAYER_LINE = /^\[([^\]]+)\]: ([\s\S]*)$/;
@@ -44,7 +44,7 @@ export function toTranscript(messages: AgentMessage[], speech: SavedPlayerSpeech
         } else if (m.role === 'assistant') {
             const text = assistantText(m.content);
             const thinking = assistantThinking(m.content);
-            if (text || thinking) out.push({ kind: 'dm', text, ...(thinking ? { thinking } : {}), timestamp: m.timestamp });
+            if (text || thinking) out.push({ kind: 'dm', text, ...(thinking ? { thinking } : {}), timestamp: m.timestamp, messageIndex });
             for (const c of m.content) if (c.type === 'toolCall') pendingCalls.set(c.id, { name: c.name, args: c.arguments });
         } else if (m.role === 'toolResult') {
             const call = pendingCalls.get(m.toolCallId);

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -8,7 +8,7 @@ import type { ImageRequest } from '../src/images/comfyui';
 import { ImageQueue } from '../src/images/queue';
 import { ScenePictures, scenePrompt, type ScenePictureSnapshot } from '../src/images/scene';
 import { SessionStore } from '../src/store';
-import { TINY_PNG } from './helpers';
+import { scriptedLlm, TINY_PNG } from './helpers';
 
 let dir: string;
 let sqlite: Database.Database;
@@ -65,24 +65,46 @@ function setup(generate: (request: ImageRequest) => Promise<Buffer> = async () =
 }
 
 describe('scenePrompt', () => {
-    it('includes wide style, location context, and matched PC/NPC descriptions without leaking secret notes', () => {
+    it('includes style, real location visuals, and matched PC/NPC descriptions without raw headers, names, or secrets', () => {
         const prompt = scenePrompt({
             caption: 'The Obsidian Key',
             description: 'A glowing obsidian key resting on a cracked altar beside a weathered lantern.',
             characters: ['aria', 'ARIA', 'Elder Maren', 'Unnamed Peddler'],
         }, snapshot);
         expect(prompt).toContain('wide composition');
-        expect(prompt).toContain('Subject: A glowing obsidian key');
-        expect(prompt).toContain('Millhaven');
+        expect(prompt).toContain('A glowing obsidian key resting on a cracked altar');
+        expect(prompt).not.toContain('Subject:');
+        expect(prompt).not.toContain('Setting context:');
+        expect(prompt).toContain('village square with a well');
         expect(prompt).toContain('copper braid, green eyes');
-        expect(prompt).toContain('carrying Longsword');
         expect(prompt).toContain('wearing Chain Mail');
-        expect(prompt).toContain('carrying a shield');
-        expect(prompt).toContain('Elder Maren');
+        expect(prompt).toContain('carrying a Longsword and a shield');
+        expect(prompt).toContain('faded green shawl');
+        expect(prompt).not.toContain('Elder Maren');
         expect(prompt).not.toContain('Unnamed Peddler');
         expect(prompt).not.toContain('SECRET');
         // Aria is only injected once despite duplicate entries.
         expect(prompt.match(/copper braid, green eyes/g)).toHaveLength(1);
+    });
+
+    it('auto-detects PCs and NPCs named in the description and resolves unambiguous partial names', () => {
+        const prompt = scenePrompt({
+            caption: 'Meeting at the Well',
+            description: 'Aria whispers to Maren beside the mossy village well.',
+            characters: ['Maren'],
+        }, snapshot);
+        expect(prompt).toContain('copper braid, green eyes');
+        expect(prompt).toContain('faded green shawl');
+        expect(prompt).not.toMatch(/\bAria\b/);
+    });
+
+    it('uses focused close-up framing for lone objects without dumping town scenery', () => {
+        const prompt = scenePrompt({
+            caption: 'The Obsidian Key',
+            description: 'A close-up of a glowing obsidian key etched with ancient runes lying on velvet.',
+        }, snapshot);
+        expect(prompt).toContain('focused composition');
+        expect(prompt).not.toContain('village square with a well');
     });
 
     it('uses unconventional character appearance without prepending conflicting humanoid race or gender', () => {
@@ -105,6 +127,7 @@ describe('scenePrompt', () => {
         }, dogSnapshot);
         expect(prompt).toContain('A small scruffy terrier dog with floppy ears.');
         expect(prompt).not.toMatch(/Halfling|male/i);
+        expect(prompt).not.toMatch(/\bBiscuit\b/);
     });
 });
 
@@ -241,5 +264,98 @@ describe('ScenePictures', () => {
         expect(emitted.some(p => p.progress?.status === 'Decoding image…')).toBe(true);
         expect(emitted.at(-1)).toMatchObject({ status: 'ready' });
         expect(emitted.at(-1)?.progress).toBeUndefined();
+    });
+
+    it('rewrites prompts through the art director LLM before rendering, and skips rewrite for prewritten briefs', async () => {
+        const llm = scriptedLlm(() => ({ text: 'A copper-braided warrior holds a shimmering violet crystal beside a mossy stone well while villagers gasp.' }));
+        const images = { name: 'fake', generate: vi.fn(async (_req: ImageRequest) => TINY_PNG) };
+        const queue = new ImageQueue(images);
+        const pictures = new ScenePictures({
+            store, queue, llm: llm.binding, dir, width: 128, height: 72,
+            urlFor: f => `/scenes/${f}`, onUpdate: vi.fn(),
+        });
+
+        pictures.request(sessionId, 'rewritten', {
+            caption: 'Crystal at the Well',
+            description: 'Aria holds up a glowing crystal at the village well.',
+            characters: ['Aria'],
+        }, snapshot);
+        await pictures.idle();
+
+        expect(llm.calls).toHaveLength(1);
+        expect(images.generate.mock.calls[0][0].prompt).toContain('copper-braided warrior holds a shimmering violet crystal');
+
+        pictures.request(sessionId, 'auto-scene:4', {
+            caption: 'Already Written',
+            description: 'A mischievous goblin-like hero balances precariously on the stone rim of a village well.',
+            characters: ['Aria'],
+        }, snapshot, { messageIndex: 4, auto: true, prewrittenBrief: true });
+        await pictures.idle();
+
+        // Prewritten brief does not trigger a redundant LLM call and preserves auto/messageIndex metadata.
+        expect(llm.calls).toHaveLength(1);
+        expect(pictures.list(sessionId).find(p => p.toolCallId === 'auto-scene:4')).toMatchObject({
+            auto: true,
+            messageIndex: 4,
+            status: 'ready',
+        });
+    });
+
+    it('uses reference portraits and location background when the image provider supports editing', async () => {
+        const portraitDir = join(dir, 'portraits');
+        const locFile = join(dir, 'millhaven.png');
+        const ariaPortrait = join(portraitDir, 'aria.png');
+        const ally1Portrait = join(portraitDir, 'ally1.png');
+        const ally2Portrait = join(portraitDir, 'ally2.png');
+        const locBuf = Buffer.from([1, 2, 3, 4]);
+        const p1 = Buffer.from([10, 11, 12]);
+        const p2 = Buffer.from([20, 21, 22]);
+        const p3 = Buffer.from([30, 31, 32]);
+        const stripBuf = Buffer.from([99, 98, 97]);
+        const { mkdirSync } = await import('node:fs');
+        mkdirSync(portraitDir, { recursive: true });
+        writeFileSync(locFile, locBuf);
+        writeFileSync(ariaPortrait, p1);
+        writeFileSync(ally1Portrait, p2);
+        writeFileSync(ally2Portrait, p3);
+
+        const richSnapshot: ScenePictureSnapshot = {
+            ...snapshot,
+            party: [
+                { ...snapshot.party[0], portrait: 'portraits/aria.png' },
+                { ...snapshot.party[0], id: 'p2', name: 'Bram', appearance: 'stocky dwarf', portrait: 'portraits/ally1.png' },
+                { ...snapshot.party[0], id: 'p3', name: 'Pip', appearance: 'nimble halfling', portrait: 'portraits/ally2.png' },
+            ],
+        };
+        const images = { name: 'flux-klein', supportsEdit: true, generate: vi.fn(async (_req: ImageRequest) => TINY_PNG) };
+        const composeStrip = vi.fn(async () => stripBuf);
+        const queue = new ImageQueue(images);
+        const pictures = new ScenePictures({
+            store, queue, portraitDir, locationFileFor: () => locFile, composeStrip,
+            dir, width: 128, height: 72, urlFor: f => `/scenes/${f}`, onUpdate: vi.fn(),
+        });
+
+        pictures.request(sessionId, 'edit-scene', {
+            caption: 'Town Square Chaos',
+            description: 'Aria, Bram, and Pip cause a commotion around the stone well.',
+            characters: ['Aria', 'Bram', 'Pip'],
+        }, richSnapshot);
+        await pictures.idle();
+
+        expect(composeStrip).toHaveBeenCalledWith([p2, p3]);
+        const req = images.generate.mock.calls[0][0];
+        expect(req.images).toEqual([locBuf, p1, stripBuf]);
+        expect(req.prompt).toContain('environment and painterly style of image 1');
+        expect(req.prompt).toContain('strictly matching image 2');
+        expect(req.prompt).toContain('left panel of image 3');
+        expect(req.prompt).toContain('right panel of image 3');
+
+        // Isolated object close-up with no characters skips edit mode so the location isn't pasted in.
+        pictures.request(sessionId, 'closeup-item', {
+            caption: 'The Obsidian Key',
+            description: 'A close-up of a dark obsidian key etched with runes lying on velvet.',
+        }, richSnapshot);
+        await pictures.idle();
+        expect(images.generate.mock.calls[1][0].images).toBeUndefined();
     });
 });

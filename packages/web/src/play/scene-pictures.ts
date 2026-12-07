@@ -15,7 +15,21 @@ export function withScenePictures(current: Record<string, ScenePicture>, incomin
     return next;
 }
 
-/** Show pending, ready, and failed illustrations so render errors surface inline in chat. */
+/** Show pending, ready, and explicit failed illustrations; hide silent failures on automatic bonus pictures. */
 export function showScenePicture(picture: ScenePicture | undefined): boolean {
-    return !!picture;
+    if (!picture) return false;
+    if (picture.auto && picture.status === 'failed') return false;
+    return true;
+}
+
+/** Find an automatically captured non-combat illustration anchored to a DM message index. */
+export function autoScenePictureForMessage(
+    pictures: Record<string, ScenePicture>,
+    messageIndex?: number,
+): ScenePicture | undefined {
+    if (messageIndex === undefined) return undefined;
+    for (const picture of Object.values(pictures)) {
+        if (picture.messageIndex === messageIndex) return picture;
+    }
+    return undefined;
 }

@@ -662,7 +662,7 @@ describe('toTranscript', () => {
         expect(toTranscript(messages)).toEqual([
             { kind: 'player', speaker: 'Aria', text: 'I open the door.', timestamp: 1, messageIndex: 0 },
             { kind: 'tool', toolCallId: 't1', name: 'skill_check', args: { skill: 'athletics' }, result: 'PASS', isError: false, details: undefined, timestamp: 3 },
-            { kind: 'dm', text: 'It swings open.', timestamp: 4 },
+            { kind: 'dm', text: 'It swings open.', timestamp: 4, messageIndex: 3 },
         ]);
     });
 });
@@ -675,9 +675,9 @@ describe('toTranscript thinking', () => {
             { role: 'assistant', content: [{ type: 'text', text: 'Plain reply.' }], timestamp: 3 },
         ] as unknown as AgentMessage[];
         expect(toTranscript(messages)).toEqual([
-            { kind: 'dm', text: 'Roll stealth.', thinking: 'They want to sneak.', timestamp: 1 },
-            { kind: 'dm', text: 'They snore.', thinking: 'Goblins are asleep.', timestamp: 2 },
-            { kind: 'dm', text: 'Plain reply.', timestamp: 3 },
+            { kind: 'dm', text: 'Roll stealth.', thinking: 'They want to sneak.', timestamp: 1, messageIndex: 0 },
+            { kind: 'dm', text: 'They snore.', thinking: 'Goblins are asleep.', timestamp: 2, messageIndex: 1 },
+            { kind: 'dm', text: 'Plain reply.', timestamp: 3, messageIndex: 2 },
         ]);
     });
 });

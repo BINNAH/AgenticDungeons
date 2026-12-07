@@ -23,6 +23,7 @@ import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dia
 import { portraitForCue, speakerPortrait } from './portrait-expressions';
 import { LocationPicture } from './LocationPicture';
 import { SceneArtwork } from './SceneArtwork';
+import { autoScenePictureForMessage, showScenePicture } from './scene-pictures';
 import { StoryTiles } from './StoryTiles';
 import { CombatChronicleCard, type CombatBattleAction } from './CombatOutcomeTiles';
 import { isStoryTile } from './story-tiles';
@@ -215,6 +216,7 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignVoice = usePlay(s => s.ttsEnabled);
     const narrate = usePlay(s => s.narrate);
+    const autoPicture = usePlay(s => autoScenePictureForMessage(s.scenePictures, item.messageIndex));
     const [thinkingToggle, setThinkingToggle] = useState<{ mode: DmThinkingMode; open: boolean } | null>(null);
 
     const inline = splitThink(item.text);
@@ -295,6 +297,11 @@ export const DmMessage = memo(function DmMessage({ item, portrait, side, turnAct
                 </div>
             ) : (
                 item.streaming && !showThinking && <span className="px-1 stream-caret text-dim text-sm" />
+            )}
+            {!item.streaming && reveal === undefined && autoPicture && showScenePicture(autoPicture) && (
+                <div className="mt-2">
+                    <SceneArtwork toolCallId={autoPicture.toolCallId} running={false} />
+                </div>
             )}
         </div>
     );

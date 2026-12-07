@@ -441,7 +441,7 @@ export class SessionStore {
     truncateSessionMedia(sessionId: string, remainingToolCallIds: Set<string>, messageCount: number): void {
         this.db.transaction(() => {
             this.db.prepare('DELETE FROM player_speech WHERE session_id = ? AND message_index >= ?').run(sessionId, messageCount);
-            for (const table of ['combat_pictures', 'scene_pictures', 'arena_backgrounds'] as const) {
+            for (const table of ['combat_pictures', 'arena_backgrounds'] as const) {
                 if (remainingToolCallIds.size === 0) {
                     this.db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(sessionId);
                     continue;
@@ -451,6 +451,15 @@ export class SessionStore {
                 for (const row of rows) {
                     if (!remainingToolCallIds.has(row.tool_call_id)) del.run(sessionId, row.tool_call_id);
                 }
+            }
+            const sceneRows = this.db.prepare('SELECT tool_call_id, data FROM scene_pictures WHERE session_id = ?').all(sessionId) as { tool_call_id: string; data: string }[];
+            const delScene = this.db.prepare('DELETE FROM scene_pictures WHERE session_id = ? AND tool_call_id = ?');
+            for (const row of sceneRows) {
+                const pic = JSON.parse(row.data) as SavedScenePicture;
+                const keep = pic.messageIndex !== undefined
+                    ? pic.messageIndex < messageCount
+                    : remainingToolCallIds.has(row.tool_call_id);
+                if (!keep) delScene.run(sessionId, row.tool_call_id);
             }
         })();
     }

@@ -117,6 +117,14 @@ export class LocationPictures {
         return job && existsSync(join(this.deps.dir, job.file)) ? this.deps.urlFor(job.file) : null;
     };
 
+    /** Absolute path to the cached location PNG on disk, or null if not painted yet. */
+    filePath(templateId: string, locationId: string): string | null {
+        const job = this.job(templateId, locationId);
+        if (!job) return null;
+        const full = join(this.deps.dir, job.file);
+        return existsSync(full) ? full : null;
+    }
+
     /**
      * Paint the locations that have no picture yet, in the order given: the
      * party's location first (it goes to the front of the line), then where

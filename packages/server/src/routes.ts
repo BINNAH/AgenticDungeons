@@ -511,6 +511,8 @@ export function createRoutes(deps: RouteDeps): Router {
                 toolCallId: p.toolCallId, caption: p.caption, status: p.status,
                 url: p.status === 'ready' ? `${req.baseUrl}/scene-pictures/${p.file}` : null,
                 ...(p.error ? { error: p.error } : {}),
+                ...(p.messageIndex !== undefined ? { messageIndex: p.messageIndex } : {}),
+                ...(p.auto ? { auto: p.auto } : {}),
             })) });
     });
 

@@ -147,7 +147,7 @@ export interface CombatPicture {
     progress?: PictureProgress;
 }
 
-/** A DM-requested custom illustration; never part of the model's context. */
+/** A DM-requested or automatically captured scene illustration; never part of the model's context. */
 export interface ScenePicture {
     toolCallId: string;
     caption: string;
@@ -155,6 +155,10 @@ export interface ScenePicture {
     url: string | null;
     error?: string;
     progress?: PictureProgress;
+    /** Assistant message index this picture attaches to when captured automatically (without a tool call). */
+    messageIndex?: number;
+    /** True when captured automatically by the non-combat moment director rather than an explicit `generate_image` call. */
+    auto?: boolean;
 }
 
 /** An empty environment pinned to the tool call that opened an encounter. */
@@ -218,7 +222,7 @@ export type ServerMessage =
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown; narration?: boolean }
     | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow }
-    | { type: 'dm_done'; contextTokens: number | null; contextWindow: number }
+    | { type: 'dm_done'; contextTokens: number | null; contextWindow: number; messageIndex?: number }
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }
     /** A picture of a place the party has been finished painting (it joins `scene.pictures`). */

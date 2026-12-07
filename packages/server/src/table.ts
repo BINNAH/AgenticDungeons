@@ -32,7 +32,8 @@ import {
     GENERATE_IMAGE_DESCRIPTION, GENERATE_IMAGE_RULES, GENERATE_IMAGE_TOOL_NAME,
     generateImageParameters, type ScenePictures,
 } from './images/scene';
-import { assistantText, type LlmBinding } from './llm';
+import { evaluateNonCombatMoment } from './images/moments';
+import { assistantText, assistantThinking, type LlmBinding } from './llm';
 import { buildStateNote, buildSystemPrompt, playerMessageForModel, toTranscript } from './prompt';
 import type { CampaignLiveStatus, PlayerInfo, PlayerPresence, PresenceState, ScenePicture, ServerMessage, TableChatMessage } from './protocol';
 import { describeScene, type CampaignAssetUrl, type PictureUrl, type SceneView } from './scene';
@@ -61,6 +62,8 @@ export interface TableDeps {
     campaignAssetUrl?: CampaignAssetUrl;
     combatPictures?: CombatPictures | null;
     scenePictures?: ScenePictures | null;
+    /** Automatically illustrate memorable non-combat moments in the background. Default true. */
+    autoScenePictures?: boolean;
     arenaBackgrounds?: ArenaBackgrounds | null;
     /** Send to every connected client (character sheets are shared across tables). */
     broadcastAll(msg: ServerMessage): void;
@@ -92,6 +95,14 @@ export class Table {
     private pending = 0;
     private pictureBefore: CombatSnapshot | null = null;
     private illustratedThisTurn = false;
+    private hadCombatThisTurn = false;
+    private movedLocationThisTurn = false;
+    private turnMomentNotes: string[] = [];
+    private highPriorityMoment = false;
+    /** Non-combat DM turns since the last scene illustration (manual or automatic). */
+    private turnsSinceScenePicture = Number.POSITIVE_INFINITY;
+    /** Incremented on checkpoint restore so in-flight background moment evaluations discard stale renders. */
+    private rewindGeneration = 0;
     private initiative: InitiativeGate | null = null;
     private playerRoll: PlayerRollGate | null = null;
     /** toolCallId → cosmetic throw recorded when a player rolled for that tool. */
@@ -159,7 +170,7 @@ export class Table {
 
     /** Record a late background scene-painting failure so the DM sees it on the next turn. */
     noteSceneFailure(picture: ScenePicture): void {
-        if (picture.status !== 'failed') return;
+        if (picture.status !== 'failed' || picture.auto) return;
         if (this.reportedSceneFailures.has(picture.toolCallId)) return;
         const detail = picture.error ?? 'Image generation failed.';
         const message = `Background image "${picture.caption}" failed: ${detail}`;
@@ -646,6 +657,12 @@ export class Table {
         this.reportedSceneFailures.clear();
         this.pictureBefore = null;
         this.illustratedThisTurn = false;
+        this.hadCombatThisTurn = false;
+        this.movedLocationThisTurn = false;
+        this.turnMomentNotes = [];
+        this.highPriorityMoment = false;
+        this.turnsSinceScenePicture = Number.POSITIVE_INFINITY;
+        this.rewindGeneration++;
         this.turnHighlights = [];
 
         const gameState = db.loadGameState(this.campaignId);
@@ -756,6 +773,7 @@ export class Table {
                         {
                             state: db.loadGameState(this.campaignId),
                             party: db.getCampaignCharacters(this.campaignId),
+                            campaignId: this.campaignId,
                         },
                     );
                     if (!outcome.queued) {
@@ -768,6 +786,7 @@ export class Table {
                         };
                     }
                     this.illustratedThisTurn = true;
+                    this.turnsSinceScenePicture = 0;
                     const quickError = await scenePictures.waitForQuickFailure(this.sessionId, toolCallId);
                     if (quickError) {
                         this.reportedSceneFailures.add(toolCallId);
@@ -1078,17 +1097,37 @@ export class Table {
             promptText: string;
             playerTurn: PlayerTurn;
         },
-    ): Promise<{ ok: boolean; dmText: string; dmClips: number; highlights: string[] }> {
+    ): Promise<{
+        ok: boolean;
+        dmText: string;
+        dmClips: number;
+        highlights: string[];
+        messageIndex?: number;
+        illustrated: boolean;
+        hadCombat: boolean;
+        movedLocation: boolean;
+        momentNotes: string[];
+        highPriorityMoment: boolean;
+    }> {
         const { db, store } = this.deps;
         const prevMsgCount = agent.state.messages.length;
         const narration = this.startNarration(opts.turnId);
         this.turn = opts.playerTurn;
         this.illustratedThisTurn = false;
+        this.hadCombatThisTurn = Boolean(db.loadGameState(this.campaignId).combat?.active);
+        this.movedLocationThisTurn = false;
+        this.turnMomentNotes = [];
+        this.highPriorityMoment = false;
         this.turnHighlights = [];
         this.broadcast({ type: 'dm_start', turnId: opts.turnId, narration: !!narration });
 
         let threw = false;
         let highlights: string[] = [];
+        let illustrated = false;
+        let hadCombat = false;
+        let movedLocation = false;
+        let momentNotes: string[] = [];
+        let highPriorityMoment = false;
         const unsubscribe = agent.subscribe(event => this.onAgentEvent(event, narration));
         try {
             const systemErrors = this.pendingSystemErrors.splice(0).map(e => e.message);
@@ -1100,18 +1139,32 @@ export class Table {
         } finally {
             unsubscribe();
             this.turn = undefined;
+            illustrated = this.illustratedThisTurn;
+            hadCombat = this.hadCombatThisTurn || Boolean(db.loadGameState(this.campaignId).combat?.active);
+            movedLocation = this.movedLocationThisTurn;
+            momentNotes = this.turnMomentNotes;
+            highPriorityMoment = this.highPriorityMoment;
             this.illustratedThisTurn = false;
+            this.hadCombatThisTurn = false;
+            this.movedLocationThisTurn = false;
+            this.turnMomentNotes = [];
+            this.highPriorityMoment = false;
             highlights = this.turnHighlights;
             this.turnHighlights = [];
             narration?.flush();
             store.saveMessages(this.sessionId, agent.state.messages);
         }
 
-        const addedAssistants = agent.state.messages
-            .slice(prevMsgCount)
-            .filter((m): m is AssistantMessage => (m as Message).role === 'assistant');
-        const lastAssistant = addedAssistants.at(-1)
+        const addedAssistants: { msg: AssistantMessage; index: number }[] = [];
+        for (let i = prevMsgCount; i < agent.state.messages.length; i++) {
+            const m = agent.state.messages[i] as Message;
+            if (m.role === 'assistant') addedAssistants.push({ msg: m, index: i });
+        }
+        const lastAssistantEntry = addedAssistants.at(-1);
+        const lastAssistant = lastAssistantEntry?.msg
             ?? [...agent.state.messages].reverse().find((m): m is AssistantMessage => (m as Message).role === 'assistant');
+        const lastVisibleDmIndex = [...addedAssistants].reverse()
+            .find(({ msg }) => Boolean(assistantText(msg.content) || assistantThinking(msg.content)))?.index;
         if (lastAssistant?.stopReason === 'error') {
             this.broadcast({ type: 'dm_error', error: lastAssistant.errorMessage ?? 'The model returned an error.' });
         }
@@ -1121,15 +1174,27 @@ export class Table {
             type: 'dm_done',
             contextTokens: usage ? usage.input + usage.cacheRead + usage.output : null,
             contextWindow: agent.state.model.contextWindow,
+            ...(lastVisibleDmIndex !== undefined ? { messageIndex: lastVisibleDmIndex } : {}),
         });
         // Narration audio keeps arriving after dm_done; the next turn doesn't wait for it.
 
         const dmText = addedAssistants
-            .map(m => assistantText(m.content))
+            .map(({ msg }) => assistantText(msg.content))
             .filter(Boolean)
             .join('\n\n');
         const ok = !threw && lastAssistant?.stopReason !== 'error' && lastAssistant?.stopReason !== 'aborted';
-        return { ok, dmText, dmClips: narration?.clipCount() ?? 0, highlights };
+        return {
+            ok,
+            dmText,
+            dmClips: narration?.clipCount() ?? 0,
+            highlights,
+            messageIndex: lastVisibleDmIndex,
+            illustrated,
+            hadCombat,
+            movedLocation,
+            momentNotes,
+            highPriorityMoment,
+        };
     }
 
     private async runTurn(playerId: string, text: string): Promise<void> {
@@ -1251,6 +1316,9 @@ export class Table {
                 promptText,
                 playerTurn: createPlayerTurn(speaker, characterIds),
             });
+            if (dmResult.ok && !turnAbort.signal.aborted) {
+                this.maybeCaptureNonCombatMoment(promptSpeaker, promptText, dmResult);
+            }
             if (!fromAlly && dmResult.ok && !turnAbort.signal.aborted) {
                 await this.maybeChimeInProactively(agent, activeTurnId, dmResult, turnAbort.signal);
             }
@@ -1345,6 +1413,15 @@ export class Table {
                 this.turnHighlights.push(note);
             }
         };
+        const pushMomentNote = (note: string) => {
+            const clean = note.replace(/\s+/g, ' ').trim();
+            if (clean && this.turnMomentNotes.length < 4 && !this.turnMomentNotes.includes(clean)) {
+                this.turnMomentNotes.push(clean);
+            }
+        };
+        if (state.combat?.active || events?.some(e => e.type === 'combat_start' || e.type === 'combat_end' || e.type === 'attack')) {
+            this.hadCombatThisTurn = true;
+        }
         if (events?.length) {
             for (const e of events) {
                 if (e.type === 'attack' && e.crit) push(`Critical hit: ${e.attacker} landed a natural 20 on ${e.target}!`);
@@ -1355,10 +1432,97 @@ export class Table {
             }
         }
         if (toolName === 'move_to' && !text.startsWith("Can't")) {
+            this.movedLocationThisTurn = true;
             const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
             const loc = template?.locations.find(l => l.id === state.currentLocationId);
             push(loc ? `Party arrived at ${loc.name}.` : 'Party arrived at a new location.');
         }
+        if (!text.startsWith("Can't") && !text.startsWith('Cannot')) {
+            if (toolName === 'skill_check' || toolName === 'saving_throw') {
+                const summary = text.split('\n').slice(0, 4).join(' | ');
+                pushMomentNote(summary);
+                if (/\bNatural (?:1|20)\b/i.test(text)) this.highPriorityMoment = true;
+            } else if (toolName === 'set_npc_disposition') {
+                pushMomentNote(text.split('\n')[0] ?? text);
+                if (/\b(hostile|unfriendly|allied)\b/i.test(text)) this.highPriorityMoment = true;
+            } else if (toolName === 'scene_note' || toolName === 'update_quest' || toolName === 'drop_item' || toolName === 'take_item' || toolName === 'give_item') {
+                pushMomentNote(text.split('\n')[0] ?? text);
+            }
+        }
+    }
+
+    /**
+     * Evaluate a finished non-combat turn asynchronously and queue a storybook
+     * illustration when something genuinely hilarious, chaotic, or dramatic happened.
+     * Never delays `dm_done` or blocks the next player message.
+     */
+    private maybeCaptureNonCombatMoment(
+        speaker: string,
+        playerText: string,
+        dmResult: {
+            dmText: string;
+            messageIndex?: number;
+            illustrated: boolean;
+            hadCombat: boolean;
+            movedLocation: boolean;
+            momentNotes: string[];
+            highPriorityMoment: boolean;
+        },
+    ): void {
+        const { scenePictures, llm, db, store } = this.deps;
+        if (!scenePictures || !llm || this.deps.autoScenePictures === false) return;
+        if (dmResult.hadCombat || dmResult.illustrated || dmResult.movedLocation) return;
+        if (dmResult.messageIndex === undefined || !dmResult.dmText.trim()) return;
+
+        // Track non-combat turns since last scene picture so automatic art stays a pleasant surprise.
+        const AUTO_SCENE_COOLDOWN = 3;
+        const AUTO_SCENE_PRIORITY_COOLDOWN = 1;
+        this.turnsSinceScenePicture += 1;
+        const requiredTurns = dmResult.highPriorityMoment ? AUTO_SCENE_PRIORITY_COOLDOWN : AUTO_SCENE_COOLDOWN;
+        if (this.turnsSinceScenePicture < requiredTurns) return;
+
+        const generation = this.rewindGeneration;
+        const messageIndex = dmResult.messageIndex;
+        const stateSnapshot = db.loadGameState(this.campaignId);
+        const partySnapshot = db.getCampaignCharacters(this.campaignId);
+
+        void (async () => {
+            try {
+                const decision = await evaluateNonCombatMoment(llm, {
+                    speaker,
+                    playerText,
+                    dmText: dmResult.dmText,
+                    toolNotes: dmResult.momentNotes,
+                    state: stateSnapshot,
+                    party: partySnapshot,
+                });
+                if (!decision) return;
+                if (this.rewindGeneration !== generation || !store.getSession(this.sessionId)) return;
+                const outcome = scenePictures.request(
+                    this.sessionId,
+                    `auto-scene:${messageIndex}`,
+                    {
+                        caption: decision.caption,
+                        description: decision.description,
+                        characters: decision.characters,
+                    },
+                    {
+                        state: stateSnapshot,
+                        party: partySnapshot,
+                        campaignId: this.campaignId,
+                    },
+                    {
+                        messageIndex,
+                        auto: true,
+                        includeLocation: decision.includeLocation,
+                        prewrittenBrief: true,
+                    },
+                );
+                if (outcome.queued) this.turnsSinceScenePicture = 0;
+            } catch (err) {
+                console.warn(`[images] non-combat moment director skipped: ${(err as Error).message}`);
+            }
+        })();
     }
 
     /** Speaker-aware TTS of the DM's narration and NPC dialogue, delivered in order. Null when voice is off. */
