@@ -105,19 +105,19 @@ function ChatPortrait({ name, url, tone, painting, onOpen }: {
             type="button"
             onClick={onOpen}
             aria-label={`View ${name}'s portrait${expression ? ` — ${expression}` : ''}`}
-            title={expression ? `${name} · ${expression}` : name}
             className={cx(
-                'chat-portrait-frame group shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/40 transition-colors cursor-zoom-in',
+                'chat-portrait-frame group/portrait relative shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/40 transition-colors cursor-zoom-in',
                 frameTone,
             )}
         >
             <img
                 src={url}
                 alt={expression ? `${name} — ${expression}` : name}
-                className="chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200 size-[clamp(4.5rem,14cqw,6rem)]"
+                className="chat-portrait object-cover bg-surface2 block group-hover/portrait:scale-[1.03] transition-transform duration-200 size-[clamp(4.5rem,14cqw,6rem)]"
                 loading="lazy"
                 draggable={false}
             />
+            {expression && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-black/75 px-1 py-0.5 text-center text-[10px] leading-tight font-medium text-white/90 opacity-0 transition-opacity duration-150 group-hover/portrait:opacity-100 group-focus-visible/portrait:opacity-100 motion-reduce:transition-none">{expression}</span>}
         </button>
     );
 }

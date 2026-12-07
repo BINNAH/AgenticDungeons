@@ -42,8 +42,8 @@ it.each([
         item: { kind: 'dm', key: 'dm1', text: `**Brin the Smith** *(${direction})*: "What?"`, thinking: '', streaming: false, timestamp: 1 },
     })));
     const button = container.querySelector<HTMLButtonElement>('.chat-portrait-frame')!;
-    expect(button.textContent).toBe('');
-    expect(button.title).toBe(`Brin the Smith · ${label}`);
+    expect(button.textContent).toBe(label);
+    expect(button.hasAttribute('title')).toBe(false);
     expect(button.querySelector('img')?.getAttribute('src')).toBe(url);
     await act(async () => button.click());
     const dialog = document.querySelector('[role="dialog"]')!;
@@ -61,8 +61,8 @@ it('keeps the hover and open zoom labels in sync with the narrated beat', async 
     await act(async () => button.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Expression: Neutral');
     await act(async () => { useNarration.setState({ key: 'dm1', playing: true, speech: { speaker: 'Brin', text: 'What?', previous: [] } }); });
-    expect(button.textContent).toBe('');
-    expect(button.title).toBe('Brin · Surprised');
+    expect(button.textContent).toBe('Surprised');
+    expect(button.hasAttribute('title')).toBe(false);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Expression: Surprised');
 });
 
@@ -72,8 +72,8 @@ it('labels saved player portraits without requiring their old set to remain in t
         mine: true, portraitUrl: null,
     })));
     const button = container.querySelector<HTMLButtonElement>('.chat-portrait-frame')!;
-    expect(button.textContent).toBe('');
-    expect(button.title).toBe('Aria · Wounded');
+    expect(button.textContent).toBe('Wounded');
+    expect(button.hasAttribute('title')).toBe(false);
     await act(async () => button.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('AriaExpression: Wounded');
 });
