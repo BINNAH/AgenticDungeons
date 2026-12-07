@@ -37,12 +37,13 @@ afterEach(async () => {
 it.each([
     ['gasping', 'Surprised', '/brin-surprised.webp'],
     ['panicked', 'Neutral', '/brin.webp'],
-])('labels the displayed NPC expression for %s, including zoom and unavailable-expression fallback', async (direction, label, url) => {
+])('labels the displayed NPC expression for %s on hover and zoom, including unavailable-expression fallback', async (direction, label, url) => {
     await act(async () => root.render(createElement(DmMessage, {
         item: { kind: 'dm', key: 'dm1', text: `**Brin the Smith** *(${direction})*: "What?"`, thinking: '', streaming: false, timestamp: 1 },
     })));
     const button = container.querySelector<HTMLButtonElement>('.chat-portrait-frame')!;
-    expect(button.textContent).toBe(label);
+    expect(button.textContent).toBe('');
+    expect(button.title).toBe(`Brin the Smith · ${label}`);
     expect(button.querySelector('img')?.getAttribute('src')).toBe(url);
     await act(async () => button.click());
     const dialog = document.querySelector('[role="dialog"]')!;
@@ -52,7 +53,7 @@ it.each([
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it('keeps the thumbnail and open zoom label in sync with the narrated beat', async () => {
+it('keeps the hover and open zoom labels in sync with the narrated beat', async () => {
     await act(async () => root.render(createElement(DmMessage, {
         item: { kind: 'dm', key: 'dm1', text: '**Brin** *(gasping)*: "What?"\n**Brin** *(neutral)*: "All right."', thinking: '', streaming: false, timestamp: 1 },
     })));
@@ -60,7 +61,8 @@ it('keeps the thumbnail and open zoom label in sync with the narrated beat', asy
     await act(async () => button.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Expression: Neutral');
     await act(async () => { useNarration.setState({ key: 'dm1', playing: true, speech: { speaker: 'Brin', text: 'What?', previous: [] } }); });
-    expect(button.textContent).toBe('Surprised');
+    expect(button.textContent).toBe('');
+    expect(button.title).toBe('Brin · Surprised');
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Expression: Surprised');
 });
 
@@ -70,7 +72,8 @@ it('labels saved player portraits without requiring their old set to remain in t
         mine: true, portraitUrl: null,
     })));
     const button = container.querySelector<HTMLButtonElement>('.chat-portrait-frame')!;
-    expect(button.textContent).toBe('Wounded');
+    expect(button.textContent).toBe('');
+    expect(button.title).toBe('Aria · Wounded');
     await act(async () => button.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('AriaExpression: Wounded');
 });
