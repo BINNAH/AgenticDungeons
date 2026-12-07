@@ -48,26 +48,95 @@ it('rolls both rage advantage dice only after the player clicks', async () => {
     db.close();
 });
 
-it('waits before attack and damage dice, then resolves both from the same click', async () => {
+it.each([0.7, 0.999999])('waits for separate attack and damage clicks and publishes each result (random %s)', async randomValue => {
     const { db, ctx, campaignId } = setup();
     addCharacter(db, campaignId, FIGHTER);
     const [char] = db.getCampaignCharacters(campaignId);
     const state = db.loadGameState(campaignId);
     state.enemies = [{ id: 'g', name: 'Goblin', hp: 50, hp_max: 50, ac: 10, attack_bonus: 2, damage: '1d4', cr: .25 }];
     const gate = pendingRoll();
+    gate.random.mockReturnValue(randomValue);
+    let releaseDamage!: () => void;
+    const damageReady = new Promise<void>(resolve => { releaseDamage = resolve; });
+    const onPlayerRoll = vi.fn(async (request: PlayerRollRequest) => {
+        if (request.label.startsWith('Damage')) await damageReady;
+        else await gate.onPlayerRoll(request);
+    });
+    const onPlayerRollResult = vi.fn();
     const collector = new CombatEventCollector();
-    const attack = resolveAttack(char, 'Goblin', state, [char], { ...ctx, onPlayerRoll: gate.onPlayerRoll }, collector);
+    const attack = resolveAttack(char, 'Goblin', state, [char], { ...ctx, onPlayerRoll, onPlayerRollResult }, collector);
     expect(gate.requests[0].label).toBe('Attack Goblin');
+    expect(gate.requests[0].dice).toBe('1d20 +5');
     expect(gate.random).not.toHaveBeenCalled();
     expect(state.enemies[0].hp).toBe(50);
-    gate.release(); await attack;
+    gate.release();
+    await vi.waitFor(() => expect(onPlayerRoll).toHaveBeenCalledTimes(2));
+    expect(gate.random).toHaveBeenCalledOnce();
+    expect(state.enemies[0].hp).toBe(50);
+    expect(onPlayerRollResult).toHaveBeenCalledExactlyOnceWith(char.id, expect.objectContaining({ type: 'attack', hit: true }));
+    expect(onPlayerRoll.mock.calls[1][0]).toMatchObject({ label: 'Damage against Goblin', reason: expect.stringContaining('Roll damage.') });
+    expect(onPlayerRoll.mock.calls[1][0].dice).not.toContain('d20');
+    releaseDamage(); await attack;
     expect(state.enemies[0].hp).toBeLessThan(50);
-    expect(gate.onPlayerRoll).toHaveBeenCalledOnce();
+    expect(onPlayerRollResult).toHaveBeenCalledTimes(2);
     expect(collector.events.find(e => e.type === 'damage')).toMatchObject({
-        amount: 21, subRolls: [{ natural: 8, modifier: 0, total: 8, formula: '1d8' }],
+        amount: randomValue > 0.9 ? 21 : 11,
+        subRolls: [{ natural: randomValue > 0.9 ? 8 : 6, modifier: 0, total: randomValue > 0.9 ? 8 : 6, formula: '1d8' }],
     });
     // The animation receives the original die, without drawing an extra result or hiding it on a crit.
     expect(gate.random).toHaveBeenCalledTimes(2);
+    db.close();
+});
+
+it('never requests or rolls damage on a miss', async () => {
+    const { db, ctx, campaignId } = setup();
+    addCharacter(db, campaignId, FIGHTER);
+    const [char] = db.getCampaignCharacters(campaignId);
+    const state = db.loadGameState(campaignId);
+    state.enemies = [{ id: 'g', name: 'Goblin', hp: 50, hp_max: 50, ac: 10, attack_bonus: 2, damage: '1d4', cr: .25 }];
+    const gate = pendingRoll();
+    gate.random.mockReturnValue(0);
+    const collector = new CombatEventCollector();
+    const onPlayerRollResult = vi.fn();
+    const attack = resolveAttack(char, 'Goblin', state, [char], { ...ctx, onPlayerRoll: gate.onPlayerRoll, onPlayerRollResult }, collector);
+    gate.release(); await attack;
+    expect(gate.onPlayerRoll).toHaveBeenCalledOnce();
+    expect(gate.random).toHaveBeenCalledOnce();
+    expect(state.enemies[0].hp).toBe(50);
+    expect(onPlayerRollResult).toHaveBeenCalledExactlyOnceWith(char.id, expect.objectContaining({ type: 'attack', hit: false }));
+    expect(collector.events.some(e => e.type === 'damage')).toBe(false);
+    db.close();
+});
+
+it('requests each Extra Attack separately and retargets after a kill', async () => {
+    const { db, ctx, campaignId } = setup();
+    addCharacter(db, campaignId, { ...FIGHTER, level: 5 });
+    const [char] = db.getCampaignCharacters(campaignId);
+    const state = db.loadGameState(campaignId);
+    state.enemies = ['Goblin', 'Orc'].map((name, i) => ({ id: String(i), name, hp: 1, hp_max: 1, ac: 10, attack_bonus: 2, damage: '1d4', cr: .25 }));
+    const gate = pendingRoll();
+    gate.release();
+    await resolveAttack(char, 'Goblin', state, [char], { ...ctx, onPlayerRoll: gate.onPlayerRoll }, new CombatEventCollector());
+    expect(gate.requests.map(r => r.label)).toEqual([
+        'Attack Goblin [Attack 1/2]', 'Damage against Goblin [Attack 1/2]',
+        'Attack Orc [Attack 2/2]', 'Damage against Orc [Attack 2/2]',
+    ]);
+    expect(gate.random).toHaveBeenCalledTimes(4);
+    db.close();
+});
+
+it('canceling damage does not roll damage or change target HP', async () => {
+    const { db, ctx, campaignId } = setup();
+    addCharacter(db, campaignId, FIGHTER);
+    const [char] = db.getCampaignCharacters(campaignId);
+    const state = db.loadGameState(campaignId);
+    state.enemies = [{ id: 'g', name: 'Goblin', hp: 50, hp_max: 50, ac: 10, attack_bonus: 2, damage: '1d4', cr: .25 }];
+    const gate = pendingRoll();
+    await expect(resolveAttack(char, 'Goblin', state, [char], { ...ctx, onPlayerRoll: async request => {
+        if (request.label.startsWith('Damage')) throw new Error('Canceled');
+    } }, new CombatEventCollector())).rejects.toThrow('Canceled');
+    expect(gate.random).toHaveBeenCalledOnce();
+    expect(state.enemies[0].hp).toBe(50);
     db.close();
 });
 

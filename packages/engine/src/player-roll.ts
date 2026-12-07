@@ -1,4 +1,5 @@
 import type { CampaignCharacter } from './types';
+import type { CombatEvent } from './events';
 
 /** A player starts the roll; all randomness and outcome calculations stay in the engine. */
 export interface PlayerRollRequest {
@@ -20,9 +21,11 @@ export interface PlayerRollRequest {
 
 export interface PlayerRollHost {
     onPlayerRoll?: (request: PlayerRollRequest) => Promise<void>;
+    /** Publish a resolved throw before the action waits for another roll or NPC turn. */
+    onPlayerRollResult?: (characterId: string, event: CombatEvent) => void;
 }
 
-/** One click can roll an action's dice together (an attack and its damage, for example). */
+/** Each request authorizes only the dice for this step of the action. */
 export async function requestPlayerRoll(host: PlayerRollHost, character: CampaignCharacter, label: string, dice: string, check?: PlayerRollRequest['check'], reason?: string): Promise<void> {
     if (!character.auto_combat) {
         await host.onPlayerRoll?.({ characterId: character.id, name: character.name, label, dice, ...(check && { check }), ...(reason && { reason }) });

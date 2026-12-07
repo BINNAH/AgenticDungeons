@@ -48,9 +48,13 @@ function damageRoll(event: Extract<CombatEvent, { type: 'damage' }>): DiceRoll |
 }
 
 /** Resolve the hit/save first, then show the recorded damage before applying its presentation. */
-export function combatDiceRolls(primary: CombatEvent | undefined, events: readonly CombatEvent[]): { event: CombatEvent; roll: DiceRoll }[] {
+export function combatDiceRolls(primary: CombatEvent | undefined, events: readonly CombatEvent[], revealedRolls: readonly string[] = []): { event: CombatEvent; roll: DiceRoll }[] {
     const candidates = [...(primary ? [primary] : []), ...events.filter(e => e.type === 'damage' && e !== primary)];
-    return candidates.flatMap(event => { const roll = eventRoll(event); return roll ? [{ event, roll }] : []; });
+    return candidates.flatMap(event => {
+        if (event.playerRollId && revealedRolls.includes(event.playerRollId)) return [];
+        const roll = eventRoll(event);
+        return roll ? [{ event, roll }] : [];
+    });
 }
 
 export function skillRoll(result: string | null, appearance?: DiceAppearance, diceThrow?: RecordedThrow): DiceRoll | null {

@@ -96,6 +96,7 @@ export class Table {
     private playerRoll: PlayerRollGate | null = null;
     /** toolCallId → cosmetic throw recorded when a player rolled for that tool. */
     private readonly toolThrows = new Map<string, RecordedThrow>();
+    private readonly resolvedPlayerRolls = new Map<string, PlayerRollGate>();
     private turnAbort: AbortController | null = null;
     private narrationTurnId: string | null = null;
     private inlineThinking: ThinkingSplitter | null = null;
@@ -435,6 +436,7 @@ export class Table {
     }
 
     private async waitForPlayerRoll(toolCallId: string, request: PlayerRollRequest): Promise<void> {
+        this.resolvedPlayerRolls.delete(toolCallId);
         if (this.turnAbort?.signal.aborted) throw new Error('Turn stopped. Ask for the action again when you are ready.');
         const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
         if (!ownerOf(request.characterId)) return;
@@ -443,6 +445,7 @@ export class Table {
         this.broadcast({ type: 'player_roll', prompt: gate.snapshot() });
         try {
             await gate.done;
+            this.resolvedPlayerRolls.set(toolCallId, gate);
             if (gate.recordedThrow) this.toolThrows.set(toolCallId, gate.recordedThrow);
         }
         finally {
@@ -691,6 +694,15 @@ export class Table {
             playerAway: id => this.playerAway(id),
             onInitiative: request => this.waitForInitiative(toolCallId, request),
             onPlayerRoll: request => this.waitForPlayerRoll(toolCallId, request),
+            onPlayerRollResult: (characterId, event) => {
+                const gate = this.resolvedPlayerRolls.get(toolCallId);
+                this.resolvedPlayerRolls.delete(toolCallId);
+                if (!gate || gate.snapshot().characterId !== characterId) return;
+                const prompt = gate.snapshot();
+                event.playerRollId = prompt.id;
+                event.diceAppearance = rollerAppearance(db.getCampaignCharacters(this.campaignId), this.campaignId, prompt.name, characterId);
+                this.broadcast({ type: 'player_roll_result', prompt, event, diceThrow: gate.recordedThrow });
+            },
         });
 
         const getApiKey = async (provider: string) => (await llm.getApiKey?.(provider)) ?? 'none';
@@ -712,6 +724,7 @@ export class Table {
                     throw new Error(`[SYSTEM ERROR] Tool ${action.name} crashed: ${message}`);
                 } finally {
                     this.toolThrows.delete(id);
+                    this.resolvedPlayerRolls.delete(id);
                 }
             },
         }));

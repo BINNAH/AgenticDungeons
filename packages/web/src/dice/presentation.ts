@@ -20,13 +20,13 @@ export interface DicePresentation {
     roll: DiceRoll;
     gesture?: ThrowGesture;
     throw?: RecordedThrow;
-    source?: 'initiative';
+    source?: 'initiative' | 'player';
     characterId?: string;
     toolCallId?: string;
     prompt?: DicePrompt;
 }
-export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean; handoffId: number | null }>(
-    () => ({ queue: [], last: null, minimized: false, handoffId: null }));
+export const useDiceTray = create<{ queue: DicePresentation[]; last: DicePresentation | null; minimized: boolean; handoffId: number | null; revealedRolls: string[] }>(
+    () => ({ queue: [], last: null, minimized: false, handoffId: null, revealedRolls: [] }));
 const pending = new Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>();
 let pendingThrow: { toolCallId: string; gesture?: ThrowGesture; prompt?: DicePrompt; throw?: RecordedThrow } | null = null;
 let serial = 0;
@@ -124,7 +124,7 @@ export function resetDice(): void {
     for (const id of [...pending.keys()]) settleDice(id, false);
     pendingThrow = null;
     useRollPrompt.setState({ minimizedKey: null });
-    useDiceTray.setState({ last: null, minimized: false, handoffId: null });
+    useDiceTray.setState({ last: null, minimized: false, handoffId: null, revealedRolls: [] });
 }
 
 export function reducedDiceMotion(): boolean {

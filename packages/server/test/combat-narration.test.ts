@@ -51,6 +51,8 @@ it.each(['buffered', 'streaming', 'failed'] as const)('finishes %s narration aro
         client.send({ type: 'roll_initiative', initiativeId: initiative.id, characterId: pc.id });
         const roll = (await client.waitFor('player_roll', m => !!m.prompt)).prompt!;
         client.send({ type: 'roll', rollId: roll.id });
+        const damage = (await client.waitFor('player_roll', m => !!m.prompt?.label.startsWith('Damage'))).prompt!;
+        client.send({ type: 'roll', rollId: damage.id });
         const result = await client.waitFor('tool_end');
         const done = await client.waitFor('tts_done');
         const clips = client.all('tts');

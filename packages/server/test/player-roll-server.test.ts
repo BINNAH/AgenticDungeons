@@ -18,7 +18,7 @@ const replies: Reply[] = [];
 
 beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'agentic-player-roll-'));
-    dice.mockClear(); restoreDice = setRandomSource(dice);
+    dice.mockReset().mockReturnValue(.999999); restoreDice = setRandomSource(dice);
     replies.length = 0;
     llm = scriptedLlm(() => replies.shift() ?? { text: 'You spot tracks in the mud.' });
     game = createGameServer({ dataDir: dir, llm: llm.binding, npcBrain: null, images: null, locationPictures: false, combatPictures: false, scenePictures: false });
@@ -50,6 +50,56 @@ async function seat(clientId: string, characterId?: string, session = sessionId)
     await client.waitFor('table');
     return { client, playerId };
 }
+
+it.each([true, false])('publishes an attack immediately and requests damage only on a hit (hit %s)', async hit => {
+    const enemy = { id: 'g', name: 'Goblin', hp: 50, hp_max: 50, ac: 10, attack_bonus: 2, damage: '1d4', cr: .25 };
+    game.db.saveGameState(campaignId, { enemies: [enemy], combat: {
+        active: true, round: 1, currentTurn: 0, log: [], enemies: [enemy],
+        initiative: [{ id: ariaId, name: 'Aria', type: 'pc', initiative: 20 }],
+    } });
+    dice.mockReturnValue(hit ? .999999 : 0);
+    const { client: alice } = await seat('alice', ariaId);
+    const { client: spectator } = await seat('spectator');
+    replies.push({ toolCalls: [{ name: 'unit_action', args: { character_name: 'Aria', action_type: 'attack', target: 'Goblin' } }] });
+    alice.send({ type: 'say', text: 'I attack the goblin.' });
+    const attack = (await alice.waitFor('player_roll', m => !!m.prompt)).prompt!;
+    expect(attack.dice).toBe('1d20 +4');
+    expect(dice).not.toHaveBeenCalled();
+    alice.send({ type: 'roll', rollId: attack.id, throw: { seed: 123 } });
+    const rolled = await alice.waitFor('player_roll_result');
+    expect(rolled).toMatchObject({ prompt: attack, event: { type: 'attack', hit, playerRollId: attack.id }, diceThrow: { seed: 123 } });
+    expect(await spectator.waitFor('player_roll_result')).toEqual(rolled);
+    if (hit) {
+        const damage = (await alice.waitFor('player_roll', m => !!m.prompt?.label.startsWith('Damage'))).prompt!;
+        expect(damage.id).not.toBe(attack.id);
+        expect(damage.toolCallId).toBe(attack.toolCallId);
+        expect(damage.dice).not.toContain('d20');
+        expect(dice).toHaveBeenCalledOnce();
+        expect(alice.all('tool_end')).toHaveLength(0);
+        expect(game.db.loadGameState(campaignId).combat?.enemies[0].hp).toBe(50);
+        spectator.send({ type: 'roll', rollId: damage.id });
+        expect((await spectator.waitFor('error')).error).toContain('own character');
+        alice.close();
+        const { client: reconnected } = await seat('alice', ariaId);
+        expect(reconnected.all('table')[0].playerRoll).toEqual(damage);
+        reconnected.send({ type: 'roll', rollId: attack.id });
+        expect((await reconnected.waitFor('error')).error).toContain('finished');
+        reconnected.send({ type: 'roll', rollId: damage.id, throw: { seed: 456 } });
+        const damaged = await reconnected.waitFor('player_roll_result', m => m.event.type === 'damage');
+        expect(damaged).toMatchObject({ prompt: damage, event: { type: 'damage', playerRollId: damage.id }, diceThrow: { seed: 456 } });
+        const ended = await reconnected.waitFor('tool_end');
+        expect(ended.isError).toBe(false);
+        expect(ended.events?.filter(e => e.playerRollId).map(e => e.playerRollId)).toEqual([attack.id, damage.id]);
+        await reconnected.waitFor('dm_done');
+        expect(dice).toHaveBeenCalledTimes(2);
+    } else {
+        const ended = await alice.waitFor('tool_end');
+        expect(ended.events?.some(e => e.type === 'damage')).toBe(false);
+        await alice.waitFor('dm_done');
+        expect(alice.all('player_roll').filter(m => m.prompt)).toHaveLength(1);
+        expect(dice).toHaveBeenCalledOnce();
+    }
+});
 
 it('pauses perception for its owner, ignores forged dice, reconnects, and resumes the DM exactly once', async () => {
     const { client: alice, playerId: aliceId } = await seat('alice', ariaId);

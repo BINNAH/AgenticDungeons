@@ -30,7 +30,10 @@ export type CombatEvent = (
     | { type: 'character_died'; characterId: string; name: string; reason?: 'massive_damage' }
     | { type: 'ally_speech'; characterId: string; name: string; text: string; tone?: string }
     | { type: 'text'; content: string }
-) & { /** Host-supplied cosmetics captured with the roll, never a rules input. */ diceAppearance?: DiceAppearance };
+) & {
+    /** Host-supplied cosmetics captured with the roll, never a rules input. */ diceAppearance?: DiceAppearance;
+    /** Matches an immediately published player roll so live playback does not repeat it. */ playerRollId?: string;
+};
 
 export interface SubRoll {
     natural: number;

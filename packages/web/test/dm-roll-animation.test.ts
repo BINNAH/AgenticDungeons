@@ -2,7 +2,7 @@
 import { act, createElement, Fragment, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ServerMessage } from '../src/lib/types';
+import type { PlayerRollPrompt, ServerMessage } from '../src/lib/types';
 import type { createDiceRenderer } from '../src/dice/renderer';
 
 type DiceRenderOptions = Parameters<typeof createDiceRenderer>[1];
@@ -34,6 +34,7 @@ import { RollCardResult } from '../src/dice/RollCardResult';
 import { BattleDiceOverlay } from '../src/components/combat/BattleDiceOverlay';
 import { useDiceTray } from '../src/dice/presentation';
 import { ToolCard } from '../src/play/items';
+import { PlayerRoll } from '../src/play/PlayerRoll';
 import { holdIndex, isHeldBack } from '../src/play/transcript';
 import { useAnimations } from '../src/store/animation';
 import { usePlay } from '../src/store/play';
@@ -96,6 +97,40 @@ afterEach(async () => {
     usePlay.getState().close();
     container.remove();
     vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+it('keeps an attack visible through its result, then offers damage as a separate click', async () => {
+    const attack: PlayerRollPrompt = { id: 'attack', toolCallId: key, characterId: 'a', playerId: 'alice', name: 'Aria', label: 'Attack Goblin', dice: '1d20 +4' };
+    const damage: PlayerRollPrompt = { ...attack, id: 'damage', label: 'Damage against Goblin', dice: '1d8 +4', reason: 'Hit! 19 vs AC 10. Roll damage.' };
+    await act(async () => {
+        root.render(createElement(StrictMode, null, createElement(DiceTray), createElement(PlayerRoll)));
+        mocks.receive({ type: 'dm_start' });
+        mocks.receive({ type: 'tool_start', id: key, name: 'unit_action', args: { action_type: 'attack' } });
+        mocks.receive({ type: 'player_roll', prompt: attack });
+    });
+    const rollButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Roll dice');
+    expect(container.textContent).toContain('Attack Goblin');
+    expect(container.textContent).not.toContain('1d8');
+    await act(async () => rollButton()!.click());
+    await act(async () => mocks.receive({ type: 'player_roll', prompt: null }));
+    expect(container.textContent).toContain('Rolling…');
+    await act(async () => {
+        mocks.receive({ type: 'player_roll_result', prompt: attack, event: { type: 'attack', attacker: 'Aria', target: 'Goblin', roll: 15, modifier: 4, total: 19, ac: 10, hit: true, playerRollId: attack.id }, diceThrow: { seed: 123 } });
+        mocks.receive({ type: 'player_roll', prompt: damage });
+        await vi.dynamicImportSettled();
+    });
+    expect(container.querySelector('canvas')).not.toBeNull();
+    expect(container.textContent).toContain('Attack Goblin');
+    expect(container.textContent).not.toContain('Damage against Goblin');
+    expect(rollButton()).toBeUndefined();
+    expect(mocks.renderer.mock.calls.at(-1)?.[1]).toMatchObject({ values: [15], seed: 123 });
+    await act(async () => { skipButton()!.click(); });
+    expect(container.textContent).toContain('Damage against Goblin');
+    expect(container.textContent).toContain('1d8 +4');
+    expect(rollButton()?.disabled).toBe(false);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await act(async () => rollButton()!.click());
+    expect(mocks.send.mock.calls[1][0]).toMatchObject({ type: 'roll', rollId: damage.id });
 });
 
 it.each(['full', 'quick'] as const)('animates a live DM roll inline in %s mode before revealing the result and narration', async mode => {

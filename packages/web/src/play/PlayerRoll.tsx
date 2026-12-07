@@ -75,10 +75,11 @@ export function PlayerRoll({ battleHost }: { battleHost?: HTMLElement | null }) 
     // mounted through that gap, but release it on completion, cancellation, or reset.
     const awaitingResult = usePlay(s => !!submitted && s.dmActive && s.items.some(item =>
         item.kind === 'tool' && item.key === submitted.toolCallId && item.result === null && !item.isError));
-    const prompt = request ?? (awaitingResult ? submitted : null);
+    const resultReceived = useDiceTray(s => !!submitted && !!s.revealedRolls?.includes(submitted.id));
+    const prompt = request ?? (awaitingResult && !resultReceived ? submitted : null);
     useEffect(() => {
-        if (submitted && (!awaitingResult || (request && request.id !== submitted.id))) setSubmitted(null);
-    }, [submitted, awaitingResult, request]);
+        if (submitted && (resultReceived || !awaitingResult || (request && request.id !== submitted.id))) setSubmitted(null);
+    }, [submitted, awaitingResult, request, resultReceived]);
     const initiative = usePlay(s => s.initiative);
     const party = usePlay(s => s.party);
     const roll = usePlay(s => s.roll);

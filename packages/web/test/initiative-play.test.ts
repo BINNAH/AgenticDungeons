@@ -18,7 +18,7 @@ vi.mock('../src/audio/narration', async original => ({
 import { usePlay } from '../src/store/play';
 import { useSettings } from '../src/store/settings';
 import { finishAnimation, useAnimations } from '../src/store/animation';
-import { finishDice, presentDice, resetDice, useDiceTray } from '../src/dice/presentation';
+import { finishDice, presentDice, rememberThrow, resetDice, useDiceTray } from '../src/dice/presentation';
 import { isHeldBack } from '../src/play/transcript';
 
 const game: GameState = { combat: null, enemies: [] };
@@ -43,6 +43,39 @@ beforeEach(async () => {
 afterEach(() => { usePlay.getState().close(); resetDice(); vi.useRealTimers(); });
 
 const check: PlayerRollPrompt = { id: 'perception', toolCallId: 'check', characterId: 'a', name: 'Aria', playerId: 'alice', label: 'Perception check', dice: '1d20 +2' };
+
+it('shows the attack result before damage is clicked, without waiting for tool_end or rolling again', () => {
+    const attack = { ...check, id: 'attack', label: 'Attack Goblin', dice: '1d20 +4' };
+    const damage = { ...attack, id: 'damage', label: 'Damage against Goblin', dice: '1d8 +4' };
+    const event: CombatEvent = { type: 'attack', attacker: 'Aria', target: 'Goblin', roll: 15, modifier: 4, total: 19, ac: 10, hit: true, playerRollId: attack.id };
+    const diceThrow = { seed: 123 };
+    mocks.receive({ type: 'player_roll', prompt: attack });
+    rememberThrow(attack.toolCallId, undefined, { ...attack, eyebrow: '', minimized: false }, diceThrow);
+    usePlay.getState().roll(attack.id, diceThrow);
+    mocks.receive({ type: 'player_roll', prompt: null });
+    mocks.receive({ type: 'player_roll_result', prompt: attack, event, diceThrow });
+    mocks.receive({ type: 'player_roll', prompt: damage });
+    expect(useDiceTray.getState().queue).toHaveLength(1);
+    expect(useDiceTray.getState().queue[0]).toMatchObject({ source: 'player', roll: { values: [15], outcome: 'Hit' }, throw: diceThrow, prompt: { label: attack.label } });
+    expect(usePlay.getState().playerRoll).toEqual(damage);
+    expect(usePlay.getState().items).toEqual([]);
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ type: 'roll', rollId: attack.id, throw: diceThrow });
+    mocks.receive({ type: 'player_roll_result', prompt: attack, event, diceThrow });
+    expect(useDiceTray.getState().queue).toHaveLength(1);
+    finishDice(useDiceTray.getState().queue[0].id);
+    expect(useDiceTray.getState().revealedRolls).toEqual([attack.id]);
+    expect(usePlay.getState().playerRoll?.id).toBe(damage.id);
+});
+
+it('leaves spectators and disabled dice to the normal combat result', () => {
+    const event = events[2];
+    mocks.receive({ type: 'player_roll_result', prompt: { ...check, playerId: 'bob' }, event });
+    expect(useDiceTray.getState().queue).toEqual([]);
+    useSettings.setState({ dice: 'off' });
+    mocks.receive({ type: 'player_roll_result', prompt: check, event });
+    expect(useDiceTray.getState().queue).toEqual([]);
+    expect(useDiceTray.getState().revealedRolls).toEqual([]);
+});
 
 it('restores a requested character roll on reconnect and waits for a click with animations off', async () => {
     useSettings.setState({ dice: 'off' });

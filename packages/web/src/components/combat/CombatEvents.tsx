@@ -252,7 +252,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const steps = useMemo(() => battleBeats(events), [events]);
     const beat = playing ? steps[cursor] : undefined;
     const current = beat?.event;
-    const rolls = useMemo(() => combatDiceRolls(beat?.roll, beat?.events ?? []), [beat]);
+    const revealedRolls = useDiceTray(s => s.revealedRolls);
+    const rolls = useMemo(() => combatDiceRolls(beat?.roll, beat?.events ?? [], run === 0 && animate ? revealedRolls : []), [beat, run, animate, revealedRolls]);
     const [rollStep, setRollStep] = useState({ key: '', index: 0 });
     const rollKey = `${run}-${cursor}`;
     const rollIndex = rollStep.key === rollKey ? rollStep.index : 0;
@@ -308,7 +309,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         return () => media.removeEventListener('change', update);
     }, []);
     const trayQueue = useDiceTray(s => s.queue);
-    const initiativeTrayBusy = trayQueue.some(job => job.source === 'initiative');
+    const initiativeTrayBusy = trayQueue.some(job => job.source === 'initiative' || job.source === 'player');
     const canAnimate = playing && diceEnabled && !reducedMotion && (completed.current || animate);
     const allySpeech = canAnimate && !initiativeTrayBusy && current?.type === 'ally_speech' ? current : undefined;
     const voiceAllySpeech = !!allySpeech && ttsEnabled && playerVoice && !!campaignId;

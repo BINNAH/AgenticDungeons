@@ -186,6 +186,7 @@ export type ServerMessage =
     }
     | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'player_roll'; prompt: PlayerRollPrompt | null }
+    | { type: 'player_roll_result'; prompt: PlayerRollPrompt; event: CombatEvent; diceThrow?: RecordedThrow }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {

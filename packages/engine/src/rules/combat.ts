@@ -871,10 +871,12 @@ function consumeAttackMode(
     attackerId: string,
     targetId: string,
     opts?: { recklessAttacker?: boolean; ranged?: boolean; extraAdvantage?: boolean; extraDisadvantage?: boolean },
+    consume = true,
 ): { mode: RollMode; autoCrit: boolean } {
     const combat = state.combat;
     const condMods = getConditionAttackModifiers(state, attackerId, targetId, !!opts?.ranged);
-    const guidingAdv = consumeGuidingBoltAdvantage(state, targetId);
+    const guidingAdv = consume ? consumeGuidingBoltAdvantage(state, targetId)
+        : getActiveEffects(state, targetId).some(e => e.grantNextAttackAdvantage);
     const helped = combat?.active ? (combat.helped?.includes(attackerId) ?? false) : false;
     const recklessSelf = combat?.active && !!opts?.recklessAttacker && (combat.reckless?.includes(attackerId) ?? false);
     const recklessTarget = combat?.active && (combat.reckless?.includes(targetId) ?? false);
@@ -884,7 +886,7 @@ function consumeAttackMode(
     const hasAdv = helped || recklessSelf || recklessTarget || guidingAdv || condMods.advantage || !!opts?.extraAdvantage;
     const hasDis = dodgingTarget || cursedDis || condMods.disadvantage || !!opts?.extraDisadvantage;
 
-    if (helped && combat?.helped) combat.helped = combat.helped.filter(id => id !== attackerId);
+    if (consume && helped && combat?.helped) combat.helped = combat.helped.filter(id => id !== attackerId);
 
     let mode: RollMode = 'normal';
     if (hasAdv && hasDis) mode = 'normal';
@@ -1727,13 +1729,12 @@ export async function resolveAttack(
 
     const atk = getAttackDetails(attacker);
     const numAttacks = extraAttacksCount(attacker.class, attacker.level || 1);
-    const rollLabel = numAttacks > 1
-        ? `Attack ${targetEnemy?.name ?? targetChar?.name ?? targetName} (${numAttacks} attacks — Extra Attack)`
-        : `Attack ${targetEnemy?.name ?? targetChar?.name ?? targetName}`;
-    await requestPlayerRoll(deps, attacker, rollLabel, `d20 attack + ${atk.damageDice} damage on a hit`);
-
     const meleeStr = isMeleeStrAttack(attacker, atk.ability);
     const critMin = critThreshold(attacker.class, attacker.level || 1);
+    const publishRoll = (event: CombatEvent) => {
+        if (!attacker.auto_combat) deps.onPlayerRollResult?.(attacker.id, event);
+        collector.add(event);
+    };
 
     for (let swing = 0; swing < numAttacks; swing++) {
         // On Extra Attack follow-up swings, if the enemy fell, cleave to the next living enemy if any.
@@ -1752,12 +1753,17 @@ export async function resolveAttack(
         const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
         const attackerUnseen = hasCondition(state, attacker.id, 'hidden') || hasCondition(state, attacker.id, 'invisible');
 
-        const atkMode = consumeAttackMode(state, attacker.id, targetId, { recklessAttacker: meleeStr, ranged: atk.ranged });
+        const modeOptions = { recklessAttacker: meleeStr, ranged: atk.ranged };
+        const atkMode = consumeAttackMode(state, attacker.id, targetId, modeOptions, false);
+        const blessDice = getAttackSaveBonusDice(state, attacker.id);
+        const swingTag = numAttacks > 1 ? ` [Attack ${swing + 1}/${numAttacks}]` : '';
+        const attackDice = `${atkMode.mode === 'normal' ? '1d20' : `2d20 (${atkMode.mode})`} ${atk.attackBonus >= 0 ? '+' : ''}${atk.attackBonus}${blessDice ? ` + ${blessDice} (Bless)` : ''}`;
+        await requestPlayerRoll(deps, attacker, `Attack ${targetDisplayName}${swingTag}`, attackDice);
+        consumeAttackMode(state, attacker.id, targetId, modeOptions);
         const atkRoll = rollD20(atkMode.mode);
         removeCondition(state, attacker.id, 'hidden');
         removeCondition(state, attacker.id, 'invisible');
 
-        const blessDice = getAttackSaveBonusDice(state, attacker.id);
         const blessBonus = blessDice ? roll(blessDice).total : 0;
         const totalAtkMod = atk.attackBonus + blessBonus;
         const atkTotal = atkRoll.natural + totalAtkMod;
@@ -1766,7 +1772,7 @@ export async function resolveAttack(
         const hit = natCrit || (!isMiss && atkTotal >= targetAC);
         const isCrit = natCrit || (hit && atkMode.autoCrit);
 
-        collector.add({
+        publishRoll({
             type: 'attack', attacker: attacker.name, target: targetDisplayName,
             ranged: atk.ranged,
             roll: atkRoll.natural, modifier: totalAtkMod, total: atkTotal,
@@ -1775,7 +1781,6 @@ export async function resolveAttack(
         });
 
         const blessNote = blessBonus > 0 ? ` (+${blessBonus} Bless)` : '';
-        const swingTag = numAttacks > 1 ? ` [Attack ${swing + 1}/${numAttacks}]` : '';
         const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}${swingTag}: rolled ${atkTotal} (${formatD20(atkRoll)} +${totalAtkMod}${blessNote}) vs AC ${targetAC}.`;
         if (!hit) {
             collector.add({ type: 'miss', attacker: attacker.name, target: targetDisplayName });
@@ -1784,18 +1789,21 @@ export async function resolveAttack(
         }
 
         const abilityMod = getMod(attacker.stats, atk.ability);
-        const dmgRoll = rollWeaponDamage(atk.damageDice, atk.rerollLowDamageDice);
         const rageBonus = meleeStr && (state.raging?.includes(attacker.id) ?? false) ? rageDamageBonus(attacker.level || 1) : 0;
-        let sneakDmg = 0;
-        let sneakDiceStr = '';
-        const subRolls = [...(buildSubRolls(dmgRoll) ?? [])];
-        if (
+        const sneakDiceStr = (
             (attacker.class ?? '').toLowerCase() === 'rogue'
             && isSneakAttackWeapon(attacker)
             && !(state.combat?.sneakAttackUsed)
             && (atkRoll.mode === 'advantage' || (atkRoll.mode !== 'disadvantage' && hasConsciousAlly(characters, attacker.id)))
-        ) {
-            sneakDiceStr = `${sneakAttackDice(attacker.level || 1)}d6`;
+        ) ? `${sneakAttackDice(attacker.level || 1)}d6` : '';
+        const damageModifier = abilityMod + atk.damageBonus + rageBonus;
+        const damageDice = `${atk.damageDice}${sneakDiceStr ? ` + ${sneakDiceStr}` : ''}${isCrit ? ' (dice total doubled)' : ''} ${damageModifier >= 0 ? '+' : ''}${damageModifier}`;
+        await requestPlayerRoll(deps, attacker, `Damage against ${targetDisplayName}${swingTag}`, damageDice, undefined,
+            `${isCrit ? 'Critical hit' : 'Hit'}! ${atkTotal} vs AC ${targetAC}. Roll damage.`);
+        const dmgRoll = rollWeaponDamage(atk.damageDice, atk.rerollLowDamageDice);
+        let sneakDmg = 0;
+        const subRolls = [...(buildSubRolls(dmgRoll) ?? [])];
+        if (sneakDiceStr) {
             const saRoll = roll(sneakDiceStr);
             sneakDmg = isCrit ? saRoll.total * 2 : saRoll.total;
             if (state.combat?.active) state.combat.sneakAttackUsed = true;
@@ -1813,7 +1821,7 @@ export async function resolveAttack(
 
         if (targetEnemy) {
             const applied = applyEnemyDamage(targetEnemy, rawDamage, atk.damageType, isCrit, state, collector);
-            collector.add({
+            publishRoll({
                 type: 'damage', attacker: attacker.name, target: targetDisplayName,
                 amount: applied.damage, formula: eventFormula, hp: targetEnemy.hp, hp_max: targetEnemy.hp_max,
                 killed: targetEnemy.hp <= 0, subRolls: subRolls.length ? subRolls : undefined,
@@ -1828,7 +1836,7 @@ export async function resolveAttack(
                 ? damagePC(targetChar, damage, isCrit, state, deps, consequences)
                 : { hp: getEffectiveHp(targetChar), died: false };
             const resistNote = mitigated.notes.length ? ` (${mitigated.notes.join('; ')})` : '';
-            collector.add({
+            publishRoll({
                 type: 'damage', attacker: attacker.name, target: targetDisplayName,
                 amount: damage, formula: eventFormula, hp: result.hp, hp_max: targetChar.hp_max ?? 0, killed: result.died,
                 subRolls: subRolls.length ? subRolls : undefined,

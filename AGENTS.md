@@ -91,8 +91,10 @@ Packages ship TypeScript source (`exports` → `./src/index.ts`) and run under
   output set game state directly.
 - **Player dice.** `ActionContext.onPlayerRoll` pauses character rolls until
   their owning player clicks Roll. It carries intent only: the engine draws
-  the dice after the callback resolves. An attack's damage rolls with its
-  attack; skill checks, saves, healing, and death saves also use this hook.
+  the dice after the callback resolves. Weapon attacks request the attack roll
+  first, then damage only on a hit, for each swing. `onPlayerRollResult` publishes
+  each resolved throw immediately. Skill checks, saves, healing, and death saves
+  also use the request hook.
   Hosts without the hook and absent/AI-controlled characters roll automatically.
   Initiative uses its separate multiplayer `onInitiative` ready-up flow.
 - **Portable characters across campaigns.** Characters are standalone heroes

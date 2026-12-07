@@ -11,8 +11,8 @@ import { create } from 'zustand';
 import { createBrowserPlayer, Narration, type NarrationState } from '../audio/narration';
 import { TurnNarration, type PlayerPreface } from '../audio/turn-narration';
 import { playSfx, unlockSfx } from '../audio/sfx';
-import { dismissDice, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
-import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
+import { dismissDice, presentDice, promptForTool, reducedDiceMotion, resetDice, useDiceTray } from '../dice/presentation';
+import { eventRoll, freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, RecordedThrow, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
@@ -468,6 +468,19 @@ export const usePlay = create<PlayState>((set, get) => {
                     playerRoll: null,
                     notice: null,
                     restoredDraft,
+                });
+                return;
+            }
+            case 'player_roll_result': {
+                const { prompt, event, diceThrow } = msg;
+                if (prompt.playerId !== socket.playerId || useSettings.getState().dice === 'off' || reducedDiceMotion()) return;
+                const roll = eventRoll(event);
+                if (!roll || useDiceTray.getState().revealedRolls.includes(prompt.id)) return;
+                useDiceTray.setState(s => ({ revealedRolls: [...s.revealedRolls, prompt.id] }));
+                const remembered = promptForTool(prompt.toolCallId);
+                presentDice(roll, diceThrow?.gesture, {
+                    source: 'player', toolCallId: prompt.toolCallId, characterId: prompt.characterId, throw: diceThrow,
+                    prompt: { ...prompt, eyebrow: '', minimized: remembered?.minimized ?? false },
                 });
                 return;
             }

@@ -85,6 +85,12 @@ it('reveals recorded damage after a hit, with real mixed faces and applied damag
     expect(diceNotation(roll)).toBe('1d6 + 1d4');
     expect(formatBattleRollSummary(roll, 'outcome')).toEqual({ headline: '6', outcome: '9 damage dealt', breakdown: '1d6 + 1d4 · 5 + 1' });
     expect(combatDiceRolls({ ...attack, hit: false, roll: 1 }, [])).toHaveLength(1);
+    const liveAttack = { ...attack, playerRollId: 'attack-roll' };
+    const liveDamage = { ...damage, playerRollId: 'damage-roll' };
+    expect(combatDiceRolls(liveAttack, [liveAttack, liveDamage], ['attack-roll']).map(r => r.event.type)).toEqual(['damage']);
+    expect(combatDiceRolls(liveAttack, [liveAttack, liveDamage], ['attack-roll', 'damage-roll'])).toEqual([]);
+    // Saved replays still show both rolls.
+    expect(combatDiceRolls(liveAttack, [liveAttack, liveDamage])).toHaveLength(2);
     expect(eventRoll({ ...damage, subRolls: undefined })).toBeNull();
     expect(eventRoll({ ...damage, subRolls: [{ natural: 7, modifier: 0, total: 7, formula: '1d6' }] })).toBeNull();
     const html = renderToStaticMarkup(createElement(RollCardResult, { roll }));
