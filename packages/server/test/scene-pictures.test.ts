@@ -225,4 +225,21 @@ describe('ScenePictures', () => {
             expect(updates).toHaveBeenCalledOnce(); // pending only
         }
     });
+
+    it('streams live progress updates for pending scene illustrations and clears them on ready', async () => {
+        const { pictures, updates } = setup(async req => {
+            req.onProgress?.({ status: 'Encoding prompt…' });
+            req.onProgress?.({ status: 'Step 3/4', step: 3, totalSteps: 4 });
+            req.onProgress?.({ status: 'Decoding image…', step: 4, totalSteps: 4 });
+            return TINY_PNG;
+        });
+        pictures.request(sessionId, 'scene-prog', { caption: 'Obsidian Key', description: 'A dark obsidian key.' }, snapshot);
+        await pictures.idle();
+
+        const emitted = updates.mock.calls.map(c => c[1]);
+        expect(emitted.some(p => p.progress?.status === 'Painting "Obsidian Key" · Step 3/4' && p.progress?.step === 3)).toBe(true);
+        expect(emitted.some(p => p.progress?.status === 'Decoding image…')).toBe(true);
+        expect(emitted.at(-1)).toMatchObject({ status: 'ready' });
+        expect(emitted.at(-1)?.progress).toBeUndefined();
+    });
 });

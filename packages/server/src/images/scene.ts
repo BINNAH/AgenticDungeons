@@ -7,8 +7,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Type } from '@mariozechner/pi-ai';
 import { getCampaignTemplate, type CampaignCharacter, type GameState } from '@agentic-dungeons/engine';
-import type { ScenePicture } from '../protocol';
+import type { PictureProgress, ScenePicture } from '../protocol';
 import type { SavedScenePicture, SessionStore } from '../store';
+import { stageProgress } from './progress';
 import type { ImageQueue } from './queue';
 
 export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
@@ -106,6 +107,7 @@ const DEFAULT_FAST_FAIL_MS = 400;
 export class ScenePictures {
     private readonly jobs = new Set<Promise<void>>();
     private readonly activeOutcomes = new Map<string, Promise<string | null>>();
+    private readonly liveProgress = new Map<string, PictureProgress>();
     private closed = false;
     private retryAt = 0;
     private lastError: string | null = null;
@@ -155,6 +157,12 @@ export class ScenePictures {
             file: `scene-${randomUUID()}.png`,
             status: 'pending',
         };
+        this.liveProgress.set(toolCallId, {
+            status: `Painting "${caption}"…`,
+            stage: 0,
+            totalStages: 1,
+            percent: 6,
+        });
         this.save(picture);
 
         let resolveOutcome!: (error: string | null) => void;
@@ -174,7 +182,12 @@ export class ScenePictures {
                 resolveOutcome(error);
                 return;
             }
-            const png = await images.generate({ prompt, width: this.deps.width, height: this.deps.height });
+            const png = await images.generate({
+                prompt,
+                width: this.deps.width,
+                height: this.deps.height,
+                onProgress: p => this.emitProgress(sessionId, picture, stageProgress(`Painting "${caption}"`, 0, 1, p)),
+            });
             if (this.closed || !this.deps.store.getSession(sessionId)) {
                 resolveOutcome(null);
                 return;
@@ -233,17 +246,26 @@ export class ScenePictures {
     async idle(): Promise<void> { await Promise.all(this.jobs); }
     close(): void { this.closed = true; }
 
+    private emitProgress(sessionId: string, picture: SavedScenePicture, progress: PictureProgress): void {
+        if (this.closed || !this.deps.store.getSession(sessionId)) return;
+        this.liveProgress.set(picture.toolCallId, progress);
+        this.deps.onUpdate(sessionId, this.view(picture));
+    }
+
     private view(p: SavedScenePicture): ScenePicture {
+        const progress = p.status === 'pending' ? this.liveProgress.get(p.toolCallId) : undefined;
         return {
             toolCallId: p.toolCallId,
             caption: p.caption,
             status: p.status,
             url: p.status === 'ready' ? this.deps.urlFor(p.file) : null,
             ...(p.error ? { error: p.error } : {}),
+            ...(progress ? { progress } : {}),
         };
     }
 
     private save(p: SavedScenePicture): void {
+        if (p.status !== 'pending') this.liveProgress.delete(p.toolCallId);
         this.deps.store.saveScenePicture(p);
         this.deps.onUpdate(p.sessionId, this.view(p));
     }

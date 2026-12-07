@@ -21,4 +21,14 @@ describe('scene pictures', () => {
         expect(showScenePicture({ ...pending, status: 'failed', error: 'ComfyUI offline' })).toBe(true);
         expect(showScenePicture(undefined)).toBe(false);
     });
+
+    it('keeps live progress when a stale pending snapshot arrives without progress', () => {
+        const live: ScenePicture = {
+            ...pending,
+            progress: { status: 'Painting "The Obsidian Key" · Step 2/4', step: 2, totalSteps: 4, percent: 55 },
+        };
+        const current = withScenePictures({}, [live]);
+        const merged = withScenePictures(current, [pending]);
+        expect(merged['scene-1'].progress).toEqual(live.progress);
+    });
 });

@@ -120,6 +120,22 @@ export interface NarrationClip {
     speed?: number;
 }
 
+/** Live generation progress for a pending illustration (transient; omitted once ready or failed). */
+export interface PictureProgress {
+    /** Human-readable status (e.g. "Painting party (1/2) · Step 2/4", "Encoding prompt…"). */
+    status: string;
+    /** 0-based active stage index (e.g. 0 on pass 1 of 2, 1 on pass 2 of 2). */
+    stage?: number;
+    /** Total render stages (2 for two-pass combat openings, 1 for single-pass renders). */
+    totalStages?: number;
+    /** Optional 1-based current diffusion step within the active stage. */
+    step?: number;
+    /** Optional total diffusion steps within the active stage. */
+    totalSteps?: number;
+    /** Overall 0–100 progress estimate for the progress bar. */
+    percent?: number;
+}
+
 /** An illustration of one resolved moment; never part of the model's context. */
 export interface CombatPicture {
     toolCallId: string;
@@ -128,6 +144,7 @@ export interface CombatPicture {
     caption: string;
     status: 'pending' | 'ready' | 'failed';
     url: string | null;
+    progress?: PictureProgress;
 }
 
 /** A DM-requested custom illustration; never part of the model's context. */
@@ -137,6 +154,7 @@ export interface ScenePicture {
     status: 'pending' | 'ready' | 'failed';
     url: string | null;
     error?: string;
+    progress?: PictureProgress;
 }
 
 /** An empty environment pinned to the tool call that opened an encounter. */

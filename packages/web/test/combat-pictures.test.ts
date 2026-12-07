@@ -1,5 +1,8 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { CombatPicture } from '../src/lib/types';
+import { CombatArtworkBanner, PictureProgressBar } from '../src/play/CombatArtwork';
 import { showCombatPicture, withCombatPictures } from '../src/play/combat-pictures';
 import { applyLive, fromTranscript } from '../src/play/transcript';
 
@@ -32,5 +35,26 @@ describe('combat illustrations', () => {
         expect(history[0].key).toBe(ready.toolCallId);
         expect(live[0].key).toBe(history[0].key);
         expect(fromTranscript([{ kind: 'tool', name: 'rest', args: {}, result: 'Rested', isError: false, timestamp: 1 }])[0].key).toBe('h0');
+    });
+
+    it('preserves live WS progress across stale pending snapshots and renders a live progress bar', () => {
+        const livePending: CombatPicture = {
+            ...pending,
+            kind: 'opening',
+            progress: { status: 'Adding enemies (2/2) · Step 2/4', stage: 1, totalStages: 2, step: 2, totalSteps: 4, percent: 76 },
+        };
+        const current = withCombatPictures({}, [livePending]);
+        const merged = withCombatPictures(current, [{ ...pending, kind: 'opening' }]);
+        expect(merged['attack-1'].progress).toEqual(livePending.progress);
+
+        const html = renderToStaticMarkup(createElement(CombatArtworkBanner, { picture: livePending, position: 'top' }));
+        expect(html).toContain('Adding enemies (2/2) · Step 2/4');
+        expect(html).toContain('76%');
+        expect(html).toContain('role="progressbar"');
+        expect(html).toContain('aria-valuenow="76"');
+
+        const fallbackHtml = renderToStaticMarkup(createElement(PictureProgressBar, { fallbackLabel: 'Painting the encounter…' }));
+        expect(fallbackHtml).toContain('Painting the encounter…');
+        expect(fallbackHtml).toContain('role="progressbar"');
     });
 });

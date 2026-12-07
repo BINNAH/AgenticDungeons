@@ -7,7 +7,7 @@ import type {
     AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState, GroundItem,
     LevelUpSummary, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus, SceneNote, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
-import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, LanStatus, PlayerRollPrompt, NarrationClip, PlayerInfo, RecordedThrow, RecordedThrowGesture, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary } from '@agentic-dungeons/server';
+import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, LanStatus, PictureProgress, PlayerRollPrompt, NarrationClip, PlayerInfo, RecordedThrow, RecordedThrowGesture, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary } from '@agentic-dungeons/server';
 export type { PlayerSpeech } from '@agentic-dungeons/server';
 import type { CampaignPortrait } from '@agentic-dungeons/server';
 export type { CampaignPortrait };
@@ -21,7 +21,7 @@ export type SceneNpcView = SceneView['npcs'][number];
 export type {
     AllyChattiness, ArenaBackground,
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
-    GameState, GroundItem, InitiativePrompt, LanStatus, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
+    GameState, GroundItem, InitiativePrompt, LanStatus, PictureProgress, PlayerRollPrompt, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
     RecordedThrow, RecordedThrowGesture, SceneNote, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary,
 };
 

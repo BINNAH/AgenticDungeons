@@ -114,9 +114,9 @@
 
 .combat-chronicle-painting {
     display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 0.875rem;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.6rem 0.875rem;
     border-bottom: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
     font-size: 0.75rem;
     color: var(--color-dim);
@@ -124,6 +124,43 @@
 .combat-chronicle-painting.is-bottom {
     border-bottom: 0;
     border-top: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
+}
+.combat-chronicle-painting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.combat-chronicle-painting-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+.combat-chronicle-painting-label > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.combat-chronicle-painting-pct {
+    flex-shrink: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: color-mix(in srgb, var(--chronicle-accent) 85%, var(--color-ink));
+}
+.combat-chronicle-progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-line) 75%, transparent);
+    overflow: hidden;
+}
+.combat-chronicle-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--chronicle-accent) 70%, #fff), var(--chronicle-accent));
+    transition: width 260ms ease;
 }
 
 /* Header bar (shown when there is no ready opening banner) */

@@ -14,9 +14,10 @@ import {
     type SrdMonster,
 } from '@agentic-dungeons/engine';
 import { assistantText, completeWith, type LlmBinding } from '../llm';
-import type { CombatPicture } from '../protocol';
+import type { CombatPicture, PictureProgress } from '../protocol';
 import type { SavedCombatPicture, SessionStore } from '../store';
 import type { ImageProvider } from './comfyui';
+import { stageProgress } from './progress';
 import type { ImageQueue } from './queue';
 
 export interface CombatSnapshot {
@@ -874,6 +875,7 @@ interface CombatPicturesDeps {
 
 export class CombatPictures {
     private readonly jobs = new Set<Promise<void>>();
+    private readonly liveProgress = new Map<string, PictureProgress>();
     private closed = false;
     private retryAt = 0;
 
@@ -907,8 +909,10 @@ export class CombatPictures {
             kind: moment.kind, caption: moment.caption, file: `combat-${randomUUID()}.png`,
             status: this.jobs.size >= 8 || Date.now() < this.retryAt ? 'failed' : 'pending',
         };
-        this.save(picture);
-        if (picture.status !== 'pending') return;
+        if (picture.status !== 'pending') {
+            this.save(picture);
+            return;
+        }
         // Snapshot the prompt and portrait refs now: later movement, deaths, and equipment changes cannot rewrite this moment.
         const draftPrompt = combatPrompt(moment, before, after);
         const editSnapshot = buildCombatEditSnapshot(moment, events, before, after, {
@@ -916,6 +920,19 @@ export class CombatPictures {
             store: this.deps.store,
             campaignId: session.campaign_id ?? undefined,
         });
+        const twoPass = this.deps.queue.supportsEdit
+            && editSnapshot.kind === 'opening'
+            && editSnapshot.hasAnyPortrait
+            && Boolean(this.deps.arenaFileFor);
+        this.liveProgress.set(toolCallId, {
+            status: twoPass
+                ? 'Queued · Painting party (1/2)…'
+                : moment.kind === 'opening' ? 'Painting the encounter…' : 'Painting this moment…',
+            stage: 0,
+            totalStages: twoPass ? 2 : 1,
+            percent: 6,
+        });
+        this.save(picture);
         const job = this.paintJob(sessionId, picture, moment.kind, draftPrompt, editSnapshot)
             .finally(() => this.jobs.delete(job));
         this.jobs.add(job);
@@ -934,6 +951,7 @@ export class CombatPictures {
         let prompt = draftPrompt;
         // Rewrite the brief only for text-to-image renders, before entering the GPU queue while a shared local LLM is loaded.
         if (this.deps.llm && !canTryEdit) {
+            this.emitProgress(sessionId, picture, { status: 'Composing scene…', stage: 0, totalStages: 1, percent: 8 });
             try {
                 prompt = combatPromptFromBrief(await writeCombatBrief(this.deps.llm, draftPrompt), kind);
             } catch (err) {
@@ -945,7 +963,7 @@ export class CombatPictures {
             await this.deps.queue.run(async images => {
                 if (this.closed || !this.deps.store.getSession(sessionId)) return;
                 if (Date.now() < this.retryAt) { this.save({ ...picture, status: 'failed' }); return; }
-                const png = await this.renderImage(sessionId, images, prompt, editSnapshot);
+                const png = await this.renderImage(sessionId, picture, images, prompt, editSnapshot);
                 if (!png || this.closed || !this.deps.store.getSession(sessionId)) return;
                 writeFileSync(join(this.deps.dir, picture.file), png);
                 this.save({ ...picture, status: 'ready' });
@@ -960,6 +978,7 @@ export class CombatPictures {
 
     private async renderImage(
         sessionId: string,
+        picture: SavedCombatPicture,
         images: ImageProvider,
         fallbackPrompt: string,
         editSnapshot: CombatEditSnapshot,
@@ -969,32 +988,66 @@ export class CombatPictures {
             const arenaPng = readExistingFile(this.deps.arenaFileFor?.(editSnapshot.locationState));
             if (editSnapshot.kind === 'opening' && arenaPng) {
                 const pass1 = await buildOpeningPartyEdit(editSnapshot, arenaPng, this.deps.composeStrip ?? composeContactStrip);
-                const pass1Png = await images.generate({ prompt: pass1.prompt, images: pass1.images, width, height });
+                const pass1Png = await images.generate({
+                    prompt: pass1.prompt,
+                    images: pass1.images,
+                    width,
+                    height,
+                    onProgress: p => this.emitProgress(sessionId, picture, stageProgress('Painting party (1/2)', 0, 2, p)),
+                });
                 if (this.closed || !this.deps.store.getSession(sessionId)) return null;
+                this.emitProgress(sessionId, picture, { status: 'Adding enemies (2/2)…', stage: 1, totalStages: 2, percent: 53 });
                 const pass2 = buildOpeningEnemyEdit(editSnapshot, pass1Png);
-                return images.generate({ prompt: pass2.prompt, images: pass2.images, width, height });
+                return images.generate({
+                    prompt: pass2.prompt,
+                    images: pass2.images,
+                    width,
+                    height,
+                    onProgress: p => this.emitProgress(sessionId, picture, stageProgress('Adding enemies (2/2)', 1, 2, p)),
+                });
             }
             if (editSnapshot.kind !== 'opening') {
                 const highlight = buildHighlightEdit(editSnapshot, arenaPng);
                 if (highlight) {
-                    return images.generate({ prompt: highlight.prompt, images: highlight.images, width, height });
+                    return images.generate({
+                        prompt: highlight.prompt,
+                        images: highlight.images,
+                        width,
+                        height,
+                        onProgress: p => this.emitProgress(sessionId, picture, stageProgress('Painting moment', 0, 1, p)),
+                    });
                 }
             }
         }
-        return images.generate({ prompt: fallbackPrompt, width, height });
+        const label = editSnapshot.kind === 'opening' ? 'Painting encounter' : 'Painting moment';
+        return images.generate({
+            prompt: fallbackPrompt,
+            width,
+            height,
+            onProgress: p => this.emitProgress(sessionId, picture, stageProgress(label, 0, 1, p)),
+        });
     }
 
     async idle(): Promise<void> { await Promise.all(this.jobs); }
     close(): void { this.closed = true; }
 
+    private emitProgress(sessionId: string, picture: SavedCombatPicture, progress: PictureProgress): void {
+        if (this.closed || !this.deps.store.getSession(sessionId)) return;
+        this.liveProgress.set(picture.toolCallId, progress);
+        this.deps.onUpdate(sessionId, this.view(picture));
+    }
+
     private view(p: SavedCombatPicture): CombatPicture {
+        const progress = p.status === 'pending' ? this.liveProgress.get(p.toolCallId) : undefined;
         return {
             toolCallId: p.toolCallId, eventIndex: p.eventIndex, kind: p.kind, caption: p.caption,
             status: p.status, url: p.status === 'ready' ? this.deps.urlFor(p.file) : null,
+            ...(progress ? { progress } : {}),
         };
     }
 
     private save(p: SavedCombatPicture): void {
+        if (p.status !== 'pending') this.liveProgress.delete(p.toolCallId);
         this.deps.store.saveCombatPicture(p);
         this.deps.onUpdate(p.sessionId, this.view(p));
     }

@@ -545,6 +545,59 @@ describe('CombatPictures', () => {
         expect(strip).not.toBeNull();
         expect(strip!.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     });
+
+    it('streams stage-aware progress across two-pass combat openings and clears it once ready', async () => {
+        const portraitDir = join(dir, 'portraits-prog');
+        const arenaFile = join(dir, 'arena-prog.png');
+        mkdirSync(portraitDir, { recursive: true });
+        writeFileSync(arenaFile, Buffer.from('arena-prog'));
+        writeFileSync(join(portraitDir, 'aria.png'), Buffer.from('aria-prog'));
+
+        const db = new GameDB(sqlite);
+        const pc = snapshot.party[0];
+        db.updateCharacter(pc.id, { portrait: 'portraits/aria.png' });
+        const partyWithPortrait = [{ ...pc, portrait: 'portraits/aria.png' }];
+        const caveState = { ...snapshot.state, currentLocationId: 'main_chamber' };
+
+        const seen: Array<{ status: string; progress?: { status: string; stage?: number; totalStages?: number; step?: number; totalSteps?: number; percent?: number } }> = [];
+        let pass = 0;
+        const images = {
+            name: 'fake-klein',
+            supportsEdit: true,
+            generate: vi.fn(async (req: ImageRequest) => {
+                pass += 1;
+                req.onProgress?.({ status: 'Encoding prompt…' });
+                req.onProgress?.({ status: 'Step 2/4', step: 2, totalSteps: 4 });
+                req.onProgress?.({ status: 'Decoding image…', step: 4, totalSteps: 4 });
+                return pass === 1 ? Buffer.from('pass1') : TINY_PNG;
+            }),
+        };
+        const queue = new ImageQueue(images);
+        const pictures = new CombatPictures({
+            store,
+            queue,
+            dir,
+            portraitDir,
+            arenaFileFor: () => arenaFile,
+            width: 96,
+            height: 64,
+            urlFor: f => `/pics/${f}`,
+            onUpdate: (_sid, pic) => seen.push({ status: pic.status, progress: pic.progress }),
+        });
+
+        pictures.capture(sessionId, 'prog-start', opening, { state: caveState, party: partyWithPortrait }, caveState);
+        await pictures.idle();
+
+        const labels = seen.map(s => s.progress?.status).filter((s): s is string => Boolean(s));
+        expect(labels[0]).toContain('Painting party (1/2)');
+        expect(labels).toContain('Painting party (1/2) · Step 2/4');
+        expect(labels).toContain('Adding enemies (2/2)…');
+        expect(labels).toContain('Adding enemies (2/2) · Step 2/4');
+        const percents = seen.map(s => s.progress?.percent).filter((n): n is number => typeof n === 'number');
+        for (let i = 1; i < percents.length; i++) expect(percents[i]).toBeGreaterThanOrEqual(percents[i - 1]);
+        expect(seen.at(-1)).toEqual({ status: 'ready', progress: undefined });
+        expect(pictures.list(sessionId).find(p => p.toolCallId === 'prog-start')?.progress).toBeUndefined();
+    });
 });
 
 it('serializes GPU batches and runs cleanup even after a failed batch', async () => {

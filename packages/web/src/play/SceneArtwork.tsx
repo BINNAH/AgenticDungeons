@@ -1,6 +1,7 @@
 import { IconAlert } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { usePlay } from '../store/play';
+import { PictureProgressBar } from './CombatArtwork';
 import { LocationPicture } from './LocationPicture';
 import { showScenePicture } from './scene-pictures';
 
@@ -22,9 +23,11 @@ export function SceneArtwork({ toolCallId, fallbackCaption, running }: {
     if (!showScenePicture(picture)) return null;
     if (picture.status === 'pending') {
         return (
-            <div role="status" className="flex items-center gap-2 py-2 text-[11px] text-dim">
-                <Spinner size={12} /> Painting &ldquo;{picture.caption}&rdquo;…
-            </div>
+            <PictureProgressBar
+                progress={picture.progress}
+                fallbackLabel={`Painting "${picture.caption}"…`}
+                className="my-1.5 max-w-xl rounded-xl border border-line bg-surface px-3.5 py-2.5 flex flex-col gap-1.5 text-[11px] text-dim [--chronicle-accent:var(--color-gold)]"
+            />
         );
     }
     if (picture.status === 'failed') {
