@@ -109,12 +109,6 @@ export function storyTile(item: ToolItem): StoryTileModel {
                 tone: DISPOSITIONS.indexOf(after) < 2 ? 'danger' : DISPOSITIONS.indexOf(after) > 2 ? 'good' : 'neutral' };
         }
     }
-    if (item.name === 'scene_note') {
-        const note = /Noted #(\d+) \((everywhere|here, at [^)]+)\): ([\s\S]+)/.exec(result);
-        if (note) return { category: label, title: short(plain(note[3]).split(/[;.!?](?:\s|$)/, 1)[0]), subtitle: 'Fact recorded',
-            context: note[2] === 'everywhere' ? 'Everywhere' : note[2].slice('here, at '.length), tone: 'warm' };
-        if (/^Removed #[\d, #]+\.$/.test(result.trim())) return { title: 'Scene updated', subtitle: 'Fact cleared', tone: 'neutral' };
-    }
     if (item.name === 'award_xp' && result.startsWith('Awarded **')) {
         const xp = /\*\*\+(\d+) XP( each)?\*\*/.exec(result);
         if (xp) return { category: label, title: `+${xp[1]} XP${xp[2] ?? ''}`, subtitle: who ?? 'Party experience', portrait: who, tone: 'warm' };
@@ -138,11 +132,11 @@ export function storyTileHasDetails(item: ToolItem, model = storyTile(item)): bo
     return !normalize(visible).includes(normalize(result));
 }
 
-/** Dice, battles, scenery and enemy artwork retain their own full-width presentation. */
+/** Dice, battles, scenery, scene notes, and enemy artwork retain their own presentation. */
 export function isStoryTile(item: Item): boolean {
     return item.kind === 'tool' && item.result !== null
         && !item.events.some(event => event.type !== 'text')
-        && !['skill_check', 'saving_throw', 'roll_dice', 'move_to', 'generate_image', 'spawn_enemies', 'load_encounter'].includes(item.name);
+        && !['skill_check', 'saving_throw', 'roll_dice', 'move_to', 'generate_image', 'spawn_enemies', 'load_encounter', 'scene_note'].includes(item.name);
 }
 
 export type StoryRow = Item | { kind: 'story_tiles'; key: string; items: ToolItem[] };

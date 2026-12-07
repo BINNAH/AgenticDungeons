@@ -24,6 +24,7 @@ import { portraitForCue, speakerPortrait } from './portrait-expressions';
 import { LocationPicture } from './LocationPicture';
 import { PendingPublicVoteCard, ResolvedPublicVoteCard } from './PublicVoteCard';
 import { SceneArtwork } from './SceneArtwork';
+import { parseSceneNote, SceneNoteCard } from './SceneNoteCard';
 import { autoScenePictureForMessage, showScenePicture } from './scene-pictures';
 import { StoryTiles } from './StoryTiles';
 import { CombatChronicleCard, type CombatBattleAction } from './CombatOutcomeTiles';
@@ -505,7 +506,7 @@ function Travel({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
 function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const label = TOOL_LABELS[item.name] ?? item.name.replace(/_/g, ' ');
     const result = item.result === null ? null : readableResult(item.result);
-    const refusal = !!result && /^(can't|cannot|not your turn|you can't|no )/i.test(result.trim());
+    const refusal = !!result && /^(can't|cannot|not your turn|you can't|no |not added:)/i.test(result.trim());
     const summary = result === null ? argSummary(item.name, item.args) : firstLine(result) || label;
     const showEnemies = !item.isError && result !== null && (item.name === 'spawn_enemies' || item.name === 'load_encounter');
     return (
@@ -560,6 +561,10 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
     if (item.name === 'roll_dice' && !item.isError && item.result !== null) return <FreeRoll item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
+    if (item.name === 'scene_note' && !item.isError && item.result !== null) {
+        const note = parseSceneNote(item.result);
+        if (note) return <SceneNoteCard note={note} toolKey={item.key} />;
+    }
     if (item.name === 'generate_image') {
         const refusal = item.result !== null && /^(can't|cannot)/i.test(item.result.trim());
         if (!item.isError && !refusal) {

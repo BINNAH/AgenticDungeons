@@ -1,6 +1,7 @@
 /** Component preview: /test/fixtures/story-tiles.html with dev:web. */
 import { createRoot } from 'react-dom/client';
 import '../../src/index.css';
+import { SceneNoteCard, parseSceneNote } from '../../src/play/SceneNoteCard';
 import { StoryTiles } from '../../src/play/StoryTiles';
 import type { ToolItem } from '../../src/play/story-tiles';
 import { usePlay } from '../../src/store/play';
@@ -32,10 +33,15 @@ const loot: ToolItem[] = [
 
 const examples: ToolItem[] = [
     { name: 'set_npc_disposition', result: 'Elder Maren\'s disposition shifts: **neutral → unfriendly**. Reason: "The party fouled the village well".' },
-    { name: 'scene_note', result: 'Noted #1 (here, at Millhaven): The well is fouled; the villagers want it cleaned.' },
     { name: 'award_xp', result: 'Awarded **101 XP** split across 2 living party members (**+50 XP each**).\n- Aria: 200/300 XP\n- Bram: 250/300 XP' },
     { name: 'update_quest', result: 'Quest accepted: **Clear the well** (from Elder Maren).\nRestore fresh water to the village.' },
 ].map((example, index) => ({ ...example, kind: 'tool', key: `preview-${index}`, args: { reason: 'Preview outcome' }, isError: false, events: [], live: false, timestamp: index }));
+
+const notes = [
+    'Noted #1 (here, at Millhaven): The well is fouled; the villagers want it cleaned before sundown.',
+    'Removed #1. Noted #2 (here, at Millhaven): The town well has been purified and the villagers can draw clean water again.',
+    'Removed #2.',
+].map(result => parseSceneNote(result)!);
 
 createRoot(document.getElementById('root')!).render(
     <main className="max-w-3xl mx-auto p-4 sm:p-6">
@@ -53,6 +59,9 @@ createRoot(document.getElementById('root')!).render(
         <StoryTiles items={loot.slice(2)} />
         <hr className="border-line my-6" />
         <p className="mb-4">The quest is still on the table — barely — but you've made an impression. What now?</p>
+        <div className="space-y-2.5 mb-4">
+            {notes.map((note, index) => <SceneNoteCard key={index} note={note} toolKey={`note-${index}`} />)}
+        </div>
         <StoryTiles items={examples.slice(0, 2)} />
         <p className="my-5">Make amends, and the village may yet welcome you back.</p>
         <StoryTiles items={examples.slice(2)} />

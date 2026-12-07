@@ -101,30 +101,24 @@ it('does not announce a change when a tool is pending, refused or failed', () =>
     expect(storyTile({ ...tool('set_npc_disposition', 'Connection failed.', args), isError: true })).toMatchObject({ title: 'NPC attitude · failed', tone: 'danger' });
 });
 
-it('extracts a saved fact and its original location, including remove-and-add operations', () => {
-    expect(storyTile(tool('scene_note', 'Removed #2. Noted #3 (here, at Millhaven): The well is fouled; the villagers want it cleaned.'))).toMatchObject({
-        title: 'The well is fouled', subtitle: 'Fact recorded', context: 'Millhaven',
-    });
-    expect(storyTile(tool('scene_note', 'Noted #4 (everywhere): The party promised to return.')).context).toBe('Everywhere');
-    expect(storyTile(tool('scene_note', 'Removed #3.')).subtitle).toBe('Fact cleared');
-});
-
 it('uses awarded XP per member after splitting, not the requested total', () => {
     expect(storyTile(tool('award_xp', 'Awarded **101 XP** split across 2 living party members (**+50 XP each**).', { amount: 101, split: true })).title).toBe('+50 XP each');
     expect(storyTile(tool('award_xp', 'Splitting 1 XP across 2 characters gives 0 XP each.', { amount: 1 })).title).toBe('Experience');
 });
 
-it('groups adjacent ordinary outcomes without crossing dialogue or dice', () => {
-    const note = tool('scene_note', 'Noted #1 (everywhere): A promise was made.');
+it('groups adjacent ordinary outcomes without crossing dialogue, dice, or scene notes', () => {
+    const quest = tool('update_quest', 'Quest accepted: **Clear the well** (from Maren).');
     const xp = tool('award_xp', 'Awarded **+50 XP each** to 2 living party members.');
+    const note = tool('scene_note', 'Noted #1 (everywhere): A promise was made.');
     const dm: Item = { kind: 'dm', key: 'dm', text: 'What now?', thinking: '', streaming: false, timestamp: 2 };
     const dice = tool('skill_check', 'Roll');
-    const items = [note, xp, dm, note, dice, xp];
+    const items = [quest, xp, dm, note, dice, xp];
     const rows = groupStoryTiles(items);
-    expect(rows.map(row => row.kind)).toEqual(['story_tiles', 'dm', 'story_tiles', 'tool', 'story_tiles']);
-    expect(rows[0]).toMatchObject({ key: 'story-scene_note', items: [note, xp] });
+    expect(rows.map(row => row.kind)).toEqual(['story_tiles', 'dm', 'tool', 'tool', 'story_tiles']);
+    expect(rows[0]).toMatchObject({ key: 'story-update_quest', items: [quest, xp] });
+    expect(rows[2]).toBe(note);
     expect(items).toHaveLength(6);
-    expect(groupStoryTiles([note])[0].key).toBe(rows[0].key); // Arriving neighbors keep expansion mounted.
+    expect(groupStoryTiles([quest])[0].key).toBe(rows[0].key); // Arriving neighbors keep expansion mounted.
 });
 
 it('renders historical tool results with the same outcome data as live ones', () => {
