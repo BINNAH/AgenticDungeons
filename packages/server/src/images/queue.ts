@@ -8,6 +8,11 @@ export class ImageQueue {
 
     constructor(private readonly images: ImageProvider, private readonly hooks?: ImageHooks) {}
 
+    /** True when the underlying image provider supports native reference-image editing. */
+    get supportsEdit(): boolean {
+        return Boolean(this.images.supportsEdit);
+    }
+
     run<T>(paint: (images: ImageProvider) => Promise<T>): Promise<T> {
         const job = this.chain.then(async () => {
             if (this.closed) throw new Error('Image generation stopped.');

@@ -1,10 +1,22 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameDB, type CombatEvent } from '@agentic-dungeons/engine';
-import { CombatPictures, combatMoment, combatPrompt, combatPromptFromBrief, writeCombatBrief, type CombatSnapshot } from '../src/images/combat';
+import {
+    buildCombatEditSnapshot,
+    buildHighlightEdit,
+    buildOpeningEnemyEdit,
+    buildOpeningPartyEdit,
+    CombatPictures,
+    combatMoment,
+    combatPrompt,
+    combatPromptFromBrief,
+    composeContactStrip,
+    writeCombatBrief,
+    type CombatSnapshot,
+} from '../src/images/combat';
 import { ImageQueue } from '../src/images/queue';
 import type { ImageRequest } from '../src/images/comfyui';
 import type { LlmBinding } from '../src/llm';
@@ -170,6 +182,26 @@ describe('combat artwork selection', () => {
         expect(prompt).toContain('A small scruffy brown dog with floppy ears and a leather collar.');
         expect(prompt).not.toMatch(/halfling|male/i);
     });
+
+    it('trims long expanded appearances on word boundaries and avoids raw quest_giver role slugs', () => {
+        const longAppearance = 'A large glossy brown pile of classic cartoon poop with a smooth rounded base, wide oval eyes, chunky muscular arms, crossed leather weapon straps, a tiny dented iron helmet, and twin gleaming steel broadswords ready for tabletop mayhem every single turn';
+        const marenOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'Aria', characterType: 'pc', roll: 18, modifier: 2, total: 20 },
+                { name: 'Elder Maren', characterType: 'npc', roll: 8, modifier: 0, total: 8 },
+            ] },
+        ];
+        const marenSnapshot: CombatSnapshot = {
+            state: { ...snapshot.state, currentLocationId: 'millhaven', enemies: [] },
+            party: [{ ...snapshot.party[0], appearance_expanded: longAppearance }],
+        };
+        const prompt = combatPrompt(combatMoment(marenOpening)!, marenSnapshot, marenSnapshot.state);
+        expect(prompt).not.toContain('quest_giver');
+        expect(prompt).toContain('hostile opponent');
+        expect(prompt).toContain('village elder in her sixties');
+        expect(prompt).not.toMatch(/\btabletop\s+mayhe\b/);
+    });
 });
 
 describe('CombatPictures', () => {
@@ -296,6 +328,222 @@ describe('CombatPictures', () => {
         expect(second.images.generate.mock.calls[0][0].prompt).toContain('Left side of frame');
         expect(second.pictures.list(sessionId).find(p => p.toolCallId === 'start-2')?.status).toBe('ready');
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('painting combat from structured prompt'));
+    });
+
+    it('uses two-pass edit mode with instigator up front, allies contact strip, and enemy portraits on openings', async () => {
+        const portraitDir = join(dir, 'portraits');
+        const arenaFile = join(dir, 'arena-millhaven.png');
+        mkdirSync(portraitDir, { recursive: true });
+        writeFileSync(arenaFile, Buffer.from('arena-png'));
+        writeFileSync(join(portraitDir, 'poop.png'), Buffer.from('poop-png'));
+        writeFileSync(join(portraitDir, 'cleric.png'), Buffer.from('cleric-png'));
+        writeFileSync(join(portraitDir, 'rogue.png'), Buffer.from('rogue-png'));
+        writeFileSync(join(portraitDir, 'wizard.png'), Buffer.from('wizard-png'));
+
+        const db = new GameDB(sqlite);
+        const campaign = db.createCampaign({ name: 'Millhaven Fight' });
+        const cleric = db.createCharacter({ name: 'ClericPerson', race: 'Gnome', class: 'Cleric', appearance: 'spiky red hair' });
+        const rogue = db.createCharacter({ name: 'RogueKid', race: 'Gnome', class: 'Rogue', appearance: 'hooded red hair' });
+        const poop = db.createCharacter({ name: 'Poop Man', race: 'Human', class: 'Fighter', appearance: 'cartoon poop warrior' });
+        const wizard = db.createCharacter({ name: 'WizardGuy', race: 'Elf', class: 'Wizard', appearance: 'silver-haired elf' });
+        db.updateCharacter(cleric.id, { portrait: 'portraits/cleric.png' });
+        db.updateCharacter(rogue.id, { portrait: 'portraits/rogue.png' });
+        db.updateCharacter(poop.id, { portrait: 'portraits/poop.png' });
+        db.updateCharacter(wizard.id, { portrait: 'portraits/wizard.png' });
+        for (const c of [cleric, rogue, poop, wizard]) db.addCharacterToCampaign(campaign.id, c.id);
+        const fightSession = store.createSession(campaign.id, 'Millhaven');
+
+        const llm = scriptedLlm(() => ({ text: 'should not be called for edit mode' }));
+        const pass1Output = Buffer.from('pass1-png');
+        const pass2Output = TINY_PNG;
+        const calls: ImageRequest[] = [];
+        const images = {
+            name: 'fake-klein',
+            supportsEdit: true,
+            generate: vi.fn(async (req: ImageRequest) => {
+                calls.push(req);
+                return calls.length === 1 ? pass1Output : pass2Output;
+            }),
+            release: vi.fn(async () => {}),
+        };
+        const stripBuf = Buffer.from('allies-strip-png');
+        const composeStrip = vi.fn(async (_portraits: Buffer[]) => stripBuf);
+        const queue = new ImageQueue(images);
+        const pictures = new CombatPictures({
+            store,
+            queue,
+            llm: llm.binding,
+            dir,
+            portraitDir,
+            arenaFileFor: () => arenaFile,
+            composeStrip,
+            width: 1344,
+            height: 768,
+            urlFor: f => `/pics/${f}`,
+            onUpdate: () => {},
+        });
+
+        const millhavenState = {
+            combat: null,
+            enemies: [{ id: 'maren', name: 'Elder Maren', npcId: 'elder_maren', hp: 6, hp_max: 6, ac: 10, attack_bonus: 2, damage: '1d4', cr: 0 }],
+            templateId: 'goblin_cave',
+            currentLocationId: 'millhaven',
+        };
+        const fightBefore: CombatSnapshot = {
+            state: millhavenState,
+            party: db.getCampaignCharacters(campaign.id),
+            instigator: 'Poop Man',
+        };
+        const marenOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'ClericPerson', characterType: 'pc', roll: 20, modifier: 0, total: 20 },
+                { name: 'RogueKid', characterType: 'pc', roll: 16, modifier: 3, total: 19 },
+                { name: 'Poop Man', characterType: 'pc', roll: 12, modifier: 1, total: 13 },
+                { name: 'WizardGuy', characterType: 'pc', roll: 10, modifier: 1, total: 11 },
+                { name: 'Elder Maren', characterType: 'npc', roll: 5, modifier: 0, total: 5 },
+            ] },
+        ];
+
+        pictures.capture(fightSession, 'maren-start', marenOpening, fightBefore, millhavenState);
+        await pictures.idle();
+
+        expect(llm.calls).toHaveLength(0);
+        expect(composeStrip).toHaveBeenCalledOnce();
+        expect(composeStrip.mock.calls[0][0]).toHaveLength(3);
+        expect(calls).toHaveLength(2);
+
+        // Pass 1: [arena, instigator (Poop Man), alliesStrip]
+        expect(calls[0].images).toEqual([Buffer.from('arena-png'), Buffer.from('poop-png'), stripBuf]);
+        expect(calls[0].prompt).toContain('front-left foreground, cartoon poop warrior');
+        expect(calls[0].prompt).toContain('strictly matching image 2');
+        expect(calls[0].prompt).toContain('left panel of image 3');
+        expect(calls[0].prompt).toContain('middle panel of image 3');
+        expect(calls[0].prompt).toContain('right panel of image 3');
+        expect(calls[0].prompt).toContain('RIGHT half of the scene completely empty');
+
+        // Pass 2: [pass1Output, elder-maren.webp]
+        expect(calls[1].images).toHaveLength(2);
+        expect(calls[1].images?.[0]).toEqual(pass1Output);
+        expect(calls[1].images?.[1].length).toBeGreaterThan(100);
+        expect(calls[1].prompt).toContain('left half of image 1');
+        expect(calls[1].prompt).toContain('matching the exact appearance from image 2');
+        expect(calls[1].prompt).toContain('village elder in her sixties');
+        expect(calls[1].prompt).not.toContain('quest_giver');
+        expect(pictures.list(fightSession)[0].status).toBe('ready');
+    });
+
+    it('falls back to individual ally refs when strip composition is unavailable and groups duplicate monsters', async () => {
+        const portraitDir = join(dir, 'portraits-fallback');
+        mkdirSync(portraitDir, { recursive: true });
+        writeFileSync(join(portraitDir, 'a.png'), Buffer.from('a'));
+        writeFileSync(join(portraitDir, 'b.png'), Buffer.from('b'));
+        writeFileSync(join(portraitDir, 'c.png'), Buffer.from('c'));
+
+        const db = new GameDB(sqlite);
+        const campaign = db.createCampaign({ name: 'Cave' });
+        const a = db.createCharacter({ name: 'HeroA', class: 'Fighter', appearance: 'tall knight' });
+        const b = db.createCharacter({ name: 'HeroB', class: 'Cleric', appearance: 'dwarf cleric' });
+        const c = db.createCharacter({ name: 'HeroC', class: 'Rogue', appearance: 'elf scout' });
+        db.updateCharacter(a.id, { portrait: 'portraits/a.png' });
+        db.updateCharacter(b.id, { portrait: 'portraits/b.png' });
+        db.updateCharacter(c.id, { portrait: 'portraits/c.png' });
+        for (const pc of [a, b, c]) db.addCharacterToCampaign(campaign.id, pc.id);
+
+        const caveState = {
+            combat: null,
+            enemies: [
+                { id: 'g1', name: 'Goblin 1', srd_index: 'goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25 },
+                { id: 'g2', name: 'Goblin 2', srd_index: 'goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25 },
+                { id: 'g3', name: 'Goblin 3', srd_index: 'goblin', hp: 7, hp_max: 7, ac: 15, attack_bonus: 4, damage: '1d6+2', cr: 0.25 },
+            ],
+            templateId: 'goblin_cave',
+            currentLocationId: 'main_chamber',
+        };
+        const caveOpening: CombatEvent[] = [
+            { type: 'combat_start', round: 1 },
+            { type: 'initiative', entries: [
+                { name: 'HeroA', characterType: 'pc', roll: 18, modifier: 0, total: 18 },
+                { name: 'HeroB', characterType: 'pc', roll: 14, modifier: 0, total: 14 },
+                { name: 'HeroC', characterType: 'pc', roll: 12, modifier: 0, total: 12 },
+                { name: 'Goblin 1', characterType: 'npc', roll: 9, modifier: 2, total: 11 },
+                { name: 'Goblin 2', characterType: 'npc', roll: 8, modifier: 2, total: 10 },
+                { name: 'Goblin 3', characterType: 'npc', roll: 7, modifier: 2, total: 9 },
+            ] },
+        ];
+        const snap = buildCombatEditSnapshot(
+            combatMoment(caveOpening)!,
+            caveOpening,
+            { state: caveState, party: db.getCampaignCharacters(campaign.id) },
+            caveState,
+            { portraitDir },
+        );
+        expect(snap.kind).toBe('opening');
+        if (snap.kind !== 'opening') return;
+
+        const pass1 = await buildOpeningPartyEdit(snap, Buffer.from('cave-arena'), async () => null);
+        expect(pass1.images).toEqual([Buffer.from('cave-arena'), Buffer.from('a'), Buffer.from('b'), Buffer.from('c')]);
+        expect(pass1.prompt).toContain('strictly matching image 2');
+        expect(pass1.prompt).toContain('(image 3)');
+        expect(pass1.prompt).toContain('(image 4)');
+
+        const pass2 = buildOpeningEnemyEdit(snap, Buffer.from('cave-pass1'));
+        expect(pass2.images).toHaveLength(2); // pass1 + ONE shared goblin.webp reference for all three goblins
+        expect(pass2.prompt).toContain('THREE small hostile goblins matching the exact appearance from image 2');
+    });
+
+    it('uses direct 3-ref multi-reference edit for 1v1 combat highlights and skips Pass 2 on shutdown', async () => {
+        const portraitDir = join(dir, 'portraits-hl');
+        const arenaFile = join(dir, 'arena-hl.png');
+        mkdirSync(portraitDir, { recursive: true });
+        writeFileSync(arenaFile, Buffer.from('arena-hl'));
+        writeFileSync(join(portraitDir, 'aria.png'), Buffer.from('aria-png'));
+
+        const db = new GameDB(sqlite);
+        const pc = snapshot.party[0];
+        db.updateCharacter(pc.id, { portrait: 'portraits/aria.png' });
+        const updatedParty = [{ ...pc, portrait: 'portraits/aria.png' }];
+        const caveState = { ...snapshot.state, currentLocationId: 'main_chamber' };
+        const snap = buildCombatEditSnapshot(
+            combatMoment([crit, kill])!,
+            [crit, kill],
+            { state: caveState, party: updatedParty },
+            caveState,
+            { portraitDir },
+        );
+        expect(snap.kind).toBe('finisher');
+        if (snap.kind !== 'finisher') return;
+        const edit = buildHighlightEdit(snap, Buffer.from('arena-hl'));
+        expect(edit).not.toBeNull();
+        expect(edit!.images).toHaveLength(3); // [arena, aria, goblin.webp]
+        expect(edit!.images[0]).toEqual(Buffer.from('arena-hl'));
+        expect(edit!.images[1]).toEqual(Buffer.from('aria-png'));
+        expect(edit!.prompt).toContain('environment from image 1');
+        expect(edit!.prompt).toContain('strictly matching image 2');
+        expect(edit!.prompt).toContain('strictly matching image 3');
+        expect(edit!.prompt).toContain('Fire Bolt');
+        expect(edit!.prompt).toContain('collapses backward defeated');
+
+        // Verify shutdown during Pass 1 skips Pass 2 cleanly.
+        let finishPass1!: (png: Buffer) => void;
+        const generate = vi.fn(() => new Promise<Buffer>(resolve => { finishPass1 = resolve; }));
+        const queue = new ImageQueue({ name: 'fake-klein', supportsEdit: true, generate });
+        const pictures = new CombatPictures({
+            store, queue, dir, portraitDir, arenaFileFor: () => arenaFile, width: 96, height: 64,
+            urlFor: f => `/pics/${f}`, onUpdate: () => {},
+        });
+        pictures.capture(sessionId, 'cancel-opening', opening, { state: caveState, party: updatedParty }, caveState);
+        await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
+        pictures.close();
+        finishPass1(TINY_PNG);
+        await pictures.idle();
+        expect(generate).toHaveBeenCalledOnce();
+    });
+
+    it('stitches a valid PNG contact strip via sharp when available', async () => {
+        const strip = await composeContactStrip([TINY_PNG, TINY_PNG, TINY_PNG], 32);
+        expect(strip).not.toBeNull();
+        expect(strip!.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     });
 });
 

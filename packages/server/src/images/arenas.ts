@@ -69,6 +69,14 @@ export class ArenaBackgrounds {
         if (job) void this.paint(job);
     }
 
+    /** Absolute path to the cached arena PNG for the party's current location, or null if not ready on disk. */
+    filePath(state: GameState): string | null {
+        const job = this.job(state);
+        if (!job) return null;
+        const full = join(this.deps.dir, job.file);
+        return existsSync(full) ? full : null;
+    }
+
     /** Called for a confirmed combat opening; later movement cannot change this association. */
     capture(sessionId: string, toolCallId: string, state: GameState): void {
         if (this.closed || !this.deps.store.getSession(sessionId)) return;

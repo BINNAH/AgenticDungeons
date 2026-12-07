@@ -326,9 +326,24 @@ def get_img2img_pipe() -> Any:
 
 def decode_reference_images(encoded: list[str], width: int, height: int) -> list[Image.Image]:
     out: list[Image.Image] = []
-    for raw in encoded:
+    multi = len(encoded) > 1
+    for idx, raw in enumerate(encoded):
         data = base64.b64decode(raw)
         img = Image.open(io.BytesIO(data)).convert("RGB")
+        # In multi-reference edit mode, cap secondary portrait/strip references so raw 1024x1024
+        # portraits don't flood attention tokens while keeping contact strips (e.g. 1152x384) crisp.
+        if multi and idx >= 1:
+            max_pixels = 512 * 512 * 2
+            scale = 1.0
+            if img.height > 512 and img.width <= img.height * 1.25:
+                scale = min(scale, 512 / img.height)
+            elif img.width * img.height > max_pixels:
+                scale = min(scale, (max_pixels / (img.width * img.height)) ** 0.5)
+            if scale < 1.0:
+                img = img.resize(
+                    (max(64, int(round(img.width * scale))), max(64, int(round(img.height * scale)))),
+                    Image.Resampling.LANCZOS,
+                )
         # Ensure dimensions are multiples of 16 to avoid latent shape mismatches.
         rw, rh = round_dim(img.width), round_dim(img.height)
         if (rw, rh) != (img.width, img.height):
@@ -409,6 +424,9 @@ def run_generation(
 
         result = active_pipe(**kwargs)
         image = result.images[0]
+        if device == "cuda" and len(ref_images) > 1:
+            # Release multi-ref attention intermediates between consecutive edit passes.
+            torch.cuda.empty_cache()
         if (image.width, image.height) != (req.width, req.height):
             image = image.resize((req.width, req.height), Image.Resampling.LANCZOS)
 

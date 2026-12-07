@@ -1,10 +1,11 @@
 /** Saved encounter illustrations, selected from resolved engine events. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {
     getCampaignTemplate,
     getMonster,
+    resolveCampaignAsset,
     type CampaignCharacter,
     type CampaignLocation,
     type CombatEvent,
@@ -15,11 +16,14 @@ import {
 import { assistantText, completeWith, type LlmBinding } from '../llm';
 import type { CombatPicture } from '../protocol';
 import type { SavedCombatPicture, SessionStore } from '../store';
+import type { ImageProvider } from './comfyui';
 import type { ImageQueue } from './queue';
 
 export interface CombatSnapshot {
     state: GameState;
     party: CampaignCharacter[];
+    /** Optional PC name who triggered this tool call (placed up front on opening art). */
+    instigator?: string;
 }
 
 export interface Moment {
@@ -109,14 +113,28 @@ function pluralizeNoun(noun: string): string {
     return `${trimmed}s`;
 }
 
+const NON_VISUAL_NPC_ROLES = new Set(['quest_giver', 'quest-giver', 'npc', 'ally', 'enemy', 'boss']);
+
+function trimAtWord(text: string, max: number): string {
+    const trimmed = text.trim();
+    if (trimmed.length <= max) return trimmed;
+    const cut = trimmed.slice(0, max);
+    const lastSpace = cut.lastIndexOf(' ');
+    return (lastSpace > max * 0.5 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\-\s]+$/, '');
+}
+
 function compactAppearance(pc: CampaignCharacter): string {
     const expanded = pc.appearance_expanded?.trim();
     if (expanded) {
         const firstSentence = expanded.match(/^[^.!?]+[.!?]?/)?.[0]?.trim() ?? expanded;
-        return firstSentence.slice(0, 180);
+        return trimAtWord(firstSentence, 240);
     }
     const raw = pc.appearance?.trim();
-    return raw ? raw.slice(0, 180) : '';
+    return raw ? trimAtWord(raw, 240) : '';
+}
+
+function formatGearLabel(raw: string): string {
+    return raw.trim().replace(/[-_]+/g, ' ');
 }
 
 function describePc(pc: CampaignCharacter): string {
@@ -124,9 +142,9 @@ function describePc(pc: CampaignCharacter): string {
     const role = [pc.gender, pc.race, pc.class].filter(Boolean).join(' ').trim().toLowerCase() || 'adventurer';
     const gear = pc.inventory?.equipped;
     const gearParts: string[] = [];
-    if (gear?.armor) gearParts.push(`wearing ${gear.armor}`);
-    if (gear?.weapon && gear?.shield) gearParts.push(`wielding ${gear.weapon} and a shield`);
-    else if (gear?.weapon) gearParts.push(`wielding ${gear.weapon}`);
+    if (gear?.armor) gearParts.push(`wearing ${formatGearLabel(gear.armor)}`);
+    if (gear?.weapon && gear?.shield) gearParts.push(`wielding ${articleFor(formatGearLabel(gear.weapon))} and a shield`);
+    else if (gear?.weapon) gearParts.push(`wielding ${articleFor(formatGearLabel(gear.weapon))}`);
     else if (gear?.shield) gearParts.push('holding a shield');
     const head = look || articleFor(role);
     return gearParts.length ? `${head}, ${gearParts.join(', ')}` : head;
@@ -201,7 +219,11 @@ function describeEnemyVisual(
     const npc = (liveEnemy?.npcId ? template?.npcs.find(n => n.id === liveEnemy.npcId) : undefined)
         ?? template?.npcs.find(n => n.name.toLowerCase() === lower);
     if (npc) {
-        const singular = `hostile ${npc.role || baseLower || 'opponent'}`;
+        const rawRole = npc.role?.trim().toLowerCase() ?? '';
+        const visualRole = rawRole && !NON_VISUAL_NPC_ROLES.has(rawRole)
+            ? rawRole.replace(/[_-]+/g, ' ')
+            : 'opponent';
+        const singular = `hostile ${visualRole}`;
         return {
             key: `npc:${npc.id}`,
             singular,
@@ -417,12 +439,432 @@ export function combatPromptFromBrief(brief: string, kind: CombatPicture['kind']
     return `${style} ${brief.trim()} No text, numbers, captions, watermark, border, or graphic gore.`;
 }
 
+interface SharpInstance {
+    resize(width: number, height: number, options?: { fit?: 'cover' | 'contain' | 'fill' }): SharpInstance;
+    composite(inputs: Array<{ input: Buffer; left: number; top: number }>): SharpInstance;
+    png(): SharpInstance;
+    toBuffer(): Promise<Buffer>;
+}
+type SharpFactory = (input: Buffer | { create: { width: number; height: number; channels: 3 | 4; background: { r: number; g: number; b: number } } }) => SharpInstance;
+
+const CONTACT_STRIP_TILE = 384;
+const MAX_INDIVIDUAL_ALLY_REFS = 3;
+const MAX_ENEMY_PORTRAIT_REFS = 3;
+
+/** Stitch 2+ portrait buffers left-to-right into a single contact strip when sharp is available. */
+export async function composeContactStrip(portraits: Buffer[], tileSize = CONTACT_STRIP_TILE): Promise<Buffer | null> {
+    if (portraits.length < 2) return null;
+    try {
+        const mod = await import('sharp' as string) as { default?: SharpFactory };
+        const sharp = mod.default;
+        if (typeof sharp !== 'function') return null;
+        const tiles = await Promise.all(
+            portraits.map(buf => sharp(buf).resize(tileSize, tileSize, { fit: 'cover' }).png().toBuffer()),
+        );
+        return await sharp({
+            create: {
+                width: tileSize * tiles.length,
+                height: tileSize,
+                channels: 3,
+                background: { r: 24, g: 24, b: 28 },
+            },
+        })
+            .composite(tiles.map((input, i) => ({ input, left: i * tileSize, top: 0 })))
+            .png()
+            .toBuffer();
+    } catch {
+        return null;
+    }
+}
+
+interface PortraitLookupContext {
+    portraitDir?: string;
+    store?: SessionStore;
+    campaignId?: string;
+}
+
+function readExistingFile(path: string | null | undefined): Buffer | null {
+    if (!path || !existsSync(path)) return null;
+    try {
+        return readFileSync(path);
+    } catch {
+        return null;
+    }
+}
+
+function resolvePcPortraitFile(pc: CampaignCharacter | undefined, portraitDir?: string): string | null {
+    if (!pc?.portrait || !portraitDir) return null;
+    const full = join(portraitDir, basename(pc.portrait));
+    return existsSync(full) ? full : null;
+}
+
+function resolveEnemyPortraitFile(
+    name: string,
+    before: CombatSnapshot,
+    after: GameState,
+    template: ReturnType<typeof getCampaignTemplate>,
+    ctx: PortraitLookupContext,
+): string | null {
+    const pool = [
+        ...(after.combat?.enemies ?? []),
+        ...(before.state.combat?.enemies ?? []),
+        ...(before.state.enemies ?? []),
+    ];
+    const lower = name.trim().toLowerCase();
+    const baseLower = stripTrailingNumber(name).toLowerCase();
+    const liveEnemy = pool.find(e => e.name.toLowerCase() === lower)
+        ?? pool.find(e => stripTrailingNumber(e.name).toLowerCase() === baseLower);
+
+    const npc = (liveEnemy?.npcId ? template?.npcs.find(n => n.id === liveEnemy.npcId) : undefined)
+        ?? template?.npcs.find(n => n.name.toLowerCase() === lower);
+    if (npc) {
+        if (ctx.store && ctx.campaignId && ctx.portraitDir) {
+            const custom = ctx.store.listPortraits(`campaign:${ctx.campaignId}:npc:${npc.id}`).find(p => p.variant_key === 'main');
+            if (custom?.file_path) {
+                const customPath = join(ctx.portraitDir, basename(custom.file_path));
+                if (existsSync(customPath)) return customPath;
+            }
+        }
+        if (npc.portrait && template) {
+            const bundled = resolveCampaignAsset(template.id, npc.portrait);
+            if (bundled && existsSync(bundled)) return bundled;
+        }
+        return null;
+    }
+
+    if (!template) return null;
+    const templateEnemies = template.locations.flatMap(l => l.encounter?.enemies ?? []);
+    const srdLower = liveEnemy?.srd_index?.toLowerCase();
+    const matched = templateEnemies.find(e => e.portrait && e.name.toLowerCase() === lower)
+        ?? templateEnemies.find(e => e.portrait && stripTrailingNumber(e.name).toLowerCase() === baseLower)
+        ?? (srdLower ? templateEnemies.find(e => e.portrait && e.srd_index?.toLowerCase() === srdLower) : undefined);
+    if (!matched?.portrait) return null;
+    const resolved = resolveCampaignAsset(template.id, matched.portrait);
+    return resolved && existsSync(resolved) ? resolved : null;
+}
+
+function panelPositionLabel(index: number, total: number): string {
+    if (total === 2) return index === 0 ? 'left panel' : 'right panel';
+    if (total === 3) return index === 0 ? 'left panel' : index === 1 ? 'middle panel' : 'right panel';
+    return `panel ${index + 1} of ${total} from the left`;
+}
+
+interface PartyMemberSnapshot {
+    name: string;
+    desc: string;
+    portraitFile: string | null;
+}
+
+interface EnemyGroupSnapshot {
+    visual: EnemyVisual;
+    count: number;
+    portraitFile: string | null;
+}
+
+export interface OpeningEditSnapshot {
+    kind: 'opening';
+    locationState: GameState;
+    settingLine: string;
+    encounterStaging: string | null;
+    lead: PartyMemberSnapshot | null;
+    allies: PartyMemberSnapshot[];
+    enemyGroups: EnemyGroupSnapshot[];
+    hasAnyPortrait: boolean;
+}
+
+export interface HighlightEditSnapshot {
+    kind: 'critical' | 'finisher';
+    locationState: GameState;
+    settingLine: string;
+    spell?: string;
+    attackerDesc: string;
+    attackerPortraitFile: string | null;
+    targetDesc: string;
+    targetPortraitFile: string | null;
+    hasAnyPortrait: boolean;
+}
+
+export type CombatEditSnapshot = OpeningEditSnapshot | HighlightEditSnapshot;
+
+/** Capture all immutable portrait/cast info needed for edit-mode rendering at the exact combat moment. */
+export function buildCombatEditSnapshot(
+    moment: Moment,
+    events: CombatEvent[],
+    before: CombatSnapshot,
+    after: GameState,
+    ctx: PortraitLookupContext = {},
+): CombatEditSnapshot {
+    const template = after.templateId ? getCampaignTemplate(after.templateId) : undefined;
+    const location = template?.locations.find(l => l.id === after.currentLocationId);
+    const settingLine = location
+        ? `${location.name} (${location.type}) — ${location.description}`
+        : 'a dark fantasy battlefield';
+    const locationState: GameState = {
+        ...after,
+        templateId: after.templateId,
+        currentLocationId: after.currentLocationId,
+    };
+
+    if (moment.kind === 'opening') {
+        const init = after.combat?.initiative ?? [];
+        const partyNames = moment.allies.length
+            ? moment.allies
+            : init.filter(e => e.type !== 'npc').map(e => e.name);
+        const enemyNames = moment.enemies.length
+            ? moment.enemies
+            : init.filter(e => e.type === 'npc').map(e => e.name);
+
+        const resolvedPartyNames = partyNames.length ? partyNames : before.party.map(c => c.name);
+        const resolvedEnemyNames = enemyNames.length
+            ? enemyNames
+            : (after.combat?.enemies ?? before.state.enemies ?? []).map(e => e.name);
+
+        const members: PartyMemberSnapshot[] = resolvedPartyNames.map(name => {
+            const pc = before.party.find(c => c.name.trim().toLowerCase() === name.trim().toLowerCase());
+            return {
+                name,
+                desc: pc ? describePc(pc) : describeCombatant(name, before, after, template),
+                portraitFile: resolvePcPortraitFile(pc, ctx.portraitDir),
+            };
+        });
+
+        // Put the instigator boldly up front on the left; fall back to first attacking PC or first PC with a portrait.
+        const firstAttacker = events.find(e => e.type === 'attack' || e.type === 'damage');
+        const preferredNames = [
+            before.instigator,
+            firstAttacker && (firstAttacker.type === 'attack' || firstAttacker.type === 'damage') ? firstAttacker.attacker : undefined,
+        ].filter((n): n is string => Boolean(n?.trim()));
+        let leadIdx = -1;
+        for (const candidate of preferredNames) {
+            const found = members.findIndex(m => m.name.trim().toLowerCase() === candidate.trim().toLowerCase());
+            if (found !== -1) { leadIdx = found; break; }
+        }
+        if (leadIdx === -1) leadIdx = members.findIndex(m => m.portraitFile !== null);
+        if (leadIdx === -1 && members.length > 0) leadIdx = 0;
+
+        const lead = leadIdx >= 0 ? members[leadIdx] : null;
+        const allies = leadIdx >= 0 ? members.filter((_, i) => i !== leadIdx) : [];
+
+        const grouped = new Map<string, EnemyGroupSnapshot>();
+        for (const name of resolvedEnemyNames) {
+            const visual = describeEnemyVisual(name, before, after, template);
+            const existing = grouped.get(visual.key);
+            if (existing) {
+                existing.count += 1;
+            } else {
+                grouped.set(visual.key, {
+                    visual,
+                    count: 1,
+                    portraitFile: resolveEnemyPortraitFile(name, before, after, template, ctx),
+                });
+            }
+        }
+        const enemyGroups = [...grouped.values()];
+        const hasAnyPortrait = Boolean(lead?.portraitFile)
+            || allies.some(a => a.portraitFile !== null)
+            || enemyGroups.some(g => g.portraitFile !== null);
+
+        return {
+            kind: 'opening',
+            locationState,
+            settingLine,
+            encounterStaging: matchingEncounterDescription(location, resolvedEnemyNames, before, after),
+            lead,
+            allies,
+            enemyGroups,
+            hasAnyPortrait,
+        };
+    }
+
+    const attackerName = moment.attacker ?? moment.actors[0] ?? 'the attacker';
+    const targetName = moment.target ?? moment.actors[1] ?? 'the target';
+    const attackerPc = before.party.find(c => c.name.trim().toLowerCase() === attackerName.trim().toLowerCase());
+    const targetPc = before.party.find(c => c.name.trim().toLowerCase() === targetName.trim().toLowerCase());
+    const attackerPortraitFile = attackerPc
+        ? resolvePcPortraitFile(attackerPc, ctx.portraitDir)
+        : resolveEnemyPortraitFile(attackerName, before, after, template, ctx);
+    const targetPortraitFile = targetPc
+        ? resolvePcPortraitFile(targetPc, ctx.portraitDir)
+        : resolveEnemyPortraitFile(targetName, before, after, template, ctx);
+
+    return {
+        kind: moment.kind,
+        locationState,
+        settingLine,
+        spell: moment.spell,
+        attackerDesc: describeCombatant(attackerName, before, after, template),
+        attackerPortraitFile,
+        targetDesc: describeCombatant(targetName, before, after, template),
+        targetPortraitFile,
+        hasAnyPortrait: Boolean(attackerPortraitFile || targetPortraitFile),
+    };
+}
+
+export interface EditStep {
+    prompt: string;
+    images: Buffer[];
+}
+
+/** Build Pass 1 (party charging on the left) for a two-pass opening battle illustration. */
+export async function buildOpeningPartyEdit(
+    snap: OpeningEditSnapshot,
+    arenaPng: Buffer,
+    composeStrip: (portraits: Buffer[]) => Promise<Buffer | null> = composeContactStrip,
+): Promise<EditStep> {
+    const images: Buffer[] = [arenaPng];
+    const leadBuf = readExistingFile(snap.lead?.portraitFile);
+    let leadRef: string | null = null;
+    if (leadBuf) {
+        images.push(leadBuf);
+        leadRef = `image ${images.length}`;
+    }
+
+    const allyWithBuf = snap.allies.map(ally => ({ ally, buf: readExistingFile(ally.portraitFile) }));
+    const picturedAllies = allyWithBuf.filter((a): a is { ally: PartyMemberSnapshot; buf: Buffer } => a.buf !== null);
+    const allyRefByName = new Map<string, string>();
+    let stripImageNum: number | null = null;
+
+    if (picturedAllies.length === 1) {
+        images.push(picturedAllies[0].buf);
+        allyRefByName.set(picturedAllies[0].ally.name, `image ${images.length}`);
+    } else if (picturedAllies.length >= 2) {
+        const strip = await composeStrip(picturedAllies.map(a => a.buf));
+        if (strip) {
+            images.push(strip);
+            stripImageNum = images.length;
+            picturedAllies.forEach((entry, i) => {
+                allyRefByName.set(
+                    entry.ally.name,
+                    `${panelPositionLabel(i, picturedAllies.length)} of image ${stripImageNum}`,
+                );
+            });
+        } else {
+            for (const entry of picturedAllies.slice(0, MAX_INDIVIDUAL_ALLY_REFS)) {
+                images.push(entry.buf);
+                allyRefByName.set(entry.ally.name, `image ${images.length}`);
+            }
+        }
+    }
+
+    const totalHeroes = (snap.lead ? 1 : 0) + snap.allies.length;
+    const heroIntro = totalHeroes <= 1
+        ? 'an adventurer charging forward into battle'
+        : `${countWord(totalHeroes)} adventurers charging forward into battle`;
+
+    const leadLine = snap.lead
+        ? `Leading boldly in the front-left foreground, ${snap.lead.desc}${leadRef ? ` (strictly matching ${leadRef})` : ''} lunges aggressively forward to the right.`
+        : 'A bold adventurer leads the charge in the front-left foreground, lunging right.';
+
+    let alliesLine = '';
+    if (snap.allies.length > 0) {
+        const allyClauses = snap.allies.map(ally => {
+            const ref = allyRefByName.get(ally.name);
+            return ref ? `${ally.desc} (${ref})` : ally.desc;
+        });
+        const stripHint = stripImageNum
+            ? `shown left-to-right in image ${stripImageNum}: `
+            : '';
+        alliesLine = ` Advancing dynamically behind them on the left ${stripHint}${allyClauses.join('; ')}.`;
+    }
+
+    const prompt = [
+        `Edit the empty environment in image 1 into a high-energy fantasy RPG battle illustration by placing ${heroIntro} on the LEFT half of the ground, facing right with dust and motion around their feet.`,
+        `${leadLine}${alliesLine}`,
+        'Keep every pictured character strictly faithful to their reference portrait in full-body dynamic action poses, each holding only their described weapon or shield.',
+        'Keep the entire RIGHT half of the scene completely empty and clear. Preserve the setting, architecture, lighting, and painterly fantasy style of image 1. No text, numbers, captions, watermark, or border.',
+    ].join(' ');
+
+    return { prompt, images };
+}
+
+/** Build Pass 2 (enemies facing left on the right) on top of Pass 1's output. */
+export function buildOpeningEnemyEdit(snap: OpeningEditSnapshot, pass1Png: Buffer): EditStep {
+    const images: Buffer[] = [pass1Png];
+    const enemyClauses: string[] = [];
+    let attachedEnemyRefs = 0;
+
+    for (const group of snap.enemyGroups) {
+        const buf = attachedEnemyRefs < MAX_ENEMY_PORTRAIT_REFS ? readExistingFile(group.portraitFile) : null;
+        let refPhrase = '';
+        if (buf) {
+            images.push(buf);
+            attachedEnemyRefs += 1;
+            refPhrase = ` matching the exact appearance from image ${images.length}`;
+        }
+        const subject = group.count === 1
+            ? `${articleFor(group.visual.singular)}${refPhrase} (${group.visual.detail})`
+            : `${countWord(group.count).toUpperCase()} ${group.visual.plural}${refPhrase} (${group.visual.detail}), arranged in staggered aggressive battle stances`;
+        enemyClauses.push(subject);
+    }
+
+    const enemyList = enemyClauses.length ? enemyClauses.join('; ') : 'hostile foes poised for battle';
+    const stagingNote = snap.encounterStaging ? ` Staging detail: ${snap.encounterStaging}.` : '';
+    const refRule = attachedEnemyRefs > 0
+        ? 'Keep every pictured foe strictly faithful to their reference portrait in full-body dynamic action poses, holding only a single weapon or walking stick as described.'
+        : 'Render the foes in full-body dynamic battle stances with clear hostile posture.';
+
+    const prompt = [
+        'Keep the entire left half of image 1, the background scenery, and all adventurers on the left completely unchanged.',
+        `On the RIGHT half of the ground facing left toward the charging party, add ${enemyList} bracing or surging into battle with dynamic posture and motion.${stagingNote}`,
+        `${refRule} Match the lighting, natural ground shadows, and painterly fantasy RPG style of image 1. No text, numbers, captions, watermark, or border.`,
+    ].join(' ');
+
+    return { prompt, images };
+}
+
+/** Build a single-pass multi-reference edit for a 1v1 combat highlight (critical hit or finisher). */
+export function buildHighlightEdit(snap: HighlightEditSnapshot, arenaPng: Buffer | null): EditStep | null {
+    const attackerBuf = readExistingFile(snap.attackerPortraitFile);
+    const targetBuf = readExistingFile(snap.targetPortraitFile);
+    if (!attackerBuf && !targetBuf) return null;
+
+    const images: Buffer[] = [];
+    let arenaIdx: number | null = null;
+    let attackerIdx: number | null = null;
+    let targetIdx: number | null = null;
+    if (arenaPng) { images.push(arenaPng); arenaIdx = images.length; }
+    if (attackerBuf) { images.push(attackerBuf); attackerIdx = images.length; }
+    if (targetBuf) { images.push(targetBuf); targetIdx = images.length; }
+
+    const settingPrefix = arenaIdx
+        ? `Dramatic fantasy RPG combat action painting set in the environment from image ${arenaIdx}, tight dynamic diagonal camera angle.`
+        : `Dramatic fantasy RPG combat action painting set in ${snap.settingLine}, tight dynamic diagonal camera angle.`;
+
+    const attackVerb = snap.spell
+        ? `lunges forward unleashing a blazing burst of ${snap.spell} magic across the battlefield`
+        : snap.kind === 'finisher'
+            ? 'lunges forward delivering a decisive finishing strike'
+            : 'lunges forward driving a ferocious critical strike';
+
+    const targetReaction = snap.kind === 'finisher'
+        ? 'staggers and collapses backward defeated in a dramatic burst of sparks and dust from the decisive blow'
+        : 'reels backward wounded in mid-clash with sparks and motion energy emphasizing the impact';
+
+    const attackerLine = `On the left, ${snap.attackerDesc}${attackerIdx ? ` (strictly matching image ${attackerIdx})` : ''} ${attackVerb}.`;
+    const targetLine = `On the right across the open gap, ${snap.targetDesc}${targetIdx ? ` (strictly matching image ${targetIdx})` : ''} ${targetReaction}.`;
+
+    const prompt = [
+        settingPrefix,
+        attackerLine,
+        targetLine,
+        'Keep pictured characters strictly faithful to their reference portraits, full-body dynamic action poses, cinematic lighting and impact sparks, detailed digital painting, no text, numbers, captions, watermark, border, or graphic gore.',
+    ].join(' ');
+
+    return { prompt, images };
+}
+
 interface CombatPicturesDeps {
     store: SessionStore;
     queue: ImageQueue;
     /** Optional LLM that turns the structured breakdown into a single visual painting brief. */
     llm?: LlmBinding | null;
     dir: string;
+    /** Folder containing saved character/campaign portraits ("portraits/<file>"). */
+    portraitDir?: string;
+    /** Resolves the cached empty arena background PNG for a location, if ready on disk. */
+    arenaFileFor?(state: GameState): string | null;
+    /** Optional horizontal strip composer for 2+ supporting ally portraits (defaults to sharp when available). */
+    composeStrip?(portraits: Buffer[]): Promise<Buffer | null>;
     width: number;
     height: number;
     urlFor(file: string): string;
@@ -444,7 +886,8 @@ export class CombatPictures {
     }
 
     capture(sessionId: string, toolCallId: string, events: CombatEvent[], before: CombatSnapshot, after: GameState): void {
-        if (this.closed || !this.deps.store.getSession(sessionId)) return;
+        const session = this.deps.store.getSession(sessionId);
+        if (this.closed || !session) return;
         const moment = combatMoment(events);
         if (!moment) return;
         const saved = this.deps.store.listCombatPictures(sessionId);
@@ -466,17 +909,31 @@ export class CombatPictures {
         };
         this.save(picture);
         if (picture.status !== 'pending') return;
-        // Snapshot the prompt now: later movement, deaths, and equipment changes cannot rewrite this moment.
+        // Snapshot the prompt and portrait refs now: later movement, deaths, and equipment changes cannot rewrite this moment.
         const draftPrompt = combatPrompt(moment, before, after);
-        const job = this.paintJob(sessionId, picture, moment.kind, draftPrompt)
+        const editSnapshot = buildCombatEditSnapshot(moment, events, before, after, {
+            portraitDir: this.deps.portraitDir,
+            store: this.deps.store,
+            campaignId: session.campaign_id ?? undefined,
+        });
+        const job = this.paintJob(sessionId, picture, moment.kind, draftPrompt, editSnapshot)
             .finally(() => this.jobs.delete(job));
         this.jobs.add(job);
     }
 
-    private async paintJob(sessionId: string, picture: SavedCombatPicture, kind: CombatPicture['kind'], draftPrompt: string): Promise<void> {
+    private async paintJob(
+        sessionId: string,
+        picture: SavedCombatPicture,
+        kind: CombatPicture['kind'],
+        draftPrompt: string,
+        editSnapshot: CombatEditSnapshot,
+    ): Promise<void> {
+        const canTryEdit = this.deps.queue.supportsEdit
+            && editSnapshot.hasAnyPortrait
+            && (editSnapshot.kind !== 'opening' || Boolean(this.deps.arenaFileFor));
         let prompt = draftPrompt;
-        // Rewrite the brief before entering the GPU image queue, while a shared-GPU local LLM is still loaded.
-        if (this.deps.llm) {
+        // Rewrite the brief only for text-to-image renders, before entering the GPU queue while a shared local LLM is loaded.
+        if (this.deps.llm && !canTryEdit) {
             try {
                 prompt = combatPromptFromBrief(await writeCombatBrief(this.deps.llm, draftPrompt), kind);
             } catch (err) {
@@ -488,8 +945,8 @@ export class CombatPictures {
             await this.deps.queue.run(async images => {
                 if (this.closed || !this.deps.store.getSession(sessionId)) return;
                 if (Date.now() < this.retryAt) { this.save({ ...picture, status: 'failed' }); return; }
-                const png = await images.generate({ prompt, width: this.deps.width, height: this.deps.height });
-                if (this.closed || !this.deps.store.getSession(sessionId)) return;
+                const png = await this.renderImage(sessionId, images, prompt, editSnapshot);
+                if (!png || this.closed || !this.deps.store.getSession(sessionId)) return;
                 writeFileSync(join(this.deps.dir, picture.file), png);
                 this.save({ ...picture, status: 'ready' });
             });
@@ -499,6 +956,32 @@ export class CombatPictures {
             console.warn(`[images] couldn't paint combat: ${(err as Error).message}`);
             if (this.deps.store.getSession(sessionId)) this.save({ ...picture, status: 'failed' });
         }
+    }
+
+    private async renderImage(
+        sessionId: string,
+        images: ImageProvider,
+        fallbackPrompt: string,
+        editSnapshot: CombatEditSnapshot,
+    ): Promise<Buffer | null> {
+        const { width, height } = this.deps;
+        if (images.supportsEdit && editSnapshot.hasAnyPortrait) {
+            const arenaPng = readExistingFile(this.deps.arenaFileFor?.(editSnapshot.locationState));
+            if (editSnapshot.kind === 'opening' && arenaPng) {
+                const pass1 = await buildOpeningPartyEdit(editSnapshot, arenaPng, this.deps.composeStrip ?? composeContactStrip);
+                const pass1Png = await images.generate({ prompt: pass1.prompt, images: pass1.images, width, height });
+                if (this.closed || !this.deps.store.getSession(sessionId)) return null;
+                const pass2 = buildOpeningEnemyEdit(editSnapshot, pass1Png);
+                return images.generate({ prompt: pass2.prompt, images: pass2.images, width, height });
+            }
+            if (editSnapshot.kind !== 'opening') {
+                const highlight = buildHighlightEdit(editSnapshot, arenaPng);
+                if (highlight) {
+                    return images.generate({ prompt: highlight.prompt, images: highlight.images, width, height });
+                }
+            }
+        }
+        return images.generate({ prompt: fallbackPrompt, width, height });
     }
 
     async idle(): Promise<void> { await Promise.all(this.jobs); }

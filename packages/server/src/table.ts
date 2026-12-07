@@ -1271,10 +1271,16 @@ export class Table {
                 break;
             }
             case 'tool_execution_start':
-                if (this.deps.combatPictures) this.pictureBefore = {
-                    state: this.deps.db.loadGameState(this.campaignId),
-                    party: this.deps.db.getCampaignCharacters(this.campaignId),
-                };
+                if (this.deps.combatPictures) {
+                    const args = event.args as { character_name?: unknown } | undefined;
+                    this.pictureBefore = {
+                        state: this.deps.db.loadGameState(this.campaignId),
+                        party: this.deps.db.getCampaignCharacters(this.campaignId),
+                        ...(typeof args?.character_name === 'string' && args.character_name.trim()
+                            ? { instigator: args.character_name.trim() }
+                            : {}),
+                    };
+                }
                 narration?.toolCall(event.toolCallId);
                 this.broadcast({ type: 'tool_start', id: event.toolCallId, name: event.toolName, args: event.args, narration: !!narration });
                 break;
