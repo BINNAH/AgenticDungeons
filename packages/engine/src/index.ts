@@ -25,10 +25,11 @@ export {
     damagePC, healPC, rollPcSave, checkConcentration, getAttackDetails,
     getEffectiveAc, getEffectiveHp, getEffectiveHpMax, isAlive, isDead,
     scaleDiceFormula, scaleCantripDice, canUseReaction, markReactionUsed,
-    beginCombat, autoStartCombat, advancePlayerTurn, autopilotIds, joinActiveCombat, promoteNpcToEnemy,
-    resolveAttack, resolveCast,
-    markDodging, markHelped,
+    beginCombat, autoStartCombat, advancePlayerTurn, maybeFinishGridTurn, autopilotIds, joinActiveCombat, promoteNpcToEnemy,
+    resolveAttack, resolveCast, resolveCombatMove,
+    markDodging, markHelped, markDisengaged, addTurnMovement,
 } from './rules/combat';
+export * from './rules/grid';
 export {
     VALID_CONDITIONS, normalizeConditionName, getConditionDescription,
     getConditions, hasCondition, isIncapacitated, addCondition, removeCondition,

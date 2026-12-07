@@ -12,6 +12,7 @@ import { encounterBackground } from './arena-backgrounds';
 export function useBattlePresentation() {
     const items = usePlay(s => s.items);
     const backgrounds = usePlay(s => s.arenaBackgrounds);
+    const gridBackgrounds = usePlay(s => s.scene?.gridBackgrounds);
     const game = usePlay(s => s.gameState);
     const party = usePlay(s => s.party);
     const revealHp = usePlay(s => s.revealHp);
@@ -37,24 +38,26 @@ export function useBattlePresentation() {
     const readyState = useMemo(() => ready ? initiativeBattle(ready) : null, [ready]);
     if (!ready && !activeKey && !game?.combat?.active) return null;
     const backgroundUrl = ready ? null : encounterBackground(items, backgrounds, selected?.item.key);
-    return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl };
+    return { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl, gridBackgrounds };
 }
 
 /** Story plays the shared dice tray; watching battle adds movement and impact effects. */
 export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean; onDiceHost?: (node: HTMLDivElement | null) => void; onBack?: () => void; storyId?: string }) {
-    const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
+    const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl, gridBackgrounds } = battle;
     // Keep the chosen view when a new action remounts its animation player.
     const [logOpen, setLogOpen] = useState(false);
     return (
         <div className="battle-panel">
             <div className="battle-panel-inner">
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
+                    gridBackgrounds={gridBackgrounds}
                     onDiceHost={onDiceHost}
                     logOpen={false} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} toolCallId={selected?.item.key} events={selected?.item.events ?? []} previous={selected?.before}
                     onDiceHost={onDiceHost}
                     backgroundUrl={backgroundUrl}
+                    gridBackgrounds={gridBackgrounds}
                     logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
@@ -69,11 +72,13 @@ export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId }: {
 export function BattleReplay({ encounter, onBack, storyId }: { encounter: Encounter; onBack?: () => void; storyId?: string }) {
     const cast = useCast();
     const backgrounds = usePlay(s => s.arenaBackgrounds);
+    const gridBackgrounds = usePlay(s => s.scene?.gridBackgrounds);
     const [logOpen, setLogOpen] = useState(false);
     // Closing narration can keep streaming, but the recorded rolls are complete.
     const [events] = useState(encounter.events);
     return <div className="battle-panel"><div className="battle-panel-inner">
         <CombatEvents events={events} cast={cast} animate backgroundUrl={encounterBackground(encounter.items, backgrounds)}
+            gridBackgrounds={gridBackgrounds}
             logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId} />
     </div></div>;
 }

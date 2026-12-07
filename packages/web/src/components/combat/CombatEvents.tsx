@@ -15,6 +15,7 @@ import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
 import { InitiativeRoll, type InitiativeControls } from './InitiativeRoll';
 import { ArenaBackdrop } from './ArenaBackdrop';
+import { TacticalGridBoard } from './TacticalGridBoard';
 import './battle.css';
 
 export interface CombatCast {
@@ -70,8 +71,14 @@ function feedback(e: CombatEvent | undefined, name: string, landed: boolean): Fe
             break;
         }
         case 'attack':
-            if (e.attacker === name) return { label: e.spell ?? 'Attack', die: e.roll, total: e.total, appearance: e.diceAppearance };
+            if (e.attacker === name) return { label: e.opportunity ? 'Opportunity!' : (e.spell ?? 'Attack'), die: e.roll, total: e.total, appearance: e.diceAppearance, tone: e.opportunity ? 'gold' : undefined };
             if (e.target === name) return { label: landed ? e.crit ? 'Critical hit!' : e.hit ? 'Hit' : 'Miss' : 'Target', tone: landed && e.hit ? 'bad' : undefined };
+            break;
+        case 'move':
+            if (e.name === name && e.path.length > 1) return { label: e.teleport ? 'Teleport' : `${e.costFt} ft`, tone: 'gold' };
+            break;
+        case 'aoe':
+            if (e.caster === name) return { label: e.spell, tone: 'gold' };
             break;
         case 'damage':
             if (e.target === name) return { label: e.killed ? 'Slain' : e.amount === 0 ? 'No damage' : 'Damage', value: `−${e.amount}`, tone: 'bad' };
@@ -99,7 +106,15 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
     if (!e) return;
     switch (e.type) {
         case 'initiative': return landed ? 'Initiative set. Let the battle begin.' : 'Everyone rolls initiative…';
-        case 'attack': return `${e.attacker} → ${e.target} · ${e.spell ?? 'Attack'}${landed ? ` · ${e.crit ? 'Critical hit!' : e.hit ? 'Hit' : 'Miss'}` : ''}`;
+        case 'grid_init': return undefined;
+        case 'move': {
+            if (e.path.length <= 1) return undefined;
+            const dest = e.path[e.path.length - 1];
+            const coord = `${String.fromCharCode(65 + dest.x)}${dest.y + 1}`;
+            return e.teleport ? `${e.name} teleports to ${coord}` : `${e.name} moves ${e.costFt} ft → ${coord}`;
+        }
+        case 'aoe': return `${e.caster} casts ${e.spell} (${e.sizeFt} ft ${e.shape})`;
+        case 'attack': return `${e.opportunity ? 'Opportunity Attack · ' : ''}${e.attacker} → ${e.target} · ${e.spell ?? 'Attack'}${landed ? ` · ${e.crit ? 'Critical hit!' : e.hit ? 'Hit' : 'Miss'}` : ''}`;
         case 'damage': return landed ? `${e.target} takes ${e.amount} damage${e.killed ? ' · Slain' : ''}` : `${e.attacker} → ${e.target} · ${e.spell ?? 'Attack'}`;
         case 'heal': return `${e.caster} heals ${e.target}${landed ? ` · +${e.amount} HP` : ''}`;
         case 'save': return `${e.target} · ${e.ability.toUpperCase()} save${landed ? ` · ${e.saved ? 'Saved' : 'Failed'}` : ''}`;
@@ -225,12 +240,13 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, gridBackgrounds, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     toolCallId?: string;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
     initiative?: InitiativeControls; initiativeRevealed?: boolean;
     backgroundUrl?: string | null;
+    gridBackgrounds?: Record<string, string>;
     diceOnly?: boolean;
     logOpen: boolean; onLogOpenChange: (open: boolean) => void;
     onBack?: () => void; backControlsId?: string;
@@ -495,34 +511,83 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                 </button>}
                 </div>
             </div>
-            <div className="battle-scroll" hidden={showLog} tabIndex={0} role="region" aria-label="Battle formation, scroll horizontally for larger groups">
-            <div className="battle-field" ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
-                {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
-                {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
-                    <div className="battle-side-label">{side === 'party' ? 'YOUR PARTY' : 'ENEMIES'}</div>
-                    <div className="battle-formation">
-                        {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
-                            <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
-                                turnLabel={!state.outcome && !initiative && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
-                                effect={initiativeTrayBusy ? undefined : beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} inBattleRoll={inBattleRoll}
-                                beat={`${run}-${cursor}-${phase}`} dockKey={`${run}-${cursor}`}
-                                acting={!initiativeTrayBusy && motion?.source === f.name} lunging={!initiativeTrayBusy && motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
-                                target={!initiativeTrayBusy && motion?.target === f.name} impact={!initiativeTrayBusy && playing && landed}
-                                initiative={initiative && (() => {
-                                    const entry = initiative.prompt.entries.find(e => e.name === f.name);
-                                    return entry && <InitiativeRoll key={`${initiative.prompt.id}-${entry.characterId}`} entry={entry}
-                                        mine={!!entry.playerId && entry.playerId === initiative.playerId} roll={() => initiative.roll(entry.characterId)}
-                                        instant={dice === 'off' || reducedMotion} rollMs={rollMs}
-                                        rollingInTray={trayQueue.some(job => job.source === 'initiative' && job.characterId === entry.characterId)} />;
-                                })()}
-                                anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
-                    </div>
-                </div>)}
-                <div className="battle-center">
+            <div className="battle-scroll" hidden={showLog} tabIndex={0} role="region" aria-label={state.grid ? 'Tactical combat grid' : 'Battle formation, scroll horizontally for larger groups'}>
+            <div className={cx('battle-field', !!state.grid && 'is-tactical-grid')} ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
+                {!state.grid && backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
+                {state.grid ? (
+                    <TacticalGridBoard
+                        grid={state.grid}
+                        fighters={state.fighters}
+                        backgroundUrl={state.grid.background ? (gridBackgrounds?.[state.grid.background] ?? null) : null}
+                        actor={!state.outcome ? actor : undefined}
+                        actingName={!initiativeTrayBusy ? motion?.source : undefined}
+                        lungingName={!initiativeTrayBusy && motion?.kind === 'melee' && phase === 'travel' ? motion.source : undefined}
+                        targetName={!initiativeTrayBusy ? motion?.target : undefined}
+                        impact={!initiativeTrayBusy && playing && landed}
+                        activeMove={playing && !initiativeTrayBusy ? beat?.move : undefined}
+                        activeAoe={playing && !initiativeTrayBusy ? beat?.aoe : undefined}
+                        portraitOf={cast.portrait}
+                        isMine={cast.isMine}
+                        onAnchor={(name, node) => { if (node) anchors.current.set(name, node); else anchors.current.delete(name); }}
+                        renderOverhead={f => {
+                            if (initiative) {
+                                const entry = initiative.prompt.entries.find(e => e.name === f.name);
+                                return entry ? <InitiativeRoll key={`${initiative.prompt.id}-${entry.characterId}`} entry={entry}
+                                    mine={!!entry.playerId && entry.playerId === initiative.playerId} roll={() => initiative.roll(entry.characterId)}
+                                    instant={dice === 'off' || reducedMotion} rollMs={rollMs}
+                                    rollingInTray={trayQueue.some(job => job.source === 'initiative' && job.characterId === entry.characterId)} /> : null;
+                            }
+                            const effect = initiativeTrayBusy ? undefined : beatFeedback(beat, f.name, phase);
+                            if (!effect) return null;
+                            const rolling = phase === 'windup' && !!beat?.roll;
+                            const dockedDie = effect.die !== undefined && !rolling;
+                            return (
+                                <div key={dockedDie ? `${run}-${cursor}` : `${run}-${cursor}-${phase}`} className={cx('battle-feedback', dockedDie && 'is-docked-roll', effect.tone && `is-${effect.tone}`)}>
+                                    <span className="battle-effect-label">{effect.label}</span>
+                                    {effect.die !== undefined && (rolling
+                                        ? (!inBattleRoll && <span className="text-xs text-dim">Rolling…</span>)
+                                        : <BattleDieBadge value={effect.die} total={effect.total} appearance={effect.appearance} docked />)}
+                                    {effect.value && <strong className="battle-number">{effect.value}</strong>}
+                                </div>
+                            );
+                        }}
+                    />
+                ) : (
+                    <>
+                        {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
+                            <div className="battle-side-label">{side === 'party' ? 'YOUR PARTY' : 'ENEMIES'}</div>
+                            <div className="battle-formation">
+                                {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
+                                    <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
+                                        turnLabel={!state.outcome && !initiative && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
+                                        effect={initiativeTrayBusy ? undefined : beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} inBattleRoll={inBattleRoll}
+                                        beat={`${run}-${cursor}-${phase}`} dockKey={`${run}-${cursor}`}
+                                        acting={!initiativeTrayBusy && motion?.source === f.name} lunging={!initiativeTrayBusy && motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
+                                        target={!initiativeTrayBusy && motion?.target === f.name} impact={!initiativeTrayBusy && playing && landed}
+                                        initiative={initiative && (() => {
+                                            const entry = initiative.prompt.entries.find(e => e.name === f.name);
+                                            return entry && <InitiativeRoll key={`${initiative.prompt.id}-${entry.characterId}`} entry={entry}
+                                                mine={!!entry.playerId && entry.playerId === initiative.playerId} roll={() => initiative.roll(entry.characterId)}
+                                                instant={dice === 'off' || reducedMotion} rollMs={rollMs}
+                                                rollingInTray={trayQueue.some(job => job.source === 'initiative' && job.characterId === entry.characterId)} />;
+                                        })()}
+                                        anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
+                            </div>
+                        </div>)}
+                    </>
+                )}
+                {!state.grid && <div className="battle-center">
                     <div role="status" aria-live="polite" aria-atomic="true" className={cx(initiative || status ? 'battle-status' : 'sr-only', state.outcome === 'victory' && 'is-victory')}>
                         {initiative ? readyStatus : status ?? turnText}
                     </div>
-                </div>
+                </div>}
+                {state.grid && (initiative || status) && (
+                    <div className="battle-grid-status-wrap" style={{ position: 'absolute', bottom: '2.45rem', left: '50%', transform: 'translateX(-50%)', zIndex: 9, pointerEvents: 'none' }}>
+                        <div role="status" aria-live="polite" aria-atomic="true" className={cx('battle-status', state.outcome === 'victory' && 'is-victory')}>
+                            {initiative ? readyStatus : status ?? turnText}
+                        </div>
+                    </div>
+                )}
                 {allySpeech && !diceOnly && (
                     <div className={cx('battle-speech-layer', showLog && 'is-hidden')} role="status" aria-live="polite">
                         <div className="battle-speech-anchor">

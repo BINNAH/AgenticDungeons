@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GameDB } from '../db';
-import type { Campaign, GameState } from '../types';
+import type { BattleGridTemplate, Campaign, GameState } from '../types';
 
 export interface NpcVoiceHint {
     /** Preferred TTS voice id (e.g. a Kokoro voice like "bf_alice"); used when the provider has it. */
@@ -126,6 +126,8 @@ export interface CampaignLocation {
     encounter?: LocationEncounter;
     connections: string[];
     loot?: LocationLoot[];
+    /** Optional 2D tactical battle grid used when combat occurs here. */
+    grid?: BattleGridTemplate;
 }
 
 export interface CampaignTemplate {

@@ -109,7 +109,57 @@
       "loot": [
         { "description": "A dented iron dagger lying by the well, dropped in the last raid", "item": "dagger" },
         { "description": "A small coin purse spilled near the smithy", "gold": 5 }
-      ]
+      ],
+      "grid": {
+        "width": 15,
+        "height": 10,
+        "theme": "village",
+        "background": "goblin-cave/millhaven-grid.jpg",
+        "rows": [
+          "####.####..~~##",
+          "####.####..~~##",
+          "####.#F##..~~##",
+          ".......OO..~~##",
+          "......O....==..",
+          "...........==..",
+          ".T.O.....T.~~..",
+          ".T..O....T.~~..",
+          ".###...###.~~..",
+          ".###...###.~~.."
+        ],
+        "landmarks": [
+          { "id": "village_well", "name": "Village Well", "x": 6, "y": 4, "w": 1, "h": 1, "description": "Round mossy stone well in the village square (half cover)" },
+          { "id": "brins_forge", "name": "Brin's Forge", "x": 5, "y": 0, "w": 4, "h": 4, "description": "Blacksmith's stone forge with glowing hearth, anvil, and weapon rack" },
+          { "id": "village_square", "name": "Village Square", "x": 4, "y": 3, "w": 6, "h": 4, "description": "Open cobblestone square at the heart of Millhaven" },
+          { "id": "market_cart", "name": "Market Cart", "x": 3, "y": 6, "w": 2, "h": 2, "description": "Wooden market cart with barrels and crates (half cover)" },
+          { "id": "creek_bridge", "name": "Creek Bridge", "x": 11, "y": 4, "w": 2, "h": 2, "description": "Wooden footbridge spanning Mill Creek" },
+          { "id": "mill_creek", "name": "Mill Creek", "x": 11, "y": 0, "w": 2, "h": 10, "description": "Shallow sparkling creek along the east edge (difficult terrain)" },
+          { "id": "old_mill", "name": "Old Mill", "x": 13, "y": 0, "w": 2, "h": 4, "description": "Old timber-and-stone watermill with waterwheel by the creek" },
+          { "id": "west_road", "name": "West Road", "x": 0, "y": 3, "w": 3, "h": 3, "description": "Dirt trade road entering Millhaven from the west" }
+        ],
+        "spawns": {
+          "party": [
+            { "x": 5, "y": 5 },
+            { "x": 4, "y": 5 },
+            { "x": 4, "y": 4 },
+            { "x": 5, "y": 6 },
+            { "x": 3, "y": 4 },
+            { "x": 3, "y": 5 }
+          ],
+          "enemies": [
+            { "x": 10, "y": 4 },
+            { "x": 10, "y": 5 },
+            { "x": 13, "y": 4 },
+            { "x": 13, "y": 5 },
+            { "x": 9, "y": 4 },
+            { "x": 9, "y": 5 }
+          ],
+          "npcs": {
+            "elder_maren": { "x": 6, "y": 5 },
+            "brin_the_smith": { "x": 6, "y": 3 }
+          }
+        }
+      }
     },
     {
       "id": "forest_trail",

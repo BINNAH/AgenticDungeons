@@ -15,7 +15,7 @@ import { roll } from '../dice';
 import { requestPlayerRoll } from '../player-roll';
 import { CombatEventCollector } from '../events';
 import { abilityModifier, getMod } from '../rules/character';
-import { advancePlayerTurn, canUseReaction, getEffectiveHp, getEffectiveHpMax, healPC } from '../rules/combat';
+import { addTurnMovement, canUseReaction, getEffectiveHp, getEffectiveHpMax, healPC, markDisengaged, maybeFinishGridTurn } from '../rules/combat';
 import { addCondition, clearAllConditions, clearAllEffectsForTarget, getConditionAbilityCheckDisadvantage, isIncapacitated } from '../rules/effects';
 import { syncNpcFromEnemy } from '../rules/npc';
 import { getArmor, getMonster, getProficiencyBonus } from '../srd';
@@ -292,9 +292,16 @@ export async function executeFeatureForCharacter(
         }
 
         state.combat!.bonusActionUsed = true;
+        let extraNote = '';
+        if (key === 'cunning_dash') {
+            const added = addTurnMovement(state, characters, char.id);
+            if (added > 0) extraNote = ` (+${added} ft, now ${state.combat!.movementRemaining} ft remaining)`;
+        } else if (key === 'cunning_disengage') {
+            markDisengaged(state, char.id);
+        }
         db.saveGameState(campaignId, state);
         const verb = key === 'cunning_dash'
-            ? 'dashes (movement speed doubled this turn)'
+            ? `dashes (movement speed doubled this turn${extraNote})`
             : 'disengages (can move without provoking opportunity attacks)';
         collector.text(`${char.name} uses Cunning Action and ${verb} as a bonus action! ${char.name} still has their Action this turn.`);
         return collectorResult(collector);
@@ -351,6 +358,9 @@ export async function executeFeatureForCharacter(
         if (inCombat) {
             const refused = await readyCombatAction(ctx, state, characters, char, collector);
             if (refused) return refused;
+            if (state.combat!.grid && state.combat!.actionUsed) {
+                return collectorResult(collector, `${char.name} has already used their Action this turn.`);
+            }
         }
 
         const wisMod = getMod(char.stats, 'wis');
@@ -383,7 +393,7 @@ export async function executeFeatureForCharacter(
         }
 
         if (inCombat) {
-            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            const outcome = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: true });
             if (outcome === 'advanced') useAction(ctx);
         }
         db.saveGameState(campaignId, state);
@@ -421,6 +431,9 @@ export async function executeFeatureForCharacter(
     if (inCombat) {
         const refused = await readyCombatAction(ctx, state, characters, char, collector);
         if (refused) return refused;
+        if (state.combat!.grid && state.combat!.actionUsed) {
+            return collectorResult(collector, `${char.name} has already used their Action this turn.`);
+        }
     }
 
     const pool = 5 * level;
@@ -434,7 +447,7 @@ export async function executeFeatureForCharacter(
     collector.text(`${char.name} channels Preserve Life on ${target.name}, restoring ${healed} HP. ${target.name} HP: ${newHp}/${maxHp}.${rem}`);
 
     if (inCombat) {
-        const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+        const outcome = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: true });
         if (outcome === 'advanced') useAction(ctx);
     }
     db.saveGameState(campaignId, state);

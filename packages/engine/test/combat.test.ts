@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, giveItem, healPC, moveTo,
+    COMBAT_EVENTS_MARKER, CombatEventCollector, buildStateNote, createPlayerTurn, damagePC, endTurn, giveItem, healPC, moveTo,
     resolveAttack, resolveCast, rest, rollPcSave, setRandomSource, skillCheck, spawnEnemies, startCombat, takeItem,
     tradeWithNpc, unitAction, useConsumable, useFeature, type CombatEvent, type InitiativeRequest, type NpcBrain,
 } from '../src';
@@ -833,7 +833,8 @@ describe('campaign NPC combat and consequences', () => {
         // Let Brin take a turn (maxRolls: Brin rolls 20 + 5 = 25 crit with 1d8+3 -> 8*2+3 = 19 damage)
         restore();
         restore = maxRolls();
-        const dodge = await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dash' });
+        await run(unitAction, ctx, { character_name: 'Aria', action_type: 'dash' });
+        const dodge = await run(endTurn, ctx, { character_name: 'Aria' });
         const brinAtk = dodge.result.details.events!.find(e => e.type === 'attack' && e.attacker === 'Brin the Smith');
         expect(brinAtk).toMatchObject({ attacker: 'Brin the Smith', modifier: 5, hit: true, crit: true });
         const brinDmg = dodge.result.details.events!.find(e => e.type === 'damage' && e.attacker === 'Brin the Smith');

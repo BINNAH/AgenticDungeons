@@ -10,9 +10,14 @@ import { Type } from '@sinclair/typebox';
 import { CombatEventCollector } from '../events';
 import type { CampaignCharacter, Enemy, GameState } from '../types';
 import {
-    advancePlayerTurn, autoStartCombat, beginCombat, canUseReaction, joinActiveCombat, markDodging, markHelped,
-    markReactionUsed, missingAttackTarget, promoteNpcToEnemy, resolveAttack, resolveCast, runAutopilotTurns,
+    addTurnMovement, advancePlayerTurn, autoStartCombat, beginCombat, canUseReaction, isAlive, joinActiveCombat,
+    markDisengaged, markDodging, markHelped, markReactionUsed, maybeFinishGridTurn, missingAttackTarget,
+    promoteNpcToEnemy, resolveAttack, resolveCast, resolveCombatMove, runAutopilotTurns,
 } from '../rules/combat';
+import {
+    buildLivingCombatantMap, coordEq, findGridPath, formatCoord, getCharacterWeaponRange,
+    getCombatantSpeed, resolveMoveIntent, truncatePathToBudget,
+} from '../rules/grid';
 import { addCondition, hasCondition, isIncapacitated, removeCondition } from '../rules/effects';
 import { findNpcHere } from '../rules/npc';
 import { syncQuests } from '../rules/quests';
@@ -206,34 +211,43 @@ export const unitAction = defineAction({
             && castSpell.index !== 'spirit-guardians';
         const isHostileAction = actionType === 'attack' || isHostileCast;
         let startsCombat = false;
+        let openerTargetId: string | undefined;
         if (!state.combat?.active && isHostileAction && params.target) {
-            if (findByName(state.enemies, params.target)) {
+            const existingEnemy = findByName(state.enemies, params.target);
+            if (existingEnemy) {
                 startsCombat = true;
+                openerTargetId = existingEnemy.id;
             } else {
                 const npcMatch = findNpcHere(state, params.target);
                 if (npcMatch) {
                     if (npcMatch.state.status === 'dead') {
                         return textResult(`${npcMatch.npc.name} is already dead.`);
                     }
-                    promoteNpcToEnemy(state, params.target);
+                    const promoted = promoteNpcToEnemy(state, params.target);
                     startsCombat = true;
+                    openerTargetId = promoted.enemy?.id;
                 }
             }
         }
 
         if (startsCombat) {
-            await autoStartCombat(state, characters, campaignId, ctx, collector);
-            useAction(ctx);
+            const openerMelee = actionType === 'attack' && !getCharacterWeaponRange(char).isRanged;
+            const opener = openerTargetId ? { attackerId: char.id, targetId: openerTargetId, melee: openerMelee } : undefined;
+            await autoStartCombat(state, characters, campaignId, ctx, collector, opener);
 
             // The declared action happens only if this character won initiative.
             // If anyone went first, the player re-decides after seeing what happened.
             // AI allies already resolved their initiative-0 turn inside autoStartCombat.
             const combat = state.combat!;
             if (!char.auto_combat && combat.initiative[0]?.id === char.id) {
-                await resolveUnitAction(ctx, char, params, state, characters, true, collector, { isBonusSpell, isReactionSpell });
-            } else if (combat.active) {
-                const current = combat.initiative[combat.currentTurn];
-                collector.text(`It's ${current.name}'s turn — ask their player what they do.`);
+                const outcome = await resolveUnitAction(ctx, char, params, state, characters, true, collector, { isBonusSpell, isReactionSpell });
+                if (outcome === 'advanced') useAction(ctx);
+            } else {
+                useAction(ctx);
+                if (combat.active) {
+                    const current = combat.initiative[combat.currentTurn];
+                    collector.text(`It's ${current.name}'s turn — ask their player what they do.`);
+                }
             }
             const questSync = syncQuests(db, campaignId, state);
             for (const line of questSync.updates) collector.text(line);
@@ -242,6 +256,7 @@ export const unitAction = defineAction({
         }
 
         const inCombat = state.combat?.active ?? false;
+        const isFreeAction = actionType === 'stand_up' || actionType === 'stand';
         if (inCombat) {
             if (isReactionSpell) {
                 // Reactions work on ANY turn in combat, once per round until the character's next turn.
@@ -253,6 +268,11 @@ export const unitAction = defineAction({
                 if (refused) return refused;
                 if (isBonusSpell && state.combat!.bonusActionUsed) {
                     return collectorResult(collector, `${char.name} already used their bonus action this turn.`);
+                }
+                if (!isBonusSpell && !isFreeAction && state.combat!.grid && state.combat!.actionUsed) {
+                    const left = state.combat!.movementRemaining ?? 0;
+                    const hint = left >= 5 ? ` ${char.name} still has ${left} ft of movement left (use combat_move or call end_turn).` : ' Call end_turn to finish their turn.';
+                    return collectorResult(collector, `${char.name} has already used their Action this turn.${hint}`);
                 }
             }
         }
@@ -309,11 +329,16 @@ async function resolveUnitAction(
             collector.text(`${char.name} takes the Dodge action. Attacks against ${char.name} have disadvantage until next turn.`);
             break;
         case 'disengage':
-            collector.text(`${char.name} disengages. ${char.name} can move without provoking opportunity attacks.`);
+            markDisengaged(state, char.id);
+            collector.text(`${char.name} disengages. ${char.name} can move without provoking opportunity attacks this turn.`);
             break;
-        case 'dash':
-            collector.text(`${char.name} dashes. Movement speed doubled this turn.`);
+        case 'dash': {
+            const added = inCombat && state.combat?.grid ? addTurnMovement(state, characters, char.id) : 0;
+            const total = state.combat?.movementRemaining;
+            const extraNote = added > 0 ? ` (+${added} ft, now ${total} ft remaining)` : '';
+            collector.text(`${char.name} dashes. Movement speed doubled this turn${extraNote}.`);
             break;
+        }
         case 'help': {
             const ally = params.target ? findCharacter(characters, params.target) : characters.find(c => c.id !== char.id && c.died_at == null && (c.hp_current ?? c.hp_max ?? 1) > 0);
             if (ally && ally.id !== char.id) markHelped(state, ally.id);
@@ -326,6 +351,21 @@ async function resolveUnitAction(
                 collector.text(`${char.name} isn't prone. Nothing happened; ${char.name} can still act.`);
                 acted = false;
                 break;
+            }
+            if (inCombat && state.combat?.grid) {
+                const speed = getCombatantSpeed(char.id, characters, state.combat, state);
+                const cost = Math.floor(speed / 2 / 5) * 5;
+                const rem = state.combat.movementRemaining ?? 0;
+                if (rem < cost) {
+                    collector.text(`${char.name} needs ${cost} ft of movement to stand up from prone (only ${rem} ft remaining). Nothing happened.`);
+                    acted = false;
+                    break;
+                }
+                state.combat.movementRemaining = rem - cost;
+                removeCondition(state, char.id, 'prone');
+                collector.text(`${char.name} stands up from prone (uses ${cost} ft movement, ${state.combat.movementRemaining} ft left).`);
+                const res = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: false });
+                return res === 'open' ? 'free' : res;
             }
             removeCondition(state, char.id, 'prone');
             collector.text(`${char.name} stands up from prone (uses half movement). ${char.name} still has their Action this turn.`);
@@ -363,7 +403,144 @@ async function resolveUnitAction(
     if (!acted) return 'none';
     if (!endsTurn) return 'free';
     if (inCombat && state.combat?.active) {
-        return advancePlayerTurn(state, characters, ctx, collector);
+        const res = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: true });
+        return res === 'open' ? 'free' : res;
     }
     return 'advanced';
 }
+
+// ── combat_move ──────────────────────────────────────────────────────
+
+export const combatMove = defineAction({
+    name: 'combat_move',
+    label: 'Combat Move',
+    description: 'Move a character on the 2D tactical combat grid during their turn. Accepts natural intent: a grid coordinate ("F5"), a landmark ("behind the well", "by Brin\'s forge", "creek bridge"), relative to a creature ("next to Brin", "away from Elder Maren"), or a compass direction with optional distance ("east 15ft", "north"). Pathfinds around walls/obstacles, handles difficult terrain (10 ft/sq), triggers Opportunity Attacks if leaving melee reach without Disengage, and deducts from movementRemaining. Moving does NOT consume the character\'s Action; the turn auto-ends only once both Action and Movement are expended.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character moving on the grid' }),
+        destination: Type.String({ description: 'Where to move: a coordinate ("F5"), landmark ("behind the well", "creek bridge"), creature ("next to Brin", "away from Brin"), or direction ("east 15ft")' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (!state.combat?.active) {
+            return textResult('combat_move only works during active combat. Use move_to to travel between locations.');
+        }
+        const combat = state.combat;
+        if (!combat.grid) {
+            return textResult('This fight does not use a 2D tactical grid — describe movement narratively and use unit_action.');
+        }
+
+        const characters = db.getCampaignCharacters(campaignId);
+        const char = findCharacter(characters, params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
+        if (isIncapacitated(state, char.id)) {
+            return textResult(`${char.name} is incapacitated and cannot move.`);
+        }
+
+        const collector = new CombatEventCollector();
+        const refused = await readyCombatAction(ctx, state, characters, char, collector);
+        if (refused) return refused;
+
+        const budget = combat.movementRemaining ?? 0;
+        if (budget < 5) {
+            const hint = combat.actionUsed ? ' Call end_turn to finish their turn.' : ' They can still Dash (unit_action dash) or take another Action.';
+            return collectorResult(collector, `${char.name} has 0 ft of movement left this turn.${hint}`);
+        }
+
+        if (hasCondition(state, char.id, 'prone')) {
+            return collectorResult(collector, `${char.name} is prone! Stand up first (unit_action stand_up, costs half movement) before moving normally.`);
+        }
+
+        const grid = combat.grid;
+        const start = grid.tokens[char.id];
+        if (!start) return collectorResult(collector, `${char.name} is not placed on the tactical grid.`);
+
+        const { livingIds, sides, names } = buildLivingCombatantMap(combat, characters);
+        const intent = resolveMoveIntent(grid, char.id, 'pc', params.destination, budget, livingIds, sides, names);
+        if (intent.error || !intent.goal) {
+            return collectorResult(collector, intent.error ?? `Could not find a valid square for "${params.destination}".`);
+        }
+        if (coordEq(start, intent.goal)) {
+            return collectorResult(collector, `${char.name} is already at ${formatCoord(start)} (${intent.label}). ${budget} ft movement left.`);
+        }
+
+        const fullPath = findGridPath(grid, start, intent.goal, char.id, 'pc', livingIds, sides);
+        if (!fullPath || fullPath.path.length <= 1) {
+            return collectorResult(collector, `No unobstructed path from ${formatCoord(start)} to ${intent.label ?? formatCoord(intent.goal)}.`);
+        }
+
+        const clipped = truncatePathToBudget(grid, fullPath.path, char.id, 'pc', budget, livingIds, sides);
+        if (clipped.path.length <= 1) {
+            return collectorResult(collector, `${char.name} doesn't have enough movement left (${budget} ft) to enter the next square (difficult terrain costs 10 ft).`);
+        }
+
+        const partialNote = fullPath.costFt > budget
+            ? ` (destination ${formatCoord(intent.goal)} needs ${fullPath.costFt} ft; ${char.name} advances as far as ${budget} ft allows)`
+            : '';
+
+        const moveRes = await resolveCombatMove(char.id, char.name, 'pc', clipped.path, state, characters, ctx, collector);
+        if (partialNote && !moveRes.stoppedByOA) {
+            collector.text(`Note:${partialNote}.`);
+        }
+
+        if (moveRes.stoppedByOA && !isAlive(char)) {
+            const outcome = await advancePlayerTurn(state, characters, ctx, collector, { forceEnd: true });
+            if (outcome === 'advanced') useAction(ctx);
+        } else {
+            const outcome = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: false });
+            if (outcome === 'advanced') useAction(ctx);
+        }
+
+        const questSync = syncQuests(db, campaignId, state);
+        for (const line of questSync.updates) collector.text(line);
+        db.saveGameState(campaignId, state);
+        return collectorResult(collector);
+    },
+});
+
+// ── end_turn ─────────────────────────────────────────────────────────
+
+export const endTurn = defineAction({
+    name: 'end_turn',
+    label: 'End Turn',
+    description: 'Explicitly end the current character\'s combat turn early (e.g. after attacking when the player does not want to spend their remaining movement, or when holding position). Advances initiative and runs enemy/ally turns up to the next player.',
+    parameters: Type.Object({
+        character_name: Type.String({ description: 'Character ending their turn' }),
+    }),
+    async execute(ctx, params) {
+        const { db, campaignId } = ctx;
+        if (!campaignId) return NO_CAMPAIGN;
+
+        const state = db.loadGameState(campaignId);
+        if (!state.combat?.active) return textResult('Not currently in combat.');
+
+        const characters = db.getCampaignCharacters(campaignId);
+        const char = findCharacter(characters, params.character_name);
+        if (!char) return textResult(`Character "${params.character_name}" not found.`);
+
+        const notTheirs = checkActor(ctx, char);
+        if (notTheirs) return notTheirs;
+        const cannot = checkCanAct(char);
+        if (cannot) return cannot;
+
+        const collector = new CombatEventCollector();
+        const refused = await readyCombatAction(ctx, state, characters, char, collector);
+        if (refused) return refused;
+
+        collector.text(`${char.name} ends their turn.`);
+        const outcome = await advancePlayerTurn(state, characters, ctx, collector, { forceEnd: true });
+        if (outcome === 'advanced') useAction(ctx);
+
+        const questSync = syncQuests(db, campaignId, state);
+        for (const line of questSync.updates) collector.text(line);
+        db.saveGameState(campaignId, state);
+        return collectorResult(collector);
+    },
+});

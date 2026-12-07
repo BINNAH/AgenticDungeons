@@ -1,0 +1,426 @@
+/* ── 2D Tactical Combat Grid ───────────────────────────────────────── */
+
+.tactical-grid-shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.6rem 0.45rem;
+    box-sizing: border-box;
+    min-height: 0;
+}
+
+.tactical-grid-frame {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.35rem minmax(0, 1fr);
+    grid-template-rows: 1.2rem minmax(0, 1fr);
+    width: min(100%, 760px);
+    max-height: calc(100% - 2.3rem);
+    margin: 0 auto;
+    user-select: none;
+}
+
+.tactical-grid-corner {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.56rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: rgba(232, 213, 172, 0.55);
+}
+
+.tactical-grid-cols {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    align-items: end;
+    padding-bottom: 0.12rem;
+}
+
+.tactical-grid-rows {
+    grid-column: 1;
+    grid-row: 2;
+    display: grid;
+    align-items: center;
+    justify-items: end;
+    padding-right: 0.28rem;
+}
+
+.tactical-axis-label {
+    text-align: center;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: rgba(235, 220, 186, 0.72);
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+
+.tactical-grid-board {
+    grid-column: 2;
+    grid-row: 2;
+    position: relative;
+    width: 100%;
+    border-radius: 0.65rem;
+    overflow: visible;
+    box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.55),
+        0 0 0 1.5px rgba(212, 175, 102, 0.38),
+        inset 0 0 24px rgba(0, 0, 0, 0.25);
+    background: #1b1713;
+}
+
+.tactical-grid-clip {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.65rem;
+    overflow: hidden;
+}
+
+.tactical-grid-backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+    filter: saturate(0.96) contrast(1.03);
+}
+
+.tactical-grid-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+}
+
+.tactical-grid-landmarks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.tactical-landmark-tag {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0.08rem 0.36rem;
+    border-radius: 999px;
+    background: rgba(18, 14, 11, 0.68);
+    border: 1px solid rgba(234, 206, 152, 0.34);
+    color: rgba(247, 236, 209, 0.9);
+    font-size: 0.56rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(2px);
+}
+
+/* ── Tokens ────────────────────────────────────────────────────────── */
+
+.tactical-grid-tokens {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+}
+
+.tactical-token {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    transition: left 480ms cubic-bezier(0.22, 1, 0.36, 1), top 480ms cubic-bezier(0.22, 1, 0.36, 1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: auto;
+    z-index: 5;
+}
+
+.tactical-token.is-active {
+    z-index: 8;
+}
+
+.tactical-token.is-acting {
+    z-index: 10;
+}
+
+.tactical-token.is-down {
+    opacity: 0.55;
+    filter: grayscale(0.75);
+    z-index: 3;
+}
+
+.tactical-token-overhead {
+    position: absolute;
+    bottom: calc(100% + 2px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    z-index: 12;
+    pointer-events: auto;
+}
+
+.tactical-token-anchor {
+    position: relative;
+    width: clamp(28px, 4.2vw, 44px);
+    height: clamp(28px, 4.2vw, 44px);
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 220ms ease;
+}
+
+.tactical-token.is-lunging .tactical-token-anchor {
+    transform: translate(var(--lunge-x, 0px), var(--lunge-y, 0px)) scale(1.1);
+    transition: transform var(--travel-ms, 400ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tactical-token-ring {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    padding: 2px;
+    background: rgba(16, 13, 11, 0.9);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tactical-token[data-side="pc"] .tactical-token-ring {
+    box-shadow: 0 0 0 2px #60a5fa, 0 4px 12px rgba(0, 0, 0, 0.72);
+}
+
+.tactical-token[data-side="ally"] .tactical-token-ring {
+    box-shadow: 0 0 0 2px #34d399, 0 4px 12px rgba(0, 0, 0, 0.72);
+}
+
+.tactical-token[data-side="npc"] .tactical-token-ring {
+    box-shadow: 0 0 0 2px #f87171, 0 4px 12px rgba(0, 0, 0, 0.72);
+}
+
+.tactical-token.is-active .tactical-token-ring {
+    box-shadow:
+        0 0 0 2.5px #fbbf24,
+        0 0 16px rgba(251, 191, 36, 0.65),
+        0 4px 14px rgba(0, 0, 0, 0.8);
+    animation: tactical-turn-pulse 1.8s ease-in-out infinite;
+}
+
+.tactical-token.is-target .tactical-token-ring {
+    box-shadow:
+        0 0 0 2.5px #f97316,
+        0 0 14px rgba(249, 115, 22, 0.65),
+        0 4px 12px rgba(0, 0, 0, 0.75);
+}
+
+.tactical-token-ring img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 999px;
+    display: block;
+}
+
+.tactical-token-initials {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #f4ebd8;
+    letter-spacing: 0.03em;
+}
+
+.tactical-token-you {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    font-size: 0.46rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    padding: 0.04rem 0.22rem;
+    border-radius: 999px;
+    background: #fbbf24;
+    color: #1a1308;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+    z-index: 3;
+}
+
+.tactical-token-foot {
+    position: absolute;
+    top: calc(100% + 1px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    pointer-events: none;
+}
+
+.tactical-token-hp {
+    width: clamp(32px, 4.4vw, 48px);
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(10, 8, 7, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+}
+
+.tactical-token-hp-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 320ms ease;
+}
+
+.tactical-token-name {
+    max-width: 78px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0.04rem 0.28rem;
+    border-radius: 0.28rem;
+    background: rgba(14, 11, 9, 0.82);
+    color: #f6eedf;
+    font-size: 0.55rem;
+    font-weight: 600;
+    line-height: 1.15;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.tactical-token[data-side="npc"] .tactical-token-name {
+    color: #fecaca;
+}
+
+.tactical-token-coord {
+    opacity: 0.68;
+    font-weight: 700;
+    margin-left: 0.2rem;
+    font-size: 0.5rem;
+}
+
+.tactical-token-status {
+    padding: 0.02rem 0.24rem;
+    border-radius: 0.24rem;
+    background: rgba(120, 53, 15, 0.88);
+    color: #fde68a;
+    font-size: 0.48rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* ── AoE & Move Overlays ───────────────────────────────────────────── */
+
+.tactical-aoe-tile {
+    animation: tactical-aoe-pulse 0.75s ease-in-out infinite alternate;
+}
+
+.tactical-aoe-banner {
+    position: absolute;
+    top: 0.45rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 11;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    background: rgba(20, 12, 10, 0.86);
+    border: 1px solid rgba(251, 146, 60, 0.75);
+    color: #fed7aa;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.tactical-move-path {
+    stroke-dasharray: 0.18 0.14;
+    animation: tactical-dash-flow 0.6s linear infinite;
+}
+
+/* ── Footer Turn Budget & Legend ───────────────────────────────────── */
+
+.tactical-grid-footer {
+    width: min(100%, 760px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.85rem;
+    padding: 0.25rem 0.55rem;
+    border-radius: 0.55rem;
+    background: rgba(18, 15, 13, 0.78);
+    border: 1px solid rgba(212, 175, 102, 0.22);
+    font-size: 0.68rem;
+    color: rgba(236, 224, 200, 0.86);
+}
+
+.tactical-budget-group {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.tactical-budget-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.26rem;
+    padding: 0.08rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.tactical-budget-pill.is-ready {
+    border-color: rgba(74, 222, 128, 0.42);
+    color: #bbf7d0;
+}
+
+.tactical-budget-pill.is-spent {
+    border-color: rgba(148, 163, 184, 0.25);
+    color: rgba(203, 213, 225, 0.55);
+}
+
+.tactical-legend {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.6rem;
+    color: rgba(218, 205, 180, 0.66);
+}
+
+@keyframes tactical-turn-pulse {
+    0%, 100% {
+        box-shadow: 0 0 0 2.5px #fbbf24, 0 0 12px rgba(251, 191, 36, 0.55), 0 4px 12px rgba(0, 0, 0, 0.78);
+    }
+    50% {
+        box-shadow: 0 0 0 3px #fde68a, 0 0 22px rgba(251, 191, 36, 0.85), 0 4px 14px rgba(0, 0, 0, 0.82);
+    }
+}
+
+@keyframes tactical-aoe-pulse {
+    from { opacity: 0.42; }
+    to { opacity: 0.78; }
+}
+
+@keyframes tactical-dash-flow {
+    to { stroke-dashoffset: -0.64; }
+}

@@ -72,6 +72,10 @@ export interface SceneView {
      * Fog-of-war adventure map: explored places plus direct unvisited frontier exits.
      */
     map?: SceneMapView;
+    /**
+     * Resolved URLs for tactical grid background images (keyed by template asset path).
+     */
+    gridBackgrounds?: Record<string, string>;
 }
 
 /** Where a location's picture is served from, or null when it has none (yet). */
@@ -276,6 +280,20 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
         }
     }
 
+    const gridBackgrounds: Record<string, string> = {};
+    if (assetUrl) {
+        const registerGridBg = (rel?: string) => {
+            if (!rel || rel in gridBackgrounds) return;
+            const url = resolvePortrait(rel);
+            if (url) gridBackgrounds[rel] = url;
+        };
+        for (const place of template.locations) {
+            if (place.id !== location.id && !visited.has(place.id)) continue;
+            registerGridBg(place.grid?.background);
+        }
+        registerGridBg(state.combat?.grid?.background);
+    }
+
     return {
         adventure: template.name,
         location: { id: location.id, name: location.name, type: location.type, description: location.description },
@@ -287,6 +305,7 @@ export function describeScene(state: GameState, pictureUrl?: PictureUrl, assetUr
         npcs,
         pictures,
         ...(Object.keys(portraits).length > 0 ? { portraits } : {}),
+        ...(Object.keys(gridBackgrounds).length > 0 ? { gridBackgrounds } : {}),
         map,
     };
 }

@@ -29,6 +29,8 @@ function describes(text: string, e: CombatEvent): boolean {
         case 'round': return text === `--- Round ${e.number} ---`;
         case 'turn_prompt': return text === `${e.name}'s turn. What do you do?`;
         case 'ally_speech': return text === `${e.name} says: "${e.text}"`;
+        case 'move': return text.startsWith(`${e.name} moves `) && text.includes(' ft to ');
+        case 'aoe': return text.startsWith(`${e.caster} casts ${e.spell}`);
         default: return false;
     }
 }
@@ -39,12 +41,15 @@ function canJoin(group: Group, e: CombatEvent): boolean {
     const save = find(group, 'save');
     const death = find(group, 'death_save');
     const heal = find(group, 'heal');
+    const aoe = find(group, 'aoe');
     switch (e.type) {
-        case 'damage': return !damage && (attack ? attack.hit && attack.attacker === e.attacker && attack.target === e.target && attack.spell === e.spell : save?.target === e.target);
+        case 'damage': return (!damage && (attack ? attack.hit && attack.attacker === e.attacker && attack.target === e.target && attack.spell === e.spell : save?.target === e.target))
+            || (!!aoe && aoe.caster === e.attacker && aoe.spell === e.spell);
+        case 'save': return !!aoe;
         case 'miss': return !!attack && !attack.hit && attack.attacker === e.attacker && attack.target === e.target;
         case 'heal': return !heal && find(group, 'dying_end')?.name === e.target && !damage && !death;
         case 'dying_start': case 'dying_stable': case 'character_died':
-            return damage?.target === e.name || death?.name === e.name || find(group, 'dying_start')?.name === e.name;
+            return damage?.target === e.name || death?.name === e.name || find(group, 'dying_start')?.name === e.name || !!aoe;
         case 'dying_end': return heal?.target === e.name || death?.name === e.name;
         default: return false;
     }
@@ -64,7 +69,7 @@ export function combatActionGroups(events: CombatEvent[]): Group[] {
             continue;
         }
         context = event;
-        if (event.type === 'party_status' || event.type === 'enemy_status' || event.type === 'turn_prompt') { groups.push({ key, end: key + 1, events: [event] }); current = undefined; continue; }
+        if (event.type === 'party_status' || event.type === 'enemy_status' || event.type === 'turn_prompt' || event.type === 'grid_init') { groups.push({ key, end: key + 1, events: [event] }); current = undefined; continue; }
         if (current && canJoin(current, event)) { current.events.push(event); current.end = key + 1; }
         else { current = { key, end: key + 1, events: [event] }; groups.push(current); }
     }

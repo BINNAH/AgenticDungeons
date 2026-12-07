@@ -9,11 +9,26 @@
  */
 
 import type { DiceAppearance } from './dice-appearance';
+import type { GridCoord, GridLandmark, GridTheme } from './types';
+
+export interface GridInitToken {
+    id: string;
+    name: string;
+    side: 'pc' | 'ally' | 'npc';
+    x: number;
+    y: number;
+    speed: number;
+}
+
+export type AoeShape = 'cone' | 'sphere' | 'cube' | 'line' | 'cylinder';
 
 export type CombatEvent = (
     | { type: 'combat_start'; round: number }
+    | { type: 'grid_init'; width: number; height: number; rows: string[]; theme: GridTheme; background?: string; landmarks: GridLandmark[]; tokens: GridInitToken[] }
+    | { type: 'move'; combatantId: string; name: string; path: GridCoord[]; costFt: number; remainingFt: number; teleport?: boolean }
+    | { type: 'aoe'; caster: string; spell: string; shape: AoeShape; sizeFt: number; origin: GridCoord; targetPoint?: GridCoord; tiles: GridCoord[] }
     | { type: 'initiative'; entries: InitiativeEntry[] }
-    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean; rolls?: number[]; rollMode?: 'normal' | 'advantage' | 'disadvantage' }
+    | { type: 'attack'; attacker: string; target: string; roll: number; modifier: number; total: number; ac: number; hit: boolean; crit?: boolean; fumble?: boolean; spell?: string; ranged?: boolean; opportunity?: boolean; cover?: 'half' | 'three_quarters'; rolls?: number[]; rollMode?: 'normal' | 'advantage' | 'disadvantage' }
     | { type: 'damage'; attacker: string; target: string; amount: number; formula: string; hp: number; hp_max: number; killed?: boolean; subRolls?: SubRoll[]; spell?: string }
     | { type: 'heal'; caster: string; target: string; amount: number; formula: string; hp: number; hp_max: number }
     | { type: 'miss'; attacker: string; target: string }

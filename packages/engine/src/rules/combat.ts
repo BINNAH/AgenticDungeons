@@ -8,12 +8,13 @@
  * when a campaign is supplied, atomically moving possessions onto the scene.
  */
 import { deriveAc, type GameDB } from '../db';
+import { getCampaignTemplate } from '../campaigns';
 import type {
-    Ability, CampaignCharacter, CharacterInventory, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, DyingState,
+    Ability, BattleGridTemplate, CampaignCharacter, CharacterInventory, CharacterStats, CombatState, CombatantEntry, Enemy, GameState, GridCoord, DyingState,
 } from '../types';
 import { roll, randomFloat, type RollResult } from '../dice';
 import { requestPlayerRoll, type PlayerRollHost, type PlayerRollRequest } from '../player-roll';
-import { CombatEventCollector, type CombatEvent, type InitiativeEntry, type InitiativeRequest, type SubRoll } from '../events';
+import { CombatEventCollector, type CombatEvent, type GridInitToken, type InitiativeEntry, type InitiativeRequest, type SubRoll } from '../events';
 import {
     findSpellByName, getMonster, getProficiencyBonus, getSpell, getSpellcastingAbility, getWeapon, getWeaponAbility,
     type SrdMonsterAction,
@@ -34,6 +35,14 @@ import {
     hasHasteActive, hasShieldSpellActive, isIncapacitated, removeActiveEffect,
     removeCondition, startConcentration,
 } from './effects';
+import {
+    buildLivingCombatantMap, checkLineOfSightAndCover, computeAoeTiles, coordEq,
+    findGridPath, findOpportunityAttackersForStep, formatCoord, getCharacterWeaponRange,
+    getCombatantSpeed, getMonsterActionRange, gridDistanceFt, hasHostileWithin5Ft,
+    inBounds, initBattleGrid, isTileWalkable, normalizeAoeShape, occupantAt, parseCoord,
+    parseSpellRangeFt, placeJoinedEnemyOnGrid, resolveMoveIntent, stepCostFt, tileAt,
+    truncatePathToBudget, type CombatantSide, type CoverLevel,
+} from './grid';
 import { ensureNpcState, findNpcHere, markNpcAttacked, npcToEnemy, syncNpcFromEnemy } from './npc';
 import { addGroundItem, sceneKey } from './scene';
 import { debug, findByName, findCharacter } from '../util';
@@ -677,16 +686,18 @@ export function getAttackDetails(char: CampaignCharacter): {
     };
 }
 
-/** A basic NPC weapon attack (also handles Pack Tactics, conditions, auto-crit, Uncanny Dodge, on-hit saves, and concentration). */
+/** A basic NPC weapon attack (also handles Pack Tactics, conditions, auto-crit, Uncanny Dodge, on-hit saves, cover, opportunity attacks, and concentration). */
 async function resolveNpcAttack(
     enemy: Enemy, target: CampaignCharacter, action: SrdMonsterAction | undefined,
     state: GameState, deps: CombatDeps, collector: CombatEventCollector,
+    opts?: { opportunity?: boolean; cover?: CoverLevel; coverBonus?: number; extraDisadvantage?: boolean },
 ): Promise<void> {
     const atkBonus = action?.attack_bonus ?? enemy.attack_bonus;
     const damageDice = action?.damage_dice ?? enemy.damage;
     const withAction = action?.name ? ` with ${action.name}` : '';
-    const targetAC = getEffectiveAc(target, state);
-    const ranged = /^Ranged (Weapon|Spell) Attack/i.test(action?.desc ?? '');
+    const coverBonus = opts?.coverBonus ?? 0;
+    const targetAC = getEffectiveAc(target, state) + coverBonus;
+    const ranged = !opts?.opportunity && /^Ranged (Weapon|Spell) Attack/i.test(action?.desc ?? '');
     const monster = enemy.srd_index ? getMonster(enemy.srd_index) : undefined;
 
     // Pack Tactics: advantage if another living, non-incapacitated enemy is fighting alongside this monster.
@@ -695,7 +706,11 @@ async function resolveNpcAttack(
         e => e.id !== enemy.id && e.hp > 0 && !isIncapacitated(state, e.id),
     );
     const attackerUnseen = hasCondition(state, enemy.id, 'hidden') || hasCondition(state, enemy.id, 'invisible');
-    const atkMode = consumeAttackMode(state, enemy.id, target.id, { ranged, extraAdvantage: packAllyPresent });
+    const atkMode = consumeAttackMode(state, enemy.id, target.id, {
+        ranged,
+        extraAdvantage: packAllyPresent,
+        extraDisadvantage: opts?.extraDisadvantage,
+    });
     const atkRoll = rollD20(atkMode.mode);
 
     // Attacking reveals hidden / breaks invisibility
@@ -706,10 +721,14 @@ async function resolveNpcAttack(
     const isFumble = atkRoll.natural === 1;
     const hit = atkRoll.natural === 20 || (!isFumble && atkTotal >= targetAC);
     const isCrit = atkRoll.natural === 20 || (hit && atkMode.autoCrit);
+    const oaTag = opts?.opportunity ? ' [Opportunity Attack]' : '';
+    const coverTag = coverBonus > 0 ? ` (+${coverBonus} cover)` : '';
 
     collector.add({
         type: 'attack', attacker: enemy.name, target: target.name,
         ranged,
+        ...(opts?.opportunity ? { opportunity: true } : {}),
+        ...(opts?.cover && opts.cover !== 'none' ? { cover: opts.cover } : {}),
         roll: atkRoll.natural, modifier: atkBonus, total: atkTotal,
         ...rolledFaces(atkRoll),
         ac: targetAC, hit, fumble: isFumble, crit: isCrit,
@@ -717,7 +736,7 @@ async function resolveNpcAttack(
 
     if (!hit) {
         collector.add({ type: 'miss', attacker: enemy.name, target: target.name });
-        collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. MISS.`);
+        collector.text(`${enemy.name} attacks ${target.name}${withAction}${oaTag}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}${coverTag}. MISS.`);
         return;
     }
 
@@ -736,7 +755,7 @@ async function resolveNpcAttack(
         amount: damage, formula: damageDice, hp: result.hp, hp_max: target.hp_max ?? 0, killed: result.died,
         subRolls: buildSubRolls(dmgRoll),
     });
-    collector.text(`${enemy.name} attacks ${target.name}${withAction}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage${resistNote}. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
+    collector.text(`${enemy.name} attacks ${target.name}${withAction}${oaTag}: rolled ${atkTotal} (${formatD20(atkRoll)} +${atkBonus}) vs AC ${targetAC}${coverTag}. ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${damage} damage${resistNote}. ${target.name} HP: ${result.hp}/${target.hp_max ?? 0}.`);
     collector.append(consequences);
 
     if (damage > 0 && isAlive(target)) {
@@ -849,20 +868,51 @@ export function markHelped(state: GameState, combatantId: string): void {
     state.combat.helped = [...set];
 }
 
-function clearTurnFlags(state: GameState, combatantId: string): void {
+/** Mark a combatant as disengaged for the rest of this turn (immune to opportunity attacks). */
+export function markDisengaged(state: GameState, combatantId: string): void {
+    if (!state.combat?.active) return;
+    const set = new Set(state.combat.disengaged ?? []);
+    set.add(combatantId);
+    state.combat.disengaged = [...set];
+}
+
+/** Add movement speed for the current turn (e.g. Dash or Cunning Dash). */
+export function addTurnMovement(state: GameState, characters: CampaignCharacter[], combatantId: string): number {
+    const combat = state.combat;
+    if (!combat?.active || !combat.grid) return 0;
+    const bonus = getCombatantSpeed(combatantId, characters, combat, state);
+    combat.movementRemaining = (combat.movementRemaining ?? 0) + bonus;
+    combat.movementMax = (combat.movementMax ?? bonus) + bonus;
+    return bonus;
+}
+
+function initTurnBudget(state: GameState, combatantId: string, characters: CampaignCharacter[]): void {
+    const combat = state.combat;
+    if (!combat?.grid) return;
+    const speed = getCombatantSpeed(combatantId, characters, combat, state);
+    if (combat.grid.tokens[combatantId]) combat.grid.tokens[combatantId].speed = speed;
+    combat.movementRemaining = speed;
+    combat.movementMax = speed;
+    combat.actionUsed = false;
+}
+
+function clearTurnFlags(state: GameState, combatantId: string, characters: CampaignCharacter[] = []): void {
     const combat = state.combat;
     if (!combat) return;
     if (combat.dodging?.length) combat.dodging = combat.dodging.filter(id => id !== combatantId);
     if (combat.reckless?.length) combat.reckless = combat.reckless.filter(id => id !== combatantId);
     if (combat.actionSurged?.length) combat.actionSurged = combat.actionSurged.filter(id => id !== combatantId);
     if (combat.reactionUsed?.length) combat.reactionUsed = combat.reactionUsed.filter(id => id !== combatantId);
+    if (combat.disengaged?.length) combat.disengaged = combat.disengaged.filter(id => id !== combatantId);
     if (combat.counterspellReady?.[combatantId]) {
         delete combat.counterspellReady[combatantId];
         if (Object.keys(combat.counterspellReady).length === 0) delete combat.counterspellReady;
     }
     combat.bonusActionUsed = false;
     combat.sneakAttackUsed = false;
+    combat.actionUsed = false;
     expireEffectsOnCasterTurn(state, combatantId, 'start');
+    if (combat.grid) initTurnBudget(state, combatantId, characters);
 }
 
 /** Compute advantage/disadvantage and auto-crit for an attack, consuming one-shot Help and Guiding Bolt bonuses. */
@@ -954,15 +1004,21 @@ async function resolveEndOfTurnConditions(
     }
 }
 
-/** Run Spirit Guardians start-of-turn aura saves against an enemy. */
+/** Run Spirit Guardians start-of-turn aura saves against an enemy (within 15 ft on a grid). */
 function applyStartOfEnemyTurnAuras(
     enemy: Enemy,
     characters: CampaignCharacter[],
     state: GameState,
     collector: CombatEventCollector,
 ): void {
+    const grid = state.combat?.grid;
+    const enemyPos = grid?.tokens[enemy.id];
     for (const pc of characters) {
         if (!isAlive(pc)) continue;
+        if (grid && enemyPos) {
+            const pcPos = grid.tokens[pc.id];
+            if (pcPos && gridDistanceFt(pcPos, enemyPos) > 15) continue;
+        }
         const auras = getActiveEffects(state, pc.id).filter(e => !!e.aura);
         for (const eff of auras) {
             if (enemy.hp <= 0) return;
@@ -985,6 +1041,333 @@ function applyStartOfEnemyTurnAuras(
             syncNpcFromEnemy(state, enemy, collector);
         }
     }
+}
+
+// ── Grid Movement & Opportunity Attacks ──────────────────────────────
+
+function currentLocationGridTemplate(state: GameState): BattleGridTemplate | undefined {
+    if (!state.templateId || !state.currentLocationId) return undefined;
+    return getCampaignTemplate(state.templateId)?.locations.find(l => l.id === state.currentLocationId)?.grid;
+}
+
+function isCombatantStanding(id: string, characters: CampaignCharacter[], combat: CombatState): boolean {
+    const pc = characters.find(c => c.id === id);
+    if (pc) return isAlive(pc);
+    const enemy = combat.enemies.find(e => e.id === id);
+    return !!enemy && enemy.hp > 0;
+}
+
+/**
+ * Resolve a melee Opportunity Attack when `moverId` leaves `reactorId`'s melee reach.
+ * For human PCs, pops up the player's Roll prompt via `requestPlayerRoll`.
+ * Returns true if the mover is still conscious and able to continue moving.
+ */
+async function resolveOpportunityAttack(
+    reactorId: string,
+    moverId: string,
+    state: GameState,
+    characters: CampaignCharacter[],
+    deps: CombatDeps,
+    collector: CombatEventCollector,
+): Promise<boolean> {
+    const combat = state.combat;
+    if (!combat?.active) return false;
+    markReactionUsed(state, reactorId);
+
+    const reactorPc = characters.find(c => c.id === reactorId);
+    const reactorEnemy = combat.enemies.find(e => e.id === reactorId);
+    const moverPc = characters.find(c => c.id === moverId);
+    const moverEnemy = combat.enemies.find(e => e.id === moverId);
+
+    if (reactorEnemy && moverPc) {
+        const monster = reactorEnemy.srd_index ? getMonster(reactorEnemy.srd_index) : undefined;
+        const meleeAct = monster?.actions?.find(a => /melee/i.test(a.desc)) ?? monster?.actions?.[0];
+        await resolveNpcAttack(reactorEnemy, moverPc, meleeAct, state, deps, collector, { opportunity: true });
+        return isAlive(moverPc) && !isIncapacitated(state, moverPc.id);
+    }
+
+    if (reactorPc && (moverEnemy || moverPc)) {
+        const baseAtk = getAttackDetails(reactorPc);
+        // If holding a ranged weapon, OA uses an Unarmed Strike (1 + STR) per 5e rules.
+        const strMod = getMod(reactorPc.stats, 'str');
+        const prof = getProficiencyBonus(reactorPc.level || 1);
+        const atk = baseAtk.ranged
+            ? {
+                weaponName: 'Unarmed Strike',
+                attackBonus: strMod + prof,
+                damageDice: '1',
+                damageType: 'bludgeoning',
+                ability: 'str' as const,
+                ranged: false,
+                damageBonus: 0,
+                rerollLowDamageDice: false,
+                fightingStyleNote: undefined,
+            }
+            : baseAtk;
+        const targetId = moverEnemy?.id ?? moverPc!.id;
+        const targetDisplayName = moverEnemy?.name ?? moverPc!.name;
+        const targetAC = moverEnemy ? moverEnemy.ac : getEffectiveAc(moverPc!, state);
+        const meleeStr = isMeleeStrAttack(reactorPc, atk.ability);
+        const critMin = critThreshold(reactorPc.class, reactorPc.level || 1);
+        const publishRoll = (event: CombatEvent) => {
+            if (!reactorPc.auto_combat) deps.onPlayerRollResult?.(reactorPc.id, event);
+            collector.add(event);
+        };
+
+        const modeOptions = { recklessAttacker: false, ranged: false };
+        const atkMode = consumeAttackMode(state, reactorPc.id, targetId, modeOptions, false);
+        const blessDice = getAttackSaveBonusDice(state, reactorPc.id);
+        const attackDice = `${atkMode.mode === 'normal' ? '1d20' : `2d20 (${atkMode.mode})`} ${atk.attackBonus >= 0 ? '+' : ''}${atk.attackBonus}${blessDice ? ` + ${blessDice} (Bless)` : ''}`;
+        if (!reactorPc.auto_combat) {
+            await requestPlayerRoll(deps, reactorPc, `Opportunity Attack vs ${targetDisplayName}`, attackDice, undefined,
+                `${targetDisplayName} is leaving ${reactorPc.name}'s melee reach! Roll your Opportunity Attack.`);
+        }
+        consumeAttackMode(state, reactorPc.id, targetId, modeOptions);
+        const atkRoll = rollD20(atkMode.mode);
+        removeCondition(state, reactorPc.id, 'hidden');
+        removeCondition(state, reactorPc.id, 'invisible');
+
+        const blessBonus = blessDice ? roll(blessDice).total : 0;
+        const totalAtkMod = atk.attackBonus + blessBonus;
+        const atkTotal = atkRoll.natural + totalAtkMod;
+        const isMiss = atkRoll.natural === 1;
+        const natCrit = atkRoll.natural >= critMin;
+        const hit = natCrit || (!isMiss && atkTotal >= targetAC);
+        const isCrit = natCrit || (hit && atkMode.autoCrit);
+
+        publishRoll({
+            type: 'attack', attacker: reactorPc.name, target: targetDisplayName,
+            ranged: false, opportunity: true,
+            roll: atkRoll.natural, modifier: totalAtkMod, total: atkTotal,
+            ...rolledFaces(atkRoll),
+            ac: targetAC, hit, crit: isCrit, fumble: isMiss,
+        });
+
+        const rolledLine = `${reactorPc.name} makes an Opportunity Attack against ${targetDisplayName} with ${atk.weaponName}: rolled ${atkTotal} (${formatD20(atkRoll)} +${totalAtkMod}) vs AC ${targetAC}.`;
+        if (!hit) {
+            collector.add({ type: 'miss', attacker: reactorPc.name, target: targetDisplayName });
+            collector.text(`${rolledLine} MISS.`);
+            return isCombatantStanding(moverId, characters, combat) && !isIncapacitated(state, moverId);
+        }
+
+        const abilityMod = getMod(reactorPc.stats, atk.ability);
+        const rageBonus = meleeStr && (state.raging?.includes(reactorPc.id) ?? false) ? rageDamageBonus(reactorPc.level || 1) : 0;
+        const damageModifier = abilityMod + atk.damageBonus + rageBonus;
+        if (!reactorPc.auto_combat) {
+            const damageDice = `${atk.damageDice}${isCrit ? ' (dice total doubled)' : ''} ${damageModifier >= 0 ? '+' : ''}${damageModifier}`;
+            await requestPlayerRoll(deps, reactorPc, `Opportunity Attack damage vs ${targetDisplayName}`, damageDice, undefined,
+                `${isCrit ? 'Critical hit' : 'Hit'}! ${atkTotal} vs AC ${targetAC}. Roll damage.`);
+        }
+        const dmgRoll = atk.damageDice === '1'
+            ? { total: 1, groups: [], modifier: 0, formula: '1', breakdown: '1' } as RollResult
+            : rollWeaponDamage(atk.damageDice, atk.rerollLowDamageDice);
+        const rawDamage = Math.max(1, (isCrit ? dmgRoll.total * 2 : dmgRoll.total) + damageModifier);
+
+        if (moverEnemy) {
+            const applied = applyEnemyDamage(moverEnemy, rawDamage, atk.damageType, isCrit, state, collector);
+            publishRoll({
+                type: 'damage', attacker: reactorPc.name, target: targetDisplayName,
+                amount: applied.damage, formula: atk.damageDice, hp: moverEnemy.hp, hp_max: moverEnemy.hp_max,
+                killed: moverEnemy.hp <= 0, subRolls: buildSubRolls(dmgRoll),
+            });
+            collector.text(`${rolledLine} ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${applied.damage} damage${applied.note}. ${targetDisplayName} HP: ${moverEnemy.hp}/${moverEnemy.hp_max}.${moverEnemy.hp <= 0 ? ` ${targetDisplayName} is slain!` : ''}`);
+            syncNpcFromEnemy(state, moverEnemy, collector);
+        } else if (moverPc) {
+            const mitigated = applyPcAttackMitigation(moverPc, rawDamage, atk.damageType, false, state);
+            const consequences = new CombatEventCollector();
+            const res = mitigated.damage > 0 ? damagePC(moverPc, mitigated.damage, isCrit, state, deps, consequences) : { hp: getEffectiveHp(moverPc), died: false };
+            publishRoll({
+                type: 'damage', attacker: reactorPc.name, target: targetDisplayName,
+                amount: mitigated.damage, formula: atk.damageDice, hp: res.hp, hp_max: moverPc.hp_max ?? 0, killed: res.died,
+                subRolls: buildSubRolls(dmgRoll),
+            });
+            collector.text(`${rolledLine} ${isCrit ? 'CRITICAL HIT' : 'HIT'} for ${mitigated.damage} damage. ${targetDisplayName} HP: ${res.hp}/${moverPc.hp_max ?? 0}.`);
+            collector.append(consequences);
+            if (mitigated.damage > 0 && isAlive(moverPc)) {
+                await checkConcentration(moverPc, mitigated.damage, state, deps, collector);
+            }
+        }
+        return isCombatantStanding(moverId, characters, combat) && !isIncapacitated(state, moverId);
+    }
+
+    return isCombatantStanding(moverId, characters, combat);
+}
+
+/**
+ * Walk `moverId` step-by-step along `fullPath` (or teleport directly if `opts.teleport`),
+ * triggering Opportunity Attacks before leaving any hostile creature's melee reach.
+ * Updates `combat.grid.tokens[moverId]` and `combat.movementRemaining` (when `!opts.free`).
+ */
+export async function resolveCombatMove(
+    moverId: string,
+    moverName: string,
+    moverSide: CombatantSide,
+    fullPath: GridCoord[],
+    state: GameState,
+    characters: CampaignCharacter[],
+    deps: CombatDeps,
+    collector: CombatEventCollector,
+    opts?: { teleport?: boolean; free?: boolean },
+): Promise<{ moved: boolean; stoppedByOA: boolean; finalPos: GridCoord; costFt: number; remainingFt: number }> {
+    const combat = state.combat!;
+    const grid = combat.grid!;
+    const token = grid.tokens[moverId];
+    const start = fullPath[0] ?? token ?? { x: 0, y: 0 };
+
+    if (fullPath.length <= 1 || !token) {
+        return { moved: false, stoppedByOA: false, finalPos: start, costFt: 0, remainingFt: combat.movementRemaining ?? 0 };
+    }
+
+    if (opts?.teleport) {
+        const dest = fullPath[fullPath.length - 1];
+        token.x = dest.x;
+        token.y = dest.y;
+        const remainingFt = combat.movementRemaining ?? 0;
+        collector.add({
+            type: 'move', combatantId: moverId, name: moverName,
+            path: [start, dest], costFt: 0, remainingFt, teleport: true,
+        });
+        return { moved: true, stoppedByOA: false, finalPos: dest, costFt: 0, remainingFt };
+    }
+
+    let segment: GridCoord[] = [{ ...start }];
+    let segmentCost = 0;
+    let totalCost = 0;
+    let remainingFt = combat.movementRemaining ?? token.speed;
+    let stoppedByOA = false;
+    let currentPos: GridCoord = { ...start };
+
+    const flushSegment = () => {
+        if (segment.length <= 1) return;
+        collector.add({
+            type: 'move', combatantId: moverId, name: moverName,
+            path: segment, costFt: segmentCost, remainingFt,
+        });
+        segment = [{ ...currentPos }];
+        segmentCost = 0;
+    };
+
+    for (let i = 1; i < fullPath.length; i++) {
+        const from = fullPath[i - 1];
+        const to = fullPath[i];
+        const { livingIds, sides } = buildLivingCombatantMap(combat, characters);
+        const stepCost = stepCostFt(grid, from, to, moverId, moverSide, livingIds, sides, true, false);
+        if (!Number.isFinite(stepCost) || (!opts?.free && stepCost > remainingFt)) break;
+
+        // Check Opportunity Attacks before leaving `from`.
+        const oaReactors = findOpportunityAttackersForStep(
+            grid, from, to, moverId, moverSide, characters, combat, state, livingIds, sides,
+            id => canUseReaction(state, id),
+        );
+        if (oaReactors.length > 0) {
+            // Emit movement up to the OA square first so UI plays walk -> OA -> walk!
+            flushSegment();
+            for (const reactorId of oaReactors) {
+                const stillGoing = await resolveOpportunityAttack(reactorId, moverId, state, characters, deps, collector);
+                if (!stillGoing) {
+                    stoppedByOA = true;
+                    break;
+                }
+            }
+            if (stoppedByOA) break;
+        }
+
+        // Complete step into `to`
+        token.x = to.x;
+        token.y = to.y;
+        currentPos = { ...to };
+        if (!opts?.free) {
+            remainingFt = Math.max(0, remainingFt - stepCost);
+            combat.movementRemaining = remainingFt;
+        }
+        totalCost += stepCost;
+        segmentCost += stepCost;
+        segment.push({ ...to });
+    }
+
+    flushSegment();
+
+    if (totalCost > 0) {
+        collector.text(`${moverName} moves ${totalCost} ft to ${formatCoord(currentPos)} (${remainingFt} ft movement left).`);
+    }
+    return { moved: totalCost > 0, stoppedByOA, finalPos: currentPos, costFt: totalCost, remainingFt };
+}
+
+/**
+ * Smart grid positioning for AI enemies and AI allies:
+ * pathfinds to the nearest open tile within `desiredRangeFt` that has line of sight to `targetPos`.
+ * If `allowDash` is true and the unit can't reach range in one move, Dashes to close distance.
+ */
+async function moveAiTowardTarget(
+    moverId: string,
+    moverName: string,
+    moverSide: CombatantSide,
+    targetId: string,
+    desiredRangeFt: number,
+    state: GameState,
+    characters: CampaignCharacter[],
+    deps: CombatDeps,
+    collector: CombatEventCollector,
+    allowDash = true,
+): Promise<{ inRange: boolean; dashed: boolean; alive: boolean }> {
+    const combat = state.combat!;
+    const grid = combat.grid;
+    if (!grid) return { inRange: true, dashed: false, alive: true };
+    const start = grid.tokens[moverId];
+    const targetPos = grid.tokens[targetId];
+    if (!start || !targetPos) return { inRange: true, dashed: false, alive: true };
+
+    const { livingIds, sides } = buildLivingCombatantMap(combat, characters);
+    const hasShotFrom = (pos: GridCoord) =>
+        gridDistanceFt(pos, targetPos) <= desiredRangeFt
+        && checkLineOfSightAndCover(grid, pos, targetPos, livingIds, [moverId, targetId]).los;
+
+    if (hasShotFrom(start)) {
+        return { inRange: true, dashed: false, alive: true };
+    }
+
+    const budget = combat.movementRemaining ?? getCombatantSpeed(moverId, characters, combat, state);
+    if (budget < 5) return { inRange: false, dashed: false, alive: true };
+
+    // Collect candidate squares within `desiredRangeFt` with LoS to target.
+    const radiusSq = Math.min(Math.max(1, Math.floor(desiredRangeFt / 5)), Math.max(grid.width, grid.height));
+    let bestPath: { path: GridCoord[]; costFt: number } | null = null;
+    for (let y = Math.max(0, targetPos.y - radiusSq); y <= Math.min(grid.height - 1, targetPos.y + radiusSq); y++) {
+        for (let x = Math.max(0, targetPos.x - radiusSq); x <= Math.min(grid.width - 1, targetPos.x + radiusSq); x++) {
+            const c = { x, y };
+            if (!isTileWalkable(tileAt(grid, x, y))) continue;
+            if (occupantAt(grid, c, livingIds, moverId)) continue;
+            if (!hasShotFrom(c)) continue;
+            const p = findGridPath(grid, start, c, moverId, moverSide, livingIds, sides);
+            if (p && (!bestPath || p.costFt < bestPath.costFt)) {
+                bestPath = p;
+            }
+        }
+    }
+
+    if (!bestPath) return { inRange: false, dashed: false, alive: true };
+
+    if (bestPath.costFt <= budget) {
+        const res = await resolveCombatMove(moverId, moverName, moverSide, bestPath.path, state, characters, deps, collector);
+        const alive = isCombatantStanding(moverId, characters, combat) && !isIncapacitated(state, moverId);
+        return { inRange: alive && hasShotFrom(res.finalPos), dashed: false, alive };
+    }
+
+    // Can't reach in normal movement: Dash to close distance if allowed.
+    if (allowDash) {
+        const extra = addTurnMovement(state, characters, moverId);
+        const totalBudget = budget + extra;
+        const truncated = truncatePathToBudget(grid, bestPath.path, moverId, moverSide, totalBudget, livingIds, sides);
+        collector.text(`${moverName} takes the Dash action to close the distance!`);
+        const res = await resolveCombatMove(moverId, moverName, moverSide, truncated.path, state, characters, deps, collector);
+        const alive = isCombatantStanding(moverId, characters, combat) && !isIncapacitated(state, moverId);
+        return { inRange: false, dashed: true, alive: alive && !res.stoppedByOA };
+    }
+
+    const truncated = truncatePathToBudget(grid, bestPath.path, moverId, moverSide, budget, livingIds, sides);
+    const res = await resolveCombatMove(moverId, moverName, moverSide, truncated.path, state, characters, deps, collector);
+    const alive = isCombatantStanding(moverId, characters, combat) && !isIncapacitated(state, moverId);
+    return { inRange: alive && hasShotFrom(res.finalPos), dashed: false, alive };
 }
 
 /** Run one enemy turn: start-of-turn auras/regen, condition checks, brain/Multiattack, and end-of-turn saves. */
@@ -1058,7 +1441,33 @@ async function resolveNpcTurn(
                 const found = aliveNow.find(c => c.name.toLowerCase().includes(q));
                 if (found) return found;
             }
+            // On a tactical grid, default to the nearest living PC so enemies move smartly.
+            if (combat.grid?.tokens[enemy.id]) {
+                const myPos = combat.grid.tokens[enemy.id];
+                const sorted = aliveNow.slice().sort((a, b) => {
+                    const pa = combat.grid!.tokens[a.id];
+                    const pb = combat.grid!.tokens[b.id];
+                    if (!pa || !pb) return 0;
+                    return gridDistanceFt(myPos, pa) - gridDistanceFt(myPos, pb);
+                });
+                return sorted[0];
+            }
             return pickNpcTarget(aliveNow);
+        };
+
+        const gridAttackOpts = (target: CampaignCharacter, act?: SrdMonsterAction) => {
+            if (!combat.grid) return undefined;
+            const myPos = combat.grid.tokens[enemy.id];
+            const tPos = combat.grid.tokens[target.id];
+            if (!myPos || !tPos) return undefined;
+            const { livingIds, sides } = buildLivingCombatantMap(combat, characters);
+            const los = checkLineOfSightAndCover(combat.grid, myPos, tPos, livingIds, [enemy.id, target.id]);
+            const range = getMonsterActionRange(act);
+            const dist = gridDistanceFt(myPos, tPos);
+            const rangedDis = range.isRanged && (
+                dist > range.normalFt || hasHostileWithin5Ft(combat.grid, enemy.id, 'npc', livingIds, sides, state)
+            );
+            return { cover: los.cover, coverBonus: los.coverBonus, extraDisadvantage: rangedDis };
         };
 
         const hasCustomAttack = !!enemy.npcId && !!monster?.actions?.[0]
@@ -1075,13 +1484,27 @@ async function resolveNpcTurn(
                 if (!act) continue;
                 for (let i = 0; i < (step.count ?? 1); i++) sequence.push(act);
             }
-            if (sequence.length > 1) {
-                collector.text(`${enemy.name} uses Multiattack (${sequence.map(a => a.name).join(' + ')})!`);
+            const firstTarget = pickTarget();
+            let canStrike = true;
+            if (firstTarget && combat.grid && sequence[0]) {
+                const desiredRange = getMonsterActionRange(sequence[0]).normalFt;
+                const moveRes = await moveAiTowardTarget(enemy.id, enemy.name, 'npc', firstTarget.id, desiredRange, state, characters, deps, collector, true);
+                canStrike = moveRes.alive && moveRes.inRange && !moveRes.dashed;
             }
-            for (const act of sequence) {
-                const target = pickTarget();
-                if (!target) break;
-                await resolveNpcAttack(enemy, target, act, state, deps, collector);
+            if (canStrike) {
+                if (sequence.length > 1) {
+                    collector.text(`${enemy.name} uses Multiattack (${sequence.map(a => a.name).join(' + ')})!`);
+                }
+                for (const act of sequence) {
+                    const target = pickTarget();
+                    if (!target) break;
+                    if (combat.grid) {
+                        const desiredRange = getMonsterActionRange(act).normalFt;
+                        const moveRes = await moveAiTowardTarget(enemy.id, enemy.name, 'npc', target.id, desiredRange, state, characters, deps, collector, false);
+                        if (!moveRes.alive || !moveRes.inRange) break;
+                    }
+                    await resolveNpcAttack(enemy, target, act, state, deps, collector, gridAttackOpts(target, act));
+                }
             }
         } else {
             const target = pickTarget();
@@ -1094,15 +1517,37 @@ async function resolveNpcTurn(
                     }
                     if (!chosenAction && monster?.actions?.length) chosenAction = monster.actions[0];
                 }
-                await resolveNpcAttack(enemy, target, chosenAction, state, deps, collector);
+                let canStrike = true;
+                if (combat.grid) {
+                    const desiredRange = getMonsterActionRange(chosenAction).normalFt;
+                    const moveRes = await moveAiTowardTarget(enemy.id, enemy.name, 'npc', target.id, desiredRange, state, characters, deps, collector, true);
+                    canStrike = moveRes.alive && moveRes.inRange && !moveRes.dashed;
+                }
+                if (canStrike) {
+                    await resolveNpcAttack(enemy, target, chosenAction, state, deps, collector, gridAttackOpts(target, chosenAction));
+                }
             }
         }
     } else if (decision.action === 'dodge') {
         markDodging(state, enemy.id);
         collector.text(`${enemy.name} takes the Dodge action. Attacks against ${enemy.name} have disadvantage until next turn.`);
     } else if (decision.action === 'disengage') {
+        markDisengaged(state, enemy.id);
         collector.text(`${enemy.name} disengages and retreats.`);
+        if (combat.grid) {
+            const { livingIds, sides, names } = buildLivingCombatantMap(combat, characters);
+            const budget = combat.movementRemaining ?? getCombatantSpeed(enemy.id, characters, combat, state);
+            const intent = resolveMoveIntent(combat.grid, enemy.id, 'npc', 'away', budget, livingIds, sides, names);
+            if (intent.goal && combat.grid.tokens[enemy.id]) {
+                const path = findGridPath(combat.grid, combat.grid.tokens[enemy.id], intent.goal, enemy.id, 'npc', livingIds, sides);
+                if (path && path.path.length > 1) {
+                    const truncated = truncatePathToBudget(combat.grid, path.path, enemy.id, 'npc', budget, livingIds, sides);
+                    await resolveCombatMove(enemy.id, enemy.name, 'npc', truncated.path, state, characters, deps, collector);
+                }
+            }
+        }
     } else if (decision.action === 'dash') {
+        addTurnMovement(state, characters, enemy.id);
         collector.text(`${enemy.name} dashes.`);
     } else if (decision.action === 'skip') {
         collector.text(`${enemy.name} does nothing.`);
@@ -1189,6 +1634,16 @@ async function resolveAllyTurn(
 
     // Attack (default / fallback, with Extra Attack support)
     let target = pickAllyTarget(livingEnemies);
+    if (combat.grid?.tokens[char.id]) {
+        const myPos = combat.grid.tokens[char.id];
+        const sorted = livingEnemies.slice().sort((a, b) => {
+            const pa = combat.grid!.tokens[a.id];
+            const pb = combat.grid!.tokens[b.id];
+            if (!pa || !pb) return 0;
+            return gridDistanceFt(myPos, pa) - gridDistanceFt(myPos, pb);
+        });
+        if (sorted[0]) target = sorted[0];
+    }
     if (decision?.target && !fellThroughFromCast) {
         const q = decision.target.toLowerCase();
         const found = livingEnemies.find(e => e.name.toLowerCase().includes(q));
@@ -1202,6 +1657,17 @@ async function resolveAllyTurn(
         : `I'll take a swing at ${target.name}!`;
     emitSpeech(attackSpeech ?? fallbackSpeech(defaultAttackLine), !fellThroughFromCast ? decision?.tone : undefined);
 
+    // Move into weapon range on a tactical grid before attacking.
+    if (combat.grid) {
+        const wRange = getCharacterWeaponRange(char);
+        const desiredRange = wRange.isRanged ? wRange.normalFt : wRange.reachFt;
+        const moveRes = await moveAiTowardTarget(char.id, char.name, 'ally', target.id, desiredRange, state, characters, deps, collector, true);
+        if (!moveRes.alive || !moveRes.inRange || moveRes.dashed) {
+            await resolveEndOfTurnConditions(char.id, char.name, char, undefined, state, deps, collector);
+            return;
+        }
+    }
+
     const numAttacks = extraAttacksCount(char.class, char.level || 1);
     const meleeStr = isMeleeStrAttack(char, atk.ability);
     const critMin = critThreshold(char.class, char.level || 1);
@@ -1211,8 +1677,28 @@ async function resolveAllyTurn(
             const nextLiving = combat.enemies.filter(e => e.hp > 0);
             if (nextLiving.length === 0) break;
             target = pickAllyTarget(nextLiving);
+            if (combat.grid) {
+                const wRange = getCharacterWeaponRange(char);
+                const moveRes = await moveAiTowardTarget(char.id, char.name, 'ally', target.id, wRange.isRanged ? wRange.normalFt : wRange.reachFt, state, characters, deps, collector, false);
+                if (!moveRes.alive || !moveRes.inRange) break;
+            }
         }
-        const atkMode = consumeAttackMode(state, char.id, target.id, { recklessAttacker: meleeStr, ranged: atk.ranged });
+        let coverBonus = 0;
+        let cover: CoverLevel = 'none';
+        let rangedDis = false;
+        if (combat.grid && combat.grid.tokens[char.id] && combat.grid.tokens[target.id]) {
+            const { livingIds, sides } = buildLivingCombatantMap(combat, characters);
+            const los = checkLineOfSightAndCover(combat.grid, combat.grid.tokens[char.id], combat.grid.tokens[target.id], livingIds, [char.id, target.id]);
+            cover = los.cover;
+            coverBonus = los.coverBonus;
+            if (atk.ranged) {
+                const wRange = getCharacterWeaponRange(char);
+                const dist = gridDistanceFt(combat.grid.tokens[char.id], combat.grid.tokens[target.id]);
+                rangedDis = dist > wRange.normalFt || hasHostileWithin5Ft(combat.grid, char.id, 'ally', livingIds, sides, state);
+            }
+        }
+        const effectiveAc = target.ac + coverBonus;
+        const atkMode = consumeAttackMode(state, char.id, target.id, { recklessAttacker: meleeStr, ranged: atk.ranged, extraDisadvantage: rangedDis });
         const atkRoll = rollD20(atkMode.mode);
         removeCondition(state, char.id, 'hidden');
         removeCondition(state, char.id, 'invisible');
@@ -1223,15 +1709,16 @@ async function resolveAllyTurn(
         const atkTotal = atkRoll.natural + totalMod;
         const isMiss = atkRoll.natural === 1;
         const natCrit = atkRoll.natural >= critMin;
-        const hit = natCrit || (!isMiss && atkTotal >= target.ac);
+        const hit = natCrit || (!isMiss && atkTotal >= effectiveAc);
         const isCrit = natCrit || (hit && atkMode.autoCrit);
 
         collector.add({
             type: 'attack', attacker: char.name, target: target.name,
             ranged: atk.ranged,
+            ...(cover !== 'none' ? { cover } : {}),
             roll: atkRoll.natural, modifier: totalMod, total: atkTotal,
             ...rolledFaces(atkRoll),
-            ac: target.ac, hit, fumble: isMiss, crit: isCrit,
+            ac: effectiveAc, hit, fumble: isMiss, crit: isCrit,
         });
 
         if (!hit) {
@@ -1389,7 +1876,7 @@ async function runNpcTurns(state: GameState, characters: CampaignCharacter[], de
         const current = combat.initiative[combat.currentTurn];
         if (!current) break;
         // Start of this combatant's turn: previous-round Dodge/Reaction/Shield expire.
-        clearTurnFlags(state, current.id);
+        clearTurnFlags(state, current.id, characters);
 
         // Dying/dead/incapacitated PCs are auto-resolved, not prompted. Only stop for an ACTIVE PC whose player is here.
         if (current.type === 'pc') {
@@ -1496,14 +1983,19 @@ async function rollInitiative(characters: CampaignCharacter[], enemies: Enemy[],
 
 /**
  * Begin combat against the given enemies: roll initiative, emit the opening
- * events, and run automatic turns up to the first PC who can act. Mutates `state`.
+ * events, initialize any 2D tactical grid for the current location, and run
+ * automatic turns up to the first PC who can act. Mutates `state`.
  */
 export async function beginCombat(
     state: GameState, characters: CampaignCharacter[], enemies: Enemy[],
     deps: CombatDeps, collector: CombatEventCollector,
+    opener?: { attackerId: string; targetId: string; melee: boolean },
 ): Promise<void> {
     const combatEnemies = enemies.map(e => ({ ...e }));
     initPartyHp(characters, deps);
+
+    const gridTemplate = currentLocationGridTemplate(state);
+    const grid = gridTemplate ? initBattleGrid(gridTemplate, characters, combatEnemies, state, opener) : undefined;
 
     const partyStatus: CombatEvent = {
         type: 'party_status',
@@ -1513,11 +2005,44 @@ export async function beginCombat(
         type: 'enemy_status',
         enemies: combatEnemies.map(e => ({ name: e.name, hp: e.hp, hp_max: e.hp_max, ac: e.ac })),
     };
-    const { order, entries } = await rollInitiative(characters, combatEnemies, deps, [{ type: 'combat_start', round: 1 }, partyStatus, enemyStatus]);
-    state.combat = { active: true, round: 1, initiative: order, currentTurn: 0, enemies: combatEnemies, log: [] };
+    const gridTokens: GridInitToken[] = grid
+        ? [
+            ...characters.filter(c => grid.tokens[c.id]).map(c => ({
+                id: c.id, name: c.name, side: c.auto_combat ? 'ally' as const : 'pc' as const,
+                x: grid.tokens[c.id].x, y: grid.tokens[c.id].y, speed: grid.tokens[c.id].speed,
+            })),
+            ...combatEnemies.filter(e => grid.tokens[e.id]).map(e => ({
+                id: e.id, name: e.name, side: 'npc' as const,
+                x: grid.tokens[e.id].x, y: grid.tokens[e.id].y, speed: grid.tokens[e.id].speed,
+            })),
+        ]
+        : [];
+    const gridInitEvent: CombatEvent | undefined = grid
+        ? {
+            type: 'grid_init',
+            width: grid.width,
+            height: grid.height,
+            rows: [...grid.rows],
+            theme: grid.theme,
+            ...(grid.background ? { background: grid.background } : {}),
+            landmarks: grid.landmarks.map(l => ({ ...l })),
+            tokens: gridTokens,
+        }
+        : undefined;
+
+    const openingEvents: CombatEvent[] = [{ type: 'combat_start', round: 1 }];
+    if (gridInitEvent) openingEvents.push(gridInitEvent);
+    openingEvents.push(partyStatus, enemyStatus);
+
+    const { order, entries } = await rollInitiative(characters, combatEnemies, deps, openingEvents);
+    state.combat = {
+        active: true, round: 1, initiative: order, currentTurn: 0, enemies: combatEnemies, log: [],
+        ...(grid ? { grid } : {}),
+    };
 
     collector.add({ type: 'combat_start', round: 1 });
     collector.text('COMBAT BEGINS! Round 1.');
+    if (gridInitEvent) collector.add(gridInitEvent);
     collector.add({ type: 'initiative', entries });
     collector.add(partyStatus);
     collector.add(enemyStatus);
@@ -1535,21 +2060,23 @@ export async function beginCombat(
 export async function autoStartCombat(
     state: GameState, characters: CampaignCharacter[], campaignId: string,
     deps: CombatDeps, collector: CombatEventCollector,
+    opener?: { attackerId: string; targetId: string; melee: boolean },
 ): Promise<void> {
-    await beginCombat(state, characters, state.enemies, deps, collector);
+    await beginCombat(state, characters, state.enemies, deps, collector, opener);
     deps.db.saveGameState(campaignId, state);
 }
 
 /**
  * Shared turn advancement for any player action that consumes a combat turn
- * (unit_action, use_consumable, stabilize, Action-cost class features).
- * If the actor has Action Surge queued, consumes it and keeps their turn
- * (returning `'surged'` so the caller leaves the message's action unlocked).
+ * (unit_action, use_consumable, stabilize, Action-cost class features, end_turn).
+ * If the actor has Action Surge queued (and `forceEnd` is not set), consumes it
+ * and keeps their turn (returning `'surged'`).
  * Otherwise runs end-of-turn saves/expirations, advances initiative, checks
  * for combat end, runs NPC turns up to the next PC, and prompts them.
  */
 export async function advancePlayerTurn(
     state: GameState, characters: CampaignCharacter[], deps: CombatDeps, collector: CombatEventCollector,
+    opts?: { forceEnd?: boolean },
 ): Promise<'advanced' | 'surged'> {
     const combat = state.combat;
     if (!combat?.active) return 'advanced';
@@ -1560,8 +2087,9 @@ export async function advancePlayerTurn(
     }
 
     const current = combat.initiative[combat.currentTurn];
-    if (current && combat.actionSurged?.includes(current.id)) {
+    if (!opts?.forceEnd && current && combat.actionSurged?.includes(current.id)) {
         combat.actionSurged = combat.actionSurged.filter(id => id !== current.id);
+        combat.actionUsed = false;
         collector.add({ type: 'turn_prompt', name: current.name, characterType: current.type });
         collector.text(`Action Surge: ${current.name} gets another Action this turn!`);
         return 'surged';
@@ -1587,6 +2115,62 @@ export async function advancePlayerTurn(
         collector.text(`${next.name}'s turn. What do you do?`);
     }
     return 'advanced';
+}
+
+/**
+ * Turn-completion gate used by player actions & movement in combat.
+ * - Without a tactical grid: main actions advance immediately (legacy theater-of-the-mind).
+ * - With a tactical grid: a player's turn stays open while they still have EITHER their
+ *   Action OR ≥5 ft of movement remaining; once both are expended, the turn advances automatically!
+ */
+export async function maybeFinishGridTurn(
+    state: GameState,
+    characters: CampaignCharacter[],
+    deps: CombatDeps,
+    collector: CombatEventCollector,
+    opts: { spentAction?: boolean } = {},
+): Promise<'advanced' | 'surged' | 'open'> {
+    const combat = state.combat;
+    if (!combat?.active) return 'advanced';
+
+    if (checkCombatEnd(combat, characters, deps, collector)) {
+        finishCombat(state, characters);
+        return 'advanced';
+    }
+
+    // Non-grid combat preserves existing single-action-ends-turn pacing.
+    if (!combat.grid) {
+        return opts.spentAction ? advancePlayerTurn(state, characters, deps, collector) : 'open';
+    }
+
+    const current = combat.initiative[combat.currentTurn];
+    if (opts.spentAction) {
+        if (current && combat.actionSurged?.includes(current.id)) {
+            combat.actionSurged = combat.actionSurged.filter(id => id !== current.id);
+            combat.actionUsed = false;
+            collector.add({ type: 'turn_prompt', name: current.name, characterType: current.type });
+            collector.text(`Action Surge: ${current.name} gets another Action this turn!`);
+            return 'surged';
+        }
+        combat.actionUsed = true;
+    }
+
+    const moveLeft = combat.movementRemaining ?? 0;
+    const actionDone = !!combat.actionUsed;
+    if (actionDone && moveLeft < 5) {
+        return advancePlayerTurn(state, characters, deps, collector, { forceEnd: true });
+    }
+
+    if (current) {
+        if (actionDone && moveLeft >= 5) {
+            collector.text(`${current.name} used their Action and still has ${moveLeft} ft of movement left this turn (move with combat_move, or call end_turn if staying put).`);
+        } else if (!actionDone && moveLeft >= 5) {
+            collector.text(`${current.name} still has their Action and ${moveLeft} ft of movement left this turn.`);
+        } else {
+            collector.text(`${current.name} has 0 ft movement left, but still has their Action this turn.`);
+        }
+    }
+    return 'open';
 }
 
 /**
@@ -1648,6 +2232,15 @@ export function joinActiveCombat(state: GameState, enemy: Enemy, collector: Comb
     if (insertAt === -1) insertAt = combat.initiative.length;
     combat.initiative.splice(insertAt, 0, entry);
     if (insertAt <= combat.currentTurn) combat.currentTurn++;
+
+    if (combat.grid) {
+        const livingIds = new Set<string>(Object.keys(combat.grid.tokens));
+        const pos = placeJoinedEnemyOnGrid(combat.grid, currentLocationGridTemplate(state), added, livingIds, state);
+        collector.add({
+            type: 'move', combatantId: added.id, name: added.name,
+            path: [pos], costFt: 0, remainingFt: combat.grid.tokens[added.id]?.speed ?? 30, teleport: true,
+        });
+    }
 
     collector.add({
         type: 'enemy_status',
@@ -1728,6 +2321,60 @@ export async function resolveAttack(
     }
 
     const atk = getAttackDetails(attacker);
+    const wRange = getCharacterWeaponRange(attacker);
+    const grid = state.combat?.active ? state.combat.grid : undefined;
+
+    // Validate grid range & line of sight before rolling anything.
+    const validateGridAttack = (tId: string, tName: string): { ok: true; ranged: boolean; cover: CoverLevel; coverBonus: number; extraDisadvantage: boolean } | { ok: false; message: string } => {
+        if (!grid) return { ok: true, ranged: atk.ranged, cover: 'none', coverBonus: 0, extraDisadvantage: false };
+        const aPos = grid.tokens[attacker.id];
+        const tPos = grid.tokens[tId];
+        if (!aPos || !tPos) return { ok: true, ranged: atk.ranged, cover: 'none', coverBonus: 0, extraDisadvantage: false };
+        const { livingIds, sides } = buildLivingCombatantMap(state.combat!, characters);
+        const distFt = gridDistanceFt(aPos, tPos);
+        const los = checkLineOfSightAndCover(grid, aPos, tPos, livingIds, [attacker.id, tId]);
+        if (!los.los) {
+            return { ok: false, message: `${attacker.name} has no line of sight to ${tName} (blocked by ${los.blocker}). Move into sight with combat_move first. Nothing happened; ${attacker.name} can still act.` };
+        }
+        const aSide: CombatantSide = attacker.auto_combat ? 'ally' : 'pc';
+        const hostileAdjacent = hasHostileWithin5Ft(grid, attacker.id, aSide, livingIds, sides, state);
+        if (wRange.isRanged) {
+            if (distFt > wRange.longFt) {
+                return { ok: false, message: `${tName} is ${distFt} ft away (${atk.weaponName} max range: ${wRange.longFt} ft). Move closer with combat_move first. Nothing happened; ${attacker.name} can still act.` };
+            }
+            return {
+                ok: true,
+                ranged: true,
+                cover: los.cover,
+                coverBonus: los.coverBonus,
+                extraDisadvantage: distFt > wRange.normalFt || hostileAdjacent,
+            };
+        }
+        if (distFt <= wRange.reachFt) {
+            return { ok: true, ranged: false, cover: los.cover, coverBonus: los.coverBonus, extraDisadvantage: false };
+        }
+        if (wRange.thrownNormalFt && wRange.thrownLongFt && distFt <= wRange.thrownLongFt) {
+            return {
+                ok: true,
+                ranged: true,
+                cover: los.cover,
+                coverBonus: los.coverBonus,
+                extraDisadvantage: distFt > wRange.thrownNormalFt || hostileAdjacent,
+            };
+        }
+        const moveLeft = state.combat?.movementRemaining ?? 0;
+        const moveHint = moveLeft >= 5 ? ` Move closer with combat_move (${moveLeft} ft movement left) or use a ranged weapon/spell.` : ' Out of movement this turn — try a ranged weapon/spell or call end_turn.';
+        return { ok: false, message: `${tName} is ${distFt} ft away (${atk.weaponName} reach: ${wRange.reachFt} ft).${moveHint} Nothing happened; ${attacker.name} can still act.` };
+    };
+
+    const initialTargetId = targetEnemy?.id ?? targetChar?.id ?? '';
+    const initialTargetName = targetEnemy?.name ?? targetChar?.name ?? targetName;
+    const initialCheck = validateGridAttack(initialTargetId, initialTargetName);
+    if (!initialCheck.ok) {
+        collector.text(initialCheck.message);
+        return false;
+    }
+
     const numAttacks = extraAttacksCount(attacker.class, attacker.level || 1);
     const meleeStr = isMeleeStrAttack(attacker, atk.ability);
     const critMin = critThreshold(attacker.class, attacker.level || 1);
@@ -1737,10 +2384,10 @@ export async function resolveAttack(
     };
 
     for (let swing = 0; swing < numAttacks; swing++) {
-        // On Extra Attack follow-up swings, if the enemy fell, cleave to the next living enemy if any.
+        // On Extra Attack follow-up swings, if the enemy fell, cleave to the next living enemy in range if any.
         if (swing > 0) {
             if (targetEnemy && targetEnemy.hp <= 0) {
-                const remaining = enemiesStanding(state);
+                const remaining = enemiesStanding(state).filter(e => validateGridAttack(e.id, e.name).ok);
                 if (remaining.length === 0) break;
                 targetEnemy = remaining[0];
             } else if (targetChar && !isAlive(targetChar)) {
@@ -1749,11 +2396,14 @@ export async function resolveAttack(
         }
 
         const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
-        const targetAC = targetEnemy ? targetEnemy.ac : getEffectiveAc(targetChar!, state);
         const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName;
+        const check = swing === 0 ? initialCheck : validateGridAttack(targetId, targetDisplayName);
+        if (!check.ok) break;
+        const baseTargetAC = targetEnemy ? targetEnemy.ac : getEffectiveAc(targetChar!, state);
+        const targetAC = baseTargetAC + check.coverBonus;
         const attackerUnseen = hasCondition(state, attacker.id, 'hidden') || hasCondition(state, attacker.id, 'invisible');
 
-        const modeOptions = { recklessAttacker: meleeStr, ranged: atk.ranged };
+        const modeOptions = { recklessAttacker: meleeStr && !check.ranged, ranged: check.ranged, extraDisadvantage: check.extraDisadvantage };
         const atkMode = consumeAttackMode(state, attacker.id, targetId, modeOptions, false);
         const blessDice = getAttackSaveBonusDice(state, attacker.id);
         const swingTag = numAttacks > 1 ? ` [Attack ${swing + 1}/${numAttacks}]` : '';
@@ -1774,14 +2424,16 @@ export async function resolveAttack(
 
         publishRoll({
             type: 'attack', attacker: attacker.name, target: targetDisplayName,
-            ranged: atk.ranged,
+            ranged: check.ranged,
+            ...(check.cover !== 'none' ? { cover: check.cover } : {}),
             roll: atkRoll.natural, modifier: totalAtkMod, total: atkTotal,
             ...rolledFaces(atkRoll),
             ac: targetAC, hit, crit: isCrit, fumble: isMiss,
         });
 
         const blessNote = blessBonus > 0 ? ` (+${blessBonus} Bless)` : '';
-        const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}${swingTag}: rolled ${atkTotal} (${formatD20(atkRoll)} +${totalAtkMod}${blessNote}) vs AC ${targetAC}.`;
+        const coverNote = check.coverBonus > 0 ? ` (+${check.coverBonus} half cover)` : '';
+        const rolledLine = `${attacker.name} attacks ${targetDisplayName} with ${atk.weaponName}${swingTag}: rolled ${atkTotal} (${formatD20(atkRoll)} +${totalAtkMod}${blessNote}) vs AC ${targetAC}${coverNote}.`;
         if (!hit) {
             collector.add({ type: 'miss', attacker: attacker.name, target: targetDisplayName });
             collector.text(`${rolledLine} MISS.`);
@@ -1899,6 +2551,105 @@ export async function resolveCast(
     const isSleep = spell.damage?.damage_type === 'hp_pool';
     const isSpiritGuardians = spell.index === 'spirit-guardians';
     const isSaveOnly = !spell.damage && !spell.healing && !!spell.dc && spell.index !== 'sanctuary';
+    const grid = state.combat?.active ? state.combat.grid : undefined;
+    const isGridAoe = !!grid && !!spell.area_of_effect && !isSpiritGuardians;
+
+    // For AoE spells on a tactical grid, compute the affected template & creatures inside it.
+    let gridAoePlan: {
+        shape: ReturnType<typeof normalizeAoeShape>;
+        sizeFt: number;
+        origin: GridCoord;
+        targetPoint: GridCoord;
+        tiles: GridCoord[];
+        enemiesInAoe: Enemy[];
+        pcsInAoe: CampaignCharacter[];
+    } | null = null;
+
+    if (isGridAoe && grid) {
+        const casterPos = grid.tokens[caster.id];
+        const spellRangeFt = parseSpellRangeFt(spell.range);
+        const isSelfOrigin = spellRangeFt === 0;
+        const shape = normalizeAoeShape(spell.area_of_effect!.type);
+        const sizeFt = spell.area_of_effect!.size;
+
+        if (casterPos) {
+            let aimPoint: GridCoord | null = null;
+            if (targetName?.trim()) {
+                const raw = targetName.trim();
+                const coordMatch = raw.match(/\b([A-Za-z]\d{1,2})\b/);
+                if (coordMatch) {
+                    const parsed = parseCoord(coordMatch[1]);
+                    if (parsed && inBounds(grid, parsed)) aimPoint = parsed;
+                }
+                if (!aimPoint) {
+                    const eMatch = findEnemyTarget(state, raw);
+                    if (eMatch && grid.tokens[eMatch.id]) aimPoint = { ...grid.tokens[eMatch.id] };
+                }
+                if (!aimPoint) {
+                    const cMatch = findCharacter(characters, raw);
+                    if (cMatch && grid.tokens[cMatch.id]) aimPoint = { ...grid.tokens[cMatch.id] };
+                }
+                if (!aimPoint) {
+                    const lm = grid.landmarks.find(l => raw.toLowerCase().includes(l.name.toLowerCase()) || raw.toLowerCase().includes(l.id.replace(/_/g, ' ')));
+                    if (lm) aimPoint = { x: lm.x + Math.floor((lm.w ?? 1) / 2), y: lm.y + Math.floor((lm.h ?? 1) / 2) };
+                }
+                if (!aimPoint) {
+                    const lower = raw.toLowerCase();
+                    let dx = 0; let dy = 0;
+                    if (lower.includes('north')) dy -= 1;
+                    if (lower.includes('south')) dy += 1;
+                    if (lower.includes('east')) dx += 1;
+                    if (lower.includes('west')) dx -= 1;
+                    if (dx !== 0 || dy !== 0) {
+                        aimPoint = {
+                            x: Math.max(0, Math.min(grid.width - 1, casterPos.x + dx * 2)),
+                            y: Math.max(0, Math.min(grid.height - 1, casterPos.y + dy * 2)),
+                        };
+                    }
+                }
+            }
+            if (!aimPoint) {
+                const nearestEnemy = enemiesStanding(state)
+                    .filter(e => grid.tokens[e.id])
+                    .sort((a, b) => gridDistanceFt(casterPos, grid.tokens[a.id]) - gridDistanceFt(casterPos, grid.tokens[b.id]))[0];
+                if (nearestEnemy) {
+                    aimPoint = { ...grid.tokens[nearestEnemy.id] };
+                } else {
+                    collector.text(`${caster.name} can't cast ${spell.name}: no enemies or aim point on the battlefield. Nothing happened; ${caster.name} can still act.`);
+                    return false;
+                }
+            }
+
+            if (!isSelfOrigin) {
+                const distFt = gridDistanceFt(casterPos, aimPoint);
+                if (distFt > spellRangeFt) {
+                    collector.text(`${formatCoord(aimPoint)} is ${distFt} ft away (${spell.name} range: ${spellRangeFt} ft). Move closer with combat_move or choose a closer point. Nothing happened; ${caster.name} can still act.`);
+                    return false;
+                }
+                const { livingIds } = buildLivingCombatantMap(state.combat!, characters);
+                const los = checkLineOfSightAndCover(grid, casterPos, aimPoint, livingIds, [caster.id]);
+                if (!los.los) {
+                    collector.text(`${caster.name} has no line of sight to ${formatCoord(aimPoint)} (blocked by ${los.blocker}). Nothing happened; ${caster.name} can still act.`);
+                    return false;
+                }
+            }
+
+            const { origin, tiles } = computeAoeTiles(grid, shape, sizeFt, casterPos, aimPoint, isSelfOrigin);
+            const tileKeys = new Set(tiles.map(t => `${t.x},${t.y}`));
+            const enemiesInAoe = enemiesStanding(state).filter(e => {
+                const p = grid.tokens[e.id];
+                return p && tileKeys.has(`${p.x},${p.y}`);
+            });
+            const pcsInAoe = characters.filter(c => {
+                if (!isAlive(c)) return false;
+                if (isSelfOrigin && c.id === caster.id) return false;
+                const p = grid.tokens[c.id];
+                return p && tileKeys.has(`${p.x},${p.y}`);
+            });
+
+            gridAoePlan = { shape, sizeFt, origin, targetPoint: aimPoint, tiles, enemiesInAoe, pcsInAoe };
+        }
+    }
 
     if (spell.healing) {
         if (spell.healing.max_targets && spell.healing.max_targets > 1 && !targetName) {
@@ -1945,6 +2696,8 @@ export async function resolveCast(
         }
     } else if (isSpiritGuardians) {
         // Self-aura: valid with or without enemies standing right now.
+    } else if (isGridAoe) {
+        // Validated above via gridAoePlan.
     } else if (isSleep) {
         if (enemiesStanding(state).length === 0) {
             collector.text(`${caster.name} can't cast ${spell.name}: no enemies are standing here. Nothing happened; ${caster.name} can still act.`);
@@ -1991,6 +2744,30 @@ export async function resolveCast(
             if (m && m.type.toLowerCase() === 'undead') {
                 collector.text(`${targetEnemy.name} is undead — Command has no effect on undead. Nothing happened; ${caster.name} can still act.`);
                 return false;
+            }
+        }
+    }
+
+    // Single-target grid range & line-of-sight check before spending any slot.
+    if (grid && !isGridAoe && !isSpiritGuardians) {
+        const singleTargetId = healTarget?.id ?? targetEnemy?.id ?? targetChar?.id;
+        const singleTargetName = healTarget?.name ?? targetEnemy?.name ?? targetChar?.name;
+        const spellRangeFt = parseSpellRangeFt(spell.range);
+        if (singleTargetId && singleTargetId !== caster.id && spellRangeFt > 0) {
+            const cPos = grid.tokens[caster.id];
+            const tPos = grid.tokens[singleTargetId];
+            if (cPos && tPos) {
+                const distFt = gridDistanceFt(cPos, tPos);
+                if (distFt > spellRangeFt) {
+                    collector.text(`${singleTargetName} is ${distFt} ft away (${spell.name} range: ${spellRangeFt} ft). Move closer with combat_move first. Nothing happened; ${caster.name} can still act.`);
+                    return false;
+                }
+                const { livingIds } = buildLivingCombatantMap(state.combat!, characters);
+                const los = checkLineOfSightAndCover(grid, cPos, tPos, livingIds, [caster.id, singleTargetId]);
+                if (!los.los) {
+                    collector.text(`${caster.name} has no line of sight to ${singleTargetName} (blocked by ${los.blocker}). Nothing happened; ${caster.name} can still act.`);
+                    return false;
+                }
             }
         }
     }
@@ -2202,11 +2979,19 @@ export async function resolveCast(
 
     // ── Sleep (hp_pool ascending-HP targeting) ──
     if (isSleep && spell.damage) {
+        if (gridAoePlan) {
+            collector.add({
+                type: 'aoe', caster: caster.name, spell: spell.name,
+                shape: gridAoePlan.shape, sizeFt: gridAoePlan.sizeFt,
+                origin: gridAoePlan.origin, targetPoint: gridAoePlan.targetPoint, tiles: gridAoePlan.tiles,
+            });
+        }
         const upcastSteps = Math.max(0, spentLevel - spell.level);
         const poolDice = scaleDiceFormula(spell.damage.damage_dice, spell.damage.upcast_dice, upcastSteps);
         const poolRoll = roll(poolDice);
         let remaining = poolRoll.total;
-        const candidates = enemiesStanding(state)
+        const poolEnemies = gridAoePlan ? gridAoePlan.enemiesInAoe : enemiesStanding(state);
+        const candidates = poolEnemies
             .filter(e => {
                 const m = e.srd_index ? getMonster(e.srd_index) : undefined;
                 if (m?.type.toLowerCase() === 'undead') return false;
@@ -2226,13 +3011,20 @@ export async function resolveCast(
         if (putToSleep.length > 0) {
             collector.text(`${caster.name} casts Sleep (${poolDice} = ${poolRoll.total} HP pool)! Falls unconscious: ${putToSleep.join(', ')}. (Damage wakes a sleeper.)`);
         } else {
-            collector.text(`${caster.name} casts Sleep (${poolDice} = ${poolRoll.total} HP pool), but no standing enemy has low enough HP to fall asleep.`);
+            collector.text(`${caster.name} casts Sleep (${poolDice} = ${poolRoll.total} HP pool), but no standing enemy in the area has low enough HP to fall asleep.`);
         }
         return true;
     }
 
     // ── Save-only spells (Hold Person, Command, Web, Bestow Curse) ──
     if (isSaveOnly && spell.dc) {
+        if (gridAoePlan) {
+            collector.add({
+                type: 'aoe', caster: caster.name, spell: spell.name,
+                shape: gridAoePlan.shape, sizeFt: gridAoePlan.sizeFt,
+                origin: gridAoePlan.origin, targetPoint: gridAoePlan.targetPoint, tiles: gridAoePlan.tiles,
+            });
+        }
         const saveAbility = spell.dc.type.toLowerCase() as Ability;
         if (spell.concentration) {
             startConcentration(state, caster.id, {
@@ -2241,7 +3033,9 @@ export async function resolveCast(
         }
 
         const targetsToSave: Enemy[] = [];
-        if (targetEnemy) {
+        if (gridAoePlan) {
+            targetsToSave.push(...gridAoePlan.enemiesInAoe);
+        } else if (targetEnemy) {
             targetsToSave.push(targetEnemy);
             // Upcast extra targets for Hold Person / Command
             const extraTargets = Math.max(0, spentLevel - spell.level);
@@ -2513,7 +3307,16 @@ export async function resolveCast(
             const freedGrapple = removeCondition(state, caster.id, 'grappled');
             const freedRestrain = removeCondition(state, caster.id, 'restrained');
             const freedNote = freedGrapple || freedRestrain ? ' Escapes grapple/restraint!' : '';
-            collector.text(`${caster.name} casts Misty Step as a bonus action, teleporting up to 30 feet in a swirl of silvery mist.${freedNote}`);
+            let teleNote = 'teleporting up to 30 feet in a swirl of silvery mist.';
+            if (grid && targetName?.trim() && grid.tokens[caster.id]) {
+                const { livingIds, sides, names } = buildLivingCombatantMap(state.combat!, characters);
+                const intent = resolveMoveIntent(grid, caster.id, caster.auto_combat ? 'ally' : 'pc', targetName, 30, livingIds, sides, names);
+                if (intent.goal && gridDistanceFt(grid.tokens[caster.id], intent.goal) <= 30 && !coordEq(grid.tokens[caster.id], intent.goal)) {
+                    await resolveCombatMove(caster.id, caster.name, caster.auto_combat ? 'ally' : 'pc', [grid.tokens[caster.id], intent.goal], state, characters, deps, collector, { teleport: true, free: true });
+                    teleNote = `teleporting to ${formatCoord(intent.goal)} in a swirl of silvery mist (no opportunity attacks).`;
+                }
+            }
+            collector.text(`${caster.name} casts Misty Step as a bonus action, ${teleNote}${freedNote}`);
             return true;
         }
 
@@ -2655,11 +3458,24 @@ export async function resolveCast(
                 if (remaining.length === 0) break;
                 targetEnemy = remaining[0];
             }
-            const targetAC = targetEnemy ? targetEnemy.ac : getEffectiveAc(targetChar!, state);
+            const baseTargetAC = targetEnemy ? targetEnemy.ac : getEffectiveAc(targetChar!, state);
             const targetDisplayName = targetEnemy?.name || targetChar?.name || targetName || 'the target';
             const targetId = targetEnemy?.id ?? targetChar?.id ?? '';
+            let coverBonus = 0;
+            let cover: CoverLevel = 'none';
+            let rangedDis = false;
+            if (grid && grid.tokens[caster.id] && grid.tokens[targetId]) {
+                const { livingIds, sides } = buildLivingCombatantMap(state.combat!, characters);
+                const los = checkLineOfSightAndCover(grid, grid.tokens[caster.id], grid.tokens[targetId], livingIds, [caster.id, targetId]);
+                cover = los.cover;
+                coverBonus = los.coverBonus;
+                if (isRangedSpell) {
+                    rangedDis = hasHostileWithin5Ft(grid, caster.id, caster.auto_combat ? 'ally' : 'pc', livingIds, sides, state);
+                }
+            }
+            const targetAC = baseTargetAC + coverBonus;
 
-            const atkMode = consumeAttackMode(state, caster.id, targetId, { ranged: isRangedSpell });
+            const atkMode = consumeAttackMode(state, caster.id, targetId, { ranged: isRangedSpell, extraDisadvantage: rangedDis });
             const atkRoll = rollD20(atkMode.mode);
             const blessDice = getAttackSaveBonusDice(state, caster.id);
             const blessBonus = blessDice ? roll(blessDice).total : 0;
@@ -2672,6 +3488,7 @@ export async function resolveCast(
             collector.add({
                 type: 'attack', attacker: caster.name, target: targetDisplayName,
                 ranged: isRangedSpell,
+                ...(cover !== 'none' ? { cover } : {}),
                 roll: atkRoll.natural, modifier: totalMod, total: atkTotal,
                 ...rolledFaces(atkRoll),
                 ac: targetAC, hit, crit: isCrit, fumble: isMiss, spell: spell.name,
@@ -2729,17 +3546,37 @@ export async function resolveCast(
 
     // ── Saving throw (Burning Hands, Sacred Flame, Thunderwave, Fireball, Lightning Bolt) ──
     if (spell.dc) {
+        if (gridAoePlan) {
+            collector.add({
+                type: 'aoe', caster: caster.name, spell: spell.name,
+                shape: gridAoePlan.shape, sizeFt: gridAoePlan.sizeFt,
+                origin: gridAoePlan.origin, targetPoint: gridAoePlan.targetPoint, tiles: gridAoePlan.tiles,
+            });
+        }
         const saveAbility = spell.dc.type.toLowerCase() as Ability;
         const halfOnSave = (spell.dc.on_success || '').toLowerCase().includes('half');
+        const ignoresCover = spell.index === 'sacred-flame';
         const dmgRoll = roll(scaledDamageDice);
         const sculptTag = isEvocationSculpt ? ' (Sculpt Spells protects allies)' : '';
-        collector.text(`${caster.name} casts ${spell.name}! DC ${saveDC} ${spell.dc.type.toUpperCase()} save. Damage: ${dmgRoll.total} ${spellDamage.damage_type} (${halfOnSave ? 'half' : 'no damage'} on save)${sculptTag}. ${spell.desc}`);
+        const aoeTag = gridAoePlan
+            ? ` [${gridAoePlan.sizeFt} ft ${gridAoePlan.shape} at ${formatCoord(gridAoePlan.targetPoint)} — ${gridAoePlan.tiles.length} squares]`
+            : '';
+        collector.text(`${caster.name} casts ${spell.name}${aoeTag}! DC ${saveDC} ${spell.dc.type.toUpperCase()} save. Damage: ${dmgRoll.total} ${spellDamage.damage_type} (${halfOnSave ? 'half' : 'no damage'} on save)${sculptTag}. ${spell.desc}`);
 
         const damageAfterSave = (saved: boolean) => saved ? (halfOnSave ? Math.floor(dmgRoll.total / 2) : 0) : dmgRoll.total;
+        const dexCoverBonusFor = (targetId: string): number => {
+            if (!grid || saveAbility !== 'dex' || ignoresCover) return 0;
+            const origin = gridAoePlan ? gridAoePlan.origin : grid.tokens[caster.id];
+            const tPos = grid.tokens[targetId];
+            if (!origin || !tPos) return 0;
+            const { livingIds } = buildLivingCombatantMap(state.combat!, characters);
+            return checkLineOfSightAndCover(grid, origin, tPos, livingIds, [caster.id, targetId]).coverBonus;
+        };
 
         const applyToEnemy = (enemy: Enemy) => {
             const monster = enemy.srd_index ? getMonster(enemy.srd_index) : undefined;
-            const saveMod = monster ? abilityModifier(monster[saveAbility]) : 0;
+            const coverBonus = dexCoverBonusFor(enemy.id);
+            const saveMod = (monster ? abilityModifier(monster[saveAbility]) : 0) + coverBonus;
             const condSave = getConditionSaveEffect(state, enemy.id, saveAbility);
             let saveRollNum = 0;
             let saveTotal = 0;
@@ -2759,7 +3596,8 @@ export async function resolveCast(
                 hp: enemy.hp, hp_max: enemy.hp_max, killed: enemy.hp <= 0,
                 subRolls: buildSubRolls(dmgRoll),
             });
-            collector.text(`${enemy.name} ${saved ? 'SAVES' : 'FAILS'} (rolled ${saveTotal}) — takes ${applied.damage} damage${applied.note}. HP: ${enemy.hp}/${enemy.hp_max}.${enemy.hp <= 0 ? ` ${enemy.name} is slain!` : ''}`);
+            const coverNote = coverBonus > 0 ? ' (+2 cover)' : '';
+            collector.text(`${enemy.name} ${saved ? 'SAVES' : 'FAILS'} (rolled ${saveTotal}${coverNote}) — takes ${applied.damage} damage${applied.note}. HP: ${enemy.hp}/${enemy.hp_max}.${enemy.hp <= 0 ? ` ${enemy.name} is slain!` : ''}`);
             syncNpcFromEnemy(state, enemy, collector);
         };
 
@@ -2769,22 +3607,38 @@ export async function resolveCast(
                 collector.text(`Sculpt Spells protects ${targetPc.name}: automatic save and 0 damage from ${spell.name}.`);
                 return;
             }
-            const save = rollPcSave(targetPc, saveAbility, saveDC, state);
+            if (gridAoePlan && targetPc.id !== caster.id && !targetPc.auto_combat) {
+                await requestPlayerRoll(deps, targetPc, `${saveAbility.toUpperCase()} saving throw against ${spell.name}`, 'd20 saving throw');
+            }
+            const coverBonus = dexCoverBonusFor(targetPc.id);
+            const save = rollPcSave(targetPc, saveAbility, saveDC - coverBonus, state);
+            const effectiveTotal = save.total + coverBonus;
             const rawDamage = damageAfterSave(save.saved);
             const rageResisted = rawDamage > 0 && (state.raging?.includes(targetPc.id) ?? false) && isPhysicalDamage(spellDamage.damage_type);
             const finalDamage = rageResisted ? Math.floor(rawDamage / 2) : rawDamage;
-            collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, ...save });
+            collector.add({ type: 'save', target: targetPc.name, ability: saveAbility, dc: saveDC, ...save, modifier: save.modifier + coverBonus, total: effectiveTotal });
             collector.add({
                 type: 'damage', attacker: caster.name, target: targetPc.name, spell: spell.name,
                 amount: finalDamage, formula: scaledDamageDice,
                 hp: Math.max(0, getEffectiveHp(targetPc) - finalDamage), hp_max: targetPc.hp_max ?? 0,
             });
-            collector.text(`${targetPc.name} ${save.saved ? 'SAVES' : 'FAILS'} (rolled ${save.total}) — takes ${finalDamage} damage${rageResisted ? ' (halved by Rage)' : ''}.`);
+            const coverNote = coverBonus > 0 ? ' (+2 cover)' : '';
+            collector.text(`${targetPc.name} ${save.saved ? 'SAVES' : 'FAILS'} (rolled ${effectiveTotal}${coverNote}) — takes ${finalDamage} damage${rageResisted ? ' (halved by Rage)' : ''}.`);
             if (finalDamage > 0) {
                 damagePC(targetPc, finalDamage, false, state, deps, collector);
                 if (isAlive(targetPc)) await checkConcentration(targetPc, finalDamage, state, deps, collector);
             }
         };
+
+        if (gridAoePlan) {
+            if (gridAoePlan.enemiesInAoe.length === 0 && gridAoePlan.pcsInAoe.length === 0) {
+                collector.text(`No creatures are caught inside the ${gridAoePlan.sizeFt} ft ${gridAoePlan.shape}!`);
+                return true;
+            }
+            for (const enemy of gridAoePlan.enemiesInAoe) applyToEnemy(enemy);
+            for (const pc of gridAoePlan.pcsInAoe) await applyToPc(pc);
+            return true;
+        }
 
         if (targetEnemy) {
             applyToEnemy(targetEnemy);

@@ -4,7 +4,7 @@
  * so the client can't drift from what the server sends.
  */
 import type {
-    AllyChattiness, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState, GroundItem,
+    AllyChattiness, AoeShape, BattleGridState, Campaign, CampaignCharacter, Character, CharacterStats, CombatantEntry, CombatEvent, DyingState, Enemy, GameState, GridCoord, GridLandmark, GridTheme, GroundItem,
     LevelUpSummary, PublicVoteBallot, PublicVoteOption, PublicVoteResult, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus, SceneNote, SrdArmor, SrdSpell, SrdWeapon,
 } from '@agentic-dungeons/engine';
 import type { ArenaBackground, ClientMessage, CombatPicture, InitiativePrompt, LanStatus, PictureProgress, PlayerRollPrompt, PublicVotePrompt, NarrationClip, PlayerInfo, RecordedThrow, RecordedThrowGesture, ScenePicture, SceneView, ServerMessage, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary } from '@agentic-dungeons/server';
@@ -19,9 +19,9 @@ export type SceneMapLocation = SceneMapView['locations'][number];
 export type SceneNpcView = SceneView['npcs'][number];
 
 export type {
-    AllyChattiness, ArenaBackground,
+    AllyChattiness, AoeShape, ArenaBackground, BattleGridState,
     Campaign, CampaignCharacter, Character, CharacterStats, ClientMessage, CombatantEntry, CombatEvent, CombatPicture, DyingState, Enemy,
-    GameState, GroundItem, InitiativePrompt, LanStatus, PictureProgress, PlayerRollPrompt, PublicVoteBallot, PublicVoteOption, PublicVotePrompt, PublicVoteResult, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
+    GameState, GridCoord, GridLandmark, GridTheme, GroundItem, InitiativePrompt, LanStatus, PictureProgress, PlayerRollPrompt, PublicVoteBallot, PublicVoteOption, PublicVotePrompt, PublicVoteResult, LevelUpSummary, NarrationClip, PlayerInfo, QuestEntry, QuestObjectiveState, QuestRewardSummary, QuestStatus,
     RecordedThrow, RecordedThrowGesture, SceneNote, ScenePicture, SceneView, ServerMessage, SrdArmor, SrdSpell, SrdWeapon, StartLocation, TranscriptEntry, TtsVoice, TurnCheckpointSummary,
 };
 

@@ -12,7 +12,7 @@ import {
     SKILLS, skillModifier, unarmoredAc, type FeatureId,
 } from '../class-features';
 import { abilityModifier, getMod, hitDieSize, isProficientInSkill, xpForNextLevel } from '../rules/character';
-import { advancePlayerTurn, getEffectiveAc, healPC } from '../rules/combat';
+import { getEffectiveAc, healPC, maybeFinishGridTurn } from '../rules/combat';
 import {
     clearEffectsOnLongRest, consumeGuidanceBonus, getActiveEffects, getConditionAbilityCheckDisadvantage,
     getConditions, getConcentration,
@@ -851,6 +851,9 @@ export const useConsumable = defineAction({
         if (inCombat) {
             const refused = await readyCombatAction(ctx, state, characters, char, collector);
             if (refused) return refused;
+            if (!fastHands && state.combat!.grid && state.combat!.actionUsed) {
+                return collectorResult(collector, `${char.name} has already used their Action this turn.`);
+            }
         }
         let resultText: string;
 
@@ -893,7 +896,7 @@ export const useConsumable = defineAction({
         collector.text(resultText);
 
         if (inCombat && !fastHands) {
-            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            const outcome = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: true });
             if (outcome === 'advanced') useAction(ctx);
         }
         db.saveGameState(campaignId, state);
@@ -939,6 +942,9 @@ export const stabilize = defineAction({
         if (inCombat) {
             const refused = await readyCombatAction(ctx, state, characters, healer, collector);
             if (refused) return refused;
+            if (state.combat!.grid && state.combat!.actionUsed) {
+                return collectorResult(collector, `${healer.name} has already used their Action this turn.`);
+            }
         }
         // Turns the engine just played (see readyCombatAction) may have settled it.
         const dying = state.dyingPCs?.[target.id];
@@ -975,7 +981,7 @@ export const stabilize = defineAction({
         }
 
         if (inCombat) {
-            const outcome = await advancePlayerTurn(state, characters, ctx, collector);
+            const outcome = await maybeFinishGridTurn(state, characters, ctx, collector, { spentAction: true });
             if (outcome === 'advanced') useAction(ctx);
         }
         db.saveGameState(campaignId, state);

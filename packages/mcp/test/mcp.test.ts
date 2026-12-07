@@ -278,7 +278,8 @@ describe('MCP server', () => {
         await call('start_combat', { enemy_names: [] });
         expect((await call('get_game_state')).text).toContain('Turn: Aria. Order: Goblin → Aria → Bram (player away: autopilot).');
 
-        const r = await call('unit_action', { character_name: 'Aria', action_type: 'dodge' });
+        await call('unit_action', { character_name: 'Aria', action_type: 'dodge' });
+        const r = await call('end_turn', { character_name: 'Aria' });
         expect(r.text).toContain("Bram's player isn't here, so Bram fights on autopilot.");
         expect(r.text).toContain("Aria's turn. What do you do?");
     });

@@ -32,7 +32,7 @@ describe('action definitions', () => {
             expect(a.description.length).toBeGreaterThan(20);
         }
         expect(dmActions.map(a => a.name)).toEqual([
-            'read_character', 'skill_check', 'saving_throw', 'roll_dice', 'move_to', 'unit_action', 'use_feature',
+            'read_character', 'skill_check', 'saving_throw', 'roll_dice', 'move_to', 'unit_action', 'combat_move', 'end_turn', 'use_feature',
             'set_condition', 'prepare_spells', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
             'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'set_npc_disposition', 'scene_note', 'update_quest', 'call_vote',

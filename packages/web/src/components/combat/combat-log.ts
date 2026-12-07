@@ -16,6 +16,8 @@ export interface CombatLogRow {
 
 function toRow(group: Group): CombatLogRow {
     const first = group.events[0];
+    const move = find(group, 'move');
+    const aoe = find(group, 'aoe');
     const attack = find(group, 'attack');
     const damage = find(group, 'damage');
     const heal = find(group, 'heal');
@@ -27,11 +29,27 @@ function toRow(group: Group): CombatLogRow {
         row.kind = 'note';
         row.actor = allySpeech.name;
         row.action = `says "${allySpeech.text}"`;
+    } else if (move) {
+        const dest = move.path[move.path.length - 1];
+        const coord = dest ? `${String.fromCharCode(65 + dest.x)}${dest.y + 1}` : '?';
+        row.kind = 'note';
+        row.actor = move.name;
+        row.action = move.teleport ? `teleports to ${coord}` : `moves ${move.costFt} ft to ${coord}`;
+        row.result = move.teleport ? 'Teleport' : `${move.remainingFt} ft left`;
+        row.tone = 'muted';
+    } else if (aoe) {
+        const hits = group.events.filter(e => e.type === 'damage').length;
+        row.actor = aoe.caster;
+        row.action = `casts ${aoe.spell} (${aoe.sizeFt} ft ${aoe.shape})`;
+        row.result = hits > 0 ? `${hits} target${hits === 1 ? '' : 's'} hit` : `${aoe.tiles.length} squares`;
+        row.tone = hits > 0 ? 'damage' : 'muted';
     } else if (attack || damage) {
         const source = attack ?? damage!;
         row.actor = source.attacker;
         row.target = source.target;
-        row.action = source.spell ? `casts ${source.spell} at` : 'attacks';
+        row.action = attack?.opportunity
+            ? 'opportunity attacks'
+            : source.spell ? `casts ${source.spell} at` : 'attacks';
         row.result = damage ? `${damage.amount} damage` : attack?.hit ? 'Hit' : 'Miss';
         row.tone = attack?.crit ? 'crit' : damage || attack?.hit ? 'damage' : 'muted';
         if (attack?.crit) row.result = `Critical · ${row.result}`;
@@ -71,5 +89,5 @@ function toRow(group: Group): CombatLogRow {
 
 /** Keep the same action boundaries as the battlefield, with roster dumps omitted. */
 export function combatLogRows(events: CombatEvent[]): CombatLogRow[] {
-    return combatActionGroups(events).filter(g => !g.events.some(e => e.type === 'party_status' || e.type === 'enemy_status' || e.type === 'turn_prompt')).map(toRow);
+    return combatActionGroups(events).filter(g => !g.events.some(e => e.type === 'party_status' || e.type === 'enemy_status' || e.type === 'turn_prompt' || e.type === 'grid_init')).map(toRow);
 }

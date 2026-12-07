@@ -222,6 +222,75 @@ export interface CombatantEntry {
     initiative: number;
 }
 
+// ── 2D Tactical Combat Grid ─────────────────────────────────────────
+
+export interface GridCoord {
+    x: number;
+    y: number;
+}
+
+/**
+ * Compact semantic tile palette shared by static templates and future AI-generated maps:
+ * - `.`: open walkable ground (5 ft)
+ * - `#`: wall / building (impassable, blocks line of sight)
+ * - `O`: low obstacle / cover like well, cart, anvil, boulder (impassable, +2 AC half cover)
+ * - `~`: difficult terrain like creek, mud, rubble (walkable, 10 ft per square)
+ * - `=`: bridge / boardwalk over water (walkable, 5 ft)
+ * - `T`: tree / pillar (impassable, +2 AC half cover)
+ * - `F`: hearth / fire / brazier (impassable, +2 AC half cover)
+ */
+export type GridTile = '.' | '#' | 'O' | '~' | '=' | 'T' | 'F';
+
+export type GridTheme = 'village' | 'forest' | 'dungeon' | 'tavern' | 'road' | 'cave';
+
+export interface GridLandmark {
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    description?: string;
+}
+
+/** Declarative 2D tactical grid template attached to a location or generated dynamically. */
+export interface BattleGridTemplate {
+    width: number;
+    height: number;
+    /** Row strings of length `width`, top (`y = 0`) to bottom (`y = height - 1`). */
+    rows: string[];
+    theme: GridTheme;
+    /** Optional campaign-relative path to a painted top-down backdrop image. */
+    background?: string;
+    landmarks: GridLandmark[];
+    spawns: {
+        party: GridCoord[];
+        enemies: GridCoord[];
+        /** Optional named starting squares keyed by template NPC id (e.g. `elder_maren`). */
+        npcs?: Record<string, GridCoord>;
+    };
+}
+
+export interface GridTokenPosition {
+    x: number;
+    y: number;
+    /** Base movement speed in feet (e.g. 30, 25, 35, 40). */
+    speed: number;
+}
+
+/** Live tactical grid state stored inside `CombatState` for the duration of a fight. */
+export interface BattleGridState {
+    width: number;
+    height: number;
+    rows: string[];
+    theme: GridTheme;
+    /** Optional campaign-relative path to a painted backdrop (resolved to URL by hosts). */
+    background?: string;
+    landmarks: GridLandmark[];
+    /** Combatant ID → current position & base speed. */
+    tokens: Record<string, GridTokenPosition>;
+}
+
 export interface CombatState {
     active: boolean;
     round: number;
@@ -229,6 +298,16 @@ export interface CombatState {
     currentTurn: number;  // index into initiative
     enemies: Enemy[];
     log: string[];
+    /** Active 2D tactical grid when fighting in a grid-enabled area. */
+    grid?: BattleGridState;
+    /** True once the current turn's combatant has spent their main Action (tracked in grid combat). */
+    actionUsed?: boolean;
+    /** Remaining movement in feet on the current turn (tracked in grid combat). */
+    movementRemaining?: number;
+    /** Maximum movement budget for the current turn in feet (increases on Dash). */
+    movementMax?: number;
+    /** Combatant IDs that took the Disengage action this turn (immune to opportunity attacks). */
+    disengaged?: string[];
     /** Combatant IDs currently taking the Dodge action (attacks against them have disadvantage until their next turn). */
     dodging?: string[];
     /** Combatant IDs with advantage on their next attack roll (e.g. from the Help action). */

@@ -12,6 +12,7 @@ import { passivePerception } from './class-features';
 import { canLevelUp } from './progression';
 import { autopilotIds, getEffectiveAc, getEffectiveHp, getEffectiveHpMax } from './rules/combat';
 import { getActiveEffects, getConditions, getConcentration } from './rules/effects';
+import { formatGridForStateNote } from './rules/grid';
 import { getNpcDisposition, npcsAtLocation } from './rules/npc';
 import { formatQuestsForStateNote, templateQuests } from './rules/quests';
 import { formatGroundItem, formatNotes, lootAt, notesAt, sceneKey } from './rules/scene';
@@ -47,6 +48,8 @@ You decide WHAT happens; tools decide HOW it turns out. All dice, damage, healin
 - **roll_dice**: any other roll (a random table, a wandering-monster check).
 - **move_to**: travel to a connected location. Describes it, spawns its enemies, starts combat on an ambush. Never narrate arriving somewhere without calling it.
 - **unit_action**: a character attacks, casts ("detail" = spell name, optional "spell_level" to upcast), dodges, dashes, disengages, helps, hides, or stands up from prone. Every attack MUST include "target" with the exact name chosen by the player, e.g. {"character_name":"Aria","action_type":"attack","target":"Goblin 1"}. The engine uses the equipped weapon; omit "detail" and "spell_level" for attacks. Resolve clear references ("him", "that goblin") from the player's message and context; ask only when their intended target is ambiguous. Bonus-action and reaction spells don't end the turn. Attacking an enemy or NPC here outside combat starts combat.
+- **combat_move**: move a character on the 2D tactical combat grid during their turn. Pass natural intent in \`destination\` (a coordinate like \`"F5"\`, a landmark like \`"behind the well"\` or \`"creek bridge"\`, relative to a creature like \`"next to Brin"\` or \`"away from Brin"\`, or a direction like \`"east 15ft"\`). The engine handles A* pathfinding, difficult terrain (10 ft/sq), and opportunity attacks automatically. Moving does NOT consume the character's Action.
+- **end_turn**: explicitly end a character's combat turn early when they still have unused movement or action and choose to stay put / hold their ground.
 - **use_feature**: activate a class feature — Barbarian rage / reckless_attack, Fighter second_wind / action_surge, Rogue cunning_dash / cunning_disengage / cunning_hide / uncanny_dodge, Wizard arcane_recovery, Cleric preserve_life / turn_undead (shared Channel Divinity). Bonus-action and free features don't end the turn.
 - **set_condition**: apply or clear a 5e condition (prone, poisoned, paralyzed, restrained, blinded, frightened, stunned, unconscious, invisible, hidden, turned) on a character or enemy.
 - **prepare_spells**: update a Wizard's or Cleric's daily prepared spells out of combat.
@@ -74,6 +77,7 @@ Combat starts on its own (an ambush on arrival, or a player attacking), or with 
 - Use exact enemy names from the game state ("Goblin 2", not "the closest goblin").
 - Combat ends on its own when one side falls.
 - If move_to offers a stealth DC to sneak past, ask the players. Sneaking is a skill_check; fighting is a unit_action.
+- **2D Tactical Grid**: when \`<game-state>\` shows a Tactical Grid, characters have BOTH **Movement** (e.g. 30 ft = 6 squares) and an **Action** each turn. You can call \`combat_move\` and \`unit_action\` in the same message if the player declared both (e.g. "I run next to Brin and swing" → \`combat_move\` then \`unit_action\`). The turn auto-ends once both Action and Movement are expended; if the player still has movement or action left and didn't say to stay put, narrate what happened and ask what they do with the rest of their turn (or call \`end_turn\` if they said they stay put / end turn). For AoE spells (cones, spheres, cubes, lines), pass the aim point (a coordinate, landmark, or creature) in \`target\` — the engine computes the exact shape and hits everyone inside.
 
 ## Death & Dying
 At 0 HP a character falls unconscious; the tools roll their death saves on their turns. Three failures is death, and only revivify brings them back. Any healing or a successful stabilize ends dying. On death, a party member's gear and gold become loot at the death location. Use take_item as the living character looting the body, not give_item or drop_item as the deceased. Revivify does not restore dropped possessions.
@@ -239,6 +243,9 @@ export function buildStateNote(
             return `${e.name} ${e.hp}/${e.hp_max} HP${tag}`;
         };
         lines.push(`Enemies: ${c.enemies.map(formatEnemy).join(', ')}.`);
+        if (c.grid) {
+            lines.push(...formatGridForStateNote(c, party, state));
+        }
     } else if (state.enemies.length) {
         lines.push(`Enemies present (not fighting yet): ${state.enemies.map(e => `${e.name} ${e.hp}/${e.hp_max} HP`).join(', ')}.`);
     }
