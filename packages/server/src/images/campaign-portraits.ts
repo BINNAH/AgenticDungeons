@@ -38,14 +38,23 @@ export class CampaignPortraitService {
         const visited = new Set([...(state.visitedLocations ?? []), state.currentLocationId]);
         const knownIds = new Set(template?.locations.filter(l => visited.has(l.id)).flatMap(l => l.npcs ?? []) ?? []);
         return [
-            { subject: 'dm', name: 'Dungeon Master', appearance: DEFAULT_DM_APPEARANCE, source: undefined as string | undefined, url: undefined as string | undefined },
+            { subject: 'dm', name: 'Dungeon Master', appearance: DEFAULT_DM_APPEARANCE, source: undefined as string | undefined, url: undefined as string | undefined, bundled: [] as PortraitInfo[] },
             ...(template?.npcs.filter(n => knownIds.has(n.id)).map(n => {
                 const source = n.portrait ? resolveCampaignAsset(template.id, n.portrait) ?? undefined : undefined;
+                const bundled: PortraitInfo[] = [];
+                for (const [key, assetPath] of Object.entries(n.portraits ?? {})) {
+                    if (key === 'main' || !resolveCampaignAsset(template.id, assetPath)) continue;
+                    const url = this.deps.campaignAssetUrl?.(template.id, assetPath);
+                    if (!url) continue;
+                    const label = EXPRESSION_VARIANTS.find(v => v.key === key)?.label ?? key;
+                    bundled.push({ key, label, url });
+                }
                 return {
                     subject: `npc:${n.id}`, name: n.name,
                     // Only public role/appearance, never personality, dialogue, secrets, or DM notes.
                     appearance: `Portrait of ${n.name}, ${n.role}. Head and shoulders, detailed painterly fantasy illustration, dark atmospheric background.`,
                     source, url: source && n.portrait ? this.deps.campaignAssetUrl?.(template.id, n.portrait) : undefined,
+                    bundled,
                 };
             }) ?? []),
         ];
@@ -65,7 +74,14 @@ export class CampaignPortraitService {
             const id = this.id(campaignId, subject.subject);
             const settings = this.deps.store.getCampaignPortraitSettings(campaignId, subject.subject);
             const portraits = this.deps.store.listPortraits(id).map(p => ({ key: p.variant_key, label: p.description, url: this.deps.portraitUrl(p.file_path, p.created_at) }));
-            if (!portraits.some(p => p.key === 'main') && subject.url) portraits.unshift({ key: 'main', label: 'Portrait', url: subject.url });
+            const hasCustomMain = portraits.some(p => p.key === 'main');
+            if (!hasCustomMain) {
+                if (subject.url) portraits.unshift({ key: 'main', label: MAIN_VARIANT.label, url: subject.url });
+                const existingKeys = new Set(portraits.map(p => p.key));
+                for (const variant of subject.bundled) {
+                    if (!existingKeys.has(variant.key)) portraits.push(variant);
+                }
+            }
             return { subject: subject.subject, progressId: id, name: subject.name, appearance: settings?.appearance ?? subject.appearance,
                 enabled: settings?.enabled ?? true, generating: this.running.has(id), portraits };
         });

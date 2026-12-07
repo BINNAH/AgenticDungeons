@@ -98,12 +98,22 @@ it('generates twelve portraits, anchors every edit to the base, and preserves it
 
 it('uses the existing bundled NPC portrait as the reference', async () => {
     const npc = (await profiles()).find(p => p.name === 'Elder Maren')!;
+    const brin = (await profiles()).find(p => p.name === 'Brin the Smith')!;
+    expect(npc.portraits).toHaveLength(12);
+    expect(brin.portraits).toHaveLength(12);
     const original = npc.portraits[0].url;
     await paint(npc.subject, 'expressions');
     expect(generate).toHaveBeenCalledTimes(11);
     const reference = readFileSync(resolveCampaignAsset('goblin_cave', 'goblin-cave/elder-maren.webp')!);
     expect(generate.mock.calls.every(([call]) => call.images?.[0].equals(reference))).toBe(true);
-    expect((await profiles()).find(p => p.subject === npc.subject)?.portraits.find(p => p.key === 'main')?.url).toBe(original);
+    const updated = (await profiles()).find(p => p.subject === npc.subject)!;
+    expect(updated.portraits).toHaveLength(12);
+    expect(updated.portraits.find(p => p.key === 'main')?.url).toBe(original);
+    expect(updated.portraits.find(p => p.key === 'happy')?.url).not.toContain('/campaign-assets/');
+    // Replacing the base portrait drops the old bundled expressions instead of mixing faces.
+    generate.mockClear();
+    await paint(npc.subject, 'preview');
+    expect((await profiles()).find(p => p.subject === npc.subject)?.portraits.map(p => p.key)).toEqual(['main']);
 });
 
 it('keeps the previous portrait on failure, and blocks overlapping edits while generating', async () => {

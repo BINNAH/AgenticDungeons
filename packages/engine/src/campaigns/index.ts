@@ -55,6 +55,8 @@ export interface CampaignNpc {
     dialogue: Record<string, string>;
     /** Relative path to a portrait image alongside the campaign JSON. */
     portrait?: string;
+    /** Optional bundled expression portraits (variant key → relative path alongside the campaign JSON). */
+    portraits?: Record<string, string>;
     /** Optional TTS voice preference or casting hint for this NPC. */
     voice?: string | NpcVoiceHint;
     /** Combat statblock (defaults to SRD commoner when omitted). */
