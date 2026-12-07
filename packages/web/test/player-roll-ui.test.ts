@@ -190,7 +190,7 @@ it('does not pop up the floating modal for other players and renders an inline w
     expect(html).not.toContain('<button');
 });
 
-it('shows the success bar below the tray and in battle, including with animations off', () => {
+it('shows the combined roll bar with tick-anchored chance below the tray and in battle, including with animations off', () => {
     state.playerRoll!.check = { dc: 18, modifier: 0 };
     state.playerRoll!.dice = '1d20';
     for (const dice of ['full', 'off'] as const) {
@@ -199,7 +199,9 @@ it('shows the success bar below the tray and in battle, including with animation
             const html = renderToStaticMarkup(createElement(PlayerRoll, { battleHost }));
             expect(html).toContain('15% chance of success. Show roll breakdown');
             expect(html).toContain('aria-expanded="false"');
-            expect(html).toContain('style="width:15%"');
+            expect(html).toContain('left:90%;transform:translateX(-90%)');
+            expect(html).toContain('roll-result-track');
+            expect(html).not.toContain('roll-chance-track');
         }
     }
 });

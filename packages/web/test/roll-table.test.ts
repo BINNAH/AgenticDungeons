@@ -38,15 +38,47 @@ it.each(['rolling', 'die', 'total'] as const)('withholds the verdict during %s a
     }
 });
 
-it('shows the empty roll result bar with the DC tickline before rolling', () => {
+it('shows the combined empty roll bar with chance anchored over the DC tickline before rolling', () => {
     const html = renderToStaticMarkup(createElement(RollTable, { check: { dc: 17, modifier: 0 }, dice: '1d20', children: 'ready' }));
     expect(html).toContain('Roll result');
     expect(html).toContain('/ DC 17');
+    expect(html).toContain('20% chance of success');
+    expect(html).toContain('left:85%;transform:translateX(-85%)');
     expect(html).toContain('roll-result-track');
+    expect(html).not.toContain('roll-chance-track');
     expect(html).toContain('style="width:0%"');
     expect(html).toContain('style="left:85%"');
+    expect(html).toContain('roll-result-zone');
     expect(html).not.toContain('aria-valuenow');
     expect(html).not.toContain('role="meter"');
+
+    // Impossible DC places the tick and 0% chance at the far right with no pass zone.
+    const impossible = renderToStaticMarkup(createElement(RollTable, { check: { dc: 25, modifier: 0 }, dice: '1d20', children: 'ready' }));
+    expect(impossible).toContain('0% chance of success');
+    expect(impossible).toContain('left:100%;transform:translateX(-100%)');
+    expect(impossible).not.toContain('roll-result-zone');
+});
+
+it('fills the single bar green on success and red on failure', () => {
+    const pass = renderToStaticMarkup(createElement(RollTable, {
+        check: { dc: 17, modifier: 0 },
+        roll: { ...roll, values: [18], total: 18, success: true, outcome: 'Success' },
+        children: 'dice',
+    }));
+    expect(pass).toContain('roll-result is-success has-chance');
+    expect(pass).toContain('style="width:90%"');
+    expect(pass).toContain('style="left:85%"');
+    expect(pass).toContain('20% chance of success');
+    expect(pass).not.toContain('roll-chance-track');
+
+    const fail = renderToStaticMarkup(createElement(RollTable, {
+        check: { dc: 17, modifier: 0 },
+        roll,
+        children: 'dice',
+    }));
+    expect(fail).toContain('roll-result is-failure has-chance');
+    expect(fail).toContain('style="width:15%"');
+    expect(fail).toContain('style="left:85%"');
 });
 
 it('uses the engine verdict even when a natural 20 falls short of a check DC', () => {

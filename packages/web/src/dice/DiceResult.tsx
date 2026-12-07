@@ -1,10 +1,17 @@
-import type { RollCheck } from './check-chance';
+import { checkChance, type RollCheck } from './check-chance';
+import { RollChance } from './RollChance';
 import { diceSum, keptDice, singleD20, type DiceRoll } from './rolls';
 
 export type RollPhase = 'rolling' | 'die' | 'total' | 'outcome';
 
-/** The authoritative total on a scale, with a marker for the target when known. */
-export function DiceResult({ roll, check, phase = 'outcome' }: { roll?: DiceRoll; check?: RollCheck; phase?: RollPhase }) {
+/** The authoritative total on a single bar, with a target tick and optional chance of success. */
+export function DiceResult({ roll, check, dice = '1d20', phase = 'outcome', showChance = true }: {
+    roll?: DiceRoll;
+    check?: RollCheck;
+    dice?: string;
+    phase?: RollPhase;
+    showChance?: boolean;
+}) {
     const revealed = !!roll && (phase === 'total' || phase === 'outcome');
     const natural = roll ? diceSum(roll) : undefined;
     const total = roll ? (roll.total ?? natural!) : undefined;
@@ -26,27 +33,34 @@ export function DiceResult({ roll, check, phase = 'outcome' }: { roll?: DiceRoll
         maximum = Math.max(1, 20 + check.modifier + bonusMax, hasTarget ? target : 0);
     }
     const position = (value: number) => (value - minimum) / (maximum - minimum) * 100;
+    const markerPos = hasTarget ? Math.max(0, Math.min(100, position(target))) : undefined;
+    const odds = check && showChance && hasTarget ? checkChance(check, dice) : null;
     const special = revealed && roll && singleD20(roll) && (natural === 1 || natural === 20) ? `Natural ${natural}` : undefined;
     const tone = revealed && phase === 'outcome' && roll ? roll.success === true ? ' is-success' : roll.success === false ? ' is-failure' : '' : '';
     const headingLabel = revealed && roll?.success === undefined && phase === 'outcome' && roll.outcome ? roll.outcome : 'Roll result';
-    return <div className={`dice-tray-result roll-result${tone}${revealed ? '' : ' is-pending'}`} aria-live="polite" aria-atomic="true">
-        <div className="roll-result-heading">
+    const showPassZone = hasTarget && markerPos! < 100 && (!odds || odds.percent > 0);
+    return <div className={`dice-tray-result roll-result${tone}${revealed ? '' : ' is-pending'}${odds ? ' has-chance' : ''}`}>
+        <div className="roll-result-heading" aria-live="polite" aria-atomic="true">
             <span>{headingLabel}{special && <small> · {special}</small>}</span>
             <span>
                 {revealed ? <strong>{total}</strong> : <strong className="roll-result-pending" aria-hidden="true">—</strong>}
                 {hasTarget && <span className="roll-result-target"> / {targetText}</span>}
             </span>
         </div>
-        <div className="roll-result-track" {...(revealed ? {
-            role: 'meter' as const,
-            'aria-label': 'Roll result',
-            'aria-valuemin': minimum,
-            'aria-valuemax': maximum,
-            'aria-valuenow': total,
-            'aria-valuetext': `${total}${hasTarget ? ` against ${targetText}` : ''}${phase === 'outcome' && roll?.outcome ? `; ${roll.outcome}` : ''}`,
-        } : { 'aria-hidden': true as const })}>
-            <span className="roll-result-fill" style={{ width: revealed ? `${position(total!)}%` : '0%' }} />
-            {hasTarget && <span className="roll-result-marker" style={{ left: `${position(target)}%` }} aria-hidden="true" />}
+        <div className="roll-result-bar">
+            {odds && check && <RollChance check={check} dice={dice} odds={odds} markerPosition={markerPos!} />}
+            <div className="roll-result-track" {...(revealed ? {
+                role: 'meter' as const,
+                'aria-label': 'Roll result',
+                'aria-valuemin': minimum,
+                'aria-valuemax': maximum,
+                'aria-valuenow': total,
+                'aria-valuetext': `${total}${hasTarget ? ` against ${targetText}` : ''}${phase === 'outcome' && roll?.outcome ? `; ${roll.outcome}` : ''}`,
+            } : { 'aria-hidden': true as const })}>
+                {showPassZone && <span className={`roll-result-zone${markerPos === 0 ? ' is-full' : ''}`} style={{ left: `${markerPos}%` }} aria-hidden="true" />}
+                <span className="roll-result-fill" style={{ width: revealed ? `${position(total!)}%` : '0%' }} />
+                {hasTarget && <span className="roll-result-marker" style={{ left: `${markerPos}%` }} aria-hidden="true" />}
+            </div>
         </div>
     </div>;
 }

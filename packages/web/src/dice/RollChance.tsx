@@ -4,8 +4,13 @@ import { checkChance, type RollCheck } from './check-chance';
 import './roll-chance.css';
 
 /** Hover/focus explains the odds; clicking pins the explanation for touch users. */
-export function RollChance({ check, dice }: { check: RollCheck; dice: string }) {
-    const odds = checkChance(check, dice);
+export function RollChance({ check, dice, markerPosition, odds: providedOdds }: {
+    check: RollCheck;
+    dice: string;
+    markerPosition: number;
+    odds?: ReturnType<typeof checkChance>;
+}) {
+    const odds = providedOdds !== undefined ? providedOdds : checkChance(check, dice);
     const id = useId();
     const [open, setOpen] = useState(false);
     const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -28,7 +33,7 @@ export function RollChance({ check, dice }: { check: RollCheck; dice: string }) 
         const rect = trigger.current.getBoundingClientRect();
         const panel = tip.current.getBoundingClientRect();
         setPosition({
-            left: Math.max(8, Math.min(rect.left, window.innerWidth - panel.width - 8)),
+            left: Math.max(8, Math.min(rect.left + rect.width / 2 - panel.width / 2, window.innerWidth - panel.width - 8)),
             top: Math.max(8, Math.min(rect.top - panel.height - 8 >= 8 ? rect.top - panel.height - 8 : rect.bottom + 8,
                 window.innerHeight - panel.height - 8)),
         });
@@ -54,19 +59,23 @@ export function RollChance({ check, dice }: { check: RollCheck; dice: string }) 
     }, [open]);
 
     if (!odds) return null;
+    const clamped = Math.max(0, Math.min(100, markerPosition));
     const percent = `${Number(odds.percent.toFixed(2))}%`;
     const modifier = `${check.modifier >= 0 ? '+' : '−'}${Math.abs(check.modifier)}`;
     const modeLabel = odds.mode === 'advantage' ? '2d20 · keep the higher'
         : odds.mode === 'disadvantage' ? '2d20 · keep the lower' : '1d20';
     return <div className="roll-chance">
-        <button ref={trigger} type="button" className="roll-chance-trigger" aria-expanded={open}
+        <button ref={trigger} type="button" className="roll-chance-trigger"
+            style={{ left: `${clamped}%`, transform: `translateX(-${clamped}%)` }}
+            aria-expanded={open}
             aria-controls={open ? id : undefined} aria-describedby={open ? id : undefined}
             aria-label={`${percent} chance of success. Show roll breakdown`}
             onMouseEnter={() => { cancelClose(); setOpen(true); }} onMouseLeave={leave}
             onFocus={() => { cancelClose(); setOpen(true); }} onBlur={close}
             onClick={() => { cancelClose(); pinned.current = !pinned.current; setOpen(pinned.current); }}>
-            <span className="roll-chance-heading"><span>Chance of success <span className="roll-chance-info" aria-hidden="true">i</span></span><strong>{percent}</strong></span>
-            <span className="roll-chance-track" aria-hidden="true"><span style={{ width: `${odds.percent}%` }} /></span>
+            <span className="roll-chance-label">Chance of success</span>
+            <span className="roll-chance-info" aria-hidden="true">i</span>
+            <strong>{percent}</strong>
         </button>
         {open && createPortal(<div ref={tip} id={id} role="tooltip" className="roll-chance-tooltip" style={position}
             onMouseEnter={cancelClose} onMouseLeave={leave}>

@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { CheckTarget } from './CheckTarget';
 import { DiceResult, type RollPhase } from './DiceResult';
-import { RollChance } from './RollChance';
 import type { RollCheck } from './check-chance';
 import { diceSum, type DiceRoll } from './rolls';
 import './roll-table.css';
@@ -47,7 +46,6 @@ export function RollTable({ children, check, dice = '1d20', roll, phase = 'outco
                 </strong>}
             </div>
         </div>
-        {check && showChance && <RollChance check={check} dice={dice} />}
-        {showResult && <DiceResult roll={roll} check={check} phase={phase} />}
+        {showResult && <DiceResult roll={roll} check={check} dice={dice} phase={phase} showChance={showChance} />}
     </div>;
 }
