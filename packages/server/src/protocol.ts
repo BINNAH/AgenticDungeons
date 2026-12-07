@@ -11,7 +11,7 @@ import type { RecordedThrow, RecordedThrowGesture } from './dice-throw';
 import type { TranscriptEntry } from './prompt';
 import type { SceneView } from './scene';
 import type { PlayerSpeech } from './tts/player-speech';
-import type { CampaignPortrait } from './images/campaign-portraits';
+import type { CampaignPortrait, PortraitInfo } from './images/campaign-portraits';
 
 export type { RecordedThrow, RecordedThrowGesture };
 
@@ -264,5 +264,6 @@ export type ServerMessage =
     } & NarrationClip)
     | { type: 'portrait_progress'; characterId: string; done: number; total: number; variant: string; status?: string; step?: number; totalSteps?: number }
     | { type: 'portrait_done'; characterId: string; error?: string }
+    | { type: 'character_portraits'; characterId: string; portraits: PortraitInfo[] }
     | { type: 'campaign_portraits'; campaignId: string; portraits: CampaignPortrait[] }
     | { type: 'error'; error: string };

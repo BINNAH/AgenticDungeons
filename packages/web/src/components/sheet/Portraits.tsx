@@ -7,14 +7,30 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { EXPRESSION_VARIANTS } from '@agentic-dungeons/server/portrait-expressions';
 import { api } from '../../lib/api';
 import { suggestAppearance } from '../../lib/appearance';
 import type { CharacterView, PortraitInfo } from '../../lib/types';
 import { attempt, useApp, type PortraitProgress } from '../../store/app';
 import { IconDice, IconImage, IconSparkle, IconX } from '../icons';
-import { Button, cx, inputClass } from '../ui';
+import { Button, cx, inputClass, Spinner } from '../ui';
 
 const STANDALONE_STATUS = /^(?:Starting|Downloading|Loading|Describing|Waiting)\b/i;
+const EXPRESSION_ORDER = new Map(EXPRESSION_VARIANTS.map((v, i) => [v.key, i]));
+
+/** Main portrait first, then expressions in generation order (unknown keys last). */
+export function sortPortraits(list: readonly PortraitInfo[]): PortraitInfo[] {
+    return [...list].sort((a, b) => {
+        if (a.key === 'main') return -1;
+        if (b.key === 'main') return 1;
+        const ai = EXPRESSION_ORDER.get(a.key);
+        const bi = EXPRESSION_ORDER.get(b.key);
+        if (ai !== undefined && bi !== undefined) return ai - bi;
+        if (ai !== undefined) return -1;
+        if (bi !== undefined) return 1;
+        return a.key.localeCompare(b.key);
+    });
+}
 
 export function describePortraitProgress(progress: PortraitProgress | undefined): {
     label: string;
@@ -60,57 +76,191 @@ export function Lightbox({ images, start, onClose }: { images: PortraitInfo[]; s
         window.addEventListener('keydown', key);
         return () => window.removeEventListener('keydown', key);
     }, [images.length, onClose]);
-    const img = images[i];
+    const clamped = Math.min(i, images.length - 1);
+    const img = images[clamped];
     if (!img) return null;
     return createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-sm anim-fade-in" onClick={onClose}>
             <img src={img.url} alt={img.label} className="max-w-[92vw] max-h-[80vh] rounded-2xl shadow-2xl border border-line object-contain" onClick={e => e.stopPropagation()} />
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-black/60 border border-white/10 text-white/85 text-sm capitalize">{img.label}</div>
-            {i > 0 && <button type="button" aria-label="Previous" onClick={e => { e.stopPropagation(); setI(i - 1); }} className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">‹</button>}
-            {i < images.length - 1 && <button type="button" aria-label="Next" onClick={e => { e.stopPropagation(); setI(i + 1); }} className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">›</button>}
+            {clamped > 0 && <button type="button" aria-label="Previous" onClick={e => { e.stopPropagation(); setI(clamped - 1); }} className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">‹</button>}
+            {clamped < images.length - 1 && <button type="button" aria-label="Next" onClick={e => { e.stopPropagation(); setI(clamped + 1); }} className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">›</button>}
             <button type="button" aria-label="Close" onClick={onClose} className="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/60 border border-white/20 text-white/85 flex items-center justify-center"><IconX /></button>
         </div>,
         document.body,
     );
 }
 
-/** The character's portraits, reloaded whenever the character changes. */
+/** The character's portraits, updated live as each expression finishes and reloaded on character changes. */
 export function usePortraits(characterId: string): PortraitInfo[] {
     const version = useApp(s => s.characterVersion[characterId] ?? 0);
-    const [list, setList] = useState<PortraitInfo[]>([]);
+    const live = useApp(s => s.characterPortraits?.[characterId]);
+    const [fetched, setFetched] = useState<{ id: string; list: PortraitInfo[] }>({ id: characterId, list: [] });
     useEffect(() => {
-        let live = true;
-        api.character(characterId).then(r => { if (live) setList(r.portraits); }).catch(() => {});
-        return () => { live = false; };
+        let active = true;
+        const before = useApp.getState().characterPortraits?.[characterId];
+        api.character(characterId).then(r => {
+            if (!active) return;
+            setFetched({ id: characterId, list: r.portraits });
+            if (useApp.getState().characterPortraits?.[characterId] === before && typeof useApp.setState === 'function') {
+                useApp.setState(s => ({
+                    characterPortraits: { ...s.characterPortraits, [characterId]: r.portraits },
+                }));
+            }
+        }).catch(() => {});
+        return () => { active = false; };
     }, [characterId, version]);
-    // Main first, then expressions.
-    return [...list].sort((a, b) => (a.key === 'main' ? -1 : b.key === 'main' ? 1 : a.key.localeCompare(b.key)));
+    const list = live ?? (fetched.id === characterId ? fetched.list : []);
+    return sortPortraits(list);
 }
 
-export function PortraitGallery({ character, portraits }: { character: CharacterView; portraits: PortraitInfo[] }) {
+export interface ExpressionSlotSpec {
+    key: string;
+    label: string;
+}
+
+/** Expression thumbnails that appear one by one as a batch paints, with live active and queued slots. */
+export function ExpressionStrip({
+    images,
+    progress,
+    variants = EXPRESSION_VARIANTS,
+    includeMain = false,
+    onOpen,
+    centered = true,
+    className,
+}: {
+    images: PortraitInfo[];
+    progress?: PortraitProgress;
+    variants?: readonly ExpressionSlotSpec[];
+    includeMain?: boolean;
+    onOpen: (index: number) => void;
+    centered?: boolean;
+    className?: string;
+}) {
+    const byKey = new Map(images.map(p => [p.key, p]));
+    const paintingBatch = !!progress && progress.total > 1;
+    const existingExpressions = images.filter(p => p.key !== 'main');
+    if (!paintingBatch && existingExpressions.length === 0) return null;
+
+    const slots: ExpressionSlotSpec[] = [];
+    const seen = new Set<string>();
+    const add = (key: string, label: string) => {
+        if (seen.has(key)) return;
+        seen.add(key);
+        slots.push({ key, label });
+    };
+
+    if (includeMain) {
+        const mainPortrait = byKey.get('main');
+        if (mainPortrait) add('main', mainPortrait.label);
+    }
+    if (paintingBatch) {
+        for (const v of variants) add(v.key, byKey.get(v.key)?.label ?? v.label);
+        for (const p of existingExpressions) add(p.key, p.label);
+    } else {
+        for (const p of existingExpressions) add(p.key, p.label);
+    }
+
+    return (
+        <div
+            className={cx('flex flex-wrap gap-2', centered ? 'justify-center' : 'justify-start', className)}
+            aria-label="Portrait expressions"
+        >
+            {slots.map(slot => {
+                const ready = byKey.get(slot.key);
+                const isPainting = paintingBatch && progress.variant === slot.key;
+                const stepBadge = isPainting && progress.step && progress.totalSteps
+                    ? `${progress.step}/${progress.totalSteps}` : null;
+
+                if (ready) {
+                    return (
+                        <button
+                            key={slot.key}
+                            type="button"
+                            onClick={() => onOpen(images.indexOf(ready))}
+                            aria-label={isPainting ? `Painting ${slot.label}` : slot.label}
+                            className="shrink-0 text-center group"
+                        >
+                            <div className={cx(
+                                'relative w-14 h-14 rounded-lg overflow-hidden border transition-colors',
+                                isPainting ? 'border-violet-400/80 ring-2 ring-violet-400/30' : 'border-line group-hover:border-violet-400/50',
+                            )}>
+                                <img key={ready.url} src={ready.url} alt={ready.label} className="w-full h-full object-cover anim-fade-in" />
+                                {isPainting && (
+                                    <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center gap-0.5">
+                                        <Spinner size={14} className="text-violet-300" />
+                                        {stepBadge && <span className="text-[8px] font-medium text-white/90 tabular-nums leading-none">{stepBadge}</span>}
+                                    </div>
+                                )}
+                            </div>
+                            <span className={cx('text-[9px] mt-0.5 block leading-tight', isPainting ? 'text-violet-300 font-medium' : 'text-dim')}>
+                                {slot.label}
+                            </span>
+                        </button>
+                    );
+                }
+
+                if (isPainting) {
+                    return (
+                        <div key={slot.key} role="status" aria-label={`Painting ${slot.label}`} className="shrink-0 text-center">
+                            <div className="w-14 h-14 rounded-lg border border-violet-400/70 bg-violet-500/10 ring-2 ring-violet-400/20 flex flex-col items-center justify-center gap-0.5">
+                                <Spinner size={15} className="text-violet-300" />
+                                {stepBadge && <span className="text-[8px] font-medium text-violet-200 tabular-nums leading-none">{stepBadge}</span>}
+                            </div>
+                            <span className="text-[9px] text-violet-300 font-medium mt-0.5 block leading-tight">{slot.label}</span>
+                        </div>
+                    );
+                }
+
+                return (
+                    <div key={slot.key} aria-label={`${slot.label} queued`} className="shrink-0 text-center">
+                        <div className="w-14 h-14 rounded-lg border border-dashed border-line/70 bg-surface2/50 flex items-center justify-center">
+                            <span className="w-1.5 h-1.5 rounded-full bg-dim/30" />
+                        </div>
+                        <span className="text-[9px] text-dim/60 mt-0.5 block leading-tight">{slot.label}</span>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+export function PortraitGallery({ character, portraits, progress: progressProp }: {
+    character: CharacterView;
+    portraits: PortraitInfo[];
+    progress?: PortraitProgress;
+}) {
     const [open, setOpen] = useState<number | null>(null);
+    const storeProgress = useApp(s => s.portraits?.[character.id]);
+    const progress = progressProp ?? storeProgress;
     // The portrait list is reloaded on every change, so it beats a possibly stale character.
-    const main = portraits.find(p => p.key === 'main')?.url ?? character.portraitUrl;
-    const images: PortraitInfo[] = portraits.length ? portraits : main ? [{ key: 'main', label: 'Portrait', url: main }] : [];
-    if (!images.length) return null;
-    const expressions = images.filter(p => p.key !== 'main');
+    const sorted = sortPortraits(portraits);
+    const main = sorted.find(p => p.key === 'main')?.url ?? character.portraitUrl;
+    const images: PortraitInfo[] = sorted.length ? sorted : main ? [{ key: 'main', label: 'Portrait', url: main }] : [];
+    const paintingBatch = !!progress && progress.total > 1;
+    if (!images.length && !paintingBatch) return null;
+    const isPaintingMain = progress?.variant === 'main';
     return (
         <div>
             {main && (
-                <button type="button" onClick={() => setOpen(Math.max(0, images.findIndex(p => p.key === 'main')))} className="block mx-auto">
-                    <img src={main} alt={character.name} className="w-44 h-44 sm:w-52 sm:h-52 rounded-2xl object-cover border-2 border-line shadow-lg hover:opacity-90 transition-opacity" />
+                <button type="button" onClick={() => setOpen(Math.max(0, images.findIndex(p => p.key === 'main')))} className="relative block mx-auto group">
+                    <img
+                        key={main}
+                        src={main}
+                        alt={character.name}
+                        className={cx(
+                            'w-44 h-44 sm:w-52 sm:h-52 rounded-2xl object-cover border-2 shadow-lg transition-opacity anim-fade-in',
+                            isPaintingMain ? 'border-violet-400/70 ring-2 ring-violet-400/25 opacity-80' : 'border-line group-hover:opacity-90',
+                        )}
+                    />
+                    {isPaintingMain && (
+                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-violet-200 border border-violet-400/30">
+                            <Spinner size={11} className="text-violet-300" /> Painting
+                        </span>
+                    )}
                 </button>
             )}
-            {expressions.length > 0 && (
-                <div className="mt-3 flex gap-2 justify-center overflow-x-auto pb-1">
-                    {expressions.map(p => (
-                        <button key={p.key} type="button" onClick={() => setOpen(images.indexOf(p))} className="shrink-0 text-center group">
-                            <img src={p.url} alt={p.label} className="w-14 h-14 rounded-lg object-cover border border-line group-hover:border-violet-400/50 transition-colors" />
-                            <span className="text-[9px] text-dim capitalize mt-0.5 block">{p.key}</span>
-                        </button>
-                    ))}
-                </div>
-            )}
+            <ExpressionStrip images={images} progress={progress} onOpen={setOpen} className={main ? 'mt-3' : undefined} />
             {open !== null && <Lightbox images={images} start={open} onClose={() => setOpen(null)} />}
         </div>
     );

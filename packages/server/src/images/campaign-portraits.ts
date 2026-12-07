@@ -111,7 +111,10 @@ export class CampaignPortraitService {
         if (!current.appearance.trim()) throw new Error('Describe the appearance before generating a portrait.');
         if (mode === 'expressions' && !current.portraits.some(p => p.key === 'main')) throw new Error('Generate a main portrait before adding expressions.');
         const id = current.progressId;
+        const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions'
+            ? EXPRESSION_VARIANTS.filter(v => v.key !== 'hurt') : [MAIN_VARIANT, ...EXPRESSION_VARIANTS.filter(v => v.key !== 'hurt')];
         this.running.add(id);
+        this.deps.emit({ type: 'portrait_progress', characterId: id, done: 0, total: variants.length, variant: variants[0].key, status: 'Starting…' });
         this.changed(campaignId);
         this.chain = this.chain.then(() => this.run(campaignId, current, mode, info.source))
             .then(() => this.deps.emit({ type: 'portrait_done', characterId: id }))

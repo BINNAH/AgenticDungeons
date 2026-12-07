@@ -818,6 +818,41 @@ describe('portrait appearance expansion', () => {
             rmSync(dir, { recursive: true, force: true });
         }
     });
+
+    it('emits character_portraits incrementally as each expression finishes', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'agentic-dungeons-portraits-'));
+        const sqlite = new Database(':memory:');
+        const db = new GameDB(sqlite);
+        try {
+            const store = new SessionStore(sqlite);
+            const char = db.createCharacter({ name: 'Pip', race: 'Halfling', class: 'Rogue', appearance: 'Bright green hood and mischievous grin' });
+            const generate = vi.fn(async () => TINY_PNG);
+            const events: { type: string; characterId?: string; portraits?: { key: string; url: string }[] }[] = [];
+            const service = new PortraitService({
+                db, store, llm: null,
+                images: { name: 'fake', generate, release: async () => {} },
+                dir, size: 64,
+                portraitUrl: (file, v) => `/api/${file}?v=${v}`,
+                emit: msg => events.push(msg as typeof events[number]),
+            });
+
+            service.start(char.id, 'full');
+            await vi.waitFor(() => expect(events).toContainEqual({ type: 'portrait_done', characterId: char.id }));
+
+            const updates = events.filter(e => e.type === 'character_portraits');
+            expect(updates).toHaveLength(13);
+            expect(updates[0].portraits?.map(p => p.key)).toEqual(['main']);
+            expect(updates[1].portraits?.map(p => p.key)).toEqual(['laughing', 'main']);
+            expect(updates[2].portraits?.map(p => p.key)).toEqual(['excited', 'laughing', 'main']);
+            expect(updates[12].portraits).toHaveLength(13);
+            const doneIndex = events.findIndex(e => e.type === 'portrait_done');
+            const lastUpdateIndex = events.map(e => e.type).lastIndexOf('character_portraits');
+            expect(lastUpdateIndex).toBeLessThan(doneIndex);
+        } finally {
+            db.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });
 
 describe('LLM NPC brain', () => {

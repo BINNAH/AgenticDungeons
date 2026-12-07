@@ -176,6 +176,7 @@ export function createGameServer(opts: GameServerOptions): GameServer {
         queue: imageQueue,
         dir: portraitDir,
         size: opts.portraitSize ?? 1024,
+        portraitUrl,
         emit: msg => hub.broadcastAll(msg),
     });
 

@@ -444,9 +444,15 @@ describe('playing at the table', () => {
     });
 
     it('shows the matching portrait expression with a message', async () => {
+        const beforePortraits = alice.mark();
         const started = await api('POST', `/characters/${ariaId}/portraits`, { mode: 'full' });
         expect(started.status).toBe(202);
-        await alice.waitFor('portrait_done', m => m.characterId === ariaId, 0, 10_000);
+        await alice.waitFor('portrait_done', m => m.characterId === ariaId, beforePortraits, 10_000);
+
+        const portraitPushes = alice.received
+            .slice(beforePortraits)
+            .filter((m): m is Extract<typeof m, { type: 'character_portraits' }> => m.type === 'character_portraits' && m.characterId === ariaId);
+        expect(portraitPushes.map(m => m.portraits.length)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
         expect(imageHooks.before).toHaveBeenCalledOnce();
         expect(imageHooks.after).toHaveBeenCalledOnce();

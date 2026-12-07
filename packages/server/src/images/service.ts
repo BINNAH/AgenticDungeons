@@ -33,6 +33,7 @@ export interface PortraitServiceDeps {
     /** Folder the PNGs are written to; stored paths are "portraits/<file>". */
     dir: string;
     size: number;
+    portraitUrl?: (file: string, version: number) => string;
     emit(msg: ServerMessage): void;
 }
 
@@ -65,7 +66,9 @@ export class PortraitService {
         if (this.running.has(characterId)) throw new Error(`${character.name}'s portraits are already being generated.`);
         if (mode === 'expressions' && !character.portrait) throw new Error('Generate a main portrait before adding expressions.');
 
+        const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions' ? EXPRESSION_VARIANTS : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
         this.running.add(characterId);
+        this.deps.emit({ type: 'portrait_progress', characterId, done: 0, total: variants.length, variant: variants[0].key, status: 'Starting…' });
         this.chain = this.chain
             .then(() => this.run(characterId, mode))
             .catch(err => {
@@ -76,7 +79,7 @@ export class PortraitService {
     }
 
     private async run(characterId: string, mode: PortraitMode): Promise<void> {
-        const { db, store, llm, images, hooks, dir, size, emit } = this.deps;
+        const { db, store, llm, images, hooks, dir, size, portraitUrl, emit } = this.deps;
         let character = db.getCharacter(characterId)!;
 
         const variants = mode === 'preview' ? [MAIN_VARIANT] : mode === 'expressions' ? EXPRESSION_VARIANTS : [MAIN_VARIANT, ...EXPRESSION_VARIANTS];
@@ -127,6 +130,17 @@ export class PortraitService {
                     store.deletePortraits(characterId);
                 }
                 store.upsertPortrait({ character_id: characterId, variant_key: variant.key, description: variant.label, file_path: filePath });
+                if (portraitUrl) {
+                    emit({
+                        type: 'character_portraits',
+                        characterId,
+                        portraits: store.listPortraits(characterId).map(p => ({
+                            key: p.variant_key,
+                            label: p.description,
+                            url: portraitUrl(p.file_path, p.created_at),
+                        })),
+                    });
+                }
                 if (variant.key === 'main') {
                     const updated = db.updateCharacter(characterId, { portrait: filePath });
                     if (updated) emit({ type: 'character_updated', character: updated });

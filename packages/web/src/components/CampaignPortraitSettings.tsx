@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { EXPRESSION_VARIANTS } from '@agentic-dungeons/server/portrait-expressions';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { CampaignPortrait, PortraitInfo } from '../lib/types';
@@ -6,8 +7,10 @@ import { DEFAULT_DM_PORTRAIT } from '../play/portrait-expressions';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { IconImage, IconSparkle } from './icons';
-import { describePortraitProgress, Lightbox } from './sheet/Portraits';
+import { describePortraitProgress, ExpressionStrip, Lightbox, sortPortraits } from './sheet/Portraits';
 import { Button, cx, inputClass, Spinner, Toggle } from './ui';
+
+const CAMPAIGN_EXPRESSION_VARIANTS = EXPRESSION_VARIANTS.filter(v => v.key !== 'hurt');
 
 /** Shared by the Campaign settings tab and the campaign management page. */
 export function CampaignPortraitSettings({ campaignId, initial }: { campaignId: string; initial?: CampaignPortrait[] }) {
@@ -67,7 +70,7 @@ export function CampaignPortraitSettings({ campaignId, initial }: { campaignId: 
     if (!profile) return <div className="text-xs text-dim" role={error ? 'alert' : 'status'}>{error ?? <><Spinner size={14} /> Loading portraits…</>}</div>;
     const isDm = profile.subject === 'dm';
     const main = profile.portraits.find(p => p.key === 'main')?.url ?? (isDm ? DEFAULT_DM_PORTRAIT : null);
-    const images: PortraitInfo[] = [...profile.portraits].sort((a, b) => a.key === 'main' ? -1 : b.key === 'main' ? 1 : a.label.localeCompare(b.label));
+    const images: PortraitInfo[] = sortPortraits(profile.portraits);
     if (!images.some(p => p.key === 'main') && main) images.unshift({ key: 'main', label: profile.name, url: main });
     const hasMain = profile.portraits.some(p => p.key === 'main');
     const view = describePortraitProgress(progress);
@@ -112,12 +115,14 @@ export function CampaignPortraitSettings({ campaignId, initial }: { campaignId: 
             <progress aria-label="Portrait generation" max={100} value={view.percent} className="w-full h-1.5 accent-violet-400" />
         </div>}
         {(error || generationError) && <p role="alert" className="text-xs text-red-300">{error ?? generationError}</p>}
-        {images.length > 1 && <div className="flex gap-2 overflow-x-auto pb-2" aria-label="Portrait expressions">
-            {images.map((p, i) => <button type="button" key={p.key} onClick={() => setOpen(i)} className="shrink-0 text-center">
-                <img src={p.url} alt={p.label} className="size-14 rounded-lg border border-line object-cover" loading="lazy" />
-                <span className="block text-[10px] text-dim mt-1">{p.label}</span>
-            </button>)}
-        </div>}
+        <ExpressionStrip
+            images={images}
+            progress={progress}
+            variants={CAMPAIGN_EXPRESSION_VARIANTS}
+            includeMain
+            centered={false}
+            onOpen={setOpen}
+        />
         {open !== null && <Lightbox images={images} start={open} onClose={() => setOpen(null)} />}
     </div>;
 }

@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import { api, ApiError } from '../lib/api';
 import { getCharacterId, setCharacterId } from '../lib/identity';
 import { socket, type ConnectionState } from '../lib/socket';
-import type { CampaignListItem, CharacterView, ServerStatus } from '../lib/types';
+import type { CampaignListItem, CharacterView, PortraitInfo, ServerStatus } from '../lib/types';
 
 export interface Toast {
     id: number;
@@ -37,6 +37,8 @@ interface AppState {
     campaignsError: string | null;
     /** characterId → progress of a running portrait batch. */
     portraits: Record<string, PortraitProgress>;
+    /** characterId → latest portrait variants pushed as each finishes. */
+    characterPortraits: Record<string, PortraitInfo[]>;
     /** characterId → last portrait generation error (cleared when a new run starts or succeeds). */
     portraitErrors: Record<string, string>;
     /** Bumped when a character changes anywhere, so open screens can reload it. */
@@ -72,7 +74,10 @@ export const useApp = create<AppState>((set, get) => {
     socket.onStateChange(() => {
         const connection = socket.state;
         set({ connection });
-        if (connection === 'open' && get().campaigns !== null) void get().loadCampaigns();
+        if (connection === 'open') {
+            if (get().campaigns !== null) void get().loadCampaigns();
+            for (const id of Object.keys(get().portraits)) bump(id);
+        }
     });
     socket.subscribe(msg => {
         switch (msg.type) {
@@ -109,6 +114,11 @@ export const useApp = create<AppState>((set, get) => {
                     };
                 });
                 return;
+            case 'character_portraits':
+                set(s => ({
+                    characterPortraits: { ...s.characterPortraits, [msg.characterId]: msg.portraits },
+                }));
+                return;
             case 'portrait_done': {
                 const { [msg.characterId]: _, ...rest } = get().portraits;
                 const { [msg.characterId]: _err, ...restErrors } = get().portraitErrors;
@@ -142,6 +152,7 @@ export const useApp = create<AppState>((set, get) => {
         campaigns: null,
         campaignsError: null,
         portraits: {},
+        characterPortraits: {},
         portraitErrors: {},
         characterVersion: {},
         lobbyVersion: {},
