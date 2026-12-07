@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
@@ -83,4 +84,9 @@ it('keeps negative totals, impossible targets, and multi-die totals on a bounded
     expect(damage).toContain('aria-valuenow="12"');
     expect(damage).toContain('style="width:80%"');
     expect(damage).not.toContain('roll-result-marker');
+});
+
+it('resets battle-dice-stage width to auto inside roll-table so negative margins span the full table', () => {
+    const css = readFileSync(new URL('../src/dice/roll-table.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.roll-table\s+\.battle-dice-stage\s*\{[^}]*width:\s*auto\b/);
 });

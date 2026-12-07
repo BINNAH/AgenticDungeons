@@ -76,6 +76,7 @@
 .battle-speech-text { margin: 0; font-size: 14px; line-height: 1.35; color: #f2f6fb; overflow-wrap: break-word; }
 .battle-dice-anchor { position: sticky; top: 0; left: 0; width: 100cqw; max-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .battle-dice-card { position: relative; pointer-events: auto; overflow: hidden; border-radius: 15px; border: 1px solid color-mix(in srgb, var(--tray-rail, #b89355) 55%, transparent); background: color-mix(in srgb, var(--tray-surround, #291e27) 86%, #0b1019); backdrop-filter: blur(10px); box-shadow: 0 12px 34px #0008, inset 0 1px #ffffff14; animation: battle-dice-enter .24s cubic-bezier(.22, 1, .36, 1) backwards; transition: box-shadow .25s ease, border-color .25s ease; }
+.battle-dice-card.is-continuation { animation: none; }
 .battle-player-dice { position: absolute; inset: 0; pointer-events: none; }
 .battle-dice-card { width: min(432px, calc(100% - 24px)); }
 .battle-dice-card.is-mine { border-color: #7cc0faa8; box-shadow: 0 14px 40px #0009, 0 0 0 1px #7cc0fa30, 0 0 28px #4da3ff28, inset 0 1px #e2f1ff22; }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_DICE_APPEARANCE, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { playDiceImpact } from '../../audio/sfx';
 import { DiceLandingEffects } from '../../dice/DiceLandingEffects';
@@ -6,6 +6,7 @@ import { RollTable } from '../../dice/RollTable';
 import type { RollCheck } from '../../dice/check-chance';
 import { automaticThrow, type ThrowGesture } from '../../dice/gesture';
 import type { DiceRenderer } from '../../dice/renderer';
+import { loadRenderer } from '../../dice/renderer-loader';
 import { diceNotation, diceSum, keptDice, singleD20, type DiceRoll } from '../../dice/rolls';
 import { diceAppearanceStyle } from '../../dice/themes';
 import { RollCountdown, ROLL_HOLD_MS, useRollCountdown } from '../../dice/useRollCountdown';
@@ -186,13 +187,16 @@ export function BattleDieBadge({ value, total, appearance, docked = false, flyin
 }
 
 /** Compact, battlefield-scoped 3D dice roll with attacker/target portraits that clears before the attack animates. */
-export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, gesture, seed, durationScale, onDone, check }: {
+export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false, hidden = false, continuation = false, target, reason, gesture, seed, durationScale, onDone, check }: {
     roll: DiceRoll;
     matchup: BattleRollMatchup;
     mine: boolean;
     quick: boolean;
     confirm?: boolean;
     hidden?: boolean;
+    continuation?: boolean;
+    target?: ReactNode;
+    reason?: string;
     gesture?: ThrowGesture;
     seed?: number;
     durationScale?: number;
@@ -231,7 +235,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
         doneRef.current();
     };
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (preparing) return;
         let disposed = false;
         let landed = false;
@@ -265,25 +269,31 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
         };
         // Fallback if WebGL or RAF stalls so the roll still lands cleanly.
         later(() => { if (!landed) fail(); }, 5500);
-        void import('../../dice/renderer').then(({ createDiceRenderer }) => {
+        const startRenderer = ({ createDiceRenderer }: typeof import('../../dice/renderer')) => {
             if (disposed || landed || !canvasRef.current) return;
-            renderer = createDiceRenderer(canvasRef.current, {
-                values: roll.values,
-                kept: roll.kept,
-                sides: roll.sides,
-                keptIndices: roll.keptIndices,
-                theme,
-                background,
-                sharedTable: true,
-                duration: timing.throwMs,
-                centerDuration: timing.centerMs,
-                gesture: initialGesture,
-                seed: initialSeed,
-                onImpact: playDiceImpact,
-                onLanded: land,
-                onError: fail,
-            });
-        }).catch(fail);
+            try {
+                renderer = createDiceRenderer(canvasRef.current, {
+                    values: roll.values,
+                    kept: roll.kept,
+                    sides: roll.sides,
+                    keptIndices: roll.keptIndices,
+                    theme,
+                    background,
+                    sharedTable: true,
+                    duration: timing.throwMs,
+                    centerDuration: timing.centerMs,
+                    gesture: initialGesture,
+                    seed: initialSeed,
+                    onImpact: playDiceImpact,
+                    onLanded: land,
+                    onError: fail,
+                });
+            } catch (error) {
+                fail(error);
+            }
+        };
+        // A resolved cached promise runs as a microtask: before browser paint, after StrictMode's simulated unmount.
+        void loadRenderer().then(startRenderer).catch(fail);
         return () => {
             disposed = true;
             timers.forEach(clearTimeout);
@@ -297,7 +307,7 @@ export function BattleDiceOverlay({ roll, matchup, mine, quick, confirm = false,
     const autoHolding = !confirm && phase === 'outcome';
     const outcomeTone = isD20 && natural === 20 ? 'is-gold' : roll.success === true ? 'is-good' : roll.success === false ? 'is-bad' : undefined;
     return (
-        <BattleDiceFrame cardRef={cardRef} matchup={matchup} mine={mine} appearance={appearance} hidden={hidden} {...countdown.interaction}
+        <BattleDiceFrame cardRef={cardRef} matchup={matchup} mine={mine} appearance={appearance} hidden={hidden} continuation={continuation} target={target} reason={reason} {...countdown.interaction}
             className={cx(revealed && isD20 && natural === 20 && 'is-twenty', revealed && isD20 && natural === 1 && 'is-one')}
             mode={roll.rollMode ? `${roll.rollMode}${roll.advantage ? ` · ${roll.advantage}` : ''}` : undefined}
             footer={<>

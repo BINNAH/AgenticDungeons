@@ -1,7 +1,7 @@
 /** A fixed battle formation. The event cursor moves; the combatants do not. */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { playSfx, type SoundName } from '../../audio/sfx';
-import { clearThrow, dismissDice, presentDice, recordedThrowForTool, throwForTool, useDiceTray } from '../../dice/presentation';
+import { clearThrow, dismissDice, presentDice, promptForTool, recordedThrowForTool, throwForTool, useDiceTray } from '../../dice/presentation';
 import { combatDiceRolls } from '../../dice/rolls';
 import type { DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
 import { api } from '../../lib/api';
@@ -550,6 +550,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         quick={dice === 'quick'}
                         confirm={battleRollAdvance === 'confirm'}
                         hidden={showLog}
+                        continuation={rollIndex === 0 && cast.isMine(activeRoll.who) && !!toolCallId && !!promptForTool(toolCallId)}
                         gesture={cast.isMine(activeRoll.who) ? (throwForTool(toolCallId) ?? activeRoll.throw?.gesture) : undefined}
                         seed={cast.isMine(activeRoll.who) ? (recordedThrowForTool(toolCallId)?.seed ?? activeRoll.throw?.seed) : undefined}
                         onDone={finishRoll}

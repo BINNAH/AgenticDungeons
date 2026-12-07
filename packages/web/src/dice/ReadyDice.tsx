@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type Ref } from 'react';
 import { readyDice } from './dice-types';
+import { loadRenderer } from './renderer-loader';
 import type { DiceTheme } from './themes';
 
 export interface DiceGrab {
@@ -46,7 +47,7 @@ function ReadyDie({ theme, sides, percentile, index, count }: {
     const [image, setImage] = useState<{ key: string; src: string }>();
     useEffect(() => {
         let active = true;
-        void import('./renderer').then(({ renderReadyDieImage }) => {
+        void loadRenderer().then(({ renderReadyDieImage }) => {
             if (active) setImage({ key, src: renderReadyDieImage(theme, sides, percentile) });
         }).catch(() => { /* Keep a readable die label if WebGL is unavailable. */ });
         return () => { active = false; };

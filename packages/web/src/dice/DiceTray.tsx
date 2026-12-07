@@ -13,10 +13,7 @@ import { RollTable } from './RollTable';
 import { rememberDiceSnapshot, rememberDiceThrow } from './snapshots';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
-let rendererModule: typeof import('./renderer') | null = null;
-const loadRenderer = () => rendererModule
-    ? Promise.resolve(rendererModule)
-    : import('./renderer').then(module => (rendererModule = module));
+import { loadedRenderer, loadRenderer } from './renderer-loader';
 import { diceNotation, freeRoll, keptDice, singleD20, initiativeDiceRoll, saveRoll, skillRoll } from './rolls';
 import type { ThrowGesture } from './gesture';
 import { ThrowSurface } from './ThrowSurface';
@@ -35,7 +32,7 @@ function ChatRollPlayback() {
     const players = usePlay(s => s.players);
     const inCombat = usePlay(s => !!s.gameState?.combat?.active);
     const enabled = useSettings(s => s.dice !== 'off');
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!key || item?.kind !== 'tool' || narrationPending) return;
         const isSkill = item.name === 'skill_check' && !item.events.some(e => e.type !== 'text');
         const isOutOfCombatSave = item.name === 'saving_throw' && !inCombat;
@@ -75,7 +72,7 @@ function InitiativeRollPlayback() {
     const presentedRef = useRef(new Set<string>());
     const promptIdRef = useRef<string | null>(null);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!initiative) {
             pendingRef.current.clear();
             promptIdRef.current = null;
@@ -164,6 +161,9 @@ function BattleTrayRoll({ job }: { job: DicePresentation }) {
     const confirm = useSettings(s => s.battleRollAdvance === 'confirm');
     useEffect(() => mountDicePresentation(job.id), [job.id]);
     return <BattleDiceOverlay roll={job.roll} check={job.prompt?.check} mine quick={quick} confirm={confirm}
+        continuation={!!job.prompt}
+        target={job.prompt ? <span className="battle-dice-need">{job.prompt.dice}</span> : undefined}
+        reason={job.prompt?.reason}
         gesture={job.gesture ?? job.throw?.gesture} seed={job.throw?.seed} durationScale={job.throw?.durationScale}
         matchup={{ actionLabel: job.roll.label, kind: 'save', left: {
             name: job.roll.who, portrait: member?.portraitUrl ?? null, side: 'pc', mine: true, rolling: true, down: false,
@@ -254,7 +254,8 @@ function TrayRoll({ job, playback, onThrow, readyFormula }: { job: DicePresentat
                     sharedTable: true, onImpact: playDiceImpact, onLanded: land, onError: fail });
             } catch (error) { fail(error); }
         };
-        if (rendererModule) startRenderer(rendererModule);
+        const cached = loadedRenderer();
+        if (cached) startRenderer(cached);
         else void loadRenderer().then(startRenderer).catch(fail);
         return () => { disposed = true; timers.forEach(clearTimeout); renderer?.dispose(); };
     }, [job, mode, theme, background, playback]);

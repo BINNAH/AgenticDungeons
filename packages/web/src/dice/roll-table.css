@@ -29,7 +29,7 @@
 .roll-table.has-target .dice-ready:not(.is-grabbed) .dice-ready-pool { max-width: min(50%, calc(var(--ready-columns) * 92px)); }
 .roll-table .dice-tray-rolling { bottom: 2px; font-size: 10px; letter-spacing: .02em; }
 .roll-table .dice-tray-fallback span { max-width: 45%; }
-.roll-table .battle-dice-stage { height: auto; border: 0; }
+.roll-table .battle-dice-stage { width: auto; height: auto; border: 0; }
 .roll-table-region > .dice-tray-result.roll-result { display: grid; justify-content: stretch; align-items: stretch; gap: 7px; min-height: 0; padding: 0; margin: 10px 0 0; font-variant-numeric: tabular-nums; }
 .roll-result:empty { margin: 0; }
 .roll-result-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: #bdc6d0; font-size: 11px; }

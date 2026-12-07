@@ -87,8 +87,11 @@ it.each(['rolling', 'landed'] as const)('keeps the same initiative throw %s when
         const count = mocks.renderer.mock.calls.length;
         expect(count).toBe(fight === 'first' ? 1 : 2);
         const canvas = container.querySelector('canvas');
+        const card = container.querySelector('.battle-dice-card');
         const job = useDiceTray.getState().queue[0];
         expect(canvas).not.toBeNull();
+        expect(card?.classList.contains('is-continuation')).toBe(true);
+        expect(card?.querySelector('.battle-dice-need')?.textContent).toBe('1d20 +2');
         const land = mocks.renderer.mock.lastCall![1].onLanded as () => void;
         if (phase === 'landed') {
             await act(async () => { land(); });

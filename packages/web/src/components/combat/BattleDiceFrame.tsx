@@ -28,20 +28,21 @@ function MatchupActor({ actor, side }: { actor: BattleRollActor; side: 'left' | 
 }
 
 /** The same battlefield position and geometry for prompts, our results, and everyone else's. */
-export function BattleDiceFrame({ matchup, mine, appearance, mode, target, reason, children, footer, hidden, className, cardRef, ...interaction }: {
+export function BattleDiceFrame({ matchup, mine, appearance, mode, target, reason, continuation = false, children, footer, hidden, className, cardRef, ...interaction }: {
     matchup: BattleRollMatchup;
     mine: boolean;
     appearance: DiceAppearance;
     mode?: string;
     target?: ReactNode;
     reason?: string;
+    continuation?: boolean;
     children: ReactNode;
     footer: ReactNode;
     cardRef?: Ref<HTMLElement>;
 } & HTMLAttributes<HTMLElement>) {
     return <div className={cx('battle-dice-layer', hidden && 'is-hidden')} aria-hidden={hidden || undefined}>
         <div className="battle-dice-anchor">
-            <section {...interaction} ref={cardRef} className={cx('battle-dice-card', mine ? 'is-mine' : 'is-other', matchup.right ? 'has-matchup' : 'is-solo', className)}
+            <section {...interaction} ref={cardRef} className={cx('battle-dice-card', mine ? 'is-mine' : 'is-other', matchup.right ? 'has-matchup' : 'is-solo', continuation && 'is-continuation', className)}
                 style={diceAppearanceStyle(appearance)} aria-label={`${matchup.left.name} · ${matchup.actionLabel}${matchup.right ? ` vs ${matchup.right.name}` : ''}`}>
                 <header className="battle-dice-matchup">
                     <MatchupActor actor={matchup.left} side="left" />

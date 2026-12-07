@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { BattleDiceFrame } from '../src/components/combat/BattleDiceFrame';
 import { BattleDieBadge, battleDiceTiming, computeDockFlight, formatBattleRollSummary, requiredRollFor } from '../src/components/combat/BattleDiceOverlay';
 import { diceBackgrounds, diceThemes } from '../src/dice/themes';
 import { useSettings } from '../src/store/settings';
@@ -115,6 +116,19 @@ describe('battle dice presentation', () => {
             outcome: 'Critical hit!',
             breakdown: 'Natural 20 · 20 (4, 20) + 5 · vs AC 15',
         });
+    });
+
+    it('marks handed-off battle dice frames as continuations to suppress the entrance animation', () => {
+        const appearance = { color: 'ivory', background: 'velvet' } as const;
+        const matchup = {
+            actionLabel: 'Initiative',
+            kind: 'save' as const,
+            left: { name: 'Aria', side: 'pc' as const, portrait: null, down: false, mine: true, rolling: true },
+        };
+        const fresh = renderToStaticMarkup(createElement(BattleDiceFrame, { matchup, mine: true, appearance, footer: null, children: null }));
+        const continued = renderToStaticMarkup(createElement(BattleDiceFrame, { matchup, mine: true, appearance, continuation: true, footer: null, children: null }));
+        expect(fresh).not.toContain('is-continuation');
+        expect(continued).toContain('battle-dice-card is-mine is-solo is-continuation');
     });
 
     it('defaults battle roll pacing to auto and still allows manual confirmation', () => {
