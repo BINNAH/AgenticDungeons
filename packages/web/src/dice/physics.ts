@@ -17,7 +17,14 @@ export function orientResult(landed: Quaternion, value: number, sides = 20): Qua
 export interface DiceFrame { positions: Vector3[]; rotations: Quaternion[]; impact: number }
 export interface DiceThrow { frames: DiceFrame[]; orientations: Quaternion[]; width: number; depth: number }
 
-export const DICE_REVEAL_SCALE = 1.35;
+export const DICE_REVEAL_SCALE = 2.25;
+
+/** Enlarge landed dice to fill the reveal window without crowding multi-die pools. */
+export function diceRevealScale(count: number): number {
+    if (count <= 1) return DICE_REVEAL_SCALE;
+    if (count === 2) return 1.85;
+    return 1.6;
+}
 
 /** Lift the results clear of the felt, facing the orthographic camera exactly. */
 export function centeredDice(values: number[], cameraRotation: Quaternion, sides?: number[]): DiceFrame {
@@ -25,8 +32,9 @@ export function centeredDice(values: number[], cameraRotation: Quaternion, sides
     const right = new Vector3(1, 0, 0).applyQuaternion(cameraRotation);
     const up = new Vector3(0, 1, 0).applyQuaternion(cameraRotation);
     const columns = Math.min(5, values.length), rows = Math.ceil(values.length / columns);
-    const spacing = 2.2 * DICE_REVEAL_SCALE;
-    const height = DIE_RADIUS * DICE_REVEAL_SCALE + .08 + (rows - 1) * spacing * up.y / 2;
+    const scale = diceRevealScale(values.length);
+    const spacing = 2.2 * scale;
+    const height = DIE_RADIUS * scale + .08 + (rows - 1) * spacing * up.y / 2;
     // Stay on the camera's center line as the dice lift and grow.
     const center = new Vector3(0, .3, 0).addScaledVector(forward, (height - .3) / forward.y);
     return {

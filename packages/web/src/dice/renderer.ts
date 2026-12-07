@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
+import { centeredDice, diceRevealScale, DIE_RADIUS, faces, normals, numbers, simulateThrow, vertices } from './physics';
 import { diceBackgrounds, diceThemes, type DiceTheme } from './themes';
 import { DEFAULT_DICE_APPEARANCE, type DiceBackground } from '@agentic-dungeons/engine/dice-appearance';
 import { trayTexture } from './tray-texture';
@@ -202,6 +202,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const physical = physicalDice(options.values, options.sides, options.keptIndices ?? [options.kept]);
     const values = physical.map(d => d.value), sides = physical.map(d => d.sides);
     const columns = Math.min(5, physical.length), rows = Math.ceil(physical.length / columns);
+    const revealScale = diceRevealScale(physical.length);
     const width = Math.max(6, columns * 2.2 + .4, Math.min(18, aspect * (compact ? 5.6 : 6) - 1));
     const random = options.seed !== undefined ? seededRandom(options.seed) : Math.random;
     const recording = simulateThrow(values, width, random, options.gesture, sides);
@@ -224,7 +225,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
     const light = new THREE.DirectionalLight('#fff1d5', 3.2);
     light.position.set(-3, 8, 3); light.castShadow = true;
     const throwLightPosition = light.position.clone();
-    const revealLightPosition = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-10);
+    const revealLightPosition = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-14);
     light.shadow.mapSize.set(compact ? 512 : 1024, compact ? 512 : 1024);
     Object.assign(light.shadow.camera, { left: -11, right: 11, top: 6, bottom: -6 });
     light.shadow.bias = -.001; light.shadow.normalBias = .025; scene.add(light);
@@ -242,8 +243,8 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
         const w = container.clientWidth, h = container.clientHeight;
         if (!w || !h) return; // Minimized trays keep their settled canvas and camera.
         const halfHeight = Math.max(2.8, (width + 1) / (w / h) / 2,
-            physical.length > 2 ? columns * 2.2 * DICE_REVEAL_SCALE / (w / h) / 2 + .3 : 0,
-            rows * 2.2 * DICE_REVEAL_SCALE / 2 + .3);
+            physical.length > 1 ? columns * 2.2 * revealScale / (w / h) / 2 + .3 : 0,
+            rows * 2.2 * revealScale / 2 + .3);
         Object.assign(camera, { left: -halfHeight * w / h, right: halfHeight * w / h, top: halfHeight, bottom: -halfHeight, near: .1, far: 50 });
         camera.updateProjectionMatrix(); renderer.setSize(w, h); renderer.render(scene, camera);
     };
@@ -275,7 +276,7 @@ function initializeRenderer(renderer: THREE.WebGLRenderer, container: HTMLElemen
                 dice.forEach(({ group: die, material, highlight, outline, core }, i) => {
                     die.position.copy(resting.positions[i]).lerp(centered.positions[i], eased);
                     die.quaternion.copy(restingRotations[i]).slerp(centered.rotations[i], eased);
-                    die.scale.setScalar(1 + (DICE_REVEAL_SCALE - 1) * eased);
+                    die.scale.setScalar(1 + (revealScale - 1) * eased);
                     const kept = physical[i].kept;
                     material.color.setScalar(1 - (kept ? .25 : .6) * eased);
                     highlight.color.setScalar(1 - (kept ? 0 : .6) * eased);

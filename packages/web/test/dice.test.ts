@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { OrthographicCamera, Quaternion, Vector3 } from 'three';
-import { centeredDice, DICE_REVEAL_SCALE, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
+import { centeredDice, DICE_REVEAL_SCALE, diceRevealScale, DIE_RADIUS, faces, normals, numbers, orientResult, simulateThrow, vertices } from '../src/dice/physics';
 import { clearThrow, finishDice, initiativeThrowKey, minimizeDice, minimizeRollPrompt, mountDicePresentation, presentDice, promptForTool, rememberThrow, resetDice, throwForTool, useDiceTray, useRollPrompt } from '../src/dice/presentation';
 import { eventRoll, initiativeDiceRoll, skillRoll } from '../src/dice/rolls';
 import type { ThrowGesture } from '../src/dice/gesture';
@@ -32,11 +32,13 @@ it('enlarges and centers all result faces square to the camera with upright nume
     camera.position.set(0, 12, 6); camera.lookAt(0, .3, 0);
     const forward = camera.getWorldDirection(new Vector3()).negate();
     const screenUp = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    expect(DICE_REVEAL_SCALE).toBeGreaterThanOrEqual(2);
     for (let value = 1; value <= 20; value++) {
         for (const values of [[value], [value, 21 - value]]) {
+            const scale = diceRevealScale(values.length);
             const centered = centeredDice(values, camera.quaternion);
             expect(centered.positions.reduce((x, p) => x + p.x, 0)).toBeCloseTo(0);
-            if (values.length === 2) expect(centered.positions[0].distanceTo(centered.positions[1])).toBeGreaterThan(DIE_RADIUS * DICE_REVEAL_SCALE * 2);
+            if (values.length === 2) expect(centered.positions[0].distanceTo(centered.positions[1])).toBeGreaterThan(DIE_RADIUS * scale * 2);
             const recording = simulateThrow(values, 6, random(value));
             values.forEach((result, i) => {
                 const face = numbers.indexOf(result);
@@ -50,9 +52,9 @@ it('enlarges and centers all result faces square to the camera with upright nume
                     expect(normal.clone().applyQuaternion(rotation.clone().slerp(centered.rotations[i], t)).dot(forward)).toBeGreaterThan(.85);
                 }
                 for (const vertex of vertices) {
-                    const point = vertex.clone().applyQuaternion(centered.rotations[i]).multiplyScalar(DICE_REVEAL_SCALE).add(centered.positions[i]);
+                    const point = vertex.clone().applyQuaternion(centered.rotations[i]).multiplyScalar(scale).add(centered.positions[i]);
                     expect(point.y).toBeGreaterThan(0);
-                    expect(Math.abs(point.x)).toBeLessThan(3);
+                    expect(Math.abs(point.x)).toBeLessThan(values.length === 1 ? 2.5 : 4.2);
                 }
             });
         }

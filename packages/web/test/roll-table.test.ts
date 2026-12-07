@@ -122,3 +122,9 @@ it('resets battle-dice-stage width to auto inside roll-table so negative margins
     const css = readFileSync(new URL('../src/dice/roll-table.css', import.meta.url), 'utf8');
     expect(css).toMatch(/\.roll-table\s+\.battle-dice-stage\s*\{[^}]*width:\s*auto\b/);
 });
+
+it('positions roll card replay and skip controls absolutely so toggling them never shifts card copy', () => {
+    const css = readFileSync(new URL('../src/dice/dice-roll-card.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.dice-roll-card\s+\.dice-tray-heading\s*\{[^}]*position:\s*relative\b/);
+    expect(css).toMatch(/\.dice-roll-card\s+\.dice-tray-heading\s+button\s*\{[^}]*position:\s*absolute\b/);
+});
