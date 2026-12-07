@@ -34,20 +34,28 @@
 .roll-result-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: #bdc6d0; font-size: 11px; }
 .roll-result-heading strong { color: #f4dbac; font-size: 14px; }
 .roll-result-heading strong.roll-result-pending { color: #7f8b9b; font-weight: 500; }
+.roll-result-heading strong.roll-result-pending.is-bonus { color: #7ee3b4; font-weight: 600; }
 .roll-result-heading small, .roll-result-target { color: #aeb9c8; font-size: 10px; }
+.roll-result-heading small.roll-result-bonus-note { color: #7ee3b4; }
+.roll-result-heading small.roll-result-penalty { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid #e37b8c66; border-radius: 999px; background: #5d233c88; color: #ffb5bd; line-height: 1.5; }
 .roll-result-bar { display: grid; gap: 6px; min-width: 0; }
 .roll-result-track { position: relative; height: 9px; border-radius: 999px; background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff0b; }
+.roll-result-clip { position: relative; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
 .roll-result-zone { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 0 999px 999px 0; background: linear-gradient(90deg, #d4a85a22, #f0d09a36); pointer-events: none; }
 .roll-result-zone.is-full { border-radius: 999px; }
 .roll-result-fill { position: relative; z-index: 1; display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ad8747, #f0d09a); transition: width .24s ease-out; }
-.roll-result-marker { position: absolute; z-index: 2; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); border-radius: 999px; background: #f4f3ef; box-shadow: 0 0 0 1px #111927; transition: background .15s ease, box-shadow .15s ease; }
+.roll-result-bonus { position: absolute; z-index: 2; top: 0; bottom: 0; border-radius: 999px; background: repeating-linear-gradient(-55deg, #66dba544 0 5px, #26875e55 5px 10px), linear-gradient(90deg, #1d6b4c, #49b887); transition: left .24s ease-out, width .24s ease-out; }
+.roll-result-bonus.is-stacked { border-radius: 999px 0 0 999px; }
+.roll-result-bonus-seam { position: absolute; z-index: 3; top: 0; bottom: 0; width: 2px; transform: translateX(-1px); background: #111927cc; pointer-events: none; }
+.roll-result-bonus-die { position: absolute; z-index: 2; top: 1px; bottom: 1px; border-top: 1px dashed #7ee3b4cc; border-bottom: 1px dashed #7ee3b4cc; border-right: 1px dashed #7ee3b4cc; border-radius: 0 999px 999px 0; background: #49b88724; pointer-events: none; transition: left .24s ease-out, width .24s ease-out; }
+.roll-result-marker { position: absolute; z-index: 4; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); border-radius: 999px; background: #f4f3ef; box-shadow: 0 0 0 1px #111927; transition: background .15s ease, box-shadow .15s ease; }
 .roll-result.has-chance .roll-result-marker { top: -5px; }
 .roll-result:has(.roll-chance-trigger:hover, .roll-chance-trigger[aria-expanded="true"]) .roll-result-track { box-shadow: inset 0 0 0 1px #e8c58b44; }
 .roll-result:has(.roll-chance-trigger:hover, .roll-chance-trigger[aria-expanded="true"]) .roll-result-marker { background: #f4dbac; box-shadow: 0 0 0 1px #111927, 0 0 8px #e8c58b88; }
 .roll-result.is-success .roll-result-fill { background: linear-gradient(90deg, #26875e, #9bffd0); }
 .roll-result.is-failure .roll-result-fill { background: linear-gradient(90deg, #a23f55, #ffb5bd); }
 @media (prefers-reduced-motion: reduce) {
-    .roll-table-target, .roll-table-verdict, .roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback, .roll-result-fill { transition: none !important; }
+    .roll-table-target, .roll-table-verdict, .roll-table .dice-tray-canvas, .roll-table .dice-tray-fallback, .roll-result-fill, .roll-result-bonus, .roll-result-bonus-die { transition: none !important; }
 }
 @container (max-width: 360px) {
     .roll-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); padding: 5px; gap: 4px; }

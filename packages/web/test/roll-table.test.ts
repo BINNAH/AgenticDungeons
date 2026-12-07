@@ -118,6 +118,56 @@ it('keeps negative totals, impossible targets, and multi-die totals on a bounded
     expect(damage).not.toContain('roll-result-marker');
 });
 
+it('pre-fills positive modifiers on the proportional bar and keeps the bonus segment stacked after rolling', () => {
+    const preRoll = renderToStaticMarkup(createElement(RollTable, {
+        check: { dc: 15, modifier: 5 },
+        dice: '1d20 +5',
+        children: 'ready',
+    }));
+    // Scale is 0..25: +5 fills 0..20%, DC 15 sits at 60%, die fill starts at 0%.
+    expect(preRoll).toContain('roll-result-bonus');
+    expect(preRoll).toContain('style="left:0%;width:20%"');
+    expect(preRoll).toContain('style="left:60%"');
+    expect(preRoll).toContain('style="width:0%"');
+    expect(preRoll).toContain('+5 bonus');
+    expect(preRoll).toContain('>+5<');
+    expect(preRoll).not.toContain('roll-result-bonus-seam');
+
+    const landed = renderToStaticMarkup(createElement(RollTable, {
+        check: { dc: 15, modifier: 5 },
+        roll: { who: 'Aria', label: 'Perception check', values: [12], kept: 0, modifier: 5, total: 17, target: 'DC 15', success: true, outcome: 'Success' },
+        dice: '1d20 +5',
+        children: 'dice',
+    }));
+    // Total 17/25 = 68%; +5 bonus remains stacked at 0..20% with a divider seam at 20%.
+    expect(landed).toContain('roll-result is-success has-chance');
+    expect(landed).toContain('style="width:68%"');
+    expect(landed).toContain('roll-result-bonus is-stacked');
+    expect(landed).toContain('style="left:0%;width:20%"');
+    expect(landed).toContain('roll-result-bonus-seam');
+    expect(landed).toContain('style="left:20%"');
+});
+
+it('previews bonus dice as a dashed extension and flags negative modifiers without pre-filling the bar', () => {
+    const guided = renderToStaticMarkup(createElement(DiceResult, {
+        check: { dc: 15, modifier: 5, bonus: { label: 'Guidance', dice: '1d4' } },
+        dice: '1d20 +5',
+    }));
+    // Scale is 0..29: +5 bonus is 5/29, +1d4 dashed preview follows it for 4/29.
+    expect(guided).toContain('roll-result-bonus');
+    expect(guided).toContain('roll-result-bonus-die');
+    expect(guided).toContain('+5 bonus + 1d4');
+
+    const penalized = renderToStaticMarkup(createElement(DiceResult, {
+        check: { dc: 15, modifier: -2 },
+        dice: '1d20 -2',
+    }));
+    expect(penalized).not.toContain('roll-result-bonus"');
+    expect(penalized).toContain('roll-result-penalty');
+    expect(penalized).toContain('−2');
+    expect(penalized).toContain('>—<');
+});
+
 it('resets battle-dice-stage width to auto inside roll-table so negative margins span the full table', () => {
     const css = readFileSync(new URL('../src/dice/roll-table.css', import.meta.url), 'utf8');
     expect(css).toMatch(/\.roll-table\s+\.battle-dice-stage\s*\{[^}]*width:\s*auto\b/);

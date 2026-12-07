@@ -10,6 +10,7 @@ import { useSettings } from '../store/settings';
 import { clearThrow, dismissDice, finishDice, initiativeThrowKey, minimizeDice, mountDicePresentation, presentDice, promptForTool, recordedThrowForTool, reducedDiceMotion, resetDice, startDiceHandoff, throwForTool, useDiceTray, type DicePresentation } from './presentation';
 import { RollCountdown, useRollCountdown } from './useRollCountdown';
 import { RollTable } from './RollTable';
+import type { RollCheck } from './check-chance';
 import { rememberDiceSnapshot, rememberDiceThrow } from './snapshots';
 import { DiceLandingEffects } from './DiceLandingEffects';
 import type { DiceRenderer } from './renderer';
@@ -117,7 +118,7 @@ function InitiativeRollPlayback() {
     return null;
 }
 
-export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE, battleHost, readyFormula = '1d20' }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance; battleHost?: HTMLElement | null; readyFormula?: string }) {
+export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_APPEARANCE, battleHost, readyFormula = '1d20', readyCheck }: { playback?: boolean; onThrow?: (gesture?: ThrowGesture) => void; appearance?: DiceAppearance; battleHost?: HTMLElement | null; readyFormula?: string; readyCheck?: RollCheck }) {
     const myPlayerRoll = usePlay(s => playback && !!s.playerRoll && s.playerRoll.playerId === socket.playerId);
     const myInitiativePending = usePlay(s => playback && !!s.initiative?.entries.some(e => !e.result && !!e.playerId && e.playerId === socket.playerId));
     const job = useDiceTray(s => s.queue[0] ?? (playback && (myPlayerRoll || myInitiativePending) ? null : s.last));
@@ -150,7 +151,7 @@ export function DiceTray({ playback = true, onThrow, appearance = DEFAULT_DICE_A
                 <div><span className="dice-tray-eyebrow">Your throw</span><p><strong>The table is ready.</strong></p></div>
                 <button type="button" className="dice-tray-roll-btn" onClick={() => onThrow()}>Roll dice</button>
             </header>
-            <RollTable dice={readyFormula}><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></RollTable>
+            <RollTable dice={readyFormula} check={readyCheck}><ThrowSurface onThrow={onThrow} empty dice={readyFormula} theme={appearance.color} /></RollTable>
         </section>)}</>;
 }
 
