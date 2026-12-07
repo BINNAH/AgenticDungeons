@@ -132,10 +132,11 @@ export function storyTileHasDetails(item: ToolItem, model = storyTile(item)): bo
     return !normalize(visible).includes(normalize(result));
 }
 
-/** Dice, battles, scenery, scene notes, and enemy artwork retain their own presentation. */
+/** Dice, battles, scenery, scene notes, resolved public votes, and enemy artwork retain their own presentation. */
 export function isStoryTile(item: Item): boolean {
     return item.kind === 'tool' && item.result !== null
         && !item.events.some(event => event.type !== 'text')
+        && !(item.name === 'call_vote' && !item.isError && !!item.voteResult)
         && !['skill_check', 'saving_throw', 'roll_dice', 'move_to', 'generate_image', 'spawn_enemies', 'load_encounter', 'scene_note'].includes(item.name);
 }
 
