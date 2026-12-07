@@ -14,6 +14,7 @@ import type { CharacterView, PortraitInfo } from '../../lib/types';
 import { attempt, useApp, type PortraitProgress } from '../../store/app';
 import { IconDice, IconImage, IconSparkle, IconX } from '../icons';
 import { Button, cx, inputClass, Spinner } from '../ui';
+import { usePortraitExpression } from '../usePortraitExpression';
 
 const STANDALONE_STATUS = /^(?:Starting|Downloading|Loading|Describing|Waiting)\b/i;
 const EXPRESSION_ORDER = new Map(EXPRESSION_VARIANTS.map((v, i) => [v.key, i]));
@@ -78,11 +79,17 @@ export function Lightbox({ images, start, onClose }: { images: PortraitInfo[]; s
     }, [images.length, onClose]);
     const clamped = Math.min(i, images.length - 1);
     const img = images[clamped];
+    const expression = usePortraitExpression(img?.url);
     if (!img) return null;
+    const showExpression = expression && expression.toLowerCase() !== img.label.toLowerCase();
+    const caption = showExpression ? `${img.label} — ${expression}` : img.label;
     return createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-sm anim-fade-in" onClick={onClose}>
-            <img src={img.url} alt={img.label} className="max-w-[92vw] max-h-[80vh] rounded-2xl shadow-2xl border border-line object-contain" onClick={e => e.stopPropagation()} />
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-black/60 border border-white/10 text-white/85 text-sm capitalize">{img.label}</div>
+        <div role="dialog" aria-modal="true" aria-label={caption} className="fixed inset-0 z-[100] flex flex-col gap-3 items-center justify-center bg-black/85 backdrop-blur-sm anim-fade-in" onClick={onClose}>
+            <img src={img.url} alt={caption} className="max-w-[92vw] max-h-[min(80vh,calc(100dvh-9rem))] rounded-2xl shadow-2xl border border-line object-contain" onClick={e => e.stopPropagation()} />
+            <div className="max-w-[92vw] shrink-0 px-4 py-2 rounded-2xl bg-black/60 border border-white/10 text-center text-white/85 text-sm">
+                <div>{img.label}</div>
+                {showExpression && <div className="mt-0.5 text-xs text-white/60">Expression: <span className="font-medium text-white/90">{expression}</span></div>}
+            </div>
             {clamped > 0 && <button type="button" aria-label="Previous" onClick={e => { e.stopPropagation(); setI(clamped - 1); }} className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">‹</button>}
             {clamped < images.length - 1 && <button type="button" aria-label="Next" onClick={e => { e.stopPropagation(); setI(clamped + 1); }} className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 border border-white/20 text-white/85 text-2xl">›</button>}
             <button type="button" aria-label="Close" onClick={onClose} className="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/60 border border-white/20 text-white/85 flex items-center justify-center"><IconX /></button>

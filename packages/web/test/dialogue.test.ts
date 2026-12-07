@@ -37,6 +37,32 @@ describe('parseDialogueLine', () => {
         });
     });
 
+    it('parses optional [mood] expression tags alongside or without stage directions', () => {
+        expect(parseDialogueLine('**Elder Maren** [angry] *(voice like gravel, very quiet)*: "Twenty years."')).toEqual({
+            speaker: 'Elder Maren',
+            expression: 'angry',
+            direction: 'voice like gravel, very quiet',
+            text: '"Twenty years."',
+        });
+        expect(parseDialogueLine('**Brin** [confused]: "Wait, what?"')).toEqual({
+            speaker: 'Brin',
+            expression: 'confused',
+            text: '"Wait, what?"',
+        });
+        expect(parseDialogueLine('**Brin:** [happy] *(warm chuckle)* "Fair enough."')).toEqual({
+            speaker: 'Brin',
+            expression: 'happy',
+            direction: 'warm chuckle',
+            text: '"Fair enough."',
+        });
+        expect(parseDialogueLine('**Elder Maren** *(quiet)* [Sad]: "That well was all we had."')).toEqual({
+            speaker: 'Elder Maren',
+            expression: 'sad',
+            direction: 'quiet',
+            text: '"That well was all we had."',
+        });
+    });
+
     it('ignores non-dialogue bold labels and narrator prefixes', () => {
         expect(parseDialogueLine('**Loot:** A dented iron dagger.')).toBeNull();
         expect(parseDialogueLine('**A locked chest.** Iron. Old.')).toBeNull();

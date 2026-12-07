@@ -4,9 +4,23 @@ import type { CampaignPortrait, PortraitInfo } from '../lib/types';
 
 export const DEFAULT_DM_PORTRAIT = defaultDmPortrait;
 
-export function portraitForCue(portraits: readonly PortraitInfo[], direction?: string, fallback: string | null = null): string | null {
-    const key = expressionForDirection(direction, new Set(portraits.map(p => p.key)));
-    return portraits.find(p => p.key === key)?.url ?? portraits.find(p => p.key === 'main')?.url ?? fallback;
+export function portraitForCue(
+    portraits: readonly PortraitInfo[],
+    direction?: string,
+    fallback: string | null = null,
+    expression?: string,
+): string | null {
+    const available = new Set(portraits.map(p => p.key));
+    const main = portraits.find(p => p.key === 'main')?.url ?? fallback;
+    if (expression) {
+        const norm = expression.trim().toLowerCase();
+        if (norm === 'neutral' || norm === 'main') return main;
+        if (available.has(norm)) return portraits.find(p => p.key === norm)?.url ?? main;
+        const fromMood = expressionForDirection(norm, available);
+        if (fromMood) return portraits.find(p => p.key === fromMood)?.url ?? main;
+    }
+    const key = expressionForDirection(direction, available);
+    return portraits.find(p => p.key === key)?.url ?? main;
 }
 
 export function speakerPortrait(speaker: string, portraits: readonly CampaignPortrait[]): CampaignPortrait | undefined {

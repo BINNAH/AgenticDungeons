@@ -8,6 +8,8 @@
 export interface DialogueBeat {
     text: string;
     direction?: string;
+    /** Optional explicit portrait expression parsed from `[mood]`, hidden from rendered text and TTS. */
+    expression?: string;
 }
 
 export type DmBlock =
@@ -15,12 +17,9 @@ export type DmBlock =
     | { kind: 'dialogue'; speaker: string; beats: DialogueBeat[] };
 
 const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
-/** `**Name:** "..."` or `**Name:** *(tone)* "..."` */
-const DIALOGUE_COLON_FIRST_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))(?:[ \t]*(?:\*\(([^*\n()]{1,80})\)\*|_\(([^_\n()]{1,80})\)_))?[ \t]*(["“][\s\S]*)$/;
-/** `**Name** *(tone)*: "..."` or `**Name** *(tone):* "..."` */
-const DIALOGUE_DIR_COLON_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})\*\*|__([^_\n:!?]{1,48})__)[ \t]*(?:\*\(([^*\n()]{1,80})(?:\)\*[ \t]*:|\):\*)|_\(([^_\n()]{1,80})(?:\)_[ \t]*:|\):_))[ \t]*(["“][\s\S]*)$/;
+const SPEAKER_PREFIX_RE = /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(:)?\*\*|__([^_\n:!?]{1,48})(:)?__)/;
+const MOOD_TAG_RE = /^\[([a-zA-Z]{2,20})\]/;
+const DIR_TAG_RE = /^(?:\*\(([^*\n()]{1,80})(\)\*|\):\*)|_\(([^_\n()]{1,80})(\)_|\):_))/;
 
 function validSpeaker(raw: string): string | null {
     const name = raw.trim();
@@ -36,16 +35,59 @@ function validDirection(raw: string | undefined): string | null {
     return dir;
 }
 
-/** Parse one `**Name:** "..."` or `**Name** *(tone)*: "..."` dialogue line, or null for normal narration. */
-export function parseDialogueLine(line: string): { speaker: string; text: string; direction?: string } | null {
-    const match = DIALOGUE_COLON_FIRST_RE.exec(line) ?? DIALOGUE_DIR_COLON_RE.exec(line);
-    if (!match) return null;
-    const speaker = validSpeaker(match[1] ?? match[2] ?? '');
+/** Parse one `**Name:** "..."`, `**Name** *(tone)*: "..."`, or `**Name** [mood] *(tone)*: "..."` line, or null for normal narration. */
+export function parseDialogueLine(line: string): { speaker: string; text: string; direction?: string; expression?: string } | null {
+    const start = SPEAKER_PREFIX_RE.exec(line);
+    if (!start) return null;
+    const speaker = validSpeaker(start[1] ?? start[3] ?? '');
     if (!speaker) return null;
-    const text = match[5].trim();
+
+    let hasColon = Boolean(start[2] ?? start[4]);
+    let direction: string | undefined;
+    let expression: string | undefined;
+    let rest = line.slice(start[0].length);
+
+    while (true) {
+        rest = rest.replace(/^[ \t]+/, '');
+        if (!hasColon && rest[0] === ':') {
+            hasColon = true;
+            rest = rest.slice(1);
+            continue;
+        }
+        if (!expression) {
+            const mood = MOOD_TAG_RE.exec(rest);
+            if (mood) {
+                expression = mood[1].toLowerCase();
+                rest = rest.slice(mood[0].length);
+                continue;
+            }
+        }
+        if (!direction) {
+            const dir = DIR_TAG_RE.exec(rest);
+            if (dir) {
+                const closing = dir[2] ?? dir[4] ?? '';
+                if (closing.startsWith('):')) {
+                    if (hasColon) return null;
+                    hasColon = true;
+                }
+                direction = validDirection(dir[1] ?? dir[3]) ?? undefined;
+                rest = rest.slice(dir[0].length);
+                continue;
+            }
+        }
+        break;
+    }
+
+    if (!hasColon) return null;
+    if (!rest.startsWith('"') && !rest.startsWith('“')) return null;
+    const text = rest.trim();
     if (!text) return null;
-    const direction = validDirection(match[3] ?? match[4]);
-    return direction ? { speaker, direction, text } : { speaker, text };
+    return {
+        speaker,
+        text,
+        ...(direction ? { direction } : {}),
+        ...(expression ? { expression } : {}),
+    };
 }
 
 /**
@@ -81,12 +123,13 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
             const prev = blocks.at(-1);
             if (prev?.kind === 'dialogue' && prev.speaker.toLowerCase() === dialogue.speaker.toLowerCase()) {
                 const lastBeat = prev.beats.at(-1);
-                if (lastBeat && lastBeat.direction === dialogue.direction) {
+                if (lastBeat && lastBeat.direction === dialogue.direction && lastBeat.expression === dialogue.expression) {
                     lastBeat.text = `${lastBeat.text}\n\n${dialogue.text}`;
                 } else {
                     prev.beats.push({
                         text: dialogue.text,
                         ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                        ...(dialogue.expression ? { expression: dialogue.expression } : {}),
                     });
                 }
             } else {
@@ -96,6 +139,7 @@ export function splitDialogueBlocks(raw: string): DmBlock[] {
                     beats: [{
                         text: dialogue.text,
                         ...(dialogue.direction ? { direction: dialogue.direction } : {}),
+                        ...(dialogue.expression ? { expression: dialogue.expression } : {}),
                     }],
                 });
             }

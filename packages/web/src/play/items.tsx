@@ -11,6 +11,7 @@ import { DiceRollCard, PendingRollCard } from '../dice/DiceRollCard';
 import { freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { IconAlert, IconBrain, IconChevronDown, IconChevronRight, IconPin } from '../components/icons';
 import { Lightbox } from '../components/sheet/Portraits';
+import { usePortraitExpression } from '../components/usePortraitExpression';
 import { Avatar, cx, Spinner } from '../components/ui';
 import { socket } from '../lib/socket';
 import type { StartLocation } from '../lib/types';
@@ -71,6 +72,7 @@ function ChatPortrait({ name, url, tone, painting, onOpen }: {
     painting?: boolean;
     onOpen: () => void;
 }) {
+    const expression = usePortraitExpression(url);
     if (!url) {
         if (painting) {
             return (
@@ -102,19 +104,21 @@ function ChatPortrait({ name, url, tone, painting, onOpen }: {
         <button
             type="button"
             onClick={onOpen}
-            aria-label={`View ${name}'s portrait`}
+            aria-label={`View ${name}'s portrait${expression ? ` — ${expression}` : ''}`}
+            title={expression ? `${name} · ${expression}` : name}
             className={cx(
-                'chat-portrait-frame group shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/40 transition-colors cursor-zoom-in',
+                'chat-portrait-frame group relative shrink-0 rounded-2xl overflow-hidden border shadow-md shadow-black/40 transition-colors cursor-zoom-in',
                 frameTone,
             )}
         >
             <img
                 src={url}
-                alt={name}
+                alt={expression ? `${name} — ${expression}` : name}
                 className="chat-portrait object-cover bg-surface2 block group-hover:scale-[1.03] transition-transform duration-200 size-[clamp(4.5rem,14cqw,6rem)]"
                 loading="lazy"
                 draggable={false}
             />
+            {expression && <span className="absolute inset-x-0 bottom-0 truncate bg-black/75 px-1 py-0.5 text-center text-[10px] leading-tight font-medium text-white/90">{expression}</span>}
         </button>
     );
 }
@@ -183,7 +187,8 @@ function DialogueCard({ speaker, beats, portraitUrl, side = 'npc', streaming, vo
     const [open, setOpen] = useState(false);
     const profiles = usePlay(s => s.campaignPortraits);
     const profile = speakerPortrait(speaker, profiles);
-    const url = profile?.enabled ? portraitForCue(profile.portraits, beats[activeBeat ?? beats.length - 1]?.direction, portraitUrl) : portraitUrl;
+    const beat = beats[activeBeat ?? beats.length - 1];
+    const url = profile?.enabled ? portraitForCue(profile.portraits, beat?.direction, portraitUrl, beat?.expression) : portraitUrl;
     const painting = !url && !!profile?.generating;
     const serverVoice = useApp(s => !!s.status?.tts.enabled);
     const campaignVoice = usePlay(s => s.ttsEnabled);
