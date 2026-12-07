@@ -81,7 +81,7 @@ it('generates twelve portraits, anchors every edit to the base, and preserves it
     expect(generate.mock.calls[0][0].images).toBeUndefined();
     for (const [call] of generate.mock.calls.slice(1)) {
         expect(call.images).toEqual([TINY_PNG]);
-        expect(call.prompt).toContain('Change only the facial expression');
+        expect(call.prompt).toContain('Actively change the facial expression, head angle, gaze direction, and upper-body posture');
     }
     const dm = (await profiles())[0];
     expect(dm.portraits).toHaveLength(12);

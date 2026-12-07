@@ -8,7 +8,8 @@ import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import { GameDB, startCampaignFromTemplate, type CampaignCharacter, type Enemy } from '@agentic-dungeons/engine';
 import { createCompactor, estimateTokens } from '../src/compaction';
 import { describeComfyError, fillWorkflow } from '../src/images/comfyui';
-import { classifyPlayerExpression, expandAppearance, MAIN_VARIANT, matchExpression, pickStyle, portraitPrompt } from '../src/images/portraits';
+import { classifyPlayerExpression, expandAppearance, EXPRESSION_VARIANTS, MAIN_VARIANT, matchExpression, pickStyle, portraitPrompt } from '../src/images/portraits';
+import { expressionEditPrompt } from '../src/portrait-expressions';
 import { PortraitService } from '../src/images/service';
 import { bindingFromSettings, completeWith, resolveModel } from '../src/llm';
 import { createLlmNpcBrain } from '../src/npc-brain';
@@ -791,6 +792,7 @@ describe('portrait appearance expansion', () => {
             pickStyle(),
         );
         expect(prompt).toContain('terrier dog');
+        expect(prompt).toMatch(/close-up/i);
         expect(prompt).not.toMatch(/plate armor|natural hands|chest up|head and shoulders|waist up|halfling/i);
 
         // Explicit custom art styles are not overridden by the default painterly style.
@@ -812,6 +814,18 @@ describe('portrait appearance expansion', () => {
         expect(fallbackPrompt).toContain('female Elf');
         expect(fallbackPrompt).toContain('pointed ears');
         expect(fallbackPrompt).toContain('hooded green cloak');
+    });
+
+    it('builds lively expression edit prompts with distinct moods and preserved traits', () => {
+        const moods = new Set(EXPRESSION_VARIANTS.map(v => v.mood));
+        expect(moods.size).toBe(EXPRESSION_VARIANTS.length);
+        for (const variant of EXPRESSION_VARIANTS) {
+            const prompt = expressionEditPrompt(variant.mood);
+            expect(prompt).toContain(variant.mood);
+            expect(prompt).toContain('head angle, gaze direction, and upper-body posture');
+            expect(prompt).toContain('eyepatches, scars, or horns');
+            expect(prompt).not.toMatch(/Change only the facial expression|framing, camera, background, lighting/i);
+        }
     });
 
     it('re-expands appearance on new portraits while keeping it stable for expressions', async () => {

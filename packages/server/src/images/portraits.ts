@@ -86,19 +86,19 @@ interface PortraitStyle { shot: string; background: string; lighting: string; st
 
 const STYLES: PortraitStyle[] = [
     {
-        shot: 'A detailed fantasy character portrait, framed cleanly on the subject, three-quarter view',
+        shot: 'A tight close-up fantasy character portrait, face and upper silhouette filling most of the frame, three-quarter view',
         background: 'dark atmospheric fantasy background with soft bokeh and faint magical particles',
         lighting: 'dramatic warm key light from the side, cool rim light',
         style: 'classic tabletop fantasy RPG character art, detailed digital painting, rich colors',
     },
     {
-        shot: 'A close-up fantasy character portrait, focused on the subject looking toward the viewer',
+        shot: 'A tight close-up fantasy character portrait, face filling most of the frame, looking toward the viewer',
         background: 'very dark smoky background with a faint warm amber glow',
         lighting: 'chiaroscuro single warm light source, deep shadows',
         style: 'classical oil painting, visible brushstrokes, moody warm earth tones',
     },
     {
-        shot: 'A vibrant fantasy character portrait, expressive three-quarter view',
+        shot: 'A vibrant close-up fantasy character portrait, face and upper form filling most of the frame, expressive three-quarter view',
         background: 'swirling soft magical energy and painterly landscape hints',
         lighting: 'soft golden hour light with gentle glow',
         style: 'vibrant painterly fantasy book cover illustration, saturated colors',
