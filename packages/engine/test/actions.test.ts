@@ -35,7 +35,7 @@ describe('action definitions', () => {
             'read_character', 'skill_check', 'saving_throw', 'roll_dice', 'move_to', 'unit_action', 'use_feature',
             'set_condition', 'prepare_spells', 'start_combat',
             'load_encounter', 'spawn_enemies', 'equip_item', 'take_item', 'give_item', 'drop_item',
-            'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'set_npc_disposition', 'scene_note', 'update_quest',
+            'rest', 'use_consumable', 'stabilize', 'award_xp', 'level_up', 'trade_with_npc', 'set_npc_disposition', 'scene_note', 'update_quest', 'call_vote',
         ]);
     });
 });

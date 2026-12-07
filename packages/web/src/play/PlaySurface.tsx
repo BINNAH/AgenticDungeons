@@ -8,6 +8,7 @@ import { BattlePanel, BattleReplay, useBattlePresentation } from './BattlePanel'
 import { SessionIntro, Transcript } from './ChatView';
 import { Composer, SeatBar } from './Composer';
 import { InitiativeReady, PlayerRoll } from './PlayerRoll';
+import { PublicVoteDock } from './PublicVoteCard';
 import { completedEncounters, type Encounter } from './encounters';
 import { SessionSidebar, type SessionCharacterNavigation, type SessionPanelItem } from './SessionSidebar';
 import './play-surface.css';
@@ -35,7 +36,9 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
     const say = usePlay(s => s.say);
     const playerRoll = usePlay(s => s.playerRoll);
     const initiative = usePlay(s => s.initiative);
-    const needsAttention = (!!playerRoll && playerRoll.playerId === socket.playerId) || !!initiative;
+    const publicVote = usePlay(s => s.publicVote);
+    const voteNeedsMe = !!publicVote && publicVote.entries.some(e => e.kind === 'human' && !e.voted && e.playerId === socket.playerId);
+    const needsAttention = (!!playerRoll && playerRoll.playerId === socket.playerId) || !!initiative || voteNeedsMe;
     const battle = useBattlePresentation();
     const liveAvailable = !!battle && !loading;
     const [replayState, setReplayState] = useState<{ key: string; run: number } | null>(null);
@@ -149,6 +152,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                         <DiceTray battleHost={battleView && !replay ? diceHost : null} />
                         {!replay && <>
                             {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
+                            <PublicVoteDock />
                             <PlayerRoll battleHost={battleView ? diceHost : null} />
                             <SeatBar />
                             <Composer key={sessionId} sessionId={sessionId} />

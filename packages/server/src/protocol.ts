@@ -6,7 +6,7 @@
  * plays, and sends what its character says or does. Everyone at the table
  * receives the DM's streamed reply.
  */
-import type { Character, CombatEvent, DiceAppearance, GameState, InitiativeEntry, PlayerRollRequest } from '@agentic-dungeons/engine';
+import type { Character, CombatEvent, DiceAppearance, GameState, InitiativeEntry, PlayerRollRequest, PublicVoteOption, PublicVoteResult } from '@agentic-dungeons/engine';
 import type { RecordedThrow, RecordedThrowGesture } from './dice-throw';
 import type { TranscriptEntry } from './prompt';
 import type { SceneView } from './scene';
@@ -34,6 +34,7 @@ export type ClientMessage =
     | { type: 'typing'; state: PresenceState }
     | { type: 'roll_initiative'; initiativeId: string; characterId: string }
     | { type: 'roll'; rollId: string; throw?: RecordedThrow }
+    | { type: 'cast_vote'; voteId: string; voterId: string; optionId: string | null }
     | { type: 'abort' }
     | { type: 'retry_turn' }
     | { type: 'undo_turn' }
@@ -109,6 +110,26 @@ export interface InitiativePrompt {
     }[];
 }
 
+export interface PublicVotePrompt {
+    id: string;
+    toolCallId: string;
+    question: string;
+    context?: string;
+    options: PublicVoteOption[];
+    allowAbstain: boolean;
+    entries: {
+        voterId: string;
+        name: string;
+        kind: 'human' | 'ai';
+        playerId: string | null;
+        voted: boolean;
+        optionId: string | null;
+        reason?: string;
+        thinking?: boolean;
+        away?: boolean;
+    }[];
+}
+
 /** One voiced piece of narration or player speech, in playing order (`index`). */
 export interface NarrationClip {
     index: number;
@@ -173,7 +194,7 @@ export type ServerMessage =
     | { type: 'welcome'; playerId: string }
     | { type: 'lobby_update'; campaignId: string; live: CampaignLiveStatus | null }
     | { type: 'campaigns_updated'; campaignId?: string }
-    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[]; tableChat?: TableChatMessage[]; presence?: PlayerPresence[] }
+    | { type: 'table'; sessionId: string; campaignId: string; players: PlayerInfo[]; busy: boolean; gameState: GameState; scene: SceneView | null; combatPictures?: CombatPicture[]; scenePictures?: ScenePicture[]; arenaBackgrounds?: ArenaBackground[]; initiative?: InitiativePrompt | null; playerRoll?: PlayerRollPrompt | null; publicVote?: PublicVotePrompt | null; turnId?: string | null; checkpoints?: TurnCheckpointSummary[]; tableChat?: TableChatMessage[]; presence?: PlayerPresence[] }
     | ({ type: 'table_chat' } & TableChatMessage)
     | ({ type: 'presence' } & PlayerPresence)
     | { type: 'checkpoints'; checkpoints: TurnCheckpointSummary[] }
@@ -191,6 +212,7 @@ export type ServerMessage =
     | { type: 'initiative'; prompt: InitiativePrompt | null }
     | { type: 'player_roll'; prompt: PlayerRollPrompt | null }
     | { type: 'player_roll_result'; prompt: PlayerRollPrompt; event: CombatEvent; diceThrow?: RecordedThrow }
+    | { type: 'public_vote'; prompt: PublicVotePrompt | null }
     | { type: 'players'; players: PlayerInfo[] }
     | { type: 'busy'; busy: boolean }
     | {
@@ -221,7 +243,7 @@ export type ServerMessage =
     | { type: 'text_delta'; delta: string }
     | { type: 'thinking_delta'; delta: string }
     | { type: 'tool_start'; id: string; name: string; args: unknown; narration?: boolean }
-    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow }
+    | { type: 'tool_end'; id: string; name: string; isError: boolean; result: string; events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow; voteResult?: PublicVoteResult }
     | { type: 'dm_done'; contextTokens: number | null; contextWindow: number; messageIndex?: number }
     | { type: 'dm_error'; error: string }
     | { type: 'game_state'; state: GameState; scene: SceneView | null }

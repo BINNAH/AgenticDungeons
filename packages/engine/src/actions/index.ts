@@ -10,6 +10,7 @@ import { awardXp, levelUp } from './progression';
 import { updateQuest } from './quests';
 import { rollDice } from './roll';
 import { prepareSpells, savingThrow, setCondition } from './saves';
+import { callVote } from './vote';
 
 export * from './types';
 export { MAX_NOTES } from './notes';
@@ -21,6 +22,7 @@ export {
     equipItem, giveItem, dropItem, rest, useConsumable, stabilize,
     awardXp, levelUp,
     spawnEnemies, loadEncounter, sceneNote, updateQuest, rollDice, tradeWithNpc, setNpcDisposition,
+    callVote,
 };
 
 /**
@@ -55,4 +57,5 @@ export const dmActions: GameAction<any>[] = [
     setNpcDisposition,
     sceneNote,
     updateQuest,
+    callVote,
 ];

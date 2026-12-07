@@ -13,6 +13,7 @@ export { GameDB, PartyMembershipError, deriveAc, type CreateCharacterInput, type
 export * from './dice';
 export * from './dice-appearance';
 export * from './player-roll';
+export * from './public-vote';
 export * from './events';
 export * from './srd';
 export * from './campaigns';

@@ -20,7 +20,7 @@ import {
     allyAddressedChatAllowed, allyProactiveChatAllowed, createPlayerTurn, dmActions, dmPromptsSpecificHuman, DM_SYSTEM_PROMPT,
     effectiveAllyChattiness, findAddressedAlly, formatGroundItem, getCampaignTemplate, getConditions, getEffectiveHp, getEffectiveHpMax,
     isProactiveCooldownReady, lootAt, npcsAtLocation, PartyMembershipError, pickProactiveAlly, samePlayer,
-    type ActionContext, type AllyCharacterState, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest,
+    type ActionContext, type AllyCharacterState, type AllyChatReply, type CampaignCharacter, type CombatEvent, type DiceAppearance, type GameDB, type GameState, type InitiativeRequest, type NpcBrain, type PlayerTurn, type PlayerRollRequest, type PublicVoteBallot, type PublicVoteRequest, type PublicVoteResult,
 } from '@agentic-dungeons/engine';
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
@@ -42,6 +42,7 @@ import { NarrationChunker, SentenceChunker, type AudioCache, type TtsProvider } 
 import { createVoiceCaster } from './tts/voices';
 import { InitiativeGate } from './initiative';
 import { PlayerRollGate } from './player-roll';
+import { PublicVoteGate } from './vote';
 import { rollerAppearance, withDiceAppearance } from './dice-appearance';
 import { withDiceThrow, type RecordedThrow } from './dice-throw';
 import type { PlayerSpeech } from './tts/player-speech';
@@ -105,6 +106,7 @@ export class Table {
     private rewindGeneration = 0;
     private initiative: InitiativeGate | null = null;
     private playerRoll: PlayerRollGate | null = null;
+    private publicVote: PublicVoteGate | null = null;
     /** toolCallId → cosmetic throw recorded when a player rolled for that tool. */
     private readonly toolThrows = new Map<string, RecordedThrow>();
     private readonly resolvedPlayerRolls = new Map<string, PlayerRollGate>();
@@ -202,6 +204,7 @@ export class Table {
         }
         this.initiative?.refresh();
         this.playerRoll?.refresh();
+        this.publicVote?.refresh();
         const gameState = this.deps.db.loadGameState(this.campaignId);
         this.send(ws, {
             type: 'table',
@@ -217,6 +220,7 @@ export class Table {
             arenaBackgrounds: this.deps.arenaBackgrounds?.list(this.sessionId) ?? [],
             initiative: this.initiative?.snapshot() ?? null,
             playerRoll: this.playerRoll?.snapshot() ?? null,
+            publicVote: this.publicVote?.snapshot() ?? null,
             checkpoints: this.deps.store.listCheckpoints(this.sessionId),
             tableChat: this.deps.store.listTableChat(this.sessionId),
             presence: [...this.seats.keys()].map(id => this.presenceFor(id)).filter(p => p.state !== 'idle'),
@@ -283,6 +287,7 @@ export class Table {
         this.broadcastLobby();
         this.initiative?.refresh();
         this.playerRoll?.refresh();
+        this.publicVote?.refresh();
     }
 
     /**
@@ -362,6 +367,7 @@ export class Table {
         this.broadcastLobby();
         this.initiative?.refresh();
         this.playerRoll?.refresh();
+        this.publicVote?.refresh();
         return null;
     }
 
@@ -373,6 +379,7 @@ export class Table {
             this.broadcastLobby();
             this.initiative?.refresh();
             this.playerRoll?.refresh();
+            this.publicVote?.refresh();
         }
     }
 
@@ -430,6 +437,7 @@ export class Table {
         this.agent?.abort();
         this.initiative?.cancel();
         this.playerRoll?.cancel();
+        this.publicVote?.cancel();
     }
 
     rollInitiative(playerId: string, initiativeId: string, characterId: string): void {
@@ -444,6 +452,55 @@ export class Table {
             throw new Error('That roll has finished. Use the current Roll dice button.');
         }
         this.playerRoll.roll(playerId, diceThrow);
+    }
+
+    castVote(playerId: string, voteId: string, voterId: string, optionId: string | null): void {
+        if (!this.publicVote || this.publicVote.id !== voteId) {
+            throw new Error('That vote has already finished.');
+        }
+        this.publicVote.vote(playerId, voterId, optionId);
+    }
+
+    private async waitForPublicVote(toolCallId: string, request: PublicVoteRequest): Promise<PublicVoteBallot[]> {
+        if (this.turnAbort?.signal.aborted) throw new Error('Turn stopped. Call a vote again when you are ready.');
+        const ownerOf = (id: string) => this.playerAway(id) ? null : this.claims.get(id) ?? null;
+        const decideAllyVote = this.deps.npcBrain?.decideAllyVote;
+        const aiDecider = decideAllyVote
+            ? async (voter: PublicVoteRequest['voters'][number], req: PublicVoteRequest) => {
+                const { db } = this.deps;
+                const state = db.loadGameState(this.campaignId);
+                const party = db.getCampaignCharacters(this.campaignId);
+                const ally = party.find(c => c.id === voter.voterId);
+                if (!ally) return null;
+                const sceneCtx = this.agent ? this.allySceneContext(this.agent, state, party, ally.id) : { recentTranscript: [] };
+                return decideAllyVote({
+                    character: ally,
+                    ...sceneCtx,
+                    question: req.question,
+                    ...(req.context ? { context: req.context } : {}),
+                    options: req.options,
+                    allowAbstain: req.allowAbstain !== false,
+                });
+            }
+            : undefined;
+        const gate = new PublicVoteGate(
+            toolCallId,
+            request,
+            ownerOf,
+            prompt => this.broadcast({ type: 'public_vote', prompt }),
+            aiDecider,
+        );
+        this.publicVote = gate;
+        this.broadcast({ type: 'public_vote', prompt: gate.snapshot() });
+        gate.start();
+        try {
+            return await gate.done;
+        } finally {
+            if (this.publicVote === gate) {
+                this.publicVote = null;
+                this.broadcast({ type: 'public_vote', prompt: null });
+            }
+        }
     }
 
     private async waitForPlayerRoll(toolCallId: string, request: PlayerRollRequest): Promise<void> {
@@ -606,6 +663,11 @@ export class Table {
             this.playerRoll = null;
             this.broadcast({ type: 'player_roll', prompt: null });
         }
+        if (this.publicVote) {
+            this.publicVote.cancel();
+            this.publicVote = null;
+            this.broadcast({ type: 'public_vote', prompt: null });
+        }
 
         const { db, store } = this.deps;
         const session = store.getSession(this.sessionId);
@@ -711,6 +773,7 @@ export class Table {
             playerAway: id => this.playerAway(id),
             onInitiative: request => this.waitForInitiative(toolCallId, request),
             onPlayerRoll: request => this.waitForPlayerRoll(toolCallId, request),
+            onPublicVote: request => this.waitForPublicVote(toolCallId, request),
             onPlayerRollResult: (characterId, event) => {
                 const gate = this.resolvedPlayerRolls.get(toolCallId);
                 this.resolvedPlayerRolls.delete(toolCallId);
@@ -1367,7 +1430,7 @@ export class Table {
                 break;
             case 'tool_execution_end': {
                 if (this.initiative?.toolCallId === event.toolCallId) this.initiative = null;
-                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow } } | undefined;
+                const result = event.result as { content?: { type: string; text?: string }[]; details?: { events?: CombatEvent[]; diceAppearance?: DiceAppearance; diceThrow?: RecordedThrow; voteResult?: PublicVoteResult } } | undefined;
                 const text = (result?.content ?? []).map(c => c.text ?? '').join('\n');
                 this.broadcast({
                     type: 'tool_end',
@@ -1378,6 +1441,7 @@ export class Table {
                     events: result?.details?.events,
                     diceAppearance: result?.details?.diceAppearance,
                     ...(result?.details?.diceThrow ? { diceThrow: result.details.diceThrow } : {}),
+                    ...(result?.details?.voteResult ? { voteResult: result.details.voteResult } : {}),
                 });
                 const state = this.deps.db.loadGameState(this.campaignId);
                 if (!event.isError) {

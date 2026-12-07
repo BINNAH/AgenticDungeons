@@ -19,6 +19,7 @@ import { canLevelUp, xpForNextLevel } from '../progression';
 import { abilityModifier } from '../rules/character';
 import { computeEffectiveAc } from '../rules/effects';
 import type { AllyChattiness, CampaignCharacter, Enemy, GameState } from '../types';
+import type { PublicVoteOption } from '../public-vote';
 import type { SrdMonster } from '../srd';
 import { getArmor, getSpell, getWeapon } from '../srd';
 
@@ -135,6 +136,20 @@ export interface AllyChatReply {
     tone?: string;
 }
 
+export interface AllyVoteInput extends AllyContextInput {
+    question: string;
+    context?: string;
+    options: PublicVoteOption[];
+    allowAbstain: boolean;
+}
+
+export interface AllyVoteChoice {
+    /** Chosen option id, or null to abstain. */
+    optionId: string | null;
+    /** Optional brief 1-sentence reason shown publicly with their ballot. */
+    reason?: string;
+}
+
 export interface NpcBrain {
     /** Decide an enemy's turn. Return null to use the engine's fallback attack. */
     decideEnemyAction(input: EnemyTurnInput): Promise<NpcDecision | null>;
@@ -144,6 +159,8 @@ export interface NpcBrain {
     respondAsAlly?(input: AllyChatInput): Promise<AllyChatReply | null>;
     /** Optionally chime in after a human-initiated DM turn finishes. Return null to stay quiet. */
     respondProactivelyAsAlly?(input: AllyProactiveInput): Promise<AllyChatReply | null>;
+    /** Cast a ballot in a group public vote as an AI-controlled ally. Return null to abstain. */
+    decideAllyVote?(input: AllyVoteInput): Promise<AllyVoteChoice | null>;
 }
 
 // ── Tool schemas for structured decisions ────────────────────────────
@@ -191,11 +208,32 @@ export const ALLY_CHAT_TOOLS = [
     },
 ];
 
+export const ALLY_VOTE_TOOLS = [
+    {
+        name: 'cast_vote',
+        description: 'Cast your character\'s public vote for one of the listed options.',
+        parameters: Type.Object({
+            option_id: Type.String({ description: 'The exact option id (e.g. "opt_1") or exact option label you are voting for.' }),
+            reason: Type.Optional(Type.String({ description: 'Optional 1 short sentence in character explaining your vote (e.g. "We literally drink from that well, please no.").' })),
+        }),
+    },
+    {
+        name: 'abstain_vote',
+        description: 'Abstain from voting (only when abstaining is allowed or your character truly leaves it to the others).',
+        parameters: Type.Object({
+            reason: Type.Optional(Type.String({ description: 'Optional 1 short sentence explaining why you are abstaining.' })),
+        }),
+    },
+];
+
 /** Nudge to send when the model answered with text instead of a tool call. */
 export const NPC_RETRY_NUDGE = 'You MUST call the take_action or skip_turn tool. Do not respond with text. Call one of the tools now.';
 
 /** Nudge to send when the ally chat model answered with text instead of a tool call. */
 export const ALLY_CHAT_RETRY_NUDGE = 'You MUST call reply_to_party, reply_and_act, or stay_quiet. Do not respond with plain text.';
+
+/** Nudge to send when the ally vote model answered with text instead of a tool call. */
+export const ALLY_VOTE_RETRY_NUDGE = 'You MUST call cast_vote or abstain_vote. Do not respond with plain text.';
 
 // ── System prompts ───────────────────────────────────────────────────
 
@@ -254,6 +292,15 @@ Rules:
   - Call \`reply_to_party\` (strongly preferred when speaking) for a quick tabletop reaction, joke, warning, or suggestion to the party — NO extra DM turn will run afterwards.
   - Call \`reply_and_act\` ONLY rarely, when your character naturally offers to take a concrete helpful action right now (like checking a suspicious lock, rolling Insight on a shady NPC, or healing a badly hurt ally) and clearly tells the DM what you want to do.
 - You MUST call one of the tools — do not output plain text.`;
+
+export const ALLY_VOTE_SYSTEM_PROMPT = `You are a tabletop player voting in character as your AI ally during an open group vote.
+Pick the option that best fits your character's personality, backstory, values, and the recent conversation.
+
+Rules:
+- Call \`cast_vote\` with the exact \`option_id\` (e.g. "opt_1") and a punchy 1-sentence in-character \`reason\` (max ~15 words).
+- Only call \`abstain_vote\` if abstaining is allowed and your character genuinely wouldn't take a side.
+- Stay grounded in the player-visible transcript and your own character sheet — never invent hidden facts or outcomes.
+- You MUST call \`cast_vote\` or \`abstain_vote\` — do not output plain text.`;
 
 // ── Prompt builders ──────────────────────────────────────────────────
 
@@ -578,6 +625,22 @@ export function buildAllyProactivePrompt(input: AllyProactiveInput): string {
     return lines.join('\n');
 }
 
+export function buildAllyVotePrompt(input: AllyVoteInput): string {
+    const lines = buildAllyContextLines(input);
+    lines.push('');
+    lines.push(`PUBLIC VOTE QUESTION: ${input.question}`);
+    if (input.context) lines.push(`CONTEXT: ${input.context}`);
+    lines.push('OPTIONS:');
+    for (const opt of input.options) {
+        lines.push(`- ${opt.id}: ${opt.label}${opt.description ? ` — ${opt.description}` : ''}`);
+    }
+    lines.push('');
+    lines.push(input.allowAbstain
+        ? 'Call cast_vote (with one of the option IDs above and a short in-character reason) or abstain_vote now.'
+        : 'Abstaining is disabled for this vote. Call cast_vote with one of the option IDs above and a short in-character reason now.');
+    return lines.join('\n');
+}
+
 // ── Decision parsing ─────────────────────────────────────────────────
 
 const VALID_ACTIONS = new Set(['attack', 'cast', 'dodge', 'dash', 'disengage']);
@@ -612,6 +675,27 @@ export function parseAllyChatReply(toolName: string, args: Record<string, unknow
     if (!text) return null;
     const tone = cleanLine(args?.tone, 60);
     return { mode: toolName, text, ...(tone ? { tone } : {}) };
+}
+
+/** Turn an ally vote model's tool call into a ballot choice, or null when invalid. */
+export function parseAllyVoteChoice(
+    toolName: string,
+    args: Record<string, unknown> | undefined,
+    options: readonly PublicVoteOption[],
+    allowAbstain: boolean,
+): AllyVoteChoice | null {
+    const reason = cleanLine(args?.reason, 180);
+    if (toolName === 'abstain_vote') {
+        if (!allowAbstain) return null;
+        return { optionId: null, ...(reason ? { reason } : {}) };
+    }
+    if (toolName !== 'cast_vote') return null;
+    const raw = typeof args?.option_id === 'string' ? args.option_id.trim() : '';
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    const matched = options.find(o => o.id.toLowerCase() === lower || o.label.toLowerCase() === lower);
+    if (!matched) return null;
+    return { optionId: matched.id, ...(reason ? { reason } : {}) };
 }
 
 function escapeRegExp(s: string): string {

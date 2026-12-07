@@ -183,6 +183,12 @@ export class Hub {
                 if (typeof msg.rollId !== 'string') throw new Error('Use the Roll dice button for your character.');
                 this.seated(conn).roll(playerId, msg.rollId, msg.throw);
                 return;
+            case 'cast_vote':
+                if (typeof msg.voteId !== 'string' || typeof msg.voterId !== 'string' || (msg.optionId !== null && typeof msg.optionId !== 'string')) {
+                    throw new Error('Choose a valid vote option for your character.');
+                }
+                this.seated(conn).castVote(playerId, msg.voteId, msg.voterId, msg.optionId);
+                return;
             case 'retry_turn': {
                 const table = this.seated(conn);
                 table.retryTurn(playerId)

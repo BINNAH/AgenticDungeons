@@ -15,7 +15,7 @@ import { dismissDice, presentDice, promptForTool, reducedDiceMotion, resetDice, 
 import { eventRoll, freeRoll, saveRoll, skillRoll } from '../dice/rolls';
 import { api } from '../lib/api';
 import { socket } from '../lib/socket';
-import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PartyMember, PlayerInfo, PlayerSpeech, RecordedThrow, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
+import type { ArenaBackground, CampaignPortrait, CombatPicture, Enemy, GameState, InitiativePrompt, PlayerRollPrompt, PublicVotePrompt, PartyMember, PlayerInfo, PlayerSpeech, RecordedThrow, ScenePicture, SceneView, ServerMessage, StartLocation, TurnCheckpointSummary } from '../lib/types';
 import { withArenaBackgrounds } from '../play/arena-backgrounds';
 import { withCombatPictures } from '../play/combat-pictures';
 import { withScenePictures } from '../play/scene-pictures';
@@ -156,6 +156,8 @@ interface PlayState {
     /** Live rolls already shown on the ready-up board; playback starts after those rolls. */
     revealedInitiatives: string[];
     rollInitiative(initiativeId: string, characterId: string): void;
+    publicVote: PublicVotePrompt | null;
+    castVote(voteId: string, voterId: string, optionId: string | null): void;
     sessionId: string | null;
     campaignId: string | null;
     sessionTitle: string;
@@ -228,6 +230,7 @@ interface PlayState {
 const empty = {
     playerRoll: null as PlayerRollPrompt | null,
     initiative: null as InitiativePrompt | null, revealedInitiatives: [] as string[],
+    publicVote: null as PublicVotePrompt | null,
     sessionId: null, campaignId: null, sessionTitle: '', campaignName: '', loading: false, loadError: null,
     openingPrompts: [] as string[],
     items: [] as Item[], players: [] as PlayerInfo[], busy: false, dmActive: false, seated: false,
@@ -410,9 +413,11 @@ export const usePlay = create<PlayState>((set, get) => {
                 liveTurnId = msg.turnId ?? null;
                 if (msg.initiative) runningTool = msg.initiative.toolCallId;
                 if (msg.playerRoll) runningTool = msg.playerRoll.toolCallId;
+                if (msg.publicVote) runningTool = msg.publicVote.toolCallId;
                 set({
                     playerRoll: msg.playerRoll ?? null,
                     initiative: msg.initiative ?? null,
+                    publicVote: msg.publicVote ?? null,
                     revealedInitiatives: msg.initiative ? [...new Set([...state.revealedInitiatives, msg.initiative.toolCallId])] : state.revealedInitiatives,
                     players: msg.players, busy: msg.busy, gameState: msg.gameState, scene: msg.scene,
                     pictures: withPictures(state.pictures, msg.scene),
@@ -466,6 +471,7 @@ export const usePlay = create<PlayState>((set, get) => {
                     initiative: null,
                     revealedInitiatives: [],
                     playerRoll: null,
+                    publicVote: null,
                     notice: null,
                     restoredDraft,
                 });
@@ -505,6 +511,10 @@ export const usePlay = create<PlayState>((set, get) => {
                 set({ initiative: msg.prompt,
                     revealedInitiatives: msg.prompt ? [...new Set([...state.revealedInitiatives, msg.prompt.toolCallId])] : state.revealedInitiatives });
                 return;
+            case 'public_vote':
+                if (msg.prompt) runningTool = msg.prompt.toolCallId;
+                set({ publicVote: msg.prompt });
+                return;
             case 'players':
                 set({ players: msg.players });
                 for (const p of state.presence) {
@@ -536,7 +546,7 @@ export const usePlay = create<PlayState>((set, get) => {
                 return;
             case 'dm_error':
                 pendingSpeech.clear();
-                set({ dmActive: false, dmReveal: null, allyReveal: [], initiative: null, playerRoll: null, items: applyLive(state.items, msg) });
+                set({ dmActive: false, dmReveal: null, allyReveal: [], initiative: null, playerRoll: null, publicVote: null, items: applyLive(state.items, msg) });
                 runningTool = null;
                 releaseHeld();
                 return;
@@ -571,7 +581,11 @@ export const usePlay = create<PlayState>((set, get) => {
                 }
                 if (shouldAnimate) enqueueAnimation(msg.id);
                 runningTool = null;
-                set({ items: applyLive(get().items, msg), initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative });
+                set({
+                    items: applyLive(get().items, msg),
+                    initiative: state.initiative?.toolCallId === msg.id ? null : state.initiative,
+                    publicVote: state.publicVote?.toolCallId === msg.id ? null : state.publicVote,
+                });
                 releaseHeld();
                 return;
             }
@@ -726,6 +740,11 @@ export const usePlay = create<PlayState>((set, get) => {
             browserPlayer.unlock();
             unlockSfx();
             socket.send({ type: 'roll', rollId, ...(diceThrow ? { throw: diceThrow } : {}) });
+        },
+        castVote(voteId, voterId, optionId) {
+            browserPlayer.unlock();
+            unlockSfx();
+            socket.send({ type: 'cast_vote', voteId, voterId, optionId });
         },
 
         abort() {

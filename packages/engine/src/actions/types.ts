@@ -16,6 +16,7 @@ import type { NpcBrain } from '../npc/brain';
 import type { CombatEvent, InitiativeRequest } from '../events';
 import { CombatEventCollector } from '../events';
 import type { PlayerRollHost } from '../player-roll';
+import type { PublicVoteHost, PublicVoteResult } from '../public-vote';
 
 /**
  * The DM's allowance for responding to one player message.
@@ -52,7 +53,7 @@ export function createPlayerTurn(speaker: string, characterIds: string[]): Playe
     return { speaker, characterIds, actionUsed: false, moved: false };
 }
 
-export interface ActionContext extends PlayerRollHost {
+export interface ActionContext extends PlayerRollHost, PublicVoteHost {
     db: GameDB;
     /** The campaign being played. Actions refuse to run without one. */
     campaignId: string | null;
@@ -77,6 +78,8 @@ export interface ActionResult {
     details: {
         /** Structured combat events, when the action resolved combat. */
         events?: CombatEvent[];
+        /** Structured public vote outcome, when the action ran a table vote. */
+        voteResult?: PublicVoteResult;
         [key: string]: unknown;
     };
 }

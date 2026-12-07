@@ -8,9 +8,10 @@
  *
  * Pure functions only (no React, no DOM), so they are easy to test.
  */
-import type { CombatEvent, PlayerSpeech, RecordedThrow, ServerMessage, TranscriptEntry } from '../lib/types';
+import type { CombatEvent, PlayerSpeech, PublicVoteResult, RecordedThrow, ServerMessage, TranscriptEntry } from '../lib/types';
 import type { TableChatMessage } from '../lib/table-chat-types';
 import { isDiceAppearance, type DiceAppearance } from '@agentic-dungeons/engine/dice-appearance';
+import { isPublicVoteResult } from '@agentic-dungeons/engine/public-vote';
 import { parseRecordedThrow } from '../dice/gesture';
 
 export type Item =
@@ -28,6 +29,7 @@ export type Item =
         events: CombatEvent[];
         diceAppearance?: DiceAppearance;
         diceThrow?: RecordedThrow;
+        voteResult?: PublicVoteResult;
         /** Arrived live (play the combat animation), not loaded from history. */
         live: boolean;
         timestamp: number;
@@ -51,6 +53,11 @@ function throwFrom(details: unknown): RecordedThrow | undefined {
     return parseRecordedThrow((details as { diceThrow?: unknown } | undefined)?.diceThrow);
 }
 
+function voteResultFrom(details: unknown): PublicVoteResult | undefined {
+    const raw = (details as { voteResult?: unknown } | undefined)?.voteResult;
+    return isPublicVoteResult(raw) ? raw : undefined;
+}
+
 /** Items for a saved transcript. */
 export function fromTranscript(entries: TranscriptEntry[]): Item[] {
     return entries.map((e, i): Item => {
@@ -69,9 +76,13 @@ export function fromTranscript(entries: TranscriptEntry[]): Item[] {
                 };
             case 'tool': {
                 const diceThrow = throwFrom(e.details);
+                const voteResult = voteResultFrom(e.details);
                 return {
                     kind: 'tool', key: e.toolCallId ?? key, name: e.name, args: e.args, result: e.result, isError: e.isError,
-                    events: eventsFrom(e.details), diceAppearance: appearanceFrom(e.details), ...(diceThrow ? { diceThrow } : {}), live: false, timestamp: e.timestamp,
+                    events: eventsFrom(e.details), diceAppearance: appearanceFrom(e.details),
+                    ...(diceThrow ? { diceThrow } : {}),
+                    ...(voteResult ? { voteResult } : {}),
+                    live: false, timestamp: e.timestamp,
                 };
             }
         }
@@ -121,7 +132,12 @@ export function applyLive(items: Item[], msg: ServerMessage): Item[] {
             }];
         case 'tool_end': {
             const diceThrow = parseRecordedThrow(msg.diceThrow);
-            const done = { result: msg.result, isError: msg.isError, events: msg.events ?? [], diceAppearance: msg.diceAppearance, ...(diceThrow ? { diceThrow } : {}) };
+            const voteResult = isPublicVoteResult(msg.voteResult) ? msg.voteResult : undefined;
+            const done = {
+                result: msg.result, isError: msg.isError, events: msg.events ?? [], diceAppearance: msg.diceAppearance,
+                ...(diceThrow ? { diceThrow } : {}),
+                ...(voteResult ? { voteResult } : {}),
+            };
             const at = items.findIndex(i => i.kind === 'tool' && i.key === msg.id);
             if (at === -1) {
                 // Joined mid-turn and missed the start: show it anyway.

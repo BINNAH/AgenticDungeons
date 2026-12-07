@@ -6,10 +6,11 @@
 import type { AssistantMessage, Message, Tool } from '@mariozechner/pi-ai';
 import {
     ALLY_CHAT_RETRY_NUDGE, ALLY_CHAT_SYSTEM_PROMPT, ALLY_CHAT_TOOLS,
-    ALLY_PROACTIVE_SYSTEM_PROMPT, ALLY_SYSTEM_PROMPT, ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
-    buildAllyChatPrompt, buildAllyProactivePrompt, buildAllyPrompt, buildEnemyPrompt,
-    parseAllyChatReply, parseNpcDecision,
-    type AllyChatInput, type AllyChatReply, type AllyProactiveInput, type NpcBrain, type NpcDecision,
+    ALLY_PROACTIVE_SYSTEM_PROMPT, ALLY_SYSTEM_PROMPT, ALLY_VOTE_RETRY_NUDGE, ALLY_VOTE_SYSTEM_PROMPT, ALLY_VOTE_TOOLS,
+    ENEMY_SYSTEM_PROMPT, NPC_DECISION_TOOLS, NPC_RETRY_NUDGE,
+    buildAllyChatPrompt, buildAllyProactivePrompt, buildAllyPrompt, buildAllyVotePrompt, buildEnemyPrompt,
+    parseAllyChatReply, parseAllyVoteChoice, parseNpcDecision,
+    type AllyChatInput, type AllyChatReply, type AllyProactiveInput, type AllyVoteChoice, type AllyVoteInput, type NpcBrain, type NpcDecision,
 } from '@agentic-dungeons/engine';
 import { completeWith, type LlmBinding } from './llm';
 
@@ -100,10 +101,25 @@ export function createLlmNpcBrain(llm: LlmBinding, opts: NpcBrainOptions = {}): 
         );
     }
 
+    function decideAllyVote(input: AllyVoteInput): Promise<AllyVoteChoice | null> {
+        return callTool(
+            `${input.character.name} (ally vote)`,
+            ALLY_VOTE_SYSTEM_PROMPT,
+            buildAllyVotePrompt(input),
+            ALLY_VOTE_TOOLS,
+            ALLY_VOTE_RETRY_NUDGE,
+            (name, args) => {
+                const choice = parseAllyVoteChoice(name, args, input.options, input.allowAbstain);
+                return choice ? { ok: true, value: choice } : null;
+            },
+        );
+    }
+
     return {
         decideEnemyAction: input => decide(input.enemy.name, ENEMY_SYSTEM_PROMPT, buildEnemyPrompt(input)),
         decideAllyAction: input => decide(`${input.character.name} (ally)`, ALLY_SYSTEM_PROMPT, buildAllyPrompt(input)),
         respondAsAlly,
         respondProactivelyAsAlly,
+        decideAllyVote,
     };
 }

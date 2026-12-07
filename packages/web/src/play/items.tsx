@@ -22,6 +22,7 @@ import { findEntityPortrait } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
 import { portraitForCue, speakerPortrait } from './portrait-expressions';
 import { LocationPicture } from './LocationPicture';
+import { PendingPublicVoteCard, ResolvedPublicVoteCard } from './PublicVoteCard';
 import { SceneArtwork } from './SceneArtwork';
 import { autoScenePictureForMessage, showScenePicture } from './scene-pictures';
 import { StoryTiles } from './StoryTiles';
@@ -314,7 +315,7 @@ const TOOL_ICONS: Record<string, string> = {
     equip_item: '🛡️', take_item: '🎒', give_item: '🤝', use_consumable: '🧪', stabilize: '🩹', rest: '🏕️',
     award_xp: '✨', level_up: '⬆️',
     trade_with_npc: '🪙', set_npc_disposition: '🎭', spawn_enemies: '👹', load_encounter: '👹',
-    drop_item: '⬇️', scene_note: '📝', update_quest: '📜', roll_dice: '🎲', generate_image: '🎨',
+    drop_item: '⬇️', scene_note: '📝', update_quest: '📜', roll_dice: '🎲', generate_image: '🎨', call_vote: '🗳️',
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -323,7 +324,7 @@ const TOOL_LABELS: Record<string, string> = {
     use_consumable: 'Use item', stabilize: 'Stabilize', rest: 'Rest',
     award_xp: 'Award XP', level_up: 'Level up',
     trade_with_npc: 'Trade', set_npc_disposition: 'NPC attitude', spawn_enemies: 'Enemies appear', load_encounter: 'Encounter',
-    drop_item: 'Drop item', scene_note: 'Note', update_quest: 'Quest', roll_dice: 'Roll', generate_image: 'Image',
+    drop_item: 'Drop item', scene_note: 'Note', update_quest: 'Quest', roll_dice: 'Roll', generate_image: 'Image', call_vote: 'Public vote',
 };
 
 const MARKER = '<!--COMBAT_EVENTS-->';
@@ -536,8 +537,11 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
     // Outcomes wait for their battlefield animation, just like the following DM text.
     const animating = useAnimations(s => s.queue.includes(item.key));
     const pendingRoll = usePlay(s => item.result === null && s.playerRoll?.toolCallId === item.key ? s.playerRoll : null);
+    const pendingVote = usePlay(s => item.result === null && s.publicVote?.toolCallId === item.key ? s.publicVote : null);
     const pendingAppearance = usePlay(s => pendingRoll ? s.party.find(c => c.id === pendingRoll.characterId)?.dice_appearance ?? undefined : undefined);
     if (pendingRoll) return <PendingRollCard prompt={pendingRoll} appearance={pendingAppearance} />;
+    if (pendingVote) return <PendingPublicVoteCard prompt={pendingVote} />;
+    if (item.voteResult && !item.isError && item.result !== null) return <ResolvedPublicVoteCard result={item.voteResult} />;
     if (isStoryTile(item)) return <StoryTiles items={[item]} />;
     if (item.name === 'saving_throw' && !item.isError && item.result !== null && saveRoll(item.events, item.args)) {
         return <SavingThrowCard item={item} holding={animating} />;
