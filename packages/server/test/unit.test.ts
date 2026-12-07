@@ -822,10 +822,11 @@ describe('portrait appearance expansion', () => {
         for (const variant of EXPRESSION_VARIANTS) {
             const prompt = expressionEditPrompt(variant.mood);
             expect(prompt).toContain(variant.mood);
-            expect(prompt).toContain('head angle, gaze direction, and upper-body posture');
-            expect(prompt).toContain('eyepatches, scars, or horns');
-            expect(prompt).not.toMatch(/Change only the facial expression|framing, camera, background, lighting/i);
+            expect(prompt).toContain('Actively repose the head, torso, shoulders, limbs, and any held weapon or prop');
+            expect(prompt).toContain('without adding or removing permanent traits');
+            expect(prompt).not.toMatch(/Edit the reference portrait|Change only the facial expression|framing, camera, background, lighting|\bhorns\b|\beyepatches\b/i);
         }
+        expect(expressionEditPrompt('happy', 'solid black leather eyepatch')).toContain('Preserve these exact visual traits: solid black leather eyepatch.');
     });
 
     it('re-expands appearance on new portraits while keeping it stable for expressions', async () => {
