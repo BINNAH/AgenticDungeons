@@ -278,6 +278,22 @@ describe.each(['sentence', 'paragraph'] as const)('NarrationChunker (%s)', chunk
         ]);
         expect(voicedChunks(text, chunking)).toEqual(streamed);
     });
+
+    it('strips explicit [mood] portrait tags while keeping speaker and voice direction during streaming', () => {
+        const text = [
+            '**Elder Maren** [angry] *(voice like gravel, very quiet)*: "Twenty years I kept this town alive."',
+            '**Brin** [confused]: "Wait, what did he just do?"',
+        ].join('\n');
+        const streamed: VoicedChunk[] = [];
+        const live = new NarrationChunker(c => streamed.push(c), chunking);
+        for (const token of text.match(/\s*[^\s]{1,3}/g)!) live.push(token);
+        live.flush();
+        expect(streamed).toEqual([
+            { speaker: 'Elder Maren', direction: 'voice like gravel, very quiet', text: '"Twenty years I kept this town alive."' },
+            { speaker: 'Brin', text: '"Wait, what did he just do?"' },
+        ]);
+        expect(voicedChunks(text, chunking)).toEqual(streamed);
+    });
 });
 
 describe('paragraph narration', () => {

@@ -58,7 +58,7 @@ export const EXPRESSION_VARIANTS: PortraitVariantDef[] = [
         key: 'confused',
         label: 'Confused',
         mood: 'pronounced quizzical head tilt to one side from an off-center angle, uneven knitted brows, puzzled squinting gaze, crooked pursed mouth, baffled posture with a hesitant questioning gesture or hand raised near chin or head',
-        keywords: /\b(confus\w*|puzzl\w*|bewilder\w*|perplex\w*|uncertain|baffl\w*|bemus\w*|stumped|mystif\w*|unsure|hesitan\w*|frowning|squinting)\b/i,
+        keywords: /\b(confus\w*|puzzl\w*|bewilder\w*|perplex\w*|uncertain|baffl\w*|bemus\w*|stumped|mystif\w*|unsure|hesitan\w*|frowning|squinting|awkward\w*)\b/i,
     },
     {
         key: 'thoughtful',
@@ -70,13 +70,13 @@ export const EXPRESSION_VARIANTS: PortraitVariantDef[] = [
         key: 'skeptical',
         label: 'Skeptical',
         mood: 'leaning back coolly at an angled three-quarter stance, sharp sidelong side-eye glance back at the viewer, one eyebrow arched high, wry lopsided smirk or unimpressed frown, arms folded or casually leaning on any held prop, cool crisp side shadow',
-        keywords: /\b(s[ck]epti\w*|dubious|doubtful|suspicious|incredulous|wry\w*|sarcastic|unimpressed|unamused|dry|drily|dryly|flat|flatly|unconvinced|cynic\w*|disapprov\w*|judg\w*|raised brow|raising a brow|eyebrow raised|scoff\w*|dismissiv\w*|pointed\w*|boring into|side[- ]eye)\b/i,
+        keywords: /\b(s[ck]epti\w*|dubious|doubtful|suspicious|incredulous|wry\w*|sarcastic|unimpressed|unamused|dry|drily|dryly|flat|flatly|unconvinced|cynic\w*|disapprov\w*|judg\w*|raised brow|raising a brow|eyebrow raised|scoff\w*|dismissiv\w*|pointed\w*|boring into|side[- ]eye|disbelie\w*)\b/i,
     },
     {
         key: 'determined',
         label: 'Determined',
         mood: 'bold heroic three-quarter battle-ready stance from a slightly low angle, chin lifted, fierce steady focused gaze straight ahead, firm set jaw, squaring shoulders and gripping any held weapon or prop firmly at the ready, strong dramatic rim light',
-        keywords: /\b(determin\w*|resolute|confident|defiant|stern|firm\w*|focused|urgent|serious\w*|grim\w*|steely|fierce\w*|bold\w*|steady|steadfast|unyielding|hard as|resolved|commanding|authoritative|grave\w*|earnest\w*|gruff\w*)\b/i,
+        keywords: /\b(determin\w*|resolute|confident|defiant|stern|firm\w*|focused|urgent|serious\w*|grim\w*|steely|fierce\w*|bold\w*|steady|steadfast|unyielding|hard as|resolved|commanding|authoritative|grave(?:ly)?|earnest\w*|gruff\w*)\b/i,
     },
     {
         key: 'hurt',

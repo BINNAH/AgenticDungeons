@@ -37,7 +37,7 @@ describe('improvised character extraction & filtering', () => {
         const text = [
             '*(hushed)* The square goes quiet.',
             '',
-            '**Outraged Farmer** *(sputtering)*: "That is our drinking water!"',
+            '**Outraged Farmer** [angry] *(sputtering)*: "That is our drinking water!"',
             '**DM:** "You hear chickens."',
             '**Outraged Farmer** *(pointing, disgusted)*: "I saw the big one."',
             '```',

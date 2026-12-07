@@ -20,12 +20,9 @@ export const MAX_IMPROVISED_PORTRAITS_PER_TURN = 2;
 const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
 const STOP_WORDS = new Set(['the', 'of', 'a', 'an', 'and', 'in', 'at', 'by', 'to']);
 
-/** `**Name:** "..."` or `**Name:** *(tone)* "..."` */
-const DIALOGUE_COLON_FIRST_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))(?:[ \t]*(?:\*\(([^*\n()]{1,80})\)\*|_\(([^_\n()]{1,80})\)_))?[ \t]*(["“][\s\S]*)$/;
-/** `**Name** *(tone)*: "..."` or `**Name** *(tone):* "..."` */
-const DIALOGUE_DIR_COLON_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})\*\*|__([^_\n:!?]{1,48})__)[ \t]*(?:\*\(([^*\n()]{1,80})(?:\)\*[ \t]*:|\):\*)|_\(([^_\n()]{1,80})(?:\)_[ \t]*:|\):_))[ \t]*(["“][\s\S]*)$/;
+const SPEAKER_PREFIX_RE = /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(:)?\*\*|__([^_\n:!?]{1,48})(:)?__)/;
+const MOOD_TAG_RE = /^\[([a-zA-Z]{2,20})\]/;
+const DIR_TAG_RE = /^(?:\*\(([^*\n()]{1,80})(\)\*|\):\*)|_\(([^_\n()]{1,80})(\)_|\):_))/;
 
 export interface ExtractedSpeaker {
     name: string;
@@ -99,13 +96,36 @@ export function extractDialogueSpeakers(dmText: string): ExtractedSpeaker[] {
             continue;
         }
         if (inCodeFence) continue;
-        const match = DIALOGUE_COLON_FIRST_RE.exec(line) ?? DIALOGUE_DIR_COLON_RE.exec(line);
-        if (!match) continue;
-        const speaker = validSpeaker(match[1] ?? match[2] ?? '');
+        const start = SPEAKER_PREFIX_RE.exec(line);
+        if (!start) continue;
+        const speaker = validSpeaker(start[1] ?? start[3] ?? '');
         if (!speaker) continue;
-        const text = match[5].trim();
+        let hasColon = Boolean(start[2] ?? start[4]);
+        let direction: string | null = null;
+        let seenMood = false;
+        let rest = line.slice(start[0].length);
+        while (true) {
+            rest = rest.replace(/^[ \t]+/, '');
+            if (!hasColon && rest[0] === ':') { hasColon = true; rest = rest.slice(1); continue; }
+            if (!seenMood) {
+                const mood = MOOD_TAG_RE.exec(rest);
+                if (mood) { seenMood = true; rest = rest.slice(mood[0].length); continue; }
+            }
+            if (direction === null) {
+                const dir = DIR_TAG_RE.exec(rest);
+                if (dir) {
+                    const closing = dir[2] ?? dir[4] ?? '';
+                    if (closing.startsWith('):')) { if (hasColon) { hasColon = false; break; } hasColon = true; }
+                    direction = validDirection(dir[1] ?? dir[3]);
+                    rest = rest.slice(dir[0].length);
+                    continue;
+                }
+            }
+            break;
+        }
+        if (!hasColon || (!rest.startsWith('"') && !rest.startsWith('“'))) continue;
+        const text = rest.trim();
         if (!text) continue;
-        const direction = validDirection(match[3] ?? match[4]);
         const key = speaker.toLowerCase();
         const entry = byKey.get(key) ?? { name: speaker, lines: [] };
         entry.lines.push(direction ? { text, direction } : { text });

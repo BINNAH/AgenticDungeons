@@ -45,6 +45,8 @@ it('separates visible emotion from delivery and falls back to available portrait
     expect(expressionForDirection('growling', available)).toBe('angry');
     expect(expressionForDirection('bellowing', available)).toBe('angry');
     expect(expressionForDirection('hard as flint', available)).toBe('determined');
+    expect(expressionForDirection('voice like gravel, very quiet', available)).toBeNull();
+    expect(expressionForDirection('awkward, patting the air', available)).toBe('confused');
     expect(portraitForCue(dm.portraits, 'afraid')).toBe('/dm.png');
     expect(portraitForCue(dm.portraits, 'warm smile')).toBe('/dm-happy.png');
     expect(speakerPortrait('Maren', [dm, npc])?.subject).toBe(npc.subject);
@@ -69,6 +71,20 @@ it('uses NPC expression cues on dialogue while rendering narration without a DM 
     expect(html).not.toContain('/dm.png');
     expect(html).toContain('Welcome back.');
     expect(html).toContain('/maren-scared.png');
+});
+
+it('uses explicit [mood] tags on NPC dialogue, hides them from chat, and honors [neutral]', async () => {
+    usePlay.setState({ campaignPortraits: [npc] });
+    const scaredItem = { kind: 'dm' as const, key: 'dm-mood-1', text: '**Maren** [scared] *(voice like gravel, very quiet)*: "They are at the gate."', thinking: '', streaming: false, timestamp: 1 };
+    await act(async () => root.render(createElement(DmMessage, { item: scaredItem })));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/maren-scared.png');
+    expect(container.textContent).not.toContain('[scared]');
+    expect(container.textContent).toContain('(voice like gravel, very quiet)');
+
+    const neutralItem = { kind: 'dm' as const, key: 'dm-mood-2', text: '**Maren** [neutral] *(panicked)*: "Steady now."', thinking: '', streaming: false, timestamp: 2 };
+    await act(async () => root.render(createElement(DmMessage, { item: neutralItem })));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/maren.png');
+    expect(container.textContent).not.toContain('[neutral]');
 });
 
 it('follows the currently spoken beat without choosing an emotion from the dialogue text', async () => {

@@ -451,12 +451,9 @@ export interface VoicedChunk {
 }
 
 const NARRATOR_NAMES = new Set(['dm', 'dungeon master', 'narrator', 'gm', 'game master']);
-/** `**Name:** "..."` or `**Name:** *(tone)* "..."` (colon on the speaker label). */
-const DIALOGUE_COLON_FIRST_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(?::\*\*|\*\*:)|__([^_\n:!?]{1,48})(?::__|__:))(?:[ \t]*(?:\*\(([^*\n()]{1,80})\)\*|_\(([^_\n()]{1,80})\)_))?[ \t]*(["“])/;
-/** `**Name** *(tone)*: "..."` or `**Name** *(tone):* "..."` (colon after the stage direction). */
-const DIALOGUE_DIR_COLON_RE =
-    /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})\*\*|__([^_\n:!?]{1,48})__)[ \t]*(?:\*\(([^*\n()]{1,80})(?:\)\*[ \t]*:|\):\*)|_\(([^_\n()]{1,80})(?:\)_[ \t]*:|\):_))[ \t]*(["“])/;
+const SPEAKER_PREFIX_RE = /^[ \t]*(?:>[ \t]*)?(?:\*\*([^*\n:!?]{1,48})(:)?\*\*|__([^_\n:!?]{1,48})(:)?__)/;
+const MOOD_TAG_RE = /^\[([a-zA-Z]{2,20})\]/;
+const DIR_TAG_RE = /^(?:\*\(([^*\n()]{1,80})(\)\*|\):\*)|_\(([^_\n()]{1,80})(\)_|\):_))/;
 /** Leading stage direction on a narration line: `*(hushed, ominous)* The door creaks.` */
 const NARRATION_DIRECTION_RE =
     /^[ \t]*(?:>[ \t]*)?(?:\*\(([^*\n()]{1,80})\)\*|_\(([^_\n()]{1,80})\)_)[ \t]+/;
@@ -476,22 +473,70 @@ function validDirection(raw: string | undefined): string | null {
 }
 
 function matchDialogueHeader(buf: string): { speaker: string | null; direction: string | null; openingQuote: string } | null {
-    const match = DIALOGUE_COLON_FIRST_RE.exec(buf) ?? DIALOGUE_DIR_COLON_RE.exec(buf);
-    if (!match) return null;
+    const start = SPEAKER_PREFIX_RE.exec(buf);
+    if (!start) return null;
+    let hasColon = Boolean(start[2] ?? start[4]);
+    let direction: string | null = null;
+    let seenMood = false;
+    let rest = buf.slice(start[0].length);
+
+    while (true) {
+        rest = rest.replace(/^[ \t]+/, '');
+        if (!hasColon && rest[0] === ':') {
+            hasColon = true;
+            rest = rest.slice(1);
+            continue;
+        }
+        if (!seenMood) {
+            const mood = MOOD_TAG_RE.exec(rest);
+            if (mood) {
+                seenMood = true;
+                rest = rest.slice(mood[0].length);
+                continue;
+            }
+        }
+        if (direction === null) {
+            const dir = DIR_TAG_RE.exec(rest);
+            if (dir) {
+                const closing = dir[2] ?? dir[4] ?? '';
+                if (closing.startsWith('):')) {
+                    if (hasColon) return null;
+                    hasColon = true;
+                }
+                direction = validDirection(dir[1] ?? dir[3]);
+                rest = rest.slice(dir[0].length);
+                continue;
+            }
+        }
+        break;
+    }
+
+    if (!hasColon || rest.length !== 1 || (rest[0] !== '"' && rest[0] !== '“')) return null;
     return {
-        speaker: validSpeaker(match[1] ?? match[2] ?? ''),
-        direction: validDirection(match[3] ?? match[4]),
-        openingQuote: match[5],
+        speaker: validSpeaker(start[1] ?? start[3] ?? ''),
+        direction,
+        openingQuote: rest[0],
     };
 }
 
-/** True while `tail` after `**Name**` (or `**Name:**`) could still complete an optional `*(direction)*` + colon before `"`. */
-function couldBeDirectionTail(tail: string, hasColon: boolean): boolean {
+/** True while `tail` after `**Name**` (or `**Name:**`) could still complete optional `[mood]`, `*(direction)*`, and `:` before `"`. */
+function couldBeDirectionTail(tail: string, hasColon: boolean, seenMood = false, seenDir = false): boolean {
     const trimmed = tail.replace(/^[ \t]+/, '');
     if (trimmed.length === 0) return true;
     if (!hasColon && trimmed[0] === ':') {
-        return couldBeDirectionTail(trimmed.slice(1), true);
+        return couldBeDirectionTail(trimmed.slice(1), true, seenMood, seenDir);
     }
+    if (!seenMood && trimmed[0] === '[') {
+        const closeBracket = trimmed.indexOf(']', 1);
+        if (closeBracket === -1) {
+            const inner = trimmed.slice(1);
+            return inner.length <= 20 && /^[a-zA-Z]*$/.test(inner);
+        }
+        const inner = trimmed.slice(1, closeBracket);
+        if (inner.length < 2 || inner.length > 20 || !/^[a-zA-Z]+$/.test(inner)) return false;
+        return couldBeDirectionTail(trimmed.slice(closeBracket + 1), hasColon, true, seenDir);
+    }
+    if (seenDir) return false;
     const ch = trimmed[0];
     if (ch !== '*' && ch !== '_') return false;
     if (trimmed.length === 1) return true;
@@ -508,16 +553,17 @@ function couldBeDirectionTail(tail: string, hasColon: boolean): boolean {
     // `*(dir):* `
     if (!hasColon && afterParen[0] === ':') {
         const rest = afterParen.slice(1);
-        return rest.length === 0 || (rest[0] === ch && /^[ \t]*$/.test(rest.slice(1)));
+        if (rest.length === 0) return true;
+        if (rest[0] !== ch) return false;
+        return couldBeDirectionTail(rest.slice(1), true, seenMood, true);
     }
     if (afterParen[0] !== ch) return false;
-    const afterClose = afterParen.slice(1);
-    return hasColon ? /^[ \t]*$/.test(afterClose) : /^[ \t]*:?[ \t]*$/.test(afterClose);
+    return couldBeDirectionTail(afterParen.slice(1), hasColon, seenMood, true);
 }
 
-/** True while a line prefix could still turn into `**Name:** "..."` or `**Name** *(tone)*: "..."`. */
+/** True while a line prefix could still turn into `**Name:** "..."`, `**Name** *(tone)*: "..."`, or `**Name** [mood] *(tone)*: "..."`. */
 function couldBeDialogueHeader(buf: string): boolean {
-    if (buf.includes('\n') || buf.length > 170) return false;
+    if (buf.includes('\n') || buf.length > 200) return false;
     const rest = buf.replace(/^[ \t]*(?:>[ \t]*)?/, '');
     if (rest.length === 0) return true;
     const ch = rest[0];
