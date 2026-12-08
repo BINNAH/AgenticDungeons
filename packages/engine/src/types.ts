@@ -261,6 +261,8 @@ export interface VoiceProfile {
     speed?: number;
     /** Baseline delivery/style prompt combined with per-line stage directions. Empty string opts out of defaults. */
     style?: string;
+    /** True when the user explicitly chose this speaker's voice in Voice Settings (prevents auto-recasting). */
+    manualVoice?: boolean;
 }
 
 /**

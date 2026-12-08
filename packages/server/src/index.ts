@@ -13,7 +13,7 @@ export { bindingFromSettings, resolveApiKey, resolveModel, OPENAI_COMPATIBLE, ty
 export { loadSettings, type ServerSettings, type LlmSettings, type TtsSettings, type ImageSettings, type ImageOffloadSetting } from './settings';
 export { createLlmNpcBrain } from './npc-brain';
 export { AudioCache, NarrationChunker, SentenceChunker, speakable, voicedChunks, type NarrationChunking, type TtsProvider, type TtsSynthesizeOptions, type TtsVoice, type VoicedChunk } from './tts';
-export { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster, DEFAULT_DM_STYLE, DM_VOICE_KEY, matchTemplateNpc, type ResolvedVoice, type VoiceCaster, type VoiceSettingsUpdate } from './tts/voices';
+export { clampVoiceSpeed, composeVoiceInstructions, createVoiceCaster, DEFAULT_DM_STYLE, DM_VOICE_KEY, matchTemplateNpc, type ResolvedVoice, type VoiceCaster, type VoiceCasterOptions, type VoiceResolveOptions, type VoiceSettingsUpdate } from './tts/voices';
 export { createKokoroTts, isKokoroAvailable } from './tts/kokoro';
 export { createKokoroGpuTts, KOKORO_GPU_DIR, type KokoroGpuOptions, type KokoroGpuTts } from './tts/kokoro-gpu';
 export { createQwenTtsGpu, DEFAULT_QWEN_TTS_MODEL, QWEN_TTS_GPU_DIR, type QwenTtsGpu, type QwenTtsGpuOptions } from './tts/qwen-gpu';

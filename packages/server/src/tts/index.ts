@@ -12,6 +12,7 @@ export interface TtsVoice {
     name: string;
     gender?: string;
     accent?: string;
+    description?: string;
 }
 
 export interface TtsSynthesizeOptions {

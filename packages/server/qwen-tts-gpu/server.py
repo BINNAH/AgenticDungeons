@@ -383,6 +383,7 @@ def voices():
                 "name": v["name"],
                 "gender": v["gender"],
                 "accent": v["accent"],
+                **({"description": v["description"]} if v.get("description") else {}),
             }
             for v in active_voices.values()
         ]

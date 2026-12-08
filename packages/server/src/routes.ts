@@ -315,7 +315,7 @@ export function createRoutes(deps: RouteDeps): Router {
         const speaker = typeof req.query.speaker === 'string' && req.query.speaker.trim()
             ? req.query.speaker.trim()
             : null;
-        const caster = createVoiceCaster(db, campaign.id, tts);
+        const caster = createVoiceCaster(db, campaign.id, tts, { store });
         const resolved = await caster.resolve(speaker);
         res.json({
             ...resolved,
@@ -348,7 +348,7 @@ export function createRoutes(deps: RouteDeps): Router {
         if (req.body?.style !== undefined) {
             patch.style = req.body.style === null ? null : (optionalText(req.body.style, 240) ?? '');
         }
-        const caster = createVoiceCaster(db, campaign.id, tts);
+        const caster = createVoiceCaster(db, campaign.id, tts, { store });
         const resolved = await caster.update(speaker, patch);
         res.json({
             ...resolved,
@@ -387,6 +387,7 @@ export function createRoutes(deps: RouteDeps): Router {
         const campaign = campaignOr404(req.params.id);
         if (!tts) throw new HttpError(400, 'Voice is off on the server. Set TTS_PROVIDER in .env and restart.');
         let characterId: string | undefined;
+        let contextText: string | undefined;
         let chunks: VoicedChunk[];
         if (req.body?.playerSpeechId !== undefined) {
             const saved = store.getPlayerSpeech(requireText(req.body.playerSpeechId, 'playerSpeechId', 100));
@@ -411,9 +412,10 @@ export function createRoutes(deps: RouteDeps): Router {
             chunker.push(spoken);
             chunker.flush();
         } else {
-            chunks = voicedChunks(requireText(req.body?.text, 'text', 20_000), tts.synthesizeStream ? 'paragraph' : 'sentence');
+            contextText = requireText(req.body?.text, 'text', 20_000);
+            chunks = voicedChunks(contextText, tts.synthesizeStream ? 'paragraph' : 'sentence');
         }
-        const caster = createVoiceCaster(db, campaign.id, tts);
+        const caster = createVoiceCaster(db, campaign.id, tts, { store });
 
         let gone = false;
         res.on('close', () => { gone = true; });
@@ -422,7 +424,12 @@ export function createRoutes(deps: RouteDeps): Router {
         for (const { text, speaker, direction } of chunks) {
             if (gone) return;
             try {
-                const resolved = await caster.resolve(speaker, direction, characterId);
+                const resolved = await caster.resolve(
+                    speaker,
+                    direction,
+                    characterId,
+                    speaker && contextText ? { contextText } : undefined,
+                );
                 const narrated = await audio.narrateStream(
                     tts,
                     text,

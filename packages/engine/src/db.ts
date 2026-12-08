@@ -894,15 +894,15 @@ export class GameDB {
         });
     }
 
-    /** Atomically update (or clear) a speaker's saved voice tuning (speed + baseline style). */
-    setVoiceProfile(campaignId: string, key: string, profile: { speed?: number; style?: string } | null): void {
+    /** Atomically update (or clear) a speaker's saved voice tuning (speed, baseline style, manual voice lock). */
+    setVoiceProfile(campaignId: string, key: string, profile: { speed?: number; style?: string; manualVoice?: boolean } | null): void {
         const state = this.loadGameState(campaignId);
         const existing = state.voiceProfiles ?? {};
         const next = { ...existing };
         if (!profile) {
             delete next[key];
         } else {
-            const clean: { speed?: number; style?: string } = {};
+            const clean: { speed?: number; style?: string; manualVoice?: boolean } = {};
             if (typeof profile.speed === 'number' && Number.isFinite(profile.speed)) {
                 const clamped = Math.round(Math.max(0.5, Math.min(2.0, profile.speed)) * 100) / 100;
                 if (clamped !== 1) clean.speed = clamped;
@@ -910,7 +910,10 @@ export class GameDB {
             if (typeof profile.style === 'string') {
                 clean.style = profile.style.trim();
             }
-            if (clean.speed === undefined && clean.style === undefined) {
+            if (profile.manualVoice === true) {
+                clean.manualVoice = true;
+            }
+            if (clean.speed === undefined && clean.style === undefined && clean.manualVoice === undefined) {
                 delete next[key];
             } else {
                 next[key] = clean;

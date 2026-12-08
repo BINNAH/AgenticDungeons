@@ -1206,7 +1206,7 @@ export class Table {
         if (!tts || !events?.length || !db.isTtsEnabled(this.campaignId)) return;
         const speeches = events.filter((e): e is Extract<CombatEvent, { type: 'ally_speech' }> => e.type === 'ally_speech');
         if (!speeches.length) return;
-        const caster = createVoiceCaster(db, this.campaignId, tts);
+        const caster = createVoiceCaster(db, this.campaignId, tts, { store: this.deps.store });
         void (async () => {
             for (const s of speeches) {
                 const lines: string[] = [];
@@ -1739,10 +1739,33 @@ export class Table {
 
         const generation = this.rewindGeneration;
         const campaignSetting = db.getCampaign(this.campaignId)?.setting ?? null;
+        const tts = this.deps.tts;
+        const ttsActive = Boolean(tts && db.isTtsEnabled(this.campaignId));
         for (const candidate of candidates) {
             this.pendingImprovisedSubjects.add(candidate.subject);
             void (async () => {
                 try {
+                    let voiceHint: { gender?: string; accent?: string; description?: string } | null = null;
+                    if (tts && ttsActive && candidate.lines.length > 0) {
+                        try {
+                            const caster = createVoiceCaster(db, this.campaignId, tts, { store });
+                            const resolved = await caster.resolve(
+                                candidate.name,
+                                candidate.lines[0]?.direction,
+                                undefined,
+                                { contextText: dmResult.dmText },
+                            );
+                            if (resolved.voiceInfo) {
+                                voiceHint = {
+                                    gender: resolved.voiceInfo.gender,
+                                    accent: resolved.voiceInfo.accent,
+                                    description: resolved.voiceInfo.description,
+                                };
+                            }
+                        } catch (err) {
+                            console.warn(`[tts] couldn't pre-cast voice for "${candidate.name}": ${(err as Error).message}`);
+                        }
+                    }
                     let appearance: string;
                     try {
                         appearance = await writeImprovisedPortraitPrompt(llm, candidate, {
@@ -1751,13 +1774,23 @@ export class Table {
                             dmText: dmResult.dmText,
                             state: stateSnapshot,
                             campaignSetting,
+                            voice: voiceHint,
                         });
                     } catch (err) {
                         console.warn(`[images] improvised portrait prompt fallback for "${candidate.name}": ${(err as Error).message}`);
-                        appearance = fallbackImprovisedAppearance(candidate);
+                        appearance = fallbackImprovisedAppearance(candidate, voiceHint);
                     }
                     if (this.rewindGeneration !== generation || !store.getSession(this.sessionId)) return;
-                    campaignPortraits.registerAndPaintCustom(this.campaignId, candidate.name, appearance);
+                    const created = campaignPortraits.registerAndPaintCustom(this.campaignId, candidate.name, appearance);
+                    // Reconcile any auto-cast voice if the generated portrait revealed a conflicting gender.
+                    if (created && tts) {
+                        const existingVoice = db.loadGameState(this.campaignId).npcVoices?.[candidate.name.trim().toLowerCase()];
+                        if (existingVoice) {
+                            await createVoiceCaster(db, this.campaignId, tts, { store })
+                                .resolve(candidate.name)
+                                .catch(() => {});
+                        }
+                    }
                 } catch (err) {
                     console.warn(`[images] couldn't generate improvised portrait for "${candidate.name}": ${(err as Error).message}`);
                 } finally {
@@ -1769,17 +1802,23 @@ export class Table {
 
     /** Speaker-aware TTS of the DM's narration and NPC dialogue, delivered in order. Null when voice is off. */
     private startNarration(turnId: string): TurnNarration | null {
-        const { tts, audio, db } = this.deps;
+        const { tts, audio, db, store } = this.deps;
         if (!tts || !db.isTtsEnabled(this.campaignId)) return null;
 
-        const caster = createVoiceCaster(db, this.campaignId, tts);
+        const caster = createVoiceCaster(db, this.campaignId, tts, { store });
         let index = 0;
         let segment = 0;
+        let streamedText = '';
         let chain: Promise<void> = Promise.resolve();
         const chunker = new NarrationChunker(({ text, speaker, direction }) => {
             const clip = { index: index++, segment };
             chain = chain.then(async () => {
-                const resolved = await caster.resolve(speaker, direction);
+                const resolved = await caster.resolve(
+                    speaker,
+                    direction,
+                    undefined,
+                    speaker ? { contextText: streamedText } : undefined,
+                );
                 const narrated = await audio.narrateStream(
                     tts,
                     text,
@@ -1802,7 +1841,10 @@ export class Table {
             }).catch(err => console.warn(`[tts] narration chunk failed: ${(err as Error).message}`));
         }, tts.synthesizeStream ? 'paragraph' : 'sentence');
         return {
-            push: delta => chunker.push(delta),
+            push: delta => {
+                streamedText += delta;
+                chunker.push(delta);
+            },
             toolCall: toolCallId => {
                 chunker.resetSegment(); // a tool call is a natural pause in the narration
                 // The client waits for delivery AND playback before opening a roll prompt.

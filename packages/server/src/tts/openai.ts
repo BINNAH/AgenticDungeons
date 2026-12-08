@@ -4,7 +4,18 @@
  */
 import { parseWavPcm, type TtsAudioStream, type TtsProvider, type TtsVoice } from './index';
 
-const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+const OPENAI_VOICES: readonly TtsVoice[] = [
+    { id: 'alloy', name: 'alloy' },
+    { id: 'ash', name: 'ash', gender: 'Male' },
+    { id: 'ballad', name: 'ballad', gender: 'Male', accent: 'British' },
+    { id: 'coral', name: 'coral', gender: 'Female' },
+    { id: 'echo', name: 'echo', gender: 'Male' },
+    { id: 'fable', name: 'fable', accent: 'British' },
+    { id: 'nova', name: 'nova', gender: 'Female' },
+    { id: 'onyx', name: 'onyx', gender: 'Male' },
+    { id: 'sage', name: 'sage', gender: 'Female' },
+    { id: 'shimmer', name: 'shimmer', gender: 'Female' },
+];
 
 export interface OpenAiTtsOptions {
     baseUrl: string;
@@ -19,13 +30,42 @@ export interface OpenAiTtsOptions {
     streaming?: boolean;
 }
 
-type VoiceEntry = string | { id?: string; name?: string; gender?: string; accent?: string };
+type VoiceEntry = string | { id?: string; name?: string; gender?: string; accent?: string; description?: string };
+
+/** Infer gender/accent from bare Kokoro voice IDs (e.g. `af_heart`, `bm_george`) when an external server omits metadata. */
+function inferVoiceMetadata(id: string): Partial<Pick<TtsVoice, 'name' | 'gender' | 'accent'>> {
+    const kokoro = /^([ab])([fm])_([a-z0-9_-]+)$/i.exec(id);
+    if (kokoro) {
+        const accent = kokoro[1].toLowerCase() === 'b' ? 'British' : 'American';
+        const gender = kokoro[2].toLowerCase() === 'f' ? 'Female' : 'Male';
+        const raw = kokoro[3];
+        return { name: raw[0].toUpperCase() + raw.slice(1), gender, accent };
+    }
+    const openAi = OPENAI_VOICES.find(v => v.id === id.toLowerCase());
+    if (openAi) {
+        return { ...(openAi.gender ? { gender: openAi.gender } : {}), ...(openAi.accent ? { accent: openAi.accent } : {}) };
+    }
+    return {};
+}
 
 function toVoice(v: VoiceEntry): TtsVoice | null {
-    if (typeof v === 'string') return v ? { id: v, name: v } : null;
+    if (typeof v === 'string') {
+        if (!v) return null;
+        const inferred = inferVoiceMetadata(v);
+        return { id: v, name: inferred.name ?? v, ...(inferred.gender ? { gender: inferred.gender } : {}), ...(inferred.accent ? { accent: inferred.accent } : {}) };
+    }
     const id = v.id ?? v.name;
     if (!id) return null;
-    return { id, name: v.name ?? id, gender: v.gender, accent: v.accent };
+    const inferred = (!v.gender || !v.accent) ? inferVoiceMetadata(id) : {};
+    const gender = v.gender ?? inferred.gender;
+    const accent = v.accent ?? inferred.accent;
+    return {
+        id,
+        name: v.name ?? inferred.name ?? id,
+        ...(gender ? { gender } : {}),
+        ...(accent ? { accent } : {}),
+        ...(v.description ? { description: v.description } : {}),
+    };
 }
 
 async function* streamBody(body: ReadableStream<Uint8Array>): AsyncIterable<Buffer> {
@@ -53,7 +93,7 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
         supportsInstructions: true,
 
         async listVoices(): Promise<TtsVoice[]> {
-            if (opts.voices?.length) return opts.voices.map(id => ({ id, name: id }));
+            if (opts.voices?.length) return opts.voices.map(toVoice).filter((v): v is TtsVoice => v !== null);
             if (!isOpenAi) {
                 try {
                     const res = await fetch(`${baseUrl}/audio/voices`, { headers, signal: AbortSignal.timeout(5000) });
@@ -64,7 +104,7 @@ export function createOpenAiTts(opts: OpenAiTtsOptions): TtsProvider {
                     }
                 } catch { /* fall through to defaults */ }
             }
-            return OPENAI_VOICES.map(id => ({ id, name: id }));
+            return OPENAI_VOICES.map(v => ({ ...v }));
         },
 
         async synthesize(text, voice, options) {

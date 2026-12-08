@@ -12,6 +12,7 @@ import {
     type GameState,
 } from '@agentic-dungeons/engine';
 import { assistantText, completeWith, type LlmBinding } from '../llm';
+import { inferGenderFromName } from '../tts/voice-hints';
 import { matchTemplateNpc } from '../tts/voices';
 import { customNpcSubject } from './campaign-portraits';
 
@@ -52,12 +53,20 @@ export interface CollectImprovisedInput {
     limit?: number;
 }
 
+export interface ImprovisedVoiceHint {
+    gender?: string;
+    accent?: string;
+    description?: string;
+}
+
 export interface ImprovisedPortraitContext {
     playerSpeaker: string;
     playerText: string;
     dmText: string;
     state: GameState;
     campaignSetting?: string | null;
+    /** Already-cast TTS voice for this speaking NPC so the portrait matches how they sound. */
+    voice?: ImprovisedVoiceHint | null;
 }
 
 function validSpeaker(raw: string): string | null {
@@ -243,6 +252,7 @@ RULES:
 - Output ONLY the portrait prompt paragraph (2-3 dense sentences). No preamble, labels, quotes, character name, or bullet points.
 - Capture who they are in this moment: species/creature type, approximate age and build, distinctive facial features, hair/hat/horns/fur/scales, clothing or worn gear, a fitting small prop near the shoulders if fun (e.g. wooden bucket, tankard, lantern, pitchfork), and an expressive face that matches their debut vibe and comedy or drama.
 - Commit fully to whatever species, animal, monster, or whimsical being the character is — never humanize a non-humanoid.
+- When a Cast voice hint is provided, match the character's gender presentation (and vocal age/vibe if noted) to that voice for humanoids so the painted portrait matches how they sound — unless the character's name or DM narration explicitly specifies a different gender or non-humanoid species.
 - Frame it cleanly as a head-and-shoulders fantasy character portrait in detailed painterly tabletop RPG illustration style with atmospheric lighting and a dark moody background so it fits right alongside the campaign's other portraits.
 - Concrete visual language only — never include character names, proper place names, game stats, speech bubbles, or text.`;
 
@@ -260,6 +270,14 @@ export function buildImprovisedPortraitInput(
     const lines: string[] = [`Character label: ${candidate.name}`];
     if (candidate.srdIndex) {
         lines.push(`Creature/statblock type: ${candidate.srdIndex.replace(/[-_]+/g, ' ')}`);
+    }
+    if (ctx.voice?.gender || ctx.voice?.description) {
+        const meta = [ctx.voice.gender, ctx.voice.accent].filter(Boolean).join(', ');
+        const desc = ctx.voice.description?.trim();
+        const summary = meta && desc ? `${meta} — ${desc}` : (meta || desc);
+        if (summary) {
+            lines.push(`Cast voice: ${summary} (match this voice's gender presentation for humanoids unless the character's name or DM narration explicitly states otherwise)`);
+        }
     }
     if (candidate.lines.length) {
         const spoken = candidate.lines
@@ -282,11 +300,18 @@ export function buildImprovisedPortraitInput(
     return lines.join('\n\n');
 }
 
-export function fallbackImprovisedAppearance(candidate: ImprovisedPortraitCandidate): string {
+export function fallbackImprovisedAppearance(
+    candidate: ImprovisedPortraitCandidate,
+    voice?: ImprovisedVoiceHint | null,
+): string {
     const cue = candidate.lines.find(l => l.direction)?.direction;
     const typeNote = candidate.srdIndex ? `, ${candidate.srdIndex.replace(/[-_]+/g, ' ')}` : '';
     const moodNote = cue ? `, looking ${cue}` : '';
-    return `Head and shoulders fantasy character portrait of ${candidate.name}${typeNote}${moodNote}, expressive face, detailed painterly tabletop RPG illustration, warm rim lighting against a dark atmospheric background.`;
+    const rawGender = voice?.gender?.trim().toLowerCase();
+    const genderPrefix = (rawGender === 'male' || rawGender === 'female') && !candidate.srdIndex && !inferGenderFromName(candidate.name)
+        ? `a ${rawGender} `
+        : '';
+    return `Head and shoulders fantasy character portrait of ${genderPrefix}${candidate.name}${typeNote}${moodNote}, expressive face, detailed painterly tabletop RPG illustration, warm rim lighting against a dark atmospheric background.`;
 }
 
 /** Ask the campaign's LLM to invent a vivid, scene-matched portrait prompt on the spot. */

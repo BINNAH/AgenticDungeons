@@ -15,7 +15,15 @@ import {
     type NpcVoiceHint,
     type VoiceProfile,
 } from '@agentic-dungeons/engine';
+import { customNpcSubject } from '../images/campaign-portraits';
+import type { SessionStore } from '../store';
 import type { TtsProvider, TtsVoice } from './index';
+import {
+    inferGenderFromAppearance,
+    inferSpeakerVoiceTraits,
+    voiceMatchesArchetype,
+    type VoiceArchetype,
+} from './voice-hints';
 
 /** Resolved speaker key for the shared Dungeon Master narrator. */
 export const DM_VOICE_KEY = '__dm__';
@@ -101,6 +109,38 @@ export function matchTemplateNpc(speaker: string, npcs: readonly CampaignNpc[]):
     return undefined;
 }
 
+/** Match a speaker name to a custom improvised NPC portrait entry (exact subject/name, unnumbered base, or unambiguous short name). */
+function matchCustomPortrait(
+    speaker: string,
+    customPortraits: readonly { subject: string; name: string; appearance: string }[],
+): { subject: string; name: string; appearance: string } | undefined {
+    if (!customPortraits.length) return undefined;
+    const q = speaker.trim().toLowerCase();
+    if (!q) return undefined;
+    const subject = customNpcSubject(q);
+    if (subject) {
+        const bySubject = customPortraits.find(p => p.subject === subject);
+        if (bySubject) return bySubject;
+    }
+    const exact = customPortraits.filter(p => p.name.trim().toLowerCase() === q);
+    if (exact.length === 1) return exact[0];
+    const base = q.replace(/\s+\d+$/, '');
+    if (base !== q) {
+        const baseSubject = customNpcSubject(base);
+        const byBase = customPortraits.find(p => p.subject === baseSubject || p.name.trim().toLowerCase() === base);
+        if (byBase) return byBase;
+    }
+    const qWords = distinctiveWords(base);
+    if (qWords.length > 0) {
+        const wordMatches = customPortraits.filter(p => {
+            const words = new Set(distinctiveWords(p.name));
+            return qWords.every(w => words.has(w));
+        });
+        if (wordMatches.length === 1) return wordMatches[0];
+    }
+    return undefined;
+}
+
 function normalizeHint(voice: CampaignNpc['voice']): NpcVoiceHint | null {
     if (!voice) return null;
     return typeof voice === 'string' ? { id: voice } : voice;
@@ -112,12 +152,22 @@ function pickFrom(candidates: readonly TtsVoice[], used: ReadonlySet<string>, ke
     return pool[stableHash(key) % pool.length];
 }
 
+function narrowByArchetypes(candidates: readonly TtsVoice[], archetypes?: readonly VoiceArchetype[]): readonly TtsVoice[] {
+    if (!archetypes?.length || candidates.length <= 1) return candidates;
+    for (const archetype of archetypes) {
+        const matched = candidates.filter(v => voiceMatchesArchetype(v, archetype));
+        if (matched.length > 0) return matched;
+    }
+    return candidates;
+}
+
 function castVoice(
     voices: readonly TtsVoice[],
     dmVoice: string,
     used: ReadonlySet<string>,
     cacheKey: string,
     hint: NpcVoiceHint | null,
+    archetypes?: readonly VoiceArchetype[],
 ): string {
     const others = voices.filter(v => v.id !== dmVoice);
     const pool = others.length > 0 ? others : voices;
@@ -130,14 +180,42 @@ function castVoice(
     if (hint?.gender || hint?.accent) {
         const g = hint.gender?.toLowerCase();
         const a = hint.accent?.toLowerCase();
-        const byGender = g ? pool.filter(v => v.gender?.toLowerCase() === g) : [];
+        let byGender = g ? pool.filter(v => v.gender?.toLowerCase() === g) : [];
+        // Never pick the wrong gender solely because the DM voice is the only voice of that gender.
+        if (g && byGender.length === 0) {
+            byGender = voices.filter(v => v.gender?.toLowerCase() === g);
+        }
         const byBoth = g && a ? byGender.filter(v => v.accent?.toLowerCase() === a) : [];
         const byAccent = a ? pool.filter(v => v.accent?.toLowerCase() === a) : [];
         const subset = byBoth.length > 0 ? byBoth : byGender.length > 0 ? byGender : byAccent;
-        if (subset.length > 0) return pickFrom(subset, used, cacheKey).id;
+        if (subset.length > 0) return pickFrom(narrowByArchetypes(subset, archetypes), used, cacheKey).id;
     }
 
-    return pickFrom(pool, used, cacheKey).id;
+    return pickFrom(narrowByArchetypes(pool, archetypes), used, cacheKey).id;
+}
+
+/** Serialize concurrent casts for the same `(campaignId, cacheKey)` so live TTS and portrait gen stay in lockstep. */
+const castLocks = new Map<string, Promise<unknown>>();
+
+async function withCastLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+    const prev = castLocks.get(lockKey) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    castLocks.set(lockKey, next);
+    try {
+        return await next;
+    } finally {
+        if (castLocks.get(lockKey) === next) castLocks.delete(lockKey);
+    }
+}
+
+export interface VoiceCasterOptions {
+    /** Optional session store for matching custom improvised NPC portrait appearances. */
+    store?: Pick<SessionStore, 'listCustomCampaignPortraits'>;
+}
+
+export interface VoiceResolveOptions {
+    /** Surrounding DM narration text (used to infer gender/vibe when casting a new improvised NPC). */
+    contextText?: string;
 }
 
 export interface ResolvedVoice {
@@ -157,6 +235,8 @@ export interface ResolvedVoice {
     instructions?: string;
     /** Party character id when this speaker is a PC (so edits update `character.voice_id`). */
     characterId?: string;
+    /** Metadata of the chosen TTS voice when available from the provider. */
+    voiceInfo?: TtsVoice;
 }
 
 export interface VoiceSettingsUpdate {
@@ -167,9 +247,9 @@ export interface VoiceSettingsUpdate {
 
 export interface VoiceCaster {
     /** Resolve a speaker name (or null for the DM narrator) to a TTS voice id. */
-    voiceFor(speaker: string | null): Promise<string>;
+    voiceFor(speaker: string | null, opts?: VoiceResolveOptions): Promise<string>;
     /** Resolve voice id, speed, baseline style, and combined delivery instructions for a speaker + optional cue. */
-    resolve(speaker: string | null, direction?: string, characterId?: string): Promise<ResolvedVoice>;
+    resolve(speaker: string | null, direction?: string, characterId?: string, opts?: VoiceResolveOptions): Promise<ResolvedVoice>;
     /** Update shared DM settings or a campaign speaker's tuning, returning the resolved settings. */
     update(speaker: string | null, patch: VoiceSettingsUpdate): Promise<ResolvedVoice>;
 }
@@ -183,8 +263,18 @@ function effectiveStyle(profile: VoiceProfile | undefined, defaultStyle: string)
  * Create a speaker-to-voice resolver for one campaign.
  * Safe to call while a DM turn runs: new NPC casts are persisted atomically via `db.setNpcVoice`.
  */
-export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvider): VoiceCaster {
-    async function resolve(speaker: string | null, direction?: string, characterId?: string): Promise<ResolvedVoice> {
+export function createVoiceCaster(
+    db: GameDB,
+    campaignId: string,
+    tts: TtsProvider,
+    casterOpts?: VoiceCasterOptions,
+): VoiceCaster {
+    async function resolve(
+        speaker: string | null,
+        direction?: string,
+        characterId?: string,
+        resolveOpts?: VoiceResolveOptions,
+    ): Promise<ResolvedVoice> {
         const dmSettings = db.getDmVoiceSettings();
         const dmVoice = dmSettings.voice ?? tts.defaultVoice;
         const trimmed = speaker?.trim() || '';
@@ -206,8 +296,7 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
             };
         }
 
-        const state = db.loadGameState(campaignId);
-        const profiles = state.voiceProfiles ?? {};
+        const initialState = db.loadGameState(campaignId);
         const voices = await getVoices(tts);
         const voiceIds = new Set(voices.map(v => v.id));
 
@@ -217,35 +306,92 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
         const pc = characterId ? db.getCharacter(characterId) : party.find(c => c.name.toLowerCase() === q);
 
         // 2. Template NPC or improvised NPC.
-        const template = state.templateId ? getCampaignTemplate(state.templateId) : undefined;
+        const template = initialState.templateId ? getCampaignTemplate(initialState.templateId) : undefined;
         const npc = pc ? undefined : (template ? matchTemplateNpc(trimmed, template.npcs) : undefined);
         const cacheKey = pc ? pc.id : (npc ? npc.id : q);
         const displayName = pc ? pc.name : (npc ? npc.name : trimmed);
 
-        let chosenVoice: string;
-        if (voices.length === 0) {
-            chosenVoice = pc?.voice_id ?? state.npcVoices?.[cacheKey] ?? dmVoice;
-        } else if (pc?.voice_id && voiceIds.has(pc.voice_id)) {
-            chosenVoice = pc.voice_id;
-        } else {
+        const chosenVoice = await withCastLock(`${campaignId}\n${cacheKey}`, async () => {
+            const state = db.loadGameState(campaignId);
+            const profiles = state.voiceProfiles ?? {};
+            const profile = profiles[cacheKey];
+
+            if (voices.length === 0) {
+                return pc?.voice_id ?? state.npcVoices?.[cacheKey] ?? dmVoice;
+            }
+            if (pc?.voice_id && voiceIds.has(pc.voice_id)) {
+                return pc.voice_id;
+            }
+
+            // Improvised NPC: look up any saved custom portrait and infer gender/archetypes.
+            const customPortrait = !pc && !npc && casterOpts?.store
+                ? matchCustomPortrait(trimmed, casterOpts.store.listCustomCampaignPortraits(campaignId))
+                : undefined;
+            const portraitGender = customPortrait ? inferGenderFromAppearance(customPortrait.appearance) : null;
+            const improvisedTraits = !pc && !npc
+                ? inferSpeakerVoiceTraits({
+                    speaker: trimmed,
+                    portraitAppearance: customPortrait?.appearance,
+                    direction,
+                    contextText: resolveOpts?.contextText,
+                    otherNames: [
+                        ...party.map(c => c.name),
+                        ...(template?.npcs.map(n => n.name) ?? []),
+                    ],
+                })
+                : null;
+
             const saved = state.npcVoices?.[cacheKey];
             if (saved && voiceIds.has(saved)) {
-                chosenVoice = saved;
-            } else {
-                const used = new Set(Object.values(state.npcVoices ?? {}));
-                const pcGender = pc?.gender?.trim().toLowerCase();
-                const pcHint: NpcVoiceHint | null = pcGender === 'male' || pcGender === 'female' ? { gender: pcGender } : null;
-                chosenVoice = castVoice(voices, dmVoice, used, cacheKey, normalizeHint(npc?.voice) ?? pcHint);
-                db.setNpcVoice(campaignId, cacheKey, chosenVoice);
+                // Self-heal mismatched auto-cast voices when an improvised NPC's portrait has a clear opposing gender.
+                if (!pc && !npc && !profile?.manualVoice && portraitGender) {
+                    const savedVoice = voices.find(v => v.id === saved);
+                    if (
+                        savedVoice?.gender
+                        && savedVoice.gender.toLowerCase() !== portraitGender
+                        && voices.some(v => v.gender?.toLowerCase() === portraitGender)
+                    ) {
+                        const used = new Set(Object.values(state.npcVoices ?? {}));
+                        used.delete(saved);
+                        const recasted = castVoice(
+                            voices,
+                            dmVoice,
+                            used,
+                            cacheKey,
+                            { gender: portraitGender },
+                            improvisedTraits?.archetypes,
+                        );
+                        db.setNpcVoice(campaignId, cacheKey, recasted);
+                        return recasted;
+                    }
+                }
+                return saved;
             }
-        }
 
-        const profile = profiles[cacheKey];
+            const used = new Set(Object.values(state.npcVoices ?? {}));
+            const pcGender = pc?.gender?.trim().toLowerCase();
+            const pcHint: NpcVoiceHint | null = pcGender === 'male' || pcGender === 'female' ? { gender: pcGender } : null;
+            const improvisedHint: NpcVoiceHint | null = improvisedTraits?.gender ? { gender: improvisedTraits.gender } : null;
+            const picked = castVoice(
+                voices,
+                dmVoice,
+                used,
+                cacheKey,
+                normalizeHint(npc?.voice) ?? pcHint ?? improvisedHint,
+                improvisedTraits?.archetypes,
+            );
+            db.setNpcVoice(campaignId, cacheKey, picked);
+            return picked;
+        });
+
+        const latestState = db.loadGameState(campaignId);
+        const profile = latestState.voiceProfiles?.[cacheKey];
         const speed = clampVoiceSpeed(profile?.speed);
         const style = effectiveStyle(profile, '');
         const instructions = tts.supportsInstructions
             ? composeVoiceInstructions(style, direction)
             : (direction?.trim() || undefined);
+        const voiceInfo = voices.find(v => v.id === chosenVoice);
 
         return {
             key: cacheKey,
@@ -256,12 +402,13 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
             defaultStyle: '',
             ...(instructions ? { instructions } : {}),
             ...(pc ? { characterId: pc.id } : {}),
+            ...(voiceInfo ? { voiceInfo } : {}),
         };
     }
 
     return {
-        async voiceFor(speaker: string | null): Promise<string> {
-            return (await resolve(speaker)).voice;
+        async voiceFor(speaker: string | null, opts?: VoiceResolveOptions): Promise<string> {
+            return (await resolve(speaker, undefined, undefined, opts)).voice;
         },
 
         resolve,
@@ -277,15 +424,19 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
                 });
                 return resolve(null);
             }
+            let manualVoicePatch: boolean | undefined;
             if (patch.voice !== undefined) {
                 const nextVoice = patch.voice?.trim() || null;
                 if (current.characterId) {
                     db.setCharacterVoice(current.characterId, nextVoice);
                 } else if (nextVoice) {
                     db.setNpcVoice(campaignId, current.key, nextVoice);
+                    if (nextVoice !== current.voice) manualVoicePatch = true;
+                } else {
+                    manualVoicePatch = false;
                 }
             }
-            if (patch.speed !== undefined || patch.style !== undefined) {
+            if (patch.speed !== undefined || patch.style !== undefined || manualVoicePatch !== undefined) {
                 const state = db.loadGameState(campaignId);
                 const prev = state.voiceProfiles?.[current.key];
                 const nextSpeed = patch.speed === undefined
@@ -294,9 +445,13 @@ export function createVoiceCaster(db: GameDB, campaignId: string, tts: TtsProvid
                 const nextStyle = patch.style === undefined
                     ? prev?.style
                     : (patch.style === null ? undefined : patch.style.trim());
+                const nextManual = manualVoicePatch === undefined
+                    ? prev?.manualVoice
+                    : (manualVoicePatch ? true : undefined);
                 db.setVoiceProfile(campaignId, current.key, {
                     ...(nextSpeed !== undefined ? { speed: nextSpeed } : {}),
                     ...(nextStyle !== undefined ? { style: nextStyle } : {}),
+                    ...(nextManual ? { manualVoice: true } : {}),
                 });
             }
             return resolve(speaker);

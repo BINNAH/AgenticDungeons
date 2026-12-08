@@ -15,6 +15,7 @@ import {
     extractDialogueSpeakers,
 } from '../src/images/improvised-portraits';
 import { buildSceneBriefInput } from '../src/images/scene';
+import type { TtsProvider, TtsVoice } from '../src/tts';
 import { scriptedLlm, TestClient, TINY_PNG, type Reply } from './helpers';
 
 describe('improvised character extraction & filtering', () => {
@@ -135,6 +136,22 @@ describe('improvised character extraction & filtering', () => {
         expect(promptInput).toContain('(sputtering)');
         expect(promptInput).toContain('Millhaven');
         expect(promptInput).toContain('An old farmer drops his bucket.');
+
+        const withVoice = buildImprovisedPortraitInput(
+            {
+                name: 'Shady Peddler',
+                subject: 'custom:shady-peddler',
+                lines: [{ direction: 'whispering', text: '"Psst. Need a map?"' }],
+            },
+            {
+                playerSpeaker: 'Poop Man',
+                playerText: 'I look around.',
+                dmText: '**Shady Peddler** *(whispering)*: "Psst. Need a map?"',
+                state: baseState,
+                voice: { gender: 'Female', accent: 'British' },
+            },
+        );
+        expect(withVoice).toContain('Cast voice: Female, British');
     });
 });
 
@@ -313,5 +330,225 @@ describe('live improvised character portraits on Table', () => {
         expect(militia.name).toBe('Millhaven Militia');
         expect(militia.appearance).toBe(militiaPrompt);
         expect(generate).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('improvised character voice + portrait alignment on Table', () => {
+    const voices: TtsVoice[] = [
+        { id: 'af_heart', name: 'Heart', gender: 'Female', accent: 'American' },
+        { id: 'bf_alice', name: 'Alice', gender: 'Female', accent: 'British' },
+        { id: 'bf_emma', name: 'Emma', gender: 'Female', accent: 'British' },
+        { id: 'bm_george', name: 'George', gender: 'Male', accent: 'British' },
+        { id: 'bm_daniel', name: 'Daniel', gender: 'Male', accent: 'British' },
+    ];
+    const synthesize = vi.fn(async (text: string, voice: string) => ({
+        data: Buffer.from(`AUDIO:${voice}:${text}`),
+        extension: 'wav' as const,
+    }));
+    const tts: TtsProvider = {
+        name: 'fake-tts',
+        defaultVoice: 'af_heart',
+        listVoices: async () => voices,
+        synthesize,
+    };
+    const generate = vi.fn<(req: ImageRequest) => Promise<Buffer>>();
+    const replies: Reply[] = [];
+    const llm = scriptedLlm(() => replies.shift() ?? { text: '' });
+    let game: GameServer;
+    let server: Server;
+    let base: string;
+    let dir: string;
+    let client: TestClient;
+    let campaignId: string;
+    let sessionId: string;
+    let heroId: string;
+
+    async function apiRequest<T = Record<string, unknown>>(method: string, path: string, body?: unknown) {
+        const response = await fetch(`${base}/api${path}`, {
+            method,
+            headers: body ? { 'Content-Type': 'application/json' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+        });
+        return { status: response.status, body: await response.json() as T };
+    }
+
+    beforeAll(async () => {
+        dir = mkdtempSync(join(tmpdir(), 'improvised-voice-portraits-'));
+        game = createGameServer({
+            dataDir: dir,
+            llm: llm.binding,
+            npcBrain: null,
+            tts,
+            images: { name: 'fake', supportsEdit: true, generate },
+            portraitSize: 64,
+            locationPictures: false,
+            combatPictures: false,
+            scenePictures: false,
+            autoScenePictures: false,
+            arenaBackgrounds: false,
+        });
+        const app = express();
+        app.use('/api', game.router);
+        server = createServer(app);
+        game.attachWebSocket(server, '/ws');
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+
+    beforeEach(async () => {
+        replies.length = 0;
+        llm.calls.length = 0;
+        synthesize.mockClear();
+        generate.mockReset().mockResolvedValue(TINY_PNG);
+        const created = await apiRequest<{ campaign: { id: string } }>('POST', '/campaigns/from-template', { templateId: 'goblin_cave' });
+        campaignId = created.body.campaign.id;
+        await apiRequest('PUT', `/campaigns/${campaignId}/tts`, { enabled: true });
+        const hero = await apiRequest<{ character: { id: string } }>('POST', '/characters', {
+            name: 'Aria', gender: 'Female', race: 'Human', class: 'Fighter',
+        });
+        heroId = hero.body.character.id;
+        const sess = await apiRequest<{ session: { id: string } }>('POST', `/campaigns/${campaignId}/sessions`, { title: 'Test' });
+        sessionId = sess.body.session.id;
+        client?.close();
+        client = await TestClient.connect(base.replace('http:', 'ws:') + '/ws');
+        client.send({ type: 'hello', clientId: 'voice-client-1234', name: 'Aria' });
+        await client.waitFor('welcome');
+        client.send({ type: 'join', sessionId, characterId: heroId });
+        await client.waitFor('table');
+    });
+
+    afterAll(async () => {
+        client?.close();
+        game?.close();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('casts a matching voice from narration cues and passes the cast voice gender to the portrait prompt writer', async () => {
+        replies.push({
+            text: 'An old farmer drops his wooden bucket by the well.\n\n**Outraged Farmer** *(sputtering)*: "That is our drinking water!"',
+        });
+        replies.push({
+            text: 'A weathered medieval peasant man in his sixties with a grey beard clutching a wooden bucket.',
+        });
+
+        const since = client.mark();
+        client.send({ type: 'say', text: 'I splash the well!' });
+        await client.waitFor('tts_done', () => true, since);
+        await client.waitFor(
+            'campaign_portraits',
+            m => m.campaignId === campaignId
+                && m.portraits.some(p => p.subject === 'custom:outraged-farmer' && !p.generating && p.portraits.some(v => v.key === 'main')),
+            since,
+        );
+
+        const farmerCall = synthesize.mock.calls.find(([line]) => line.includes('drinking water'));
+        expect(farmerCall).toBeDefined();
+        const usedVoice = voices.find(v => v.id === farmerCall![1]);
+        expect(usedVoice?.gender).toBe('Male');
+
+        const portraitCall = llm.calls.find(c => c.systemPrompt?.includes('character artist'));
+        expect(portraitCall).toBeDefined();
+        const portraitInput = JSON.stringify(portraitCall!.messages);
+        expect(portraitInput).toContain('Cast voice: Male');
+    });
+
+    it('passes the cast voice gender when the DM narration is gender-neutral so portrait and voice stay aligned', async () => {
+        replies.push({
+            text: '**Shady Peddler** *(whispering)*: "Psst. Need a map to the cave?"',
+        });
+        replies.push({
+            text: 'A sharp-eyed cloaked peddler clutching a rolled parchment map.',
+        });
+
+        const since = client.mark();
+        client.send({ type: 'say', text: 'Anyone selling maps?' });
+        await client.waitFor('tts_done', () => true, since);
+        await client.waitFor(
+            'campaign_portraits',
+            m => m.campaignId === campaignId
+                && m.portraits.some(p => p.subject === 'custom:shady-peddler' && !p.generating && p.portraits.some(v => v.key === 'main')),
+            since,
+        );
+
+        const peddlerCall = synthesize.mock.calls.find(([line]) => line.includes('Need a map'));
+        expect(peddlerCall).toBeDefined();
+        const castVoice = voices.find(v => v.id === peddlerCall![1])!;
+        expect(castVoice.gender).toBeDefined();
+
+        const portraitCall = llm.calls.find(c => c.systemPrompt?.includes('character artist'));
+        const portraitInput = JSON.stringify(portraitCall!.messages);
+        expect(portraitInput).toContain(`Cast voice: ${castVoice.gender}`);
+    });
+
+    it('matches voice gender to an existing custom portrait generated on an earlier turn via spawn_enemies', async () => {
+        replies.push({
+            toolCalls: [{
+                name: 'spawn_enemies',
+                args: { enemies: [{ name: 'Guard', count: 1, display_name: 'Captain Vex' }] },
+            }],
+        });
+        replies.push({ text: 'A stern officer steps into the square, hand on hilt.' });
+        replies.push({
+            text: 'A battle-scarred human woman in her thirties wearing polished steel pauldrons and a dark cloak.',
+        });
+
+        const since1 = client.mark();
+        client.send({ type: 'say', text: 'I shout a challenge!' });
+        await client.waitFor('dm_done', () => true, since1);
+        await client.waitFor(
+            'campaign_portraits',
+            m => m.campaignId === campaignId
+                && m.portraits.some(p => p.subject === 'custom:captain-vex' && !p.generating && p.portraits.some(v => v.key === 'main')),
+            since1,
+        );
+
+        // Turn 2: Captain Vex speaks for the first time — voice must match her female portrait!
+        synthesize.mockClear();
+        replies.push({ text: '**Captain Vex** *(stern)*: "Drop your weapons right now."' });
+        const since2 = client.mark();
+        client.send({ type: 'say', text: 'Who are you?' });
+        await client.waitFor('tts_done', () => true, since2);
+
+        const vexCall = synthesize.mock.calls.find(([line]) => line.includes('Drop your weapons'));
+        expect(vexCall).toBeDefined();
+        expect(voices.find(v => v.id === vexCall![1])?.gender).toBe('Female');
+    });
+
+    it('reconciles an auto-cast voice when the generated portrait reveals the opposite gender', async () => {
+        // Force a conflicting initial auto-cast voice (male) for Hooded Stranger before the female portrait is saved.
+        game.db.setNpcVoice(campaignId, 'hooded stranger', 'bm_george');
+
+        replies.push({ text: '**Hooded Stranger** *(low whisper)*: "Meet me by the mill."' });
+        replies.push({
+            text: 'A mysterious young woman with silver hair peeking from beneath a dark woolen hood.',
+        });
+
+        const since1 = client.mark();
+        client.send({ type: 'say', text: 'Who is in the alley?' });
+        await client.waitFor('tts_done', () => true, since1);
+        await client.waitFor(
+            'campaign_portraits',
+            m => m.campaignId === campaignId
+                && m.portraits.some(p => p.subject === 'custom:hooded-stranger' && !p.generating && p.portraits.some(v => v.key === 'main')),
+            since1,
+        );
+
+        // Wait briefly for the post-registration voice reconciliation to persist.
+        await vi.waitFor(() => {
+            const savedId = game.db.loadGameState(campaignId).npcVoices?.['hooded stranger'];
+            expect(voices.find(v => v.id === savedId)?.gender).toBe('Female');
+        });
+
+        // Next turn uses the reconciled female voice.
+        synthesize.mockClear();
+        replies.push({ text: '**Hooded Stranger** *(quiet)*: "You came alone. Good."' });
+        const since2 = client.mark();
+        client.send({ type: 'say', text: 'I walk to the mill.' });
+        await client.waitFor('tts_done', () => true, since2);
+
+        const line2 = synthesize.mock.calls.find(([line]) => line.includes('You came alone'));
+        expect(line2).toBeDefined();
+        expect(voices.find(v => v.id === line2![1])?.gender).toBe('Female');
     });
 });
