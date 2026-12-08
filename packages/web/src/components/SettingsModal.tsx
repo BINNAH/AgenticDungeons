@@ -157,9 +157,12 @@ function DiceSection() {
                     </select>
                 }
             />
-            <div className="pt-2">
+            <div className="pt-2 flex flex-wrap gap-x-4 gap-y-2">
                 <a href="/diceroll" target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">
                     Open dice playground ↗
+                </a>
+                <a href="/initiative-preview" target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:underline">
+                    Compare initiative designs ↗
                 </a>
             </div>
         </div>

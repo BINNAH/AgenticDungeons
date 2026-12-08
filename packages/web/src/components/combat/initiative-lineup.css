@@ -1,0 +1,109 @@
+.initiative-lineup { --initiative-gold: #dec393; --initiative-muted: #a5a9ad; color: #eeeae3; min-width: 0; padding: 26px 28px 18px; }
+.initiative-lineup-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.initiative-overline { display: block; color: var(--initiative-gold); font-size: 9px; letter-spacing: .16em; text-transform: uppercase; }
+.initiative-lineup h2 { margin-top: 7px; font: 25px/1.2 var(--font-display); }
+.initiative-progress { flex-shrink: 0; color: var(--initiative-gold); font-size: 21px; font-variant-numeric: tabular-nums; }
+.initiative-progress > span { font-size: 11px; color: var(--initiative-muted); }
+.initiative-progress.is-complete { color: #aed1b4; }
+.initiative-progress-track { height: 2px; margin-top: 19px; background: #ffffff0d; }
+.initiative-progress-track > span { display: block; height: 100%; background: var(--initiative-gold); transition: width .5s ease; }
+.initiative-order-caption { display: flex; justify-content: space-between; gap: 10px; margin: 18px 0 5px; font-size: 9px; text-transform: uppercase; letter-spacing: .12em; color: var(--initiative-muted); }
+.initiative-order-caption > span:last-child { color: var(--initiative-gold); }
+.initiative-lineup-scroll { overflow-x: auto; padding: 14px 3px 12px; scrollbar-width: thin; scrollbar-color: #5e5951 transparent; }
+.initiative-participants { position: relative; list-style: none; padding: 0; margin: 0; display: flex; align-items: stretch; gap: 10px; }
+.initiative-person { position: relative; min-width: 0; flex: 1 0 100px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 13px 8px; border: 1px solid transparent; border-radius: 10px; }
+.initiative-person.is-you { border-color: #dec39355; background: #dec39308; }
+.initiative-rank { color: #8b929c; font: 11px var(--font-mono); }
+.initiative-person.is-ready .initiative-rank { color: var(--initiative-gold); }
+.initiative-portrait-wrap { position: relative; }
+.initiative-portrait { display: flex; align-items: center; justify-content: center; width: 65px; height: 65px; overflow: hidden; border-radius: 50%; border: 2px solid #687b6e; background: #283d3c; font: 22px var(--font-display); color: #dbdfcd; box-shadow: 0 5px 12px #0004; }
+.initiative-portrait img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+.initiative-person.is-enemy .initiative-portrait { border-color: #a06c62; }
+.initiative-person.is-you .initiative-portrait { border-color: #dec393; }
+.initiative-person.is-waiting .initiative-portrait { filter: saturate(.45); border-style: dashed; opacity: .65; }
+.initiative-you { position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); padding: 2px 7px; border-radius: 3px; background: #d8bc89; color: #28251f; font-size: 8px; font-weight: 750; text-transform: uppercase; letter-spacing: .08em; }
+.initiative-roll-dot { position: absolute; width: 9px; height: 9px; right: 2px; bottom: 6px; border-radius: 50%; border: 2px solid #1c242a; background: #74787e; }
+.initiative-person.is-ready .initiative-roll-dot { background: #9bcea8; }
+.initiative-person.is-rolling .initiative-roll-dot { background: #e9c484; animation: initiative-dot-pulse .65s ease-in-out infinite alternate; }
+.initiative-person.is-rolling .initiative-portrait { opacity: 1; border-color: #dec393; }
+.initiative-person-meta { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; min-width: 0; text-align: center; }
+.initiative-person-meta > strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.initiative-person-kind { display: none; color: var(--initiative-muted); font-size: 10px; }
+.initiative-person-status { font-size: 10px; color: var(--initiative-muted); font-variant-numeric: tabular-nums; }
+.initiative-score { text-align: center; font-variant-numeric: tabular-nums; }
+.initiative-score strong { display: block; font: 26px/1 var(--font-display); color: var(--initiative-gold); }
+.initiative-person.is-ready .initiative-score strong { animation: initiative-score-arrive .35s ease-out; }
+.initiative-score > span { display: block; margin-top: 5px; font-size: 8px; letter-spacing: .1em; text-transform: uppercase; color: var(--initiative-muted); }
+.initiative-person.is-waiting .initiative-score strong { color: #848b92; }
+.initiative-lineup-note { margin-top: 10px; color: var(--initiative-muted); font-size: 10px; line-height: 1.6; text-align: center; }
+
+/* 01 · Portrait queue: tabletop tokens, compact enough to keep the tray close. */
+.initiative-lineup.is-queue .initiative-person.is-ready:first-child { background: linear-gradient(#dec39315, transparent); }
+.initiative-lineup.is-queue .initiative-person.is-ready:first-child .initiative-rank::after { content: ' · FIRST'; font-size: 8px; }
+.initiative-lineup.is-queue .initiative-person { max-width: 180px; }
+.initiative-lineup.is-queue .initiative-participants { justify-content: safe center; }
+
+/* 02 · Character cards: the portrait becomes the whole card. */
+.initiative-lineup.is-cards .initiative-person { flex-basis: 126px; min-height: 205px; justify-content: flex-end; padding: 12px 10px; overflow: hidden; border-color: #ffffff18; background: #1e282d; border-radius: 9px; }
+.initiative-lineup.is-cards .initiative-portrait-wrap { position: absolute; inset: 0; }
+.initiative-lineup.is-cards .initiative-portrait { width: 100%; height: 100%; border: 0; border-radius: 0; }
+.initiative-lineup.is-cards .initiative-portrait img { object-position: center 25%; }
+.initiative-lineup.is-cards .initiative-portrait-wrap::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#10151a22 15%, #10151a33 35%, #10151a 83%); }
+.initiative-lineup.is-cards .initiative-rank { position: absolute; top: 10px; left: 10px; z-index: 1; background: #10151acc; border: 1px solid #ffffff25; padding: 5px 6px; border-radius: 4px; }
+.initiative-lineup.is-cards .initiative-you { z-index: 2; top: 11px; right: 10px; left: auto; bottom: auto; transform: none; }
+.initiative-lineup.is-cards .initiative-roll-dot { display: none; }
+.initiative-lineup.is-cards .initiative-person-meta, .initiative-lineup.is-cards .initiative-score { position: relative; z-index: 1; }
+.initiative-lineup.is-cards .initiative-person-meta { order: 2; }
+.initiative-lineup.is-cards .initiative-person-status { font-size: 9px; }
+.initiative-lineup.is-cards .initiative-score strong { font-size: 34px; }
+.initiative-lineup.is-cards .initiative-score > span { display: none; }
+.initiative-lineup.is-cards .initiative-person.is-you { border-color: #dec393aa; box-shadow: 0 0 15px #dec39312; }
+.initiative-lineup.is-cards .initiative-person.is-enemy { border-bottom-color: #b67a6c; }
+
+/* 03 · Turn track: numbered stations on a continuous horizontal route. */
+.initiative-lineup.is-track .initiative-participants { gap: 0; padding-top: 15px; }
+.initiative-lineup.is-track .initiative-person { flex-basis: 116px; border-radius: 0; border: 0; background: none; padding: 0 10px 12px; gap: 13px; }
+.initiative-lineup.is-track .initiative-person::before { content: ''; position: absolute; top: 83px; left: 0; right: 0; height: 2px; background: #a99a7755; }
+.initiative-lineup.is-track .initiative-person:first-child::before { left: 50%; }
+.initiative-lineup.is-track .initiative-person:last-child::before { right: 50%; }
+.initiative-lineup.is-track .initiative-rank { order: 2; width: 23px; height: 23px; display: grid; place-items: center; border: 1px solid #8b816950; background: #1b2227; border-radius: 50%; }
+.initiative-lineup.is-track .initiative-portrait-wrap { order: 1; }
+.initiative-lineup.is-track .initiative-portrait { width: 78px; height: 78px; }
+.initiative-lineup.is-track .initiative-person-meta { order: 3; }
+.initiative-lineup.is-track .initiative-score { order: 0; margin-bottom: 2px; padding: 4px 10px; border-radius: 4px; background: #dec3930b; }
+.initiative-lineup.is-track .initiative-score strong { font-size: 21px; }
+.initiative-lineup.is-track .initiative-score > span { display: none; }
+.initiative-lineup.is-track .initiative-person.is-you .initiative-rank { background: #dec393; color: #23272b; }
+
+/* 04 · Compact roster: room for long names, roll math, and bigger encounters. */
+.initiative-lineup.is-roster .initiative-participants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; }
+.initiative-lineup.is-roster .initiative-person { display: grid; grid-template-columns: 22px 42px minmax(0, 1fr) 45px; gap: 10px; padding: 9px 10px; background: #ffffff04; border-color: #ffffff0b; border-radius: 6px; align-items: center; }
+.initiative-lineup.is-roster .initiative-portrait { width: 40px; height: 40px; font-size: 15px; }
+.initiative-lineup.is-roster .initiative-person-meta { align-items: flex-start; text-align: left; }
+.initiative-lineup.is-roster .initiative-person-kind { display: block; overflow: hidden; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; font-size: 9px; }
+.initiative-lineup.is-roster .initiative-person-status { font-size: 9px; }
+.initiative-lineup.is-roster .initiative-score strong { font-size: 25px; }
+.initiative-lineup.is-roster .initiative-score > span { font-size: 7px; }
+.initiative-lineup.is-roster .initiative-person.is-you { background: #dec39309; border-color: #dec39355; }
+.initiative-lineup.is-roster .initiative-you { font-size: 6px; bottom: -4px; padding: 1px 5px; }
+.initiative-lineup.is-roster .initiative-roll-dot { width: 7px; height: 7px; right: -1px; bottom: 3px; }
+.initiative-lineup.is-roster .initiative-order-caption > span:last-child { font-size: 0; }
+.initiative-lineup.is-roster .initiative-order-caption > span:last-child::after { content: 'Read left → right, then down'; font-size: 9px; }
+
+@container initiative-preview (max-width: 570px) {
+    .initiative-lineup { padding: 22px 16px 14px; }
+    .initiative-lineup h2 { font-size: 21px; }
+    .initiative-lineup-heading { gap: 12px; align-items: flex-start; }
+    .initiative-progress { font-size: 18px; }
+    .initiative-progress > span { font-size: 9px; display: block; margin-top: 3px; }
+    .initiative-person { flex-basis: 91px; }
+    .initiative-lineup.is-cards .initiative-person { flex-basis: 130px; }
+    .initiative-lineup.is-roster .initiative-participants { grid-template-columns: minmax(0, 1fr); }
+    .initiative-lineup.is-roster .initiative-order-caption > span:last-child::after { content: 'First to act ↓'; }
+    .initiative-lineup.is-roster .initiative-lineup-scroll { max-height: 286px; overflow-y: auto; }
+}
+@keyframes initiative-dot-pulse { to { box-shadow: 0 0 0 5px #e9c48422; } }
+@keyframes initiative-score-arrive { from { opacity: .3; transform: translateY(6px) scale(.85); } }
+@media (prefers-reduced-motion: reduce) {
+    .initiative-lineup *, .initiative-lineup *::before { animation: none !important; transition: none !important; }
+}

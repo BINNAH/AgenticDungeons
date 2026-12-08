@@ -17,6 +17,7 @@ import { browserPlayer } from './store/play';
 // The play screen (chat, markdown, combat) loads on demand; the lobby stays light.
 const PlayPage = lazy(() => import('./pages/PlayPage').then(m => ({ default: m.PlayPage })));
 const DiceRollPage = lazy(() => import('./pages/DiceRollPage').then(m => ({ default: m.DiceRollPage })));
+const InitiativePreviewPage = lazy(() => import('./pages/InitiativePreviewPage').then(m => ({ default: m.InitiativePreviewPage })));
 
 function Loading() {
     return <div className="h-full min-h-48 flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>;
@@ -28,6 +29,7 @@ function Routes() {
     const meLoading = useApp(s => s.meLoading);
     let m: Record<string, string> | null;
     if (match('/diceroll', path)) return <Suspense fallback={<Loading />}><DiceRollPage /></Suspense>;
+    if (match('/initiative-preview', path)) return <Suspense fallback={<Loading />}><InitiativePreviewPage /></Suspense>;
     // Live play uses its own PlaySurface + SessionSidebar filling the full viewport.
     if (me && (m = match('/play/:id', path))) {
         return <Suspense fallback={<AppShell><Loading /></AppShell>}><PlayPage key={`${m.id}:${me.id}`} sessionId={m.id} /></Suspense>;
@@ -46,12 +48,12 @@ function Routes() {
 
 function ReadyApp() {
     const { path } = useLocation();
-    const playground = !!match('/diceroll', path);
+    const playground = !!match('/diceroll', path) || !!match('/initiative-preview', path);
     const loadMe = useApp(s => s.loadMe);
     const loadCampaigns = useApp(s => s.loadCampaigns);
 
     useEffect(() => {
-        // A directly opened dice playground needs no server or player connection.
+        // Directly opened playgrounds need no server or player connection.
         if (playground) return;
         socket.connect();
         void loadMe();
@@ -79,6 +81,6 @@ function ReadyApp() {
 
 export function App() {
     const { path } = useLocation();
-    if (match('/diceroll', path)) return <ReadyApp />;
+    if (match('/diceroll', path) || match('/initiative-preview', path)) return <ReadyApp />;
     return <StartupGate><ReadyApp /></StartupGate>;
 }
