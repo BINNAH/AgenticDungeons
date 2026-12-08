@@ -1,29 +1,59 @@
-/* ── 2D Tactical Combat Grid ───────────────────────────────────────── */
+/* ── 2D Tactical Combat Grid (Full-bleed Zoomable & Pannable) ──────── */
 
 .tactical-grid-shell {
     position: relative;
     z-index: 2;
     width: 100%;
     height: 100%;
+    flex: 1;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    padding: 0.35rem 0.6rem 0.45rem;
+    overflow: hidden;
     box-sizing: border-box;
     min-height: 0;
+    min-width: 0;
+}
+
+.tactical-grid-viewport {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.tactical-grid-viewport.is-dragging {
+    cursor: grabbing;
+}
+
+.tactical-grid-camera {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center center;
+    will-change: transform;
+}
+
+.tactical-grid-camera.is-smooth {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tactical-grid-frame {
     position: relative;
     display: grid;
-    grid-template-columns: 1.35rem minmax(0, 1fr);
-    grid-template-rows: 1.2rem minmax(0, 1fr);
-    width: min(100%, 760px);
-    max-height: calc(100% - 2.3rem);
-    margin: 0 auto;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     user-select: none;
+    flex-shrink: 0;
 }
 
 .tactical-grid-corner {
@@ -32,6 +62,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    min-width: 1.25rem;
+    min-height: 1.05rem;
     font-size: 0.56rem;
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -60,21 +92,20 @@
     font-size: 0.62rem;
     font-weight: 700;
     letter-spacing: 0.06em;
-    color: rgba(235, 220, 186, 0.72);
+    color: rgba(235, 220, 186, 0.78);
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 .tactical-grid-board {
     grid-column: 2;
     grid-row: 2;
     position: relative;
-    width: 100%;
     border-radius: 0.65rem;
     overflow: visible;
     box-shadow:
-        0 12px 32px rgba(0, 0, 0, 0.55),
-        0 0 0 1.5px rgba(212, 175, 102, 0.38),
+        0 14px 40px rgba(0, 0, 0, 0.6),
+        0 0 0 1.5px rgba(212, 175, 102, 0.42),
         inset 0 0 24px rgba(0, 0, 0, 0.25);
     background: #1b1713;
 }
@@ -118,10 +149,10 @@
     transform: translate(-50%, -50%);
     padding: 0.08rem 0.36rem;
     border-radius: 999px;
-    background: rgba(18, 14, 11, 0.68);
-    border: 1px solid rgba(234, 206, 152, 0.34);
-    color: rgba(247, 236, 209, 0.9);
-    font-size: 0.56rem;
+    background: rgba(18, 14, 11, 0.7);
+    border: 1px solid rgba(234, 206, 152, 0.36);
+    color: rgba(247, 236, 209, 0.92);
+    font-size: clamp(0.48rem, calc(var(--cell-px, 48px) * 0.15), 0.68rem);
     font-weight: 600;
     letter-spacing: 0.03em;
     white-space: nowrap;
@@ -129,7 +160,7 @@
     backdrop-filter: blur(2px);
 }
 
-/* ── Tokens ────────────────────────────────────────────────────────── */
+/* ── Tokens (scale proportionally with the board cell size!) ───────── */
 
 .tactical-grid-tokens {
     position: absolute;
@@ -175,8 +206,8 @@
 
 .tactical-token-anchor {
     position: relative;
-    width: clamp(28px, 4.2vw, 44px);
-    height: clamp(28px, 4.2vw, 44px);
+    width: clamp(22px, calc(var(--cell-px, 48px) * 0.78), 58px);
+    height: clamp(22px, calc(var(--cell-px, 48px) * 0.78), 58px);
     border-radius: 999px;
     display: flex;
     align-items: center;
@@ -239,7 +270,7 @@
 }
 
 .tactical-token-initials {
-    font-size: 0.7rem;
+    font-size: clamp(0.55rem, calc(var(--cell-px, 48px) * 0.22), 0.85rem);
     font-weight: 700;
     color: #f4ebd8;
     letter-spacing: 0.03em;
@@ -273,7 +304,7 @@
 }
 
 .tactical-token-hp {
-    width: clamp(32px, 4.4vw, 48px);
+    width: clamp(26px, calc(var(--cell-px, 48px) * 0.85), 56px);
     height: 4px;
     border-radius: 999px;
     background: rgba(10, 8, 7, 0.85);
@@ -288,15 +319,15 @@
 }
 
 .tactical-token-name {
-    max-width: 78px;
+    max-width: 88px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 0.04rem 0.28rem;
+    padding: 0.04rem 0.3rem;
     border-radius: 0.28rem;
-    background: rgba(14, 11, 9, 0.82);
+    background: rgba(14, 11, 9, 0.84);
     color: #f6eedf;
-    font-size: 0.55rem;
+    font-size: clamp(0.48rem, calc(var(--cell-px, 48px) * 0.15), 0.64rem);
     font-weight: 600;
     line-height: 1.15;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
@@ -310,7 +341,7 @@
     opacity: 0.68;
     font-weight: 700;
     margin-left: 0.2rem;
-    font-size: 0.5rem;
+    font-size: 0.88em;
 }
 
 .tactical-token-status {
@@ -353,21 +384,98 @@
     animation: tactical-dash-flow 0.6s linear infinite;
 }
 
-/* ── Footer Turn Budget & Legend ───────────────────────────────────── */
+/* ── Floating Zoom Controls Pill ───────────────────────────────────── */
+
+.tactical-zoom-controls {
+    position: absolute;
+    right: 10px;
+    bottom: 46px;
+    z-index: 17;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(16, 20, 28, 0.86);
+    border: 1px solid rgba(212, 175, 102, 0.28);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
+}
+
+.tactical-zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #e4dcc8;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 120ms ease, color 120ms ease;
+}
+
+.tactical-zoom-btn:hover:not(:disabled) {
+    background: rgba(212, 175, 102, 0.18);
+    color: #fff6e0;
+}
+
+.tactical-zoom-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.tactical-zoom-readout {
+    min-width: 46px;
+    height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: rgba(235, 224, 198, 0.8);
+    font-size: 0.65rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    white-space: nowrap;
+    touch-action: manipulation;
+    transition: background 120ms ease, color 120ms ease;
+}
+
+.tactical-zoom-readout.is-resettable {
+    color: #fde68a;
+    background: rgba(251, 191, 36, 0.12);
+}
+
+.tactical-zoom-readout:hover {
+    background: rgba(212, 175, 102, 0.2);
+    color: #fff6e0;
+}
+
+/* ── Floating Pinned Footer (Turn Budget & Legend) ─────────────────── */
 
 .tactical-grid-footer {
-    width: min(100%, 760px);
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    z-index: 16;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.4rem 0.85rem;
-    padding: 0.25rem 0.55rem;
-    border-radius: 0.55rem;
-    background: rgba(18, 15, 13, 0.78);
-    border: 1px solid rgba(212, 175, 102, 0.22);
+    gap: 0.35rem 0.75rem;
+    padding: 0.26rem 0.6rem;
+    border-radius: 0.6rem;
+    background: rgba(16, 14, 12, 0.84);
+    border: 1px solid rgba(212, 175, 102, 0.26);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(8px);
     font-size: 0.68rem;
-    color: rgba(236, 224, 200, 0.86);
+    color: rgba(236, 224, 200, 0.88);
+    pointer-events: auto;
 }
 
 .tactical-budget-group {
@@ -402,9 +510,34 @@
 .tactical-legend {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.48rem;
     font-size: 0.6rem;
-    color: rgba(218, 205, 180, 0.66);
+    color: rgba(218, 205, 180, 0.72);
+    flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+    .tactical-zoom-controls {
+        right: 8px;
+        bottom: 44px;
+    }
+    .tactical-zoom-btn {
+        width: 34px;
+        height: 34px;
+    }
+    .tactical-zoom-readout {
+        height: 34px;
+    }
+    .tactical-legend-hint {
+        display: none;
+    }
+    .tactical-grid-footer {
+        left: 6px;
+        right: 6px;
+        bottom: 6px;
+        padding: 0.22rem 0.45rem;
+        font-size: 0.62rem;
+    }
 }
 
 @keyframes tactical-turn-pulse {

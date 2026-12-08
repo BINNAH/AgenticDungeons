@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { applyBattleEvents, battleBeats, emptyBattle, prepareBattle } from '../src/components/combat/battle';
 import { combatLogRows } from '../src/components/combat/combat-log';
 import { TacticalGridBoard } from '../src/components/combat/TacticalGridBoard';
+import {
+    applyPinchStep, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM, panBy, zoomAtPoint,
+} from '../src/components/combat/grid-viewport';
 import type { CombatEvent } from '../src/lib/types';
 
 const SAMPLE_EVENTS: CombatEvent[] = [
@@ -99,6 +102,8 @@ describe('TacticalGridBoard & grid combat events', () => {
         expect(withBackdrop).toContain('Village Well');
         expect(withBackdrop).toContain('Burning Hands · 15 ft cone');
         expect(withBackdrop).toContain('Move: 20/30 ft');
+        expect(withBackdrop).toContain('Grid zoom controls');
+        expect(withBackdrop).toContain('100%');
 
         const procedural = renderToStaticMarkup(createElement(TacticalGridBoard, {
             grid: { ...state.grid!, background: undefined },
@@ -113,5 +118,46 @@ describe('TacticalGridBoard & grid combat events', () => {
         expect(procedural).not.toContain('tactical-grid-backdrop');
         expect(procedural).toContain('Aria');
         expect(procedural).toContain('Brin the Smith');
+    });
+
+    it('fits the full viewport, zooms toward cursor/focal point, pans smoothly, and handles two-finger pinch zoom', () => {
+        // Large desktop window: scales well past the old 760px cap while keeping exact 15:10 square cells
+        const fit = fitGridDimensions(1400, 900, 15, 10);
+        expect(fit.boardWidth).toBeGreaterThan(1100);
+        expect(fit.boardWidth / fit.boardHeight).toBeCloseTo(1.5, 4);
+        expect(fit.cellPx).toBeCloseTo(fit.boardWidth / 15, 4);
+
+        const bounds = {
+            viewportWidth: 1000,
+            viewportHeight: 700,
+            contentWidth: 900,
+            contentHeight: 600,
+        };
+
+        // Cursor-anchored wheel zoom keeps the focal point fixed
+        const zoomed = zoomAtPoint(INITIAL_VIEWPORT, 2, 120, -80, bounds);
+        expect(zoomed.scale).toBe(2);
+        expect(zoomed.x).toBeCloseTo(-120, 4);
+        expect(zoomed.y).toBeCloseTo(80, 4);
+
+        // Clamp min and max zoom bounds
+        expect(zoomAtPoint(INITIAL_VIEWPORT, 99, 0, 0, bounds).scale).toBe(MAX_GRID_ZOOM);
+        expect(zoomAtPoint(INITIAL_VIEWPORT, 0.1, 0, 0, bounds).scale).toBe(MIN_GRID_ZOOM);
+
+        // Panning moves smoothly and clamps within bounds
+        const panned = panBy(zoomed, 50, -30, bounds);
+        expect(panned.x).toBeCloseTo(-70, 4);
+        expect(panned.y).toBeCloseTo(50, 4);
+
+        // Two-finger pinch spreading apart doubles scale while anchoring midpoint
+        const pinched = applyPinchStep(
+            INITIAL_VIEWPORT,
+            { x: -50, y: 0 }, { x: 50, y: 0 },
+            { x: -100, y: 20 }, { x: 100, y: 20 },
+            bounds,
+        );
+        expect(pinched.scale).toBeCloseTo(2, 4);
+        expect(pinched.x).toBeCloseTo(0, 4);
+        expect(pinched.y).toBeCloseTo(20, 4);
     });
 });

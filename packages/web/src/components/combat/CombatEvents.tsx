@@ -287,6 +287,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const viewId = useId();
     const anchors = useRef(new Map<string, HTMLDivElement>());
     const [trajectory, setTrajectory] = useState<CSSProperties>({});
+    const [viewportTick, setViewportTick] = useState(0);
+    const bumpViewportTick = useCallback(() => setViewportTick(t => t + 1), []);
     // Measure stationary slots, never the portrait that is currently lunging.
     // Both ranks share one scroll surface, so effects remain aligned on phones.
     useLayoutEffect(() => {
@@ -313,7 +315,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         const observer = new ResizeObserver(measure);
         observer.observe(field.current); observer.observe(source); observer.observe(target);
         return () => observer.disconnect();
-    }, [motion]);
+    }, [motion, viewportTick]);
     const finish = useCallback(() => {
         setPlaying(false);
         if (!completed.current) { completed.current = true; callbacks.current.onFinished?.(); }
@@ -478,7 +480,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         else if (item.right > list.right) strip.scrollLeft += item.right - list.right;
     }, [actor, showLog, order.length]);
     return (
-        <section className={cx('battle-stage', !!initiative && 'is-initiative', showLog && 'is-log')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
+        <section className={cx('battle-stage', !!initiative && 'is-initiative', showLog && 'is-log', !!state.grid && 'is-tactical-grid')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
             <div className="battle-hud">
                 {onBack && <button type="button" className="battle-hud-button battle-hud-icon battle-back-button" onClick={onBack}
                     aria-label="Back to story" aria-controls={backControlsId} data-tooltip="Back to story">
@@ -529,6 +531,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         portraitOf={cast.portrait}
                         isMine={cast.isMine}
                         onAnchor={(name, node) => { if (node) anchors.current.set(name, node); else anchors.current.delete(name); }}
+                        onViewportChange={motion ? bumpViewportTick : undefined}
                         renderOverhead={f => {
                             if (initiative) {
                                 const entry = initiative.prompt.entries.find(e => e.name === f.name);

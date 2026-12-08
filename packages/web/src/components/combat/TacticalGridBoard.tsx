@@ -1,30 +1,28 @@
 /**
- * 2D Tactical Combat Grid renderer.
+ * 2D Tactical Combat Grid renderer — full-bleed zoomable & pannable viewport.
  *
  * Pure visual tabletop board driven by `BattleGridView` + combat events:
+ * - Expands to fill the entire combat window while keeping exact square cells.
+ * - Desktop: mouse wheel zooms smoothly toward the cursor; click-drag pans;
+ *   double-click toggles 2× zoom / fit.
+ * - Mobile / touch: single-finger drag pans; two-finger pinch zooms & pans
+ *   around the pinch midpoint like a photo viewer; double-tap toggles zoom / fit.
  * - Renders an optional painted top-down backdrop (e.g. Millhaven) OR a
  *   procedural SVG terrain tile map by theme (ready for future AI-generated grids).
- * - Smoothly animates portrait tokens across 5 ft squares, draws movement trails
- *   and glowing AoE spell shapes, and registers token anchors so projectiles,
- *   spells, melee lunges, and impact bursts fly directly between tokens on the grid.
  */
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { CombatEvent, GridCoord, GridTheme } from '../../lib/types';
+import { IconZoomIn, IconZoomOut } from '../icons';
 import { cx } from '../ui';
 import type { BattleGridView, Fighter } from './battle';
+import {
+    applyPinchStep, clampTransform, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM,
+    panBy, zoomAtPoint, type ViewportBounds, type ViewportTransform,
+} from './grid-viewport';
 import './tactical-grid.css';
 
 type MoveEvent = Extract<CombatEvent, { type: 'move' }>;
 type AoeEvent = Extract<CombatEvent, { type: 'aoe' }>;
-
-export interface TacticalTokenFeedback {
-    label: string;
-    value?: string;
-    die?: number;
-    total?: number;
-    tone?: 'good' | 'bad' | 'gold';
-    node?: ReactNode;
-}
 
 interface ThemePalette {
     ground: string;
@@ -113,6 +111,7 @@ export function TacticalGridBoard({
     isMine,
     renderOverhead,
     onAnchor,
+    onViewportChange,
 }: {
     grid: BattleGridView;
     fighters: Fighter[];
@@ -128,13 +127,185 @@ export function TacticalGridBoard({
     isMine: (name: string) => boolean;
     renderOverhead: (fighter: Fighter) => ReactNode;
     onAnchor: (name: string, node: HTMLDivElement | null) => void;
+    onViewportChange?: () => void;
 }) {
+    const viewportRef = useRef<HTMLDivElement>(null);
+    const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
+    const [transform, setTransform] = useState<ViewportTransform>(INITIAL_VIEWPORT);
+    const [gestureActive, setGestureActive] = useState(false);
+
+    // Track active pointers (mouse drag OR multi-touch pan/pinch)
+    const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+    const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+    const pointerMovedRef = useRef(false);
+
+    // Measure full combat stage viewport dynamically
+    useEffect(() => {
+        const el = viewportRef.current;
+        if (!el) return;
+        const update = () => {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                setViewportSize(prev =>
+                    Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+                        ? prev
+                        : { width: rect.width, height: rect.height },
+                );
+            }
+        };
+        update();
+        if (typeof ResizeObserver === 'undefined') return;
+        const obs = new ResizeObserver(update);
+        obs.observe(el);
+        return () => obs.disconnect();
+    }, []);
+
+    const fit = useMemo(
+        () => fitGridDimensions(viewportSize.width, viewportSize.height, grid.width, grid.height, {
+            padX: viewportSize.width < 520 ? 6 : 14,
+            padY: viewportSize.height < 420 ? 68 : 88,
+            rulerLeft: viewportSize.width < 520 ? 18 : 22,
+            rulerTop: viewportSize.width < 520 ? 15 : 18,
+        }),
+        [viewportSize.width, viewportSize.height, grid.width, grid.height],
+    );
+
+    const bounds: ViewportBounds = useMemo(() => ({
+        viewportWidth: viewportSize.width,
+        viewportHeight: viewportSize.height,
+        contentWidth: fit.frameWidth,
+        contentHeight: fit.frameHeight,
+    }), [viewportSize.width, viewportSize.height, fit.frameWidth, fit.frameHeight]);
+
+    const boundsRef = useRef(bounds);
+    boundsRef.current = bounds;
+
+    // Keep pan clamped if the window resizes
+    useEffect(() => {
+        setTransform(prev => clampTransform(prev, bounds));
+    }, [bounds]);
+
+    // Notify parent (e.g. CombatEvents projectile/lunge measurements) when camera shifts
+    useEffect(() => {
+        onViewportChange?.();
+    }, [transform, viewportSize, onViewportChange]);
+
+    // Convert client coordinates into offset relative to viewport center
+    const toLocalCenter = useCallback((clientX: number, clientY: number) => {
+        const rect = viewportRef.current?.getBoundingClientRect();
+        if (!rect) return { x: 0, y: 0 };
+        return {
+            x: clientX - rect.left - rect.width / 2,
+            y: clientY - rect.top - rect.height / 2,
+        };
+    }, []);
+
+    // Desktop mouse wheel / trackpad pinch zoom (non-passive so page doesn't scroll)
+    useEffect(() => {
+        const el = viewportRef.current;
+        if (!el) return;
+        const onWheel = (e: WheelEvent) => {
+            e.preventDefault();
+            const focal = toLocalCenter(e.clientX, e.clientY);
+            // Smooth exponential scaling works well for both mouse wheel detents and trackpads
+            const sensitivity = e.ctrlKey ? 0.006 : 0.0018;
+            const factor = Math.exp(-e.deltaY * sensitivity);
+            setGestureActive(true);
+            setTransform(prev => zoomAtPoint(prev, prev.scale * factor, focal.x, focal.y, boundsRef.current));
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => el.removeEventListener('wheel', onWheel);
+    }, [toLocalCenter]);
+
+    const handlePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+        // Ignore right/middle mouse clicks and interactive buttons (like Initiative Roll)
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if ((e.target as HTMLElement | null)?.closest('button, a, input, [role="button"]')) return;
+
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        const pt = toLocalCenter(e.clientX, e.clientY);
+        pointersRef.current.set(e.pointerId, pt);
+        pointerMovedRef.current = false;
+        setGestureActive(true);
+    }, [toLocalCenter]);
+
+    const handlePointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+        if (!pointersRef.current.has(e.pointerId)) return;
+        const prevPt = pointersRef.current.get(e.pointerId)!;
+        const nextPt = toLocalCenter(e.clientX, e.clientY);
+
+        if (Math.hypot(nextPt.x - prevPt.x, nextPt.y - prevPt.y) > 2) {
+            pointerMovedRef.current = true;
+        }
+
+        if (pointersRef.current.size === 1) {
+            const dx = nextPt.x - prevPt.x;
+            const dy = nextPt.y - prevPt.y;
+            pointersRef.current.set(e.pointerId, nextPt);
+            setTransform(prev => panBy(prev, dx, dy, boundsRef.current));
+        } else if (pointersRef.current.size >= 2) {
+            // Two-finger photo-style pinch zoom + simultaneous midpoint pan!
+            const entries = [...pointersRef.current.entries()];
+            const other = entries.find(([id]) => id !== e.pointerId);
+            if (other) {
+                const otherPt = other[1];
+                pointersRef.current.set(e.pointerId, nextPt);
+                setTransform(prev => applyPinchStep(prev, prevPt, otherPt, nextPt, otherPt, boundsRef.current));
+            }
+        }
+    }, [toLocalCenter]);
+
+    const handlePointerUpOrCancel = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+        const hadPointer = pointersRef.current.delete(e.pointerId);
+        if (pointersRef.current.size === 0) {
+            setGestureActive(false);
+        }
+
+        // Double-tap support on touch devices (toggles 2× zoom at tap point or resets to Fit)
+        if (hadPointer && e.pointerType === 'touch' && !pointerMovedRef.current && pointersRef.current.size === 0) {
+            const now = Date.now();
+            const pt = toLocalCenter(e.clientX, e.clientY);
+            const last = lastTapRef.current;
+            if (last && now - last.time < 300 && Math.hypot(pt.x - last.x, pt.y - last.y) < 36) {
+                lastTapRef.current = null;
+                setGestureActive(false);
+                setTransform(prev =>
+                    prev.scale > 1.3
+                        ? INITIAL_VIEWPORT
+                        : zoomAtPoint(prev, 2, pt.x, pt.y, boundsRef.current),
+                );
+            } else {
+                lastTapRef.current = { time: now, x: pt.x, y: pt.y };
+            }
+        }
+    }, [toLocalCenter]);
+
+    const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+        if ((e.target as HTMLElement | null)?.closest('button, a, input, [role="button"]')) return;
+        const pt = toLocalCenter(e.clientX, e.clientY);
+        setGestureActive(false);
+        setTransform(prev =>
+            prev.scale > 1.3
+                ? INITIAL_VIEWPORT
+                : zoomAtPoint(prev, 2, pt.x, pt.y, boundsRef.current),
+        );
+    }, [toLocalCenter]);
+
+    const stepZoom = useCallback((deltaMultiplier: number) => {
+        setGestureActive(false);
+        setTransform(prev => zoomAtPoint(prev, prev.scale * deltaMultiplier, 0, 0, boundsRef.current));
+    }, []);
+
+    const resetView = useCallback(() => {
+        setGestureActive(false);
+        setTransform(INITIAL_VIEWPORT);
+    }, []);
+
     const palette = THEME_PALETTES[grid.theme] ?? THEME_PALETTES.village;
     const cols = Array.from({ length: grid.width }, (_, i) => String.fromCharCode(65 + i));
     const rows = Array.from({ length: grid.height }, (_, i) => i + 1);
     const hasBackdrop = !!backgroundUrl;
 
-    // Prominent landmarks to show subtly on the board (skip overly broad ground zones like Village Square / Mill Creek).
     const visibleLandmarks = grid.landmarks.filter(
         l => l.id !== 'village_square' && l.id !== 'mill_creek' && l.id !== 'west_road',
     );
@@ -144,268 +315,329 @@ export function TacticalGridBoard({
     const activePos = actor ? grid.positions[actor] : undefined;
     const moveRemaining = grid.movementRemaining ?? activePos?.speed;
     const moveMax = grid.movementMax ?? activePos?.speed ?? 30;
+    const zoomPct = Math.round(transform.scale * 100);
+    const isTransformed = Math.abs(transform.scale - 1) > 0.02 || Math.abs(transform.x) > 2 || Math.abs(transform.y) > 2;
 
     return (
-        <div className="tactical-grid-shell" role="region" aria-label={`Tactical combat grid (${grid.width} by ${grid.height}, 5 feet per square)`}>
-            <div className="tactical-grid-frame">
-                <div className="tactical-grid-corner" aria-hidden="true">5ft</div>
-                <div className="tactical-grid-cols" style={{ gridTemplateColumns: `repeat(${grid.width}, minmax(0, 1fr))` }} aria-hidden="true">
-                    {cols.map(c => <span key={c} className="tactical-axis-label">{c}</span>)}
-                </div>
-                <div className="tactical-grid-rows" style={{ gridTemplateRows: `repeat(${grid.height}, minmax(0, 1fr))` }} aria-hidden="true">
-                    {rows.map(r => <span key={r} className="tactical-axis-label">{r}</span>)}
-                </div>
+        <div
+            className="tactical-grid-shell"
+            role="region"
+            aria-label={`Tactical combat grid (${grid.width} by ${grid.height}, 5 feet per square)`}
+        >
+            {/* Full-bleed interactive pan & zoom viewport */}
+            <div
+                ref={viewportRef}
+                className={cx('tactical-grid-viewport', gestureActive && 'is-dragging')}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUpOrCancel}
+                onPointerCancel={handlePointerUpOrCancel}
+                onDoubleClick={handleDoubleClick}
+            >
+                <div
+                    className={cx('tactical-grid-camera', !gestureActive && 'is-smooth')}
+                    style={{
+                        transform: `translate3d(${transform.x.toFixed(1)}px, ${transform.y.toFixed(1)}px, 0) scale(${transform.scale.toFixed(4)})`,
+                    }}
+                >
+                    <div
+                        className="tactical-grid-frame"
+                        style={{
+                            width: `${fit.frameWidth}px`,
+                            height: `${fit.frameHeight}px`,
+                            '--cell-px': `${fit.cellPx.toFixed(2)}px`,
+                        } as CSSProperties}
+                    >
+                        <div className="tactical-grid-corner" aria-hidden="true">5ft</div>
+                        <div className="tactical-grid-cols" style={{ gridTemplateColumns: `repeat(${grid.width}, minmax(0, 1fr))` }} aria-hidden="true">
+                            {cols.map(c => <span key={c} className="tactical-axis-label">{c}</span>)}
+                        </div>
+                        <div className="tactical-grid-rows" style={{ gridTemplateRows: `repeat(${grid.height}, minmax(0, 1fr))` }} aria-hidden="true">
+                            {rows.map(r => <span key={r} className="tactical-axis-label">{r}</span>)}
+                        </div>
 
-                <div className="tactical-grid-board" style={{ aspectRatio: `${grid.width} / ${grid.height}` }}>
-                    <div className="tactical-grid-clip">
-                        {hasBackdrop && (
-                            <img src={backgroundUrl} alt="" className="tactical-grid-backdrop" draggable={false} />
-                        )}
-
-                        <svg
-                            className="tactical-grid-svg"
-                            viewBox={`0 0 ${grid.width} ${grid.height}`}
-                            preserveAspectRatio="none"
-                            aria-hidden="true"
+                        <div
+                            className="tactical-grid-board"
+                            style={{ width: `${fit.boardWidth}px`, height: `${fit.boardHeight}px` }}
                         >
-                            {/* Terrain tiles: full procedural art when no backdrop, subtle tactical tints over backdrop */}
-                            {grid.rows.map((rowStr, y) =>
-                                Array.from({ length: grid.width }, (_, x) => {
-                                    const tile = rowStr[x] ?? '.';
-                                    const key = `${x}-${y}`;
-                                    if (hasBackdrop) {
-                                        if (tile === '~') {
-                                            return (
-                                                <rect key={key} x={x} y={y} width={1} height={1}
-                                                    fill="rgba(56, 189, 248, 0.14)" />
-                                            );
-                                        }
-                                        if (tile === 'O' || tile === 'T' || tile === 'F') {
-                                            return (
-                                                <rect key={key} x={x + 0.06} y={y + 0.06} width={0.88} height={0.88} rx={0.14}
-                                                    fill="none" stroke="rgba(251, 191, 36, 0.28)" strokeWidth={0.04} strokeDasharray="0.12 0.1" />
-                                            );
-                                        }
-                                        if (tile === '#') {
-                                            return (
-                                                <rect key={key} x={x} y={y} width={1} height={1}
-                                                    fill="rgba(12, 9, 7, 0.18)" />
-                                            );
-                                        }
-                                        return null;
-                                    }
+                            <div className="tactical-grid-clip">
+                                {hasBackdrop && (
+                                    <img src={backgroundUrl} alt="" className="tactical-grid-backdrop" draggable={false} />
+                                )}
 
-                                    // Procedural top-down tile fallback (for AI-generated dynamic grids!)
-                                    const baseFill = (x + y) % 2 === 0 ? palette.ground : palette.groundAlt;
-                                    return (
-                                        <g key={key}>
-                                            <rect x={x} y={y} width={1} height={1} fill={baseFill} />
-                                            {tile === '#' && (
-                                                <rect x={x + 0.03} y={y + 0.03} width={0.94} height={0.94} rx={0.06}
-                                                    fill={palette.wall} stroke={palette.wallStroke} strokeWidth={0.06} />
-                                            )}
-                                            {tile === '~' && (
-                                                <>
-                                                    <rect x={x} y={y} width={1} height={1} fill={palette.difficult} opacity={0.85} />
-                                                    <path d={`M ${x + 0.15} ${y + 0.35} Q ${x + 0.5} ${y + 0.22} ${x + 0.85} ${y + 0.35}`}
-                                                        fill="none" stroke="rgba(224,242,254,0.4)" strokeWidth={0.05} />
-                                                    <path d={`M ${x + 0.2} ${y + 0.7} Q ${x + 0.5} ${y + 0.58} ${x + 0.8} ${y + 0.7}`}
-                                                        fill="none" stroke="rgba(224,242,254,0.3)" strokeWidth={0.04} />
-                                                </>
-                                            )}
-                                            {tile === '=' && (
-                                                <>
-                                                    <rect x={x} y={y} width={1} height={1} fill={palette.bridge} />
-                                                    <line x1={x + 0.25} y1={y} x2={x + 0.25} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
-                                                    <line x1={x + 0.5} y1={y} x2={x + 0.5} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
-                                                    <line x1={x + 0.75} y1={y} x2={x + 0.75} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
-                                                </>
-                                            )}
-                                            {tile === 'O' && (
-                                                <circle cx={x + 0.5} cy={y + 0.5} r={0.36}
-                                                    fill={palette.obstacle} stroke="rgba(255,244,214,0.45)" strokeWidth={0.06} />
-                                            )}
-                                            {tile === 'T' && (
-                                                <circle cx={x + 0.5} cy={y + 0.5} r={0.42}
-                                                    fill={palette.tree} stroke="rgba(18,38,16,0.75)" strokeWidth={0.07} />
-                                            )}
-                                            {tile === 'F' && (
-                                                <>
-                                                    <rect x={x + 0.08} y={y + 0.08} width={0.84} height={0.84} rx={0.14} fill={palette.wall} />
-                                                    <circle cx={x + 0.5} cy={y + 0.5} r={0.28} fill={palette.hearth} />
-                                                </>
+                                <svg
+                                    className="tactical-grid-svg"
+                                    viewBox={`0 0 ${grid.width} ${grid.height}`}
+                                    preserveAspectRatio="none"
+                                    aria-hidden="true"
+                                >
+                                    {grid.rows.map((rowStr, y) =>
+                                        Array.from({ length: grid.width }, (_, x) => {
+                                            const tile = rowStr[x] ?? '.';
+                                            const key = `${x}-${y}`;
+                                            if (hasBackdrop) {
+                                                if (tile === '~') {
+                                                    return (
+                                                        <rect key={key} x={x} y={y} width={1} height={1}
+                                                            fill="rgba(56, 189, 248, 0.14)" />
+                                                    );
+                                                }
+                                                if (tile === 'O' || tile === 'T' || tile === 'F') {
+                                                    return (
+                                                        <rect key={key} x={x + 0.06} y={y + 0.06} width={0.88} height={0.88} rx={0.14}
+                                                            fill="none" stroke="rgba(251, 191, 36, 0.28)" strokeWidth={0.04} strokeDasharray="0.12 0.1" />
+                                                    );
+                                                }
+                                                if (tile === '#') {
+                                                    return (
+                                                        <rect key={key} x={x} y={y} width={1} height={1}
+                                                            fill="rgba(12, 9, 7, 0.18)" />
+                                                    );
+                                                }
+                                                return null;
+                                            }
+
+                                            const baseFill = (x + y) % 2 === 0 ? palette.ground : palette.groundAlt;
+                                            return (
+                                                <g key={key}>
+                                                    <rect x={x} y={y} width={1} height={1} fill={baseFill} />
+                                                    {tile === '#' && (
+                                                        <rect x={x + 0.03} y={y + 0.03} width={0.94} height={0.94} rx={0.06}
+                                                            fill={palette.wall} stroke={palette.wallStroke} strokeWidth={0.06} />
+                                                    )}
+                                                    {tile === '~' && (
+                                                        <>
+                                                            <rect x={x} y={y} width={1} height={1} fill={palette.difficult} opacity={0.85} />
+                                                            <path d={`M ${x + 0.15} ${y + 0.35} Q ${x + 0.5} ${y + 0.22} ${x + 0.85} ${y + 0.35}`}
+                                                                fill="none" stroke="rgba(224,242,254,0.4)" strokeWidth={0.05} />
+                                                            <path d={`M ${x + 0.2} ${y + 0.7} Q ${x + 0.5} ${y + 0.58} ${x + 0.8} ${y + 0.7}`}
+                                                                fill="none" stroke="rgba(224,242,254,0.3)" strokeWidth={0.04} />
+                                                        </>
+                                                    )}
+                                                    {tile === '=' && (
+                                                        <>
+                                                            <rect x={x} y={y} width={1} height={1} fill={palette.bridge} />
+                                                            <line x1={x + 0.25} y1={y} x2={x + 0.25} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
+                                                            <line x1={x + 0.5} y1={y} x2={x + 0.5} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
+                                                            <line x1={x + 0.75} y1={y} x2={x + 0.75} y2={y + 1} stroke="rgba(30,18,8,0.45)" strokeWidth={0.04} />
+                                                        </>
+                                                    )}
+                                                    {tile === 'O' && (
+                                                        <circle cx={x + 0.5} cy={y + 0.5} r={0.36}
+                                                            fill={palette.obstacle} stroke="rgba(255,244,214,0.45)" strokeWidth={0.06} />
+                                                    )}
+                                                    {tile === 'T' && (
+                                                        <circle cx={x + 0.5} cy={y + 0.5} r={0.42}
+                                                            fill={palette.tree} stroke="rgba(18,38,16,0.75)" strokeWidth={0.07} />
+                                                    )}
+                                                    {tile === 'F' && (
+                                                        <>
+                                                            <rect x={x + 0.08} y={y + 0.08} width={0.84} height={0.84} rx={0.14} fill={palette.wall} />
+                                                            <circle cx={x + 0.5} cy={y + 0.5} r={0.28} fill={palette.hearth} />
+                                                        </>
+                                                    )}
+                                                </g>
+                                            );
+                                        }),
+                                    )}
+
+                                    {Array.from({ length: grid.width + 1 }, (_, x) => (
+                                        <line key={`vx-${x}`} x1={x} y1={0} x2={x} y2={grid.height}
+                                            stroke={hasBackdrop ? 'rgba(255, 248, 224, 0.2)' : 'rgba(255, 248, 224, 0.14)'}
+                                            strokeWidth={0.025} />
+                                    ))}
+                                    {Array.from({ length: grid.height + 1 }, (_, y) => (
+                                        <line key={`hy-${y}`} x1={0} y1={y} x2={grid.width} y2={y}
+                                            stroke={hasBackdrop ? 'rgba(255, 248, 224, 0.2)' : 'rgba(255, 248, 224, 0.14)'}
+                                            strokeWidth={0.025} />
+                                    ))}
+
+                                    {activeAoe && aoeStyle && (
+                                        <g>
+                                            {activeAoe.tiles.map(t => (
+                                                <rect
+                                                    key={`aoe-${t.x}-${t.y}`}
+                                                    className="tactical-aoe-tile"
+                                                    x={t.x + 0.04}
+                                                    y={t.y + 0.04}
+                                                    width={0.92}
+                                                    height={0.92}
+                                                    rx={0.12}
+                                                    fill={aoeStyle.fill}
+                                                    stroke={aoeStyle.stroke}
+                                                    strokeWidth={0.06}
+                                                />
+                                            ))}
+                                            {activeAoe.targetPoint && (
+                                                <circle
+                                                    cx={activeAoe.targetPoint.x + 0.5}
+                                                    cy={activeAoe.targetPoint.y + 0.5}
+                                                    r={0.16}
+                                                    fill={aoeStyle.stroke}
+                                                />
                                             )}
                                         </g>
-                                    );
-                                }),
-                            )}
-
-                            {/* Subtle 5 ft grid lines */}
-                            {Array.from({ length: grid.width + 1 }, (_, x) => (
-                                <line key={`vx-${x}`} x1={x} y1={0} x2={x} y2={grid.height}
-                                    stroke={hasBackdrop ? 'rgba(255, 248, 224, 0.2)' : 'rgba(255, 248, 224, 0.14)'}
-                                    strokeWidth={0.025} />
-                            ))}
-                            {Array.from({ length: grid.height + 1 }, (_, y) => (
-                                <line key={`hy-${y}`} x1={0} y1={y} x2={grid.width} y2={y}
-                                    stroke={hasBackdrop ? 'rgba(255, 248, 224, 0.2)' : 'rgba(255, 248, 224, 0.14)'}
-                                    strokeWidth={0.025} />
-                            ))}
-
-                            {/* AoE spell template overlay */}
-                            {activeAoe && aoeStyle && (
-                                <g>
-                                    {activeAoe.tiles.map(t => (
-                                        <rect
-                                            key={`aoe-${t.x}-${t.y}`}
-                                            className="tactical-aoe-tile"
-                                            x={t.x + 0.04}
-                                            y={t.y + 0.04}
-                                            width={0.92}
-                                            height={0.92}
-                                            rx={0.12}
-                                            fill={aoeStyle.fill}
-                                            stroke={aoeStyle.stroke}
-                                            strokeWidth={0.06}
-                                        />
-                                    ))}
-                                    {activeAoe.targetPoint && (
-                                        <circle
-                                            cx={activeAoe.targetPoint.x + 0.5}
-                                            cy={activeAoe.targetPoint.y + 0.5}
-                                            r={0.16}
-                                            fill={aoeStyle.stroke}
-                                        />
                                     )}
-                                </g>
-                            )}
 
-                            {/* Movement trail overlay */}
-                            {activeMove && activeMove.path.length > 1 && (
-                                <g>
-                                    <polyline
-                                        className="tactical-move-path"
-                                        fill="none"
-                                        stroke={activeMove.teleport ? '#93c5fd' : '#fbbf24'}
-                                        strokeWidth={0.1}
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        points={activeMove.path.map(p => `${p.x + 0.5},${p.y + 0.5}`).join(' ')}
-                                    />
-                                    {activeMove.path.map((p, idx) => (
-                                        <circle
-                                            key={`step-${idx}`}
-                                            cx={p.x + 0.5}
-                                            cy={p.y + 0.5}
-                                            r={idx === activeMove.path.length - 1 ? 0.14 : 0.08}
-                                            fill={activeMove.teleport ? '#bfdbfe' : '#fde68a'}
-                                            opacity={idx === 0 ? 0.55 : 0.9}
-                                        />
-                                    ))}
-                                </g>
-                            )}
-                        </svg>
-
-                        {/* Landmark tags */}
-                        <div className="tactical-grid-landmarks" aria-hidden="true">
-                            {visibleLandmarks.map(l => {
-                                const cxPct = ((l.x + (l.w ?? 1) / 2) / grid.width) * 100;
-                                const cyPct = ((l.y + (l.h ?? 1) / 2) / grid.height) * 100;
-                                return (
-                                    <span
-                                        key={l.id}
-                                        className="tactical-landmark-tag"
-                                        style={{ left: `${cxPct}%`, top: `${cyPct}%` }}
-                                    >
-                                        {l.name}
-                                    </span>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {activeAoe && (
-                        <div className="tactical-aoe-banner">
-                            {activeAoe.spell} · {activeAoe.sizeFt} ft {activeAoe.shape}
-                        </div>
-                    )}
-
-                    {/* Portrait tokens layer (unclipped so overhead dice/damage popups never clip!) */}
-                    <div className="tactical-grid-tokens">
-                        {fighters.map(f => {
-                            const pos = grid.positions[f.name];
-                            if (!pos) return null;
-                            const down = f.hp === 0 || !!f.condition;
-                            const active = actor === f.name && !down;
-                            const acting = actingName === f.name;
-                            const lunging = lungingName === f.name;
-                            const isTarget = targetName === f.name;
-                            const leftPct = ((pos.x + 0.5) / grid.width) * 100;
-                            const topPct = ((pos.y + 0.5) / grid.height) * 100;
-                            const portrait = portraitOf(f.name);
-                            const hp = f.hp ?? 0;
-                            const max = f.max ?? 1;
-                            const hpPct = max > 0 ? Math.max(0, Math.min(100, (hp / max) * 100)) : 0;
-                            const statusText = f.condition === 'dead' ? 'Fallen'
-                                : f.condition === 'stable' ? 'Stable'
-                                : down ? 'Down'
-                                : f.statuses?.length ? f.statuses[0]
-                                : f.concentrating ? `✦ ${f.concentrating}`
-                                : undefined;
-
-                            return (
-                                <div
-                                    key={f.name}
-                                    className={cx(
-                                        'tactical-token',
-                                        active && 'is-active',
-                                        down && 'is-down',
-                                        acting && 'is-acting',
-                                        lunging && 'is-lunging',
-                                        isTarget && 'is-target',
-                                    )}
-                                    data-side={f.side}
-                                    data-fighter={f.name}
-                                    style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                                    title={`${f.name} at ${coordText(pos)} · ${f.hp ?? '?'}/${f.max ?? '?'} HP`}
-                                >
-                                    <div className="tactical-token-overhead">
-                                        {renderOverhead(f)}
-                                    </div>
-                                    <div
-                                        className="tactical-token-anchor"
-                                        ref={node => onAnchor(f.name, node)}
-                                    >
-                                        <div className={cx(
-                                            'tactical-token-ring',
-                                            impact && isTarget && 'battle-impact',
-                                        )}>
-                                            {portrait
-                                                ? <img src={portrait} alt={f.name} draggable={false} />
-                                                : <span className="tactical-token-initials">{initialsOf(f.name)}</span>}
-                                        </div>
-                                        {isMine(f.name) && <span className="tactical-token-you">YOU</span>}
-                                    </div>
-                                    <div className="tactical-token-foot">
-                                        <div className="tactical-token-hp">
-                                            <div
-                                                className="tactical-token-hp-fill"
-                                                style={{ width: `${hpPct}%`, backgroundColor: hpColor(hp, max) }}
+                                    {activeMove && activeMove.path.length > 1 && (
+                                        <g>
+                                            <polyline
+                                                className="tactical-move-path"
+                                                fill="none"
+                                                stroke={activeMove.teleport ? '#93c5fd' : '#fbbf24'}
+                                                strokeWidth={0.1}
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                points={activeMove.path.map(p => `${p.x + 0.5},${p.y + 0.5}`).join(' ')}
                                             />
-                                        </div>
-                                        <span className="tactical-token-name">
-                                            {f.name}
-                                            <span className="tactical-token-coord">{coordText(pos)}</span>
-                                        </span>
-                                        {statusText && <span className="tactical-token-status">{statusText}</span>}
-                                    </div>
+                                            {activeMove.path.map((p, idx) => (
+                                                <circle
+                                                    key={`step-${idx}`}
+                                                    cx={p.x + 0.5}
+                                                    cy={p.y + 0.5}
+                                                    r={idx === activeMove.path.length - 1 ? 0.14 : 0.08}
+                                                    fill={activeMove.teleport ? '#bfdbfe' : '#fde68a'}
+                                                    opacity={idx === 0 ? 0.55 : 0.9}
+                                                />
+                                            ))}
+                                        </g>
+                                    )}
+                                </svg>
+
+                                <div className="tactical-grid-landmarks" aria-hidden="true">
+                                    {visibleLandmarks.map(l => {
+                                        const cxPct = ((l.x + (l.w ?? 1) / 2) / grid.width) * 100;
+                                        const cyPct = ((l.y + (l.h ?? 1) / 2) / grid.height) * 100;
+                                        return (
+                                            <span
+                                                key={l.id}
+                                                className="tactical-landmark-tag"
+                                                style={{ left: `${cxPct}%`, top: `${cyPct}%` }}
+                                            >
+                                                {l.name}
+                                            </span>
+                                        );
+                                    })}
                                 </div>
-                            );
-                        })}
+                            </div>
+
+                            {activeAoe && (
+                                <div className="tactical-aoe-banner">
+                                    {activeAoe.spell} · {activeAoe.sizeFt} ft {activeAoe.shape}
+                                </div>
+                            )}
+
+                            <div className="tactical-grid-tokens">
+                                {fighters.map(f => {
+                                    const pos = grid.positions[f.name];
+                                    if (!pos) return null;
+                                    const down = f.hp === 0 || !!f.condition;
+                                    const active = actor === f.name && !down;
+                                    const acting = actingName === f.name;
+                                    const lunging = lungingName === f.name;
+                                    const isTarget = targetName === f.name;
+                                    const leftPct = ((pos.x + 0.5) / grid.width) * 100;
+                                    const topPct = ((pos.y + 0.5) / grid.height) * 100;
+                                    const portrait = portraitOf(f.name);
+                                    const hp = f.hp ?? 0;
+                                    const max = f.max ?? 1;
+                                    const hpPct = max > 0 ? Math.max(0, Math.min(100, (hp / max) * 100)) : 0;
+                                    const statusText = f.condition === 'dead' ? 'Fallen'
+                                        : f.condition === 'stable' ? 'Stable'
+                                        : down ? 'Down'
+                                        : f.statuses?.length ? f.statuses[0]
+                                        : f.concentrating ? `✦ ${f.concentrating}`
+                                        : undefined;
+
+                                    return (
+                                        <div
+                                            key={f.name}
+                                            className={cx(
+                                                'tactical-token',
+                                                active && 'is-active',
+                                                down && 'is-down',
+                                                acting && 'is-acting',
+                                                lunging && 'is-lunging',
+                                                isTarget && 'is-target',
+                                            )}
+                                            data-side={f.side}
+                                            data-fighter={f.name}
+                                            style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                                            title={`${f.name} at ${coordText(pos)} · ${f.hp ?? '?'}/${f.max ?? '?'} HP`}
+                                        >
+                                            <div className="tactical-token-overhead">
+                                                {renderOverhead(f)}
+                                            </div>
+                                            <div
+                                                className="tactical-token-anchor"
+                                                ref={node => onAnchor(f.name, node)}
+                                            >
+                                                <div className={cx(
+                                                    'tactical-token-ring',
+                                                    impact && isTarget && 'battle-impact',
+                                                )}>
+                                                    {portrait
+                                                        ? <img src={portrait} alt={f.name} draggable={false} />
+                                                        : <span className="tactical-token-initials">{initialsOf(f.name)}</span>}
+                                                </div>
+                                                {isMine(f.name) && <span className="tactical-token-you">YOU</span>}
+                                            </div>
+                                            <div className="tactical-token-foot">
+                                                <div className="tactical-token-hp">
+                                                    <div
+                                                        className="tactical-token-hp-fill"
+                                                        style={{ width: `${hpPct}%`, backgroundColor: hpColor(hp, max) }}
+                                                    />
+                                                </div>
+                                                <span className="tactical-token-name">
+                                                    {f.name}
+                                                    <span className="tactical-token-coord">{coordText(pos)}</span>
+                                                </span>
+                                                {statusText && <span className="tactical-token-status">{statusText}</span>}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
 
+            {/* Floating zoom & reset controls (works cleanly alongside wheel + pinch) */}
+            <div className="tactical-zoom-controls" role="group" aria-label="Grid zoom controls">
+                <button
+                    type="button"
+                    className="tactical-zoom-btn"
+                    onClick={() => stepZoom(1 / 1.25)}
+                    disabled={transform.scale <= MIN_GRID_ZOOM + 0.01}
+                    aria-label="Zoom out"
+                    title="Zoom out"
+                >
+                    <IconZoomOut size={14} />
+                </button>
+                <button
+                    type="button"
+                    className={cx('tactical-zoom-readout', isTransformed && 'is-resettable')}
+                    onClick={resetView}
+                    aria-label={isTransformed ? `Reset zoom (${zoomPct}%)` : `Zoom ${zoomPct}%`}
+                    title={isTransformed ? 'Reset view to fit' : 'Current zoom'}
+                >
+                    {isTransformed ? `${zoomPct}% · Fit` : `${zoomPct}%`}
+                </button>
+                <button
+                    type="button"
+                    className="tactical-zoom-btn"
+                    onClick={() => stepZoom(1.25)}
+                    disabled={transform.scale >= MAX_GRID_ZOOM - 0.01}
+                    aria-label="Zoom in"
+                    title="Zoom in"
+                >
+                    <IconZoomIn size={14} />
+                </button>
+            </div>
+
+            {/* Pinned translucent footer bar (never zooms off-screen) */}
             <div className="tactical-grid-footer">
                 <div className="tactical-budget-group">
                     {activeFighter && (
@@ -429,7 +661,8 @@ export function TacticalGridBoard({
                     <span>·</span>
                     <span>Creek = 10 ft/sq</span>
                     <span>·</span>
-                    <span>Well / Cart / Trees = +2 AC cover</span>
+                    <span>Well / Cart / Trees = +2 AC</span>
+                    <span className="tactical-legend-hint">· Scroll / pinch to zoom · Drag to pan</span>
                 </div>
             </div>
         </div>
