@@ -6,7 +6,7 @@ import { combatLogRows } from '../src/components/combat/combat-log';
 import { TacticalGridBoard } from '../src/components/combat/TacticalGridBoard';
 import { cleanSubtitleText, extractGridFloatingChat, matchFighterName } from '../src/components/combat/grid-chat';
 import {
-    applyPinchStep, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM, panBy, zoomAtPoint,
+    applyPinchStep, coverGridDimensions, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM, panBy, zoomAtPoint,
 } from '../src/components/combat/grid-viewport';
 import type { CombatEvent } from '../src/lib/types';
 import type { Item } from '../src/play/transcript';
@@ -122,8 +122,21 @@ describe('TacticalGridBoard & grid combat events', () => {
         expect(procedural).toContain('Brin the Smith');
     });
 
-    it('fits the full viewport, zooms toward cursor/focal point, pans smoothly, and handles two-finger pinch zoom', () => {
-        // Large desktop window: scales well past the old 760px cap while keeping exact 15:10 square cells
+    it('fits the full viewport, covers 100% edge-to-edge on desktop and portrait phone, and handles zoom/pan/pinch', () => {
+        // Fullscreen edge-to-edge cover on 1920x1080 desktop: zero black bars on width OR height!
+        const desktopCover = coverGridDimensions(1920, 1080, 15, 10);
+        expect(desktopCover.boardWidth).toBeGreaterThanOrEqual(1920);
+        expect(desktopCover.boardHeight).toBeGreaterThanOrEqual(1080);
+        expect(desktopCover.boardWidth / desktopCover.boardHeight).toBeCloseTo(1.5, 4);
+
+        // Fullscreen edge-to-edge cover on 390x844 portrait phone: fills 100% height & width with juicy ~84px cells!
+        const phoneCover = coverGridDimensions(390, 844, 15, 10);
+        expect(phoneCover.boardWidth).toBeGreaterThanOrEqual(390);
+        expect(phoneCover.boardHeight).toBeGreaterThanOrEqual(844);
+        expect(phoneCover.cellPx).toBeCloseTo(84.4, 1);
+        expect(phoneCover.minScale).toBeLessThan(0.35); // Can pinch all the way out to Fit All!
+
+        // Large desktop contained fit also scales past the old 760px cap
         const fit = fitGridDimensions(1400, 900, 15, 10);
         expect(fit.boardWidth).toBeGreaterThan(1100);
         expect(fit.boardWidth / fit.boardHeight).toBeCloseTo(1.5, 4);

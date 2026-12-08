@@ -17,7 +17,7 @@ import { cx } from '../ui';
 import type { BattleGridView, Fighter } from './battle';
 import type { DmSubtitleNotice, GridSpeechBubble } from './grid-chat';
 import {
-    applyPinchStep, clampTransform, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM,
+    applyPinchStep, clampTransform, coverGridDimensions, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM,
     panBy, zoomAtPoint, type ViewportBounds, type ViewportTransform,
 } from './grid-viewport';
 import './tactical-grid.css';
@@ -146,7 +146,7 @@ export function TacticalGridBoard({
     const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
     const [transform, setTransform] = useState<ViewportTransform>(INITIAL_VIEWPORT);
     const [gestureActive, setGestureActive] = useState(false);
-    const portraitAutoZoomedRef = useRef(false);
+    const initialCenteredRef = useRef(false);
 
     // Track active pointers (mouse drag OR multi-touch pan/pinch)
     const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -174,40 +174,52 @@ export function TacticalGridBoard({
         return () => obs.disconnect();
     }, []);
 
-    const fit = useMemo(
-        () => fitGridDimensions(viewportSize.width, viewportSize.height, grid.width, grid.height, {
+    const layout = useMemo(() => {
+        if (fullscreen) {
+            const c = coverGridDimensions(viewportSize.width, viewportSize.height, grid.width, grid.height);
+            return {
+                boardWidth: c.boardWidth,
+                boardHeight: c.boardHeight,
+                frameWidth: c.boardWidth,
+                frameHeight: c.boardHeight,
+                cellPx: c.cellPx,
+                containScale: c.containScale,
+                minScale: c.minScale,
+            };
+        }
+        const f = fitGridDimensions(viewportSize.width, viewportSize.height, grid.width, grid.height, {
             padX: viewportSize.width < 520 ? 6 : 14,
-            padY: fullscreen
-                ? (viewportSize.height < 480 ? 116 : 154)
-                : (viewportSize.height < 420 ? 68 : 88),
+            padY: viewportSize.height < 420 ? 68 : 88,
             rulerLeft: viewportSize.width < 520 ? 18 : 22,
             rulerTop: viewportSize.width < 520 ? 15 : 18,
-        }),
-        [viewportSize.width, viewportSize.height, grid.width, grid.height, fullscreen],
-    );
+        });
+        return { ...f, containScale: 1, minScale: MIN_GRID_ZOOM };
+    }, [fullscreen, viewportSize.width, viewportSize.height, grid.width, grid.height]);
 
     const bounds: ViewportBounds = useMemo(() => ({
         viewportWidth: viewportSize.width,
         viewportHeight: viewportSize.height,
-        contentWidth: fit.frameWidth,
-        contentHeight: fit.frameHeight,
-    }), [viewportSize.width, viewportSize.height, fit.frameWidth, fit.frameHeight]);
+        contentWidth: layout.frameWidth,
+        contentHeight: layout.frameHeight,
+        minScale: layout.minScale,
+        maxScale: MAX_GRID_ZOOM,
+    }), [viewportSize.width, viewportSize.height, layout.frameWidth, layout.frameHeight, layout.minScale]);
 
     const boundsRef = useRef(bounds);
     boundsRef.current = bounds;
 
-    // On tall portrait phones, start gently zoomed in (~1.45×) centered on the active fighter
-    // so tokens & landmarks fill the phone screen immediately (user can still pinch out to Fit!).
+    // On initial mount in fullscreen cover mode, pan cleanly to center on the active fighter
+    // (especially helpful on portrait phones where the map pans horizontally across the village!).
     useEffect(() => {
-        if (!fullscreen || portraitAutoZoomedRef.current) return;
-        if (viewportSize.height <= viewportSize.width * 1.15 || viewportSize.width > 540) return;
-        if (fit.boardWidth <= 0) return;
-        portraitAutoZoomedRef.current = true;
+        if (!fullscreen || initialCenteredRef.current) return;
+        if (viewportSize.width <= 0 || viewportSize.height <= 0 || layout.boardWidth <= 0) return;
         const focusPos = (actor && grid.positions[actor]) || Object.values(grid.positions)[0];
-        const focalX = focusPos ? ((focusPos.x + 0.5) / grid.width - 0.5) * fit.boardWidth : 0;
-        const focalY = focusPos ? ((focusPos.y + 0.5) / grid.height - 0.5) * fit.boardHeight : 0;
-        setTransform(zoomAtPoint(INITIAL_VIEWPORT, 1.45, focalX, focalY, bounds));
-    }, [fullscreen, viewportSize.width, viewportSize.height, fit.boardWidth, fit.boardHeight, actor, grid.positions, grid.width, grid.height, bounds]);
+        if (!focusPos) return;
+        initialCenteredRef.current = true;
+        const targetOffsetX = -((focusPos.x + 0.5) / grid.width - 0.5) * layout.boardWidth;
+        const targetOffsetY = -((focusPos.y + 0.5) / grid.height - 0.5) * layout.boardHeight;
+        setTransform(clampTransform({ scale: 1, x: targetOffsetX, y: targetOffsetY }, bounds));
+    }, [fullscreen, viewportSize.width, viewportSize.height, layout.boardWidth, layout.boardHeight, actor, grid.positions, grid.width, grid.height, bounds]);
 
     // Keep pan clamped if the window resizes
     useEffect(() => {
@@ -325,10 +337,18 @@ export function TacticalGridBoard({
         setTransform(prev => zoomAtPoint(prev, prev.scale * deltaMultiplier, 0, 0, boundsRef.current));
     }, []);
 
-    const resetView = useCallback(() => {
+    const toggleFullOrFit = useCallback(() => {
         setGestureActive(false);
-        setTransform(INITIAL_VIEWPORT);
-    }, []);
+        if (fullscreen && layout.containScale < 0.96) {
+            setTransform(prev =>
+                Math.abs(prev.scale - 1) < 0.08
+                    ? { scale: layout.containScale, x: 0, y: 0 }
+                    : INITIAL_VIEWPORT,
+            );
+        } else {
+            setTransform(INITIAL_VIEWPORT);
+        }
+    }, [fullscreen, layout.containScale]);
 
     const palette = THEME_PALETTES[grid.theme] ?? THEME_PALETTES.village;
     const cols = Array.from({ length: grid.width }, (_, i) => String.fromCharCode(65 + i));
@@ -393,24 +413,28 @@ export function TacticalGridBoard({
                     }}
                 >
                     <div
-                        className="tactical-grid-frame"
+                        className={cx('tactical-grid-frame', fullscreen && 'is-edge-to-edge')}
                         style={{
-                            width: `${fit.frameWidth}px`,
-                            height: `${fit.frameHeight}px`,
-                            '--cell-px': `${fit.cellPx.toFixed(2)}px`,
+                            width: `${layout.frameWidth}px`,
+                            height: `${layout.frameHeight}px`,
+                            '--cell-px': `${layout.cellPx.toFixed(2)}px`,
                         } as CSSProperties}
                     >
-                        <div className="tactical-grid-corner" aria-hidden="true">5ft</div>
-                        <div className="tactical-grid-cols" style={{ gridTemplateColumns: `repeat(${grid.width}, minmax(0, 1fr))` }} aria-hidden="true">
-                            {cols.map(c => <span key={c} className="tactical-axis-label">{c}</span>)}
-                        </div>
-                        <div className="tactical-grid-rows" style={{ gridTemplateRows: `repeat(${grid.height}, minmax(0, 1fr))` }} aria-hidden="true">
-                            {rows.map(r => <span key={r} className="tactical-axis-label">{r}</span>)}
-                        </div>
+                        {!fullscreen && (
+                            <>
+                                <div className="tactical-grid-corner" aria-hidden="true">5ft</div>
+                                <div className="tactical-grid-cols" style={{ gridTemplateColumns: `repeat(${grid.width}, minmax(0, 1fr))` }} aria-hidden="true">
+                                    {cols.map(c => <span key={c} className="tactical-axis-label">{c}</span>)}
+                                </div>
+                                <div className="tactical-grid-rows" style={{ gridTemplateRows: `repeat(${grid.height}, minmax(0, 1fr))` }} aria-hidden="true">
+                                    {rows.map(r => <span key={r} className="tactical-axis-label">{r}</span>)}
+                                </div>
+                            </>
+                        )}
 
                         <div
-                            className="tactical-grid-board"
-                            style={{ width: `${fit.boardWidth}px`, height: `${fit.boardHeight}px` }}
+                            className={cx('tactical-grid-board', fullscreen && 'is-edge-to-edge')}
+                            style={{ width: `${layout.boardWidth}px`, height: `${layout.boardHeight}px` }}
                         >
                             <div className="tactical-grid-clip">
                                 {hasBackdrop && (
@@ -503,6 +527,23 @@ export function TacticalGridBoard({
                                             stroke={hasBackdrop ? 'rgba(255, 248, 224, 0.2)' : 'rgba(255, 248, 224, 0.14)'}
                                             strokeWidth={0.025} />
                                     ))}
+
+                                    {/* In edge-to-edge fullscreen mode, stamp subtle coordinates right inside each square so they stay readable even when zoomed/panned! */}
+                                    {fullscreen && Array.from({ length: grid.height }, (_, y) =>
+                                        Array.from({ length: grid.width }, (_, x) => (
+                                            <text
+                                                key={`lbl-${x}-${y}`}
+                                                x={x + 0.08}
+                                                y={y + 0.22}
+                                                fontSize={0.17}
+                                                fontWeight={700}
+                                                fill="rgba(255, 248, 224, 0.5)"
+                                                style={{ paintOrder: 'stroke', stroke: 'rgba(12, 9, 6, 0.55)', strokeWidth: 0.04 }}
+                                            >
+                                                {`${cols[x]}${y + 1}`}
+                                            </text>
+                                        )),
+                                    )}
 
                                     {activeAoe && aoeStyle && (
                                         <g>
@@ -673,7 +714,7 @@ export function TacticalGridBoard({
                     type="button"
                     className="tactical-zoom-btn"
                     onClick={() => stepZoom(1 / 1.25)}
-                    disabled={transform.scale <= MIN_GRID_ZOOM + 0.01}
+                    disabled={transform.scale <= layout.minScale + 0.01}
                     aria-label="Zoom out"
                     title="Zoom out"
                 >
@@ -681,12 +722,14 @@ export function TacticalGridBoard({
                 </button>
                 <button
                     type="button"
-                    className={cx('tactical-zoom-readout', isTransformed && 'is-resettable')}
-                    onClick={resetView}
-                    aria-label={isTransformed ? `Reset zoom (${zoomPct}%)` : `Zoom ${zoomPct}%`}
-                    title={isTransformed ? 'Reset view to fit' : 'Current zoom'}
+                    className={cx('tactical-zoom-readout', (isTransformed || (fullscreen && layout.containScale < 0.96)) && 'is-resettable')}
+                    onClick={toggleFullOrFit}
+                    aria-label={fullscreen && Math.abs(transform.scale - 1) < 0.08 && layout.containScale < 0.96 ? 'Fit entire map' : 'Reset zoom to fullscreen'}
+                    title={fullscreen && Math.abs(transform.scale - 1) < 0.08 && layout.containScale < 0.96 ? 'Fit entire map' : 'Fill full screen'}
                 >
-                    {isTransformed ? `${zoomPct}% · Fit` : `${zoomPct}%`}
+                    {fullscreen && layout.containScale < 0.96
+                        ? (Math.abs(transform.scale - 1) < 0.08 ? 'Fit All' : `${zoomPct}% · Full`)
+                        : (isTransformed ? `${zoomPct}% · Fit` : `${zoomPct}%`)}
                 </button>
                 <button
                     type="button"

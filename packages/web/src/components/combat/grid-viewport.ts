@@ -1,17 +1,19 @@
 /**
  * Pure camera / viewport math for the 2D Tactical Combat Grid.
  *
- * Keeps desktop wheel-zoom (cursor-anchored), click-drag panning,
- * mobile single-finger panning, and two-finger photo-style pinch-zoom
- * deterministic, smooth, and bounded so the board can never get lost off-screen.
+ * Supports both:
+ * - **Fullscreen cover mode** (`coverGridDimensions`): fills 100% of the viewport
+ *   edge-to-edge with zero black bars on both desktop and portrait/landscape phones,
+ *   while allowing zooming out all the way to `containScale` ("Fit All") or zooming in up to 3.5×.
+ * - **Contained mode** (`fitGridDimensions`): fits the entire grid inside a bounded pane.
  */
 
 export interface ViewportTransform {
-    /** Zoom multiplier (1 = fit entire grid in viewport). */
+    /** Zoom multiplier (1 = default cover/fit base size). */
     scale: number;
-    /** Horizontal translation in CSS pixels relative to centered fit position. */
+    /** Horizontal translation in CSS pixels relative to centered position. */
     x: number;
-    /** Vertical translation in CSS pixels relative to centered fit position. */
+    /** Vertical translation in CSS pixels relative to centered position. */
     y: number;
 }
 
@@ -20,6 +22,9 @@ export interface ViewportBounds {
     viewportHeight: number;
     contentWidth: number;
     contentHeight: number;
+    /** Optional dynamic minimum zoom (e.g. `containScale` on portrait phones so users can pinch out to see the whole map). */
+    minScale?: number;
+    maxScale?: number;
 }
 
 export const MIN_GRID_ZOOM = 0.75;
@@ -27,28 +32,29 @@ export const MAX_GRID_ZOOM = 4;
 
 export const INITIAL_VIEWPORT: ViewportTransform = { scale: 1, x: 0, y: 0 };
 
-export function clampScale(scale: number): number {
-    return Math.min(MAX_GRID_ZOOM, Math.max(MIN_GRID_ZOOM, scale));
+export function clampScale(scale: number, minScale = MIN_GRID_ZOOM, maxScale = MAX_GRID_ZOOM): number {
+    return Math.min(maxScale, Math.max(minScale, scale));
 }
 
 /**
- * Clamp pan offsets so the user can always bring any edge of the grid to the
- * center (with generous breathing room) without losing the map off-screen.
+ * Clamp pan offsets so any part of the grid can be brought comfortably into view
+ * (including out from under floating top/bottom HUD bars) without losing the map off-screen.
  */
 export function clampTransform(t: ViewportTransform, bounds: ViewportBounds): ViewportTransform {
-    const scale = clampScale(t.scale);
+    const minScale = bounds.minScale ?? MIN_GRID_ZOOM;
+    const maxScale = bounds.maxScale ?? MAX_GRID_ZOOM;
+    const scale = clampScale(t.scale, minScale, maxScale);
     const scaledW = bounds.contentWidth * scale;
     const scaledH = bounds.contentHeight * scale;
-    // Allow panning any edge up to the viewport edge plus a comfortable slack margin.
-    const slackX = Math.max(48, bounds.viewportWidth * 0.2);
-    const slackY = Math.max(48, bounds.viewportHeight * 0.2);
-    const maxX = Math.max(0, (scaledW - bounds.viewportWidth) / 2) + (scale > 1.02 ? slackX : Math.min(24, slackX));
-    const maxY = Math.max(0, (scaledH - bounds.viewportHeight) / 2) + (scale > 1.02 ? slackY : Math.min(24, slackY));
 
-    // When zoomed out to <= 1 and barely moved, keep centered cleanly.
-    if (scale <= 1 && Math.abs(t.x) < 1 && Math.abs(t.y) < 1) {
-        return { scale, x: 0, y: 0 };
-    }
+    // Extra vertical slack lets users pan top/bottom rows clear of the floating HUD and composer.
+    const slackX = Math.min(64, bounds.viewportWidth * 0.12);
+    const slackY = Math.min(110, bounds.viewportHeight * 0.16);
+    const overflowX = Math.max(0, (scaledW - bounds.viewportWidth) / 2);
+    const overflowY = Math.max(0, (scaledH - bounds.viewportHeight) / 2);
+    const maxX = overflowX > 0 ? overflowX + slackX : Math.min(24, slackX);
+    const maxY = overflowY > 0 ? overflowY + slackY : Math.min(24, slackY);
+
     return {
         scale,
         x: Math.max(-maxX, Math.min(maxX, t.x)),
@@ -67,7 +73,7 @@ export function zoomAtPoint(
     focalY: number,
     bounds: ViewportBounds,
 ): ViewportTransform {
-    const nextScale = clampScale(nextScaleRaw);
+    const nextScale = clampScale(nextScaleRaw, bounds.minScale ?? MIN_GRID_ZOOM, bounds.maxScale ?? MAX_GRID_ZOOM);
     if (nextScale === current.scale) return current;
     const ratio = nextScale / current.scale;
     const nextX = focalX - (focalX - current.x) * ratio;
@@ -105,19 +111,42 @@ export function applyPinchStep(
     const nextMidY = (nextA.y + nextB.y) / 2;
 
     const scaleFactor = prevDist > 4 ? nextDist / prevDist : 1;
-    const nextScale = clampScale(current.scale * scaleFactor);
+    const nextScale = clampScale(current.scale * scaleFactor, bounds.minScale ?? MIN_GRID_ZOOM, bounds.maxScale ?? MAX_GRID_ZOOM);
     const ratio = nextScale / current.scale;
 
-    // Keep the point under prevMid anchored at nextMid (simultaneous pinch zoom + 2-finger drag!)
     const nextX = nextMidX - (prevMidX - current.x) * ratio;
     const nextY = nextMidY - (prevMidY - current.y) * ratio;
     return clampTransform({ scale: nextScale, x: nextX, y: nextY }, bounds);
 }
 
 /**
- * Compute the largest board size (in CSS px) that fits cleanly inside the viewport
- * while preserving the exact `gridWidth / gridHeight` square aspect ratio and
- * leaving room for the coordinate rulers + floating HUD bars.
+ * Compute edge-to-edge **cover** dimensions for fullscreen mode:
+ * fills 100% of the viewport width AND 100% of the viewport height with zero black bars
+ * while preserving exact 1:1 square 5 ft grid cells.
+ * Also computes `containScale` (zoom level that shows the entire grid at once) and `minScale`.
+ */
+export function coverGridDimensions(
+    viewportWidth: number,
+    viewportHeight: number,
+    gridWidth: number,
+    gridHeight: number,
+): { boardWidth: number; boardHeight: number; cellPx: number; containScale: number; minScale: number } {
+    const safeW = Math.max(160, viewportWidth);
+    const safeH = Math.max(160, viewportHeight);
+    const cellPx = Math.max(safeW / gridWidth, safeH / gridHeight);
+    const boardWidth = cellPx * gridWidth;
+    const boardHeight = cellPx * gridHeight;
+    // Scale needed to fit the entire map comfortably inside the viewport (for "Fit All" / pinching out)
+    const containW = (safeW - 12) / boardWidth;
+    const containH = Math.max(100, safeH - 120) / boardHeight;
+    const containScale = Math.min(1, Math.max(0.22, Math.min(containW, containH)));
+    const minScale = Math.min(0.85, Math.max(0.2, containScale * 0.92));
+    return { boardWidth, boardHeight, cellPx, containScale, minScale };
+}
+
+/**
+ * Compute the largest board size (in CSS px) that fits cleanly inside a non-fullscreen pane
+ * while preserving the exact `gridWidth / gridHeight` square aspect ratio.
  */
 export function fitGridDimensions(
     viewportWidth: number,
@@ -129,7 +158,7 @@ export function fitGridDimensions(
     const rulerLeft = opts.rulerLeft ?? 22;
     const rulerTop = opts.rulerTop ?? 18;
     const padX = opts.padX ?? 16;
-    const padY = opts.padY ?? 88; // breathing room for top HUD & bottom turn-budget bar
+    const padY = opts.padY ?? 88;
     const availW = Math.max(160, viewportWidth - padX * 2 - rulerLeft);
     const availH = Math.max(120, viewportHeight - padY - rulerTop);
     const aspect = gridWidth / gridHeight;

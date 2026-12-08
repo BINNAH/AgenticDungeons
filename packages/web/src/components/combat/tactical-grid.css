@@ -56,6 +56,16 @@
     flex-shrink: 0;
 }
 
+.tactical-grid-frame.is-edge-to-edge {
+    display: block;
+}
+
+.tactical-grid-board.is-edge-to-edge,
+.tactical-grid-board.is-edge-to-edge .tactical-grid-clip {
+    border-radius: 0;
+    box-shadow: none;
+}
+
 .tactical-grid-corner {
     grid-column: 1;
     grid-row: 1;
