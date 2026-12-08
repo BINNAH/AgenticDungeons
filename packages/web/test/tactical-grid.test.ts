@@ -4,10 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { applyBattleEvents, battleBeats, emptyBattle, prepareBattle } from '../src/components/combat/battle';
 import { combatLogRows } from '../src/components/combat/combat-log';
 import { TacticalGridBoard } from '../src/components/combat/TacticalGridBoard';
+import { cleanSubtitleText, extractGridFloatingChat, matchFighterName } from '../src/components/combat/grid-chat';
 import {
     applyPinchStep, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM, panBy, zoomAtPoint,
 } from '../src/components/combat/grid-viewport';
 import type { CombatEvent } from '../src/lib/types';
+import type { Item } from '../src/play/transcript';
 
 const SAMPLE_EVENTS: CombatEvent[] = [
     { type: 'combat_start', round: 1 },
@@ -159,5 +161,66 @@ describe('TacticalGridBoard & grid combat events', () => {
         expect(pinched.scale).toBeCloseTo(2, 4);
         expect(pinched.x).toBeCloseTo(0, 4);
         expect(pinched.y).toBeCloseTo(20, 4);
+    });
+
+    it('extracts overhead speech bubbles and ephemeral DM narration subtitles for fullscreen grid mode', () => {
+        const fighters = [
+            { name: 'Aria', side: 'pc' as const },
+            { name: 'Brin the Smith', side: 'npc' as const },
+            { name: 'Bram', side: 'ally' as const },
+        ];
+        expect(matchFighterName('Brin', fighters.map(f => f.name))).toBe('Brin the Smith');
+        expect(cleanSubtitleText('*(hushed, tense)* **Sparks** fly from the anvil.')).toBe('Sparks fly from the anvil.');
+
+        const transcriptItems: Item[] = [
+            { kind: 'player', key: 'old', speaker: 'Aria', text: 'Pre-combat hello', portraitUrl: null, playerId: null, timestamp: 1 },
+            { kind: 'player', key: 'p1', speaker: 'Aria', text: 'I duck behind the well!', portraitUrl: null, playerId: null, timestamp: 2 },
+            {
+                kind: 'dm',
+                key: 'd1',
+                text: '*(tense)* Sparks scatter from the forge.\n**Brin** [angry] *(gruff)*: "Get away from my anvil!"',
+                thinking: '',
+                streaming: false,
+                timestamp: 3,
+            },
+            {
+                kind: 'tool',
+                key: 't1',
+                name: 'unit_action',
+                args: {},
+                result: '',
+                isError: false,
+                events: [{ type: 'ally_speech', characterId: 'bram', name: 'Bram', text: 'I have your back!' }],
+                live: true,
+                timestamp: 4,
+            },
+        ];
+
+        const { subtitle, bubbles } = extractGridFloatingChat(transcriptItems, fighters, 1);
+        expect(subtitle?.text).toBe('Sparks scatter from the forge.');
+        expect(bubbles.find(b => b.fighterName === 'Aria')?.text).toBe('I duck behind the well!');
+        expect(bubbles.find(b => b.fighterName === 'Brin the Smith')?.text).toBe('"Get away from my anvil!"');
+        expect(bubbles.find(b => b.fighterName === 'Bram')?.text).toBe('“I have your back!”');
+
+        // Fullscreen TacticalGridBoard renders both the top DM subtitle and overhead token bubbles
+        const state = applyBattleEvents(emptyBattle(), SAMPLE_EVENTS);
+        const bubbleMap = Object.fromEntries(bubbles.map(b => [b.fighterName, b]));
+        const html = renderToStaticMarkup(createElement(TacticalGridBoard, {
+            grid: state.grid!,
+            fighters: state.fighters,
+            backgroundUrl: '/api/campaigns/goblin_cave/assets/goblin-cave/millhaven-grid.jpg',
+            actor: 'Aria',
+            fullscreen: true,
+            speechBubbles: bubbleMap,
+            dmSubtitle: subtitle,
+            portraitOf: () => null,
+            isMine: name => name === 'Aria',
+            renderOverhead: () => null,
+            onAnchor: () => {},
+        }));
+        expect(html).toContain('tactical-dm-subtitle');
+        expect(html).toContain('Sparks scatter from the forge.');
+        expect(html).toContain('I duck behind the well!');
+        expect(html).toContain('Get away from my anvil!');
     });
 });

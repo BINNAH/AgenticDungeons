@@ -8,11 +8,12 @@ import { api } from '../../lib/api';
 import type { CombatEvent, NarrationClip } from '../../lib/types';
 import { browserPlayer, usePlay } from '../../store/play';
 import { useSettings } from '../../store/settings';
-import { IconArrowLeft, IconBook, IconPlay, IconSword } from '../icons';
+import { IconArrowLeft, IconBook, IconChat, IconChevronDown, IconPlay, IconSidebar, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
 import { BattleDiceOverlay, BattleDieBadge, type BattleRollActor, type BattleRollMatchup } from './BattleDiceOverlay';
 import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
+import type { DmSubtitleNotice, GridSpeechBubble } from './grid-chat';
 import { InitiativeRoll, type InitiativeControls } from './InitiativeRoll';
 import { ArenaBackdrop } from './ArenaBackdrop';
 import { TacticalGridBoard } from './TacticalGridBoard';
@@ -240,7 +241,7 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, gridBackgrounds, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, gridBackgrounds, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost, fullscreen = false, onOpenMenu, onOpenChat, unreadChat = false, speechBubbles, dmSubtitle, dmSubtitleFading = false, onDmSubtitleHover }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     toolCallId?: string;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
@@ -251,6 +252,14 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     logOpen: boolean; onLogOpenChange: (open: boolean) => void;
     onBack?: () => void; backControlsId?: string;
     onDiceHost?: (node: HTMLDivElement | null) => void;
+    fullscreen?: boolean;
+    onOpenMenu?: () => void;
+    onOpenChat?: () => void;
+    unreadChat?: boolean;
+    speechBubbles?: Record<string, GridSpeechBubble>;
+    dmSubtitle?: DmSubtitleNotice | null;
+    dmSubtitleFading?: boolean;
+    onDmSubtitleHover?: (hovered: boolean) => void;
 }) {
     const dice = useSettings(s => s.dice);
     const playerVoice = useSettings(s => s.playerVoice);
@@ -288,6 +297,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const anchors = useRef(new Map<string, HTMLDivElement>());
     const [trajectory, setTrajectory] = useState<CSSProperties>({});
     const [viewportTick, setViewportTick] = useState(0);
+    const [orderDropdownOpen, setOrderDropdownOpen] = useState(false);
     const bumpViewportTick = useCallback(() => setViewportTick(t => t + 1), []);
     // Measure stationary slots, never the portrait that is currently lunging.
     // Both ranks share one scroll surface, so effects remain aligned on phones.
@@ -482,6 +492,10 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     return (
         <section className={cx('battle-stage', !!initiative && 'is-initiative', showLog && 'is-log', !!state.grid && 'is-tactical-grid')} aria-label="Battlefield" data-phase={initiative ? 'initiative' : playing ? phase : 'idle'} data-playing={playing}>
             <div className="battle-hud">
+                {fullscreen && onOpenMenu && <button type="button" className="battle-hud-button battle-hud-icon" onClick={onOpenMenu}
+                    aria-label="Open menu" data-tooltip="Menu & panels">
+                    <IconSidebar size={15} />
+                </button>}
                 {onBack && <button type="button" className="battle-hud-button battle-hud-icon battle-back-button" onClick={onBack}
                     aria-label="Back to story" aria-controls={backControlsId} data-tooltip="Back to story">
                     <IconArrowLeft size={15} />
@@ -492,7 +506,30 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         <span className="battle-round-badge text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface2/90 border border-line text-dim shrink-0" aria-label={`Round ${state.round}`}>
                             R{state.round}
                         </span>
-                        <ol ref={orderStrip} className="battle-order" aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
+                        {fullscreen && order.length > 0 && (
+                            <div className="battle-order-compact-wrap">
+                                <button
+                                    type="button"
+                                    className="battle-hud-button battle-order-compact-btn"
+                                    aria-expanded={orderDropdownOpen}
+                                    onClick={() => setOrderDropdownOpen(v => !v)}
+                                >
+                                    <span className="truncate max-w-[110px]">{actor ?? order[0].name}</span>
+                                    <IconChevronDown size={12} />
+                                </button>
+                                {orderDropdownOpen && (
+                                    <ol className="battle-order-dropdown" aria-label="Turn order">
+                                        {order.map((f, index) => (
+                                            <li key={f.name} className={cx('battle-order-entry', !state.outcome && f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'is-down')}>
+                                                <span className="battle-order-number">{index + 1}</span>
+                                                <span className={f.side === 'npc' ? 'text-red-300' : 'text-sky-200'}>{f.name}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                            </div>
+                        )}
+                        <ol ref={orderStrip} className={cx('battle-order', fullscreen && 'is-hide-narrow')} aria-label="Turn order" tabIndex={order.length ? 0 : undefined}>
                             {order.map((f, index) => <li key={f.name} aria-current={!state.outcome && f.name === actor ? 'step' : undefined}
                                 title={`${index + 1}. ${f.name} · Initiative ${f.initiative}`}
                                 className={cx('battle-order-entry', !state.outcome && f.name === actor && 'is-current', (f.hp === 0 || f.condition === 'dead') && 'is-down')}>
@@ -501,6 +538,14 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         </ol>
                     </>)}
                 <div className="battle-controls">
+                {fullscreen && onOpenChat && (
+                    <button type="button" className="battle-hud-button battle-chat-pill" onClick={onOpenChat}
+                        aria-label="Open battle chat transcript" data-tooltip="Battle transcript">
+                        <IconChat size={14} />
+                        <span className="hidden sm:inline">Chat</span>
+                        {unreadChat && <span className="battle-chat-unread-dot" aria-label="New messages" />}
+                    </button>
+                )}
                 {!initiative && (playing ? <button type="button" className="battle-hud-button" onClick={finish}>Skip animation</button> : events.length > 0 && dice !== 'off' && !reducedMotion ?
                     <button type="button" className="battle-hud-button battle-hud-icon" aria-label="Replay" data-tooltip="Replay"
                         onClick={() => { onLogOpenChange(false); completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}>
@@ -528,6 +573,12 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         impact={!initiativeTrayBusy && playing && landed}
                         activeMove={playing && !initiativeTrayBusy ? beat?.move : undefined}
                         activeAoe={playing && !initiativeTrayBusy ? beat?.aoe : undefined}
+                        fullscreen={fullscreen}
+                        speechBubbles={speechBubbles}
+                        dmSubtitle={dmSubtitle}
+                        dmSubtitleFading={dmSubtitleFading}
+                        onOpenChat={onOpenChat}
+                        onDmSubtitleHover={onDmSubtitleHover}
                         portraitOf={cast.portrait}
                         isMine={cast.isMine}
                         onAnchor={(name, node) => { if (node) anchors.current.set(name, node); else anchors.current.delete(name); }}
@@ -585,7 +636,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     </div>
                 </div>}
                 {state.grid && (initiative || status) && (
-                    <div className="battle-grid-status-wrap" style={{ position: 'absolute', bottom: '2.45rem', left: '50%', transform: 'translateX(-50%)', zIndex: 9, pointerEvents: 'none' }}>
+                    <div className="battle-grid-status-wrap" style={{ position: 'absolute', bottom: fullscreen ? '6.9rem' : '2.75rem', left: '50%', transform: 'translateX(-50%)', zIndex: 15, pointerEvents: 'none' }}>
                         <div role="status" aria-live="polite" aria-atomic="true" className={cx('battle-status', state.outcome === 'victory' && 'is-victory')}>
                             {initiative ? readyStatus : status ?? turnText}
                         </div>

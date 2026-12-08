@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { IconChat, IconSword } from '../components/icons';
+import { IconChat, IconSword, IconX } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { socket } from '../lib/socket';
@@ -56,11 +56,15 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         setDiceHost(host);
     }, []);
     const [menuOpen, setMenuOpen] = useState(false);
+    const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+    const [chatSinceIndex, setChatSinceIndex] = useState(0);
+    const [lastReadItemCount, setLastReadItemCount] = useState(0);
     const id = useId();
     const content = useRef<HTMLDivElement>(null);
     const story = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLElement | null>(null);
     const battleView = watching && (liveAvailable || !!replay);
+    const isGridBattle = battleView && (replay ? replay.events.some(e => e.type === 'grid_init') : !!battle?.hasGrid);
     const openedBattle = useRef<string | null>(null);
     const liveKey = liveAvailable ? battle.ready?.toolCallId ?? battle.selected?.openingKey
         ?? (battle.game?.combat?.active ? 'active-combat' : null) : null;
@@ -73,13 +77,26 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         openedBattle.current = liveKey;
         setReplayState(null);
         setWatching(true);
+        setChatDrawerOpen(false);
+        setChatSinceIndex(Math.max(0, items.length - 1));
+        setLastReadItemCount(items.length);
         onClosePanel?.();
-    }, [liveAvailable, liveKey, onClosePanel]);
+    }, [liveAvailable, liveKey, onClosePanel, items.length]);
 
     // Keep the battlefield through its final animation, then restore the story.
     useEffect(() => {
-        if (!liveAvailable && !replay) setWatching(false);
+        if (!liveAvailable && !replay) {
+            setWatching(false);
+            setChatDrawerOpen(false);
+        }
     }, [liveAvailable, replay]);
+
+    // Clear unread dot whenever the transcript drawer is open.
+    useEffect(() => {
+        if (chatDrawerOpen) setLastReadItemCount(items.length);
+    }, [chatDrawerOpen, items.length]);
+
+    const unreadChat = isGridBattle && !chatDrawerOpen && items.length > lastReadItemCount;
 
     const openBattle = (encounter?: Encounter) => {
         launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -121,15 +138,24 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         ...(panelItems ?? []),
     ];
 
+    const fullscreenGrid = isGridBattle && !hasPanel;
+    const toggleChatDrawer = useCallback(() => {
+        setChatDrawerOpen(prev => {
+            const next = !prev;
+            if (next) setLastReadItemCount(items.length);
+            return next;
+        });
+    }, [items.length]);
+
     return (
-        <div className="play-layout">
+        <div className={cx('play-layout', fullscreenGrid && 'is-fullscreen-grid')}>
             <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={sidebarItems} characterNavigation={characterNavigation} />
             <div className="play-main" inert={menuOpen}>
                 <div className={cx('play-body', hasPanel && 'has-panel')}>
                     {renderedPanel}
                     <main className="play-surface">
-                        <div className={cx('play-workspace', battleView && 'is-battle')}>
-                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
+                        <div className={cx('play-workspace', battleView && 'is-battle', fullscreenGrid && 'is-fullscreen-grid')}>
+                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && (hasPanel || fullscreenGrid)} aria-label="Session story" tabIndex={-1}>
                                 <div className="play-chat">
                                     {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
                                         : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
@@ -138,24 +164,73 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                             </section>
                             <div className="play-stage" hidden={!battleView}>
                                 <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
-                                    onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
+                                    onKeyDown={event => {
+                                        if (event.key === 'Escape') {
+                                            event.preventDefault();
+                                            if (chatDrawerOpen) setChatDrawerOpen(false);
+                                            else if (battleView) backToStory();
+                                        }
+                                    }}
                                     className="play-content is-combat">
                                     <div className="play-battle" hidden={!battleView || !!replay}>
-                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={mountDiceHost} onBack={backToStory} storyId={`${id}-story`} />}
+                                        {liveAvailable && <BattlePanel
+                                            battle={battle}
+                                            watching={battleView && !replay}
+                                            onDiceHost={mountDiceHost}
+                                            onBack={backToStory}
+                                            storyId={`${id}-story`}
+                                            fullscreen={fullscreenGrid}
+                                            onOpenMenu={() => setMenuOpen(true)}
+                                            onOpenChat={toggleChatDrawer}
+                                            unreadChat={unreadChat}
+                                            chatSinceIndex={chatSinceIndex}
+                                        />}
                                     </div>
                                     {replay && replayState && <div className="play-battle" hidden={!battleView}>
-                                        <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
+                                        <BattleReplay
+                                            key={`${replay.key}-${replayState.run}`}
+                                            encounter={replay}
+                                            onBack={backToStory}
+                                            storyId={`${id}-story`}
+                                            fullscreen={fullscreenGrid}
+                                            onOpenMenu={() => setMenuOpen(true)}
+                                            onOpenChat={toggleChatDrawer}
+                                        />
                                     </div>}
                                 </div>
                             </div>
                         </div>
+
+                        {/* Slide-over (desktop) / slide-up bottom sheet (phone) Transcript Drawer in Fullscreen Grid Mode */}
+                        {fullscreenGrid && chatDrawerOpen && (
+                            <>
+                                <div className="grid-chat-backdrop" onClick={() => setChatDrawerOpen(false)} aria-hidden="true" />
+                                <aside className="grid-chat-drawer" role="dialog" aria-label="Battle transcript">
+                                    <div className="grid-chat-drawer-head">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <IconChat size={15} className="text-gold shrink-0" />
+                                            <h2 className="text-xs font-bold uppercase tracking-wider text-gold truncate">Battle Transcript</h2>
+                                        </div>
+                                        <button type="button" className="grid-chat-drawer-close" onClick={() => setChatDrawerOpen(false)} aria-label="Close battle transcript">
+                                            <IconX size={15} />
+                                        </button>
+                                    </div>
+                                    <div className="grid-chat-drawer-body">
+                                        {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
+                                            : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
+                                                : <Transcript onOpenEncounter={openBattle} onOpenLiveBattle={openLiveBattle} battleControlsId={id} />}
+                                    </div>
+                                </aside>
+                            </>
+                        )}
+
                         <DiceTray battleHost={battleView && !replay ? diceHost : null} />
                         {!replay && <>
                             {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
                             <PublicVoteDock />
                             <PlayerRoll battleHost={battleView ? diceHost : null} />
                             <SeatBar />
-                            <Composer key={sessionId} sessionId={sessionId} />
+                            <Composer key={sessionId} sessionId={sessionId} floating={fullscreenGrid} />
                         </>}
                     </main>
                 </div>

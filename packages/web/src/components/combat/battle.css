@@ -22,6 +22,15 @@
 .battle-order-number { font: 8px var(--font-mono); color: #8796aa; }
 .battle-order-entry.is-current { background: #77baff20; border-color: #77baff70; }
 .battle-order-entry.is-down { opacity: .4; }
+.battle-order-compact-wrap { display: none; position: relative; }
+.battle-order-compact-btn { gap: 4px; padding: 5px 8px; }
+.battle-order-dropdown { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 150px; padding: 4px; margin: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; border: 1px solid #879ab340; border-radius: 10px; background: #0e141ef5; box-shadow: 0 10px 26px #000a; backdrop-filter: blur(10px); }
+.battle-chat-pill { gap: 5px; padding: 5px 9px; position: relative; }
+.battle-chat-unread-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
+@media (max-width: 640px) {
+    .battle-order-compact-wrap { display: block; }
+    .battle-order.is-hide-narrow { display: none; }
+}
 .battle-hud > .battle-roll-wait { padding: 7px 10px; border-radius: 8px; background: #101722d9; }
 .battle-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; background: #161c26; }
 .battle-stage.is-tactical-grid .battle-scroll { overflow: hidden; display: flex; flex-direction: column; }

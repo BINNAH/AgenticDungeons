@@ -38,7 +38,7 @@ export function SeatBar() {
     );
 }
 
-export function Composer({ sessionId }: { sessionId: string }) {
+export function Composer({ sessionId, floating = false }: { sessionId: string; floating?: boolean }) {
     const say = usePlay(s => s.say);
     const tableSay = usePlay(s => s.tableSay);
     const typing = usePlay(s => s.typing);
@@ -183,8 +183,16 @@ export function Composer({ sessionId }: { sessionId: string }) {
                 : dictation.notice;
 
     return (
-        <div className="play-composer shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
-            <div className="max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
+        <div className={cx(
+            'play-composer shrink-0',
+            floating
+                ? 'is-floating'
+                : 'border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom',
+        )}>
+            <div className={cx(
+                'mx-auto grid items-start gap-x-2 gap-y-1.5',
+                floating ? 'max-w-2xl grid-cols-1' : 'max-w-3xl grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-3',
+            )}>
                 {dm && !dm.ready && !ooc && (
                     <div className="sm:col-span-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                         No DM model is set up, so nobody will answer. {dm.hint}
@@ -192,19 +200,24 @@ export function Composer({ sessionId }: { sessionId: string }) {
                 )}
                 {otherActivity && <div role="status" aria-live="polite" className="sm:col-span-2 text-[11px] text-dim">{otherActivity}</div>}
                 {waitingOn && !ooc && <div className="sm:col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
-                <div className="hidden sm:flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
-                    {me.length ? (
-                        me.map(c => (
-                            <span key={c.id} title={c.name} role="img" aria-label={c.name}>
-                                <Avatar name={c.name} url={c.portraitUrl} size="lg" className="border-bg" />
-                            </span>
-                        ))
-                    ) : (
-                        <span>Watching</span>
-                    )}
-                </div>
+                {!floating && (
+                    <div className="hidden sm:flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
+                        {me.length ? (
+                            me.map(c => (
+                                <span key={c.id} title={c.name} role="img" aria-label={c.name}>
+                                    <Avatar name={c.name} url={c.portraitUrl} size="lg" className="border-bg" />
+                                </span>
+                            ))
+                        ) : (
+                            <span>Watching</span>
+                        )}
+                    </div>
+                )}
                 <div className={cx(
-                    'min-w-0 rounded-2xl border bg-surface px-1 py-1 sm:px-2 sm:py-1.5 transition-colors',
+                    'min-w-0 border transition-colors',
+                    floating
+                        ? 'play-composer-floating-pill rounded-full px-1.5 py-1'
+                        : 'rounded-2xl bg-surface px-1 py-1 sm:px-2 sm:py-1.5',
                     ooc ? 'border-slate-400/40' : myTurn ? 'border-sky-400/60 turn-glow' : 'border-line focus-within:border-sky-400/40',
                 )}>
                     <div className="flex items-end gap-1 sm:gap-2">

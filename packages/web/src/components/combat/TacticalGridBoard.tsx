@@ -15,6 +15,7 @@ import type { CombatEvent, GridCoord, GridTheme } from '../../lib/types';
 import { IconZoomIn, IconZoomOut } from '../icons';
 import { cx } from '../ui';
 import type { BattleGridView, Fighter } from './battle';
+import type { DmSubtitleNotice, GridSpeechBubble } from './grid-chat';
 import {
     applyPinchStep, clampTransform, fitGridDimensions, INITIAL_VIEWPORT, MAX_GRID_ZOOM, MIN_GRID_ZOOM,
     panBy, zoomAtPoint, type ViewportBounds, type ViewportTransform,
@@ -107,6 +108,12 @@ export function TacticalGridBoard({
     impact,
     activeMove,
     activeAoe,
+    fullscreen = false,
+    speechBubbles,
+    dmSubtitle,
+    dmSubtitleFading = false,
+    onOpenChat,
+    onDmSubtitleHover,
     portraitOf,
     isMine,
     renderOverhead,
@@ -123,6 +130,12 @@ export function TacticalGridBoard({
     impact?: boolean;
     activeMove?: MoveEvent;
     activeAoe?: AoeEvent;
+    fullscreen?: boolean;
+    speechBubbles?: Record<string, GridSpeechBubble>;
+    dmSubtitle?: DmSubtitleNotice | null;
+    dmSubtitleFading?: boolean;
+    onOpenChat?: () => void;
+    onDmSubtitleHover?: (hovered: boolean) => void;
     portraitOf: (name: string) => string | null;
     isMine: (name: string) => boolean;
     renderOverhead: (fighter: Fighter) => ReactNode;
@@ -133,6 +146,7 @@ export function TacticalGridBoard({
     const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
     const [transform, setTransform] = useState<ViewportTransform>(INITIAL_VIEWPORT);
     const [gestureActive, setGestureActive] = useState(false);
+    const portraitAutoZoomedRef = useRef(false);
 
     // Track active pointers (mouse drag OR multi-touch pan/pinch)
     const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -163,11 +177,13 @@ export function TacticalGridBoard({
     const fit = useMemo(
         () => fitGridDimensions(viewportSize.width, viewportSize.height, grid.width, grid.height, {
             padX: viewportSize.width < 520 ? 6 : 14,
-            padY: viewportSize.height < 420 ? 68 : 88,
+            padY: fullscreen
+                ? (viewportSize.height < 480 ? 116 : 154)
+                : (viewportSize.height < 420 ? 68 : 88),
             rulerLeft: viewportSize.width < 520 ? 18 : 22,
             rulerTop: viewportSize.width < 520 ? 15 : 18,
         }),
-        [viewportSize.width, viewportSize.height, grid.width, grid.height],
+        [viewportSize.width, viewportSize.height, grid.width, grid.height, fullscreen],
     );
 
     const bounds: ViewportBounds = useMemo(() => ({
@@ -179,6 +195,19 @@ export function TacticalGridBoard({
 
     const boundsRef = useRef(bounds);
     boundsRef.current = bounds;
+
+    // On tall portrait phones, start gently zoomed in (~1.45×) centered on the active fighter
+    // so tokens & landmarks fill the phone screen immediately (user can still pinch out to Fit!).
+    useEffect(() => {
+        if (!fullscreen || portraitAutoZoomedRef.current) return;
+        if (viewportSize.height <= viewportSize.width * 1.15 || viewportSize.width > 540) return;
+        if (fit.boardWidth <= 0) return;
+        portraitAutoZoomedRef.current = true;
+        const focusPos = (actor && grid.positions[actor]) || Object.values(grid.positions)[0];
+        const focalX = focusPos ? ((focusPos.x + 0.5) / grid.width - 0.5) * fit.boardWidth : 0;
+        const focalY = focusPos ? ((focusPos.y + 0.5) / grid.height - 0.5) * fit.boardHeight : 0;
+        setTransform(zoomAtPoint(INITIAL_VIEWPORT, 1.45, focalX, focalY, bounds));
+    }, [fullscreen, viewportSize.width, viewportSize.height, fit.boardWidth, fit.boardHeight, actor, grid.positions, grid.width, grid.height, bounds]);
 
     // Keep pan clamped if the window resizes
     useEffect(() => {
@@ -320,10 +349,33 @@ export function TacticalGridBoard({
 
     return (
         <div
-            className="tactical-grid-shell"
+            className={cx('tactical-grid-shell', fullscreen && 'is-fullscreen')}
             role="region"
             aria-label={`Tactical combat grid (${grid.width} by ${grid.height}, 5 feet per square)`}
         >
+            {/* Top-center ephemeral DM narration subtitle (fullscreen mode) */}
+            {fullscreen && dmSubtitle && (
+                <div className="tactical-dm-subtitle-wrap">
+                    <button
+                        type="button"
+                        className={cx('tactical-dm-subtitle', dmSubtitleFading && 'is-fading')}
+                        onClick={onOpenChat}
+                        onMouseEnter={() => onDmSubtitleHover?.(true)}
+                        onMouseLeave={() => onDmSubtitleHover?.(false)}
+                        title="Open battle transcript"
+                    >
+                        <div className="tactical-dm-subtitle-head">
+                            <span className="tactical-dm-subtitle-eyebrow">
+                                <span className={cx('tactical-dm-dot', dmSubtitle.streaming && 'is-live')} aria-hidden="true" />
+                                Dungeon Master
+                            </span>
+                            <span className="tactical-dm-subtitle-hint">Tap for chat</span>
+                        </div>
+                        <p className="tactical-dm-subtitle-text">{dmSubtitle.text}</p>
+                    </button>
+                </div>
+            )}
+
             {/* Full-bleed interactive pan & zoom viewport */}
             <div
                 ref={viewportRef}
@@ -566,7 +618,18 @@ export function TacticalGridBoard({
                                             title={`${f.name} at ${coordText(pos)} · ${f.hp ?? '?'}/${f.max ?? '?'} HP`}
                                         >
                                             <div className="tactical-token-overhead">
-                                                {renderOverhead(f)}
+                                                {(() => {
+                                                    const combatOverhead = renderOverhead(f);
+                                                    if (combatOverhead) return combatOverhead;
+                                                    const bubble = speechBubbles?.[f.name];
+                                                    if (!bubble) return null;
+                                                    return (
+                                                        <div key={bubble.key} className={cx('tactical-speech-bubble', `is-${bubble.side}`)} role="status" aria-live="polite">
+                                                            <span className="tactical-speech-speaker">{bubble.speaker}</span>
+                                                            <span className="tactical-speech-text">{bubble.text}</span>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                             <div
                                                 className="tactical-token-anchor"
