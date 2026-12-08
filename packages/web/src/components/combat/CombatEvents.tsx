@@ -13,7 +13,8 @@ import { Avatar, cx, HpBar } from '../ui';
 import { BattleDiceOverlay, BattleDieBadge, type BattleRollActor, type BattleRollMatchup } from './BattleDiceOverlay';
 import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
-import { InitiativeRoll, type InitiativeControls } from './InitiativeRoll';
+import { InitiativeBoard } from './InitiativeBoard';
+import type { InitiativeControls } from './InitiativeRoll';
 import { ArenaBackdrop } from './ArenaBackdrop';
 import './battle.css';
 
@@ -265,7 +266,6 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const impacted = useRef('');
     const callbacks = useRef({ onFinished, onHp, cast });
     callbacks.current = { onFinished, onHp, cast };
-    const rollMs = dice === 'quick' ? 360 : 1200;
     const field = useRef<HTMLDivElement>(null);
     const orderStrip = useRef<HTMLOListElement>(null);
     const viewId = useId();
@@ -445,11 +445,13 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
         : current?.type === 'turn_prompt' ? undefined : actionText(consequence ?? current, landed)
             ?? (state.outcome ? state.outcome === 'victory' ? 'Victory' : 'The party has fallen' : undefined);
     const rankSize = Math.max(state.fighters.filter(f => f.side === 'npc').length, state.fighters.filter(f => f.side !== 'npc').length);
-    const waiting = initiative?.prompt.entries.filter(e => !e.result) ?? [];
-    const myRollPending = waiting.some(e => e.playerId === initiative?.playerId && !!e.playerId);
-    const readyStatus = !waiting.length ? (initiativeTrayBusy ? 'Rolling initiative…' : 'Initiative set. Let the battle begin.') : myRollPending
-        ? 'Roll initiative when you’re ready. Everyone can roll together.'
-        : `Waiting for ${waiting.map(e => e.name).join(', ')} to roll…`;
+    const rollingInitiativeIds = useMemo(
+        () => new Set(trayQueue.flatMap(job => job.source === 'initiative' && job.characterId ? [job.characterId] : [])),
+        [trayQueue],
+    );
+    const unrolledCount = initiative?.prompt.entries.filter(e => !e.result).length ?? 0;
+    const waiting = initiative?.prompt.entries.filter(e => !e.result || rollingInitiativeIds.has(e.characterId)) ?? [];
+    const myRollPending = waiting.some(e => e.playerId === initiative?.playerId && !!e.playerId && !e.result);
     const showLog = logOpen && !initiative;
     const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast, rolls[rollIndex]?.event) : null;
     // Keep the current turn visible without scrolling the battlefield or the page.
@@ -468,7 +470,7 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     aria-label="Back to story" aria-controls={backControlsId} data-tooltip="Back to story">
                     <IconArrowLeft size={15} />
                 </button>}
-                {!showLog && (initiative ? <span className="battle-roll-wait">Roll initiative · {waiting.length ? `${waiting.length} still to roll` : initiativeTrayBusy ? 'Rolling…' : 'Everyone is ready'}</span> :
+                {!showLog && (initiative ? <span className="battle-roll-wait">Roll initiative · {unrolledCount ? `${unrolledCount} still to roll` : initiativeTrayBusy ? 'Rolling…' : 'Everyone is ready'}</span> :
                     initiativeTrayBusy ? <span className="battle-roll-wait">Rolling initiative…</span> :
                     <>
                         <span className="battle-round-badge text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface2/90 border border-line text-dim shrink-0" aria-label={`Round ${state.round}`}>
@@ -495,7 +497,20 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                 </button>}
                 </div>
             </div>
-            <div className="battle-scroll" hidden={showLog} tabIndex={0} role="region" aria-label="Battle formation, scroll horizontally for larger groups">
+            <div className="battle-scroll" hidden={showLog} tabIndex={0} role="region" aria-label={initiative ? 'Initiative lineup and dice tray' : 'Battle formation, scroll horizontally for larger groups'}>
+            {initiative ? (
+                <div className="battle-initiative-stage">
+                    {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
+                    <InitiativeBoard
+                        initiative={initiative}
+                        cast={cast}
+                        rollingCharacterIds={rollingInitiativeIds}
+                        trayOccupied={Boolean(onDiceHost && (myRollPending || initiativeTrayBusy))}
+                        allowInlineRoll={!onDiceHost}
+                        trayHost={<div className="battle-player-dice" ref={showLog ? undefined : onDiceHost} />}
+                    />
+                </div>
+            ) : (
             <div className="battle-field" ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
                 {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
                 {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
@@ -503,24 +518,17 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                     <div className="battle-formation">
                         {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
                             <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
-                                turnLabel={!state.outcome && !initiative && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
+                                turnLabel={!state.outcome && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
                                 effect={initiativeTrayBusy ? undefined : beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} inBattleRoll={inBattleRoll}
                                 beat={`${run}-${cursor}-${phase}`} dockKey={`${run}-${cursor}`}
                                 acting={!initiativeTrayBusy && motion?.source === f.name} lunging={!initiativeTrayBusy && motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
                                 target={!initiativeTrayBusy && motion?.target === f.name} impact={!initiativeTrayBusy && playing && landed}
-                                initiative={initiative && (() => {
-                                    const entry = initiative.prompt.entries.find(e => e.name === f.name);
-                                    return entry && <InitiativeRoll key={`${initiative.prompt.id}-${entry.characterId}`} entry={entry}
-                                        mine={!!entry.playerId && entry.playerId === initiative.playerId} roll={() => initiative.roll(entry.characterId)}
-                                        instant={dice === 'off' || reducedMotion} rollMs={rollMs}
-                                        rollingInTray={trayQueue.some(job => job.source === 'initiative' && job.characterId === entry.characterId)} />;
-                                })()}
                                 anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
                     </div>
                 </div>)}
                 <div className="battle-center">
-                    <div role="status" aria-live="polite" aria-atomic="true" className={cx(initiative || status ? 'battle-status' : 'sr-only', state.outcome === 'victory' && 'is-victory')}>
-                        {initiative ? readyStatus : status ?? turnText}
+                    <div role="status" aria-live="polite" aria-atomic="true" className={cx(status ? 'battle-status' : 'sr-only', state.outcome === 'victory' && 'is-victory')}>
+                        {status ?? turnText}
                     </div>
                 </div>
                 {allySpeech && !diceOnly && (
@@ -559,7 +567,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                 )}
                 {motion && phase === 'travel' && motion.kind !== 'melee' && <span key={`${run}-${cursor}`} className={`battle-projectile is-${motion.kind}`} aria-hidden="true" />}
                 {motion && landed && <span key={`${run}-${cursor}`} className={cx('battle-burst', `is-${motion.kind}`, !motion.hit && 'is-miss')} aria-hidden="true" />}
-            </div></div>
+            </div>
+            )}</div>
             <div id={viewId} className="battle-log-view" hidden={!showLog} role="region" aria-label="Combat log" tabIndex={0}>
                 {showLog && <CombatLog events={[...previous, ...revealed]} />}
             </div>
