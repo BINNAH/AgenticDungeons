@@ -19,8 +19,9 @@ import { useAnimations } from '../store/animation';
 import { useApp } from '../store/app';
 import { usePlay } from '../store/play';
 import { useSettings, type DmThinkingMode } from '../store/settings';
-import { findEntityPortrait } from './cast';
+import { useCast } from './cast';
 import { dialogueVoiceText, splitDialogueBlocks, type DialogueBeat } from './dialogue';
+import { EnemiesAppearCard, parseEnemiesAppear, parseEnemyLines } from './EnemiesAppearCard';
 import { portraitForCue, speakerPortrait } from './portrait-expressions';
 import { LocationPicture } from './LocationPicture';
 import { PendingPublicVoteCard, ResolvedPublicVoteCard } from './PublicVoteCard';
@@ -468,19 +469,15 @@ export function StartLocationCard({ location, picture }: { location: StartLocati
     );
 }
 
-/** Extract unique monsters with portraits from tool output lines like "- Goblin 1: HP 7, AC 15, CR 0.25". */
+/** Extract every enemy with a portrait from travel output lines like "- Goblin 1: HP 7, AC 15, CR 0.25". */
 function EnemyPortraitStrip({ text, overlay = false }: { text: string; overlay?: boolean }) {
-    const portraits = usePlay(s => s.portraits);
+    const cast = useCast();
     const [open, setOpen] = useState<number | null>(null);
-    const seen = new Set<string>();
     const found: { key: string; label: string; url: string }[] = [];
-    for (const match of text.matchAll(/^- ([^:\n]+?):\s*HP\s+\d+/gm)) {
-        const name = match[1].trim();
-        const url = findEntityPortrait(name, portraits);
-        if (!url || seen.has(url)) continue;
-        seen.add(url);
-        const label = name.replace(/\s+\d+$/, '');
-        found.push({ key: label, label, url });
+    for (const [idx, enemy] of parseEnemyLines(text).entries()) {
+        const url = cast.portrait(enemy.name);
+        if (!url) continue;
+        found.push({ key: `${idx}-${enemy.name}`, label: enemy.name, url });
     }
     if (!found.length) return null;
     return (
@@ -531,7 +528,6 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
     const result = item.result === null ? null : readableResult(item.result);
     const refusal = !!result && /^(can't|cannot|not your turn|you can't|no |not added:)/i.test(result.trim());
     const summary = result === null ? argSummary(item.name, item.args) : firstLine(result) || label;
-    const showEnemies = !item.isError && result !== null && (item.name === 'spawn_enemies' || item.name === 'load_encounter');
     return (
         <ToolShell
             icon={item.result === null ? <Spinner size={13} className="text-dim inline" /> : item.isError ? <IconAlert size={14} className="text-red-400 inline" /> : TOOL_ICONS[item.name] ?? '⚙️'}
@@ -545,9 +541,7 @@ function GenericTool({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
                     )}
                 </div>
             ) : undefined}
-        >
-            {showEnemies && <EnemyPortraitStrip text={result} />}
-        </ToolShell>
+        />
     );
 }
 
@@ -584,6 +578,20 @@ export const ToolCard = memo(function ToolCard({ item, battleAction, battleContr
     if (item.name === 'skill_check' && item.result !== null) return <SkillCheck item={item} />;
     if (item.name === 'roll_dice' && !item.isError && item.result !== null) return <FreeRoll item={item} />;
     if (item.name === 'move_to' && item.result !== null) return <Travel item={item} />;
+    if ((item.name === 'spawn_enemies' || item.name === 'load_encounter') && !item.isError && item.result !== null) {
+        const encounter = parseEnemiesAppear(item.name, item.result);
+        if (encounter) {
+            return (
+                <EnemiesAppearCard
+                    encounter={encounter}
+                    toolKey={item.key}
+                    toolName={item.name}
+                    args={item.args}
+                    rawResult={item.result}
+                />
+            );
+        }
+    }
     if (item.name === 'scene_note' && !item.isError && item.result !== null) {
         const note = parseSceneNote(item.result);
         if (note) return <SceneNoteCard note={note} toolKey={item.key} />;
