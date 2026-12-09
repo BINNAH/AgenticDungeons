@@ -3,7 +3,11 @@ import { IconChat, IconSword } from '../components/icons';
 import { cx, Spinner } from '../components/ui';
 import { DiceTray } from '../dice/DiceTray';
 import { socket } from '../lib/socket';
-import { usePlay } from '../store/play';
+import { useAnimations } from '../store/animation';
+import { myCharacterIds, useNarration, usePlay } from '../store/play';
+import { useSettings } from '../store/settings';
+import { buildSlimHistory, extractBattleBubbles, latestBattleDm, revealedBattleItems } from './battle-chat';
+import { BattleDmRibbon, BattleHistoryDrawer } from './BattleCinemaOverlay';
 import { BattlePanel, BattleReplay, useBattlePresentation } from './BattlePanel';
 import { SessionIntro, Transcript } from './ChatView';
 import { Composer, SeatBar } from './Composer';
@@ -32,11 +36,20 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
 }) {
     const loading = usePlay(s => s.loading);
     const items = usePlay(s => s.items);
-    const hasTableChat = usePlay(s => s.tableChat.length > 0);
+    const tableChat = usePlay(s => s.tableChat);
+    const hasTableChat = tableChat.length > 0;
+    const dmReveal = usePlay(s => s.dmReveal);
+    const allyReveal = usePlay(s => s.allyReveal);
+    const busy = usePlay(s => s.busy);
+    const players = usePlay(s => s.players);
     const say = usePlay(s => s.say);
     const playerRoll = usePlay(s => s.playerRoll);
     const initiative = usePlay(s => s.initiative);
     const publicVote = usePlay(s => s.publicVote);
+    const queue = useAnimations(s => s.queue);
+    const dmThinking = useSettings(s => s.dmThinking);
+    const narrationKey = useNarration(s => s.key);
+    const narrationSpeech = useNarration(s => s.speech);
     const voteNeedsMe = !!publicVote && publicVote.entries.some(e => e.kind === 'human' && !e.voted && e.playerId === socket.playerId);
     const needsAttention = (!!playerRoll && playerRoll.playerId === socket.playerId) || !!initiative || voteNeedsMe;
     const battle = useBattlePresentation();
@@ -45,6 +58,7 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
     const encounters = useMemo(() => loading ? [] : completedEncounters(items), [items, loading]);
     const replay = replayState ? encounters.find(encounter => encounter.key === replayState.key) ?? null : null;
     const [watching, setWatching] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState(false);
     const [diceHost, setDiceHost] = useState<HTMLDivElement | null>(null);
     const diceHostRef = useRef<HTMLDivElement | null>(null);
     // CombatEvents remounts between ready-up and each action. Move the same portal
@@ -102,34 +116,91 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
         ? panel({ encounters, openEncounter: openBattle, openLiveBattle })
         : panel;
     const hasPanel = !!renderedPanel;
-    // On phones, the existing Battle tab restores the combined battle/chat view.
+    const liveBattleCinema = battleView && !replay && liveAvailable;
+
+    useEffect(() => {
+        if (!liveBattleCinema || hasPanel) setHistoryOpen(false);
+    }, [liveBattleCinema, hasPanel]);
+
+    const battleRevealed = useMemo(
+        () => liveBattleCinema
+            ? revealedBattleItems(items, tableChat, dmReveal, allyReveal, queue, dmThinking)
+            : null,
+        [liveBattleCinema, items, tableChat, dmReveal, allyReveal, queue, dmThinking],
+    );
+
+    const battleFighters = useMemo(() => {
+        if (!liveBattleCinema || !battle) return [];
+        const byName = new Map<string, { name: string; side: 'pc' | 'ally' | 'npc' }>();
+        for (const f of [...battle.initial.fighters, ...battle.table.fighters]) {
+            byName.set(f.name.toLowerCase(), { name: f.name, side: f.side });
+        }
+        return [...byName.values()];
+    }, [liveBattleCinema, battle]);
+
+    const unitBubbles = useMemo(() => {
+        if (!battleRevealed || !battle) return undefined;
+        return extractBattleBubbles(battleRevealed.revealed, battleFighters, battle.cast.isMine);
+    }, [battleRevealed, battle, battleFighters]);
+
+    const dmRibbon = useMemo(() => {
+        if (!battleRevealed || !battle) return null;
+        const combat = battle.game?.combat;
+        const currentTurn = combat?.active ? combat.initiative[combat.currentTurn] : undefined;
+        const myIds = myCharacterIds(players);
+        return latestBattleDm({
+            revealedGame: battleRevealed.revealedGame,
+            fighters: battleFighters,
+            busy,
+            dmReveal,
+            narrationKey,
+            narrationSpeech,
+            hasPlayerRoll: !!playerRoll,
+            holdAt: battleRevealed.holdAt,
+            totalItems: items.length,
+            round: combat?.active ? combat.round : undefined,
+            turnName: currentTurn?.name,
+            isMyTurn: !!currentTurn && myIds.includes(currentTurn.id),
+        });
+    }, [battleRevealed, battle, battleFighters, players, busy, dmReveal, narrationKey, narrationSpeech, playerRoll, items.length]);
+
+    const slimHistory = useMemo(
+        () => battleRevealed && battle ? buildSlimHistory(battleRevealed.revealed, battle.cast.side) : [],
+        [battleRevealed, battle],
+    );
+    const historyCount = useMemo(
+        () => slimHistory.filter(e => e.kind !== 'round').length,
+        [slimHistory],
+    );
+    const toggleHistory = useCallback(() => setHistoryOpen(open => !open), []);
+
+    // In fullscreen battle, the drawer menu offers a direct jump back to the full story.
     const sidebarItems: SessionPanelItem[] = [
         {
             id: 'chat',
-            label: 'Chat',
+            label: battleView ? 'Story' : 'Chat',
             icon: <IconChat size={17} />,
-            active: battleView && !hasPanel,
+            active: !battleView && !hasPanel,
             disabled: !battleView,
             controlsId: `${id}-story`,
-            ariaLabel: battleView ? 'Open battle chat' : 'Chat (available in battle view)',
+            ariaLabel: battleView ? 'Return to full story chat' : 'Chat (available in battle view)',
             onSelect: () => {
-                onClosePanel?.();
                 setMenuOpen(false);
-                requestAnimationFrame(() => story.current?.focus());
+                backToStory();
             },
         },
         ...(panelItems ?? []),
     ];
 
     return (
-        <div className="play-layout">
-            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={sidebarItems} characterNavigation={characterNavigation} />
+        <div className={cx('play-layout', battleView && 'is-battle-fullscreen', battleView && hasPanel && 'has-battle-panel')}>
+            <SessionSidebar menuOpen={menuOpen} setMenuOpen={setMenuOpen} onOpenSettings={onOpenSettings} panelItems={sidebarItems} characterNavigation={characterNavigation} drawerMode={battleView} />
             <div className="play-main" inert={menuOpen}>
                 <div className={cx('play-body', hasPanel && 'has-panel')}>
                     {renderedPanel}
                     <main className="play-surface">
                         <div className={cx('play-workspace', battleView && 'is-battle')}>
-                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView && hasPanel} aria-label="Session story" tabIndex={-1}>
+                            <section ref={story} id={`${id}-story`} className="play-story" hidden={battleView} aria-label="Session story" tabIndex={-1}>
                                 <div className="play-chat">
                                     {loading ? <div className="flex-1 flex items-center justify-center text-dim"><Spinner size={22} /></div>
                                         : !items.length && !hasTableChat ? <SessionIntro onPick={say} />
@@ -138,10 +209,11 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                             </section>
                             <div className="play-stage" hidden={!battleView}>
                                 <div ref={content} id={id} role="region" tabIndex={-1} aria-label={replay ? 'Battle replay' : 'Battle animation'}
-                                    onKeyDown={event => { if (battleView && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
+                                    onKeyDown={event => { if (battleView && !historyOpen && event.key === 'Escape') { event.preventDefault(); backToStory(); } }}
                                     className="play-content is-combat">
                                     <div className="play-battle" hidden={!battleView || !!replay}>
-                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={mountDiceHost} onBack={backToStory} storyId={`${id}-story`} />}
+                                        {liveAvailable && <BattlePanel battle={battle} watching={battleView && !replay} onDiceHost={mountDiceHost} onBack={backToStory} storyId={`${id}-story`}
+                                            bubbles={unitBubbles} historyOpen={historyOpen} historyCount={historyCount} onHistoryToggle={toggleHistory} />}
                                     </div>
                                     {replay && replayState && <div className="play-battle" hidden={!battleView}>
                                         <BattleReplay key={`${replay.key}-${replayState.run}`} encounter={replay} onBack={backToStory} storyId={`${id}-story`} />
@@ -154,9 +226,30 @@ export function PlaySurface({ sessionId, panel, panelItems, characterNavigation,
                             {!battleView && <InitiativeReady onOpenBattle={openLiveBattle} />}
                             <PublicVoteDock />
                             <PlayerRoll battleHost={battleView ? diceHost : null} />
-                            <SeatBar />
-                            <Composer key={sessionId} sessionId={sessionId} />
+                            {liveBattleCinema ? (
+                                <div className="battle-cinema-dock">
+                                    <BattleDmRibbon
+                                        data={dmRibbon}
+                                        historyOpen={historyOpen}
+                                        onToggleHistory={toggleHistory}
+                                        historyCount={historyCount}
+                                    />
+                                    <SeatBar />
+                                    <Composer key={sessionId} sessionId={sessionId} />
+                                </div>
+                            ) : (
+                                <>
+                                    <SeatBar />
+                                    <Composer key={sessionId} sessionId={sessionId} />
+                                </>
+                            )}
                         </>}
+                        <BattleHistoryDrawer
+                            open={historyOpen && liveBattleCinema}
+                            entries={slimHistory}
+                            onClose={() => setHistoryOpen(false)}
+                            onBackToStory={backToStory}
+                        />
                     </main>
                 </div>
                 {panelItems && panelItems.length > 0 && (

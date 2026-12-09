@@ -57,11 +57,12 @@ export interface SessionPanelItem {
     onSelect: (launcher: HTMLButtonElement) => void;
 }
 
-export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelItems, characterNavigation }: {
+export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelItems, characterNavigation, drawerMode = false }: {
     menuOpen: boolean; setMenuOpen: (open: boolean) => void;
     onOpenSettings?: () => void;
     panelItems?: SessionPanelItem[];
     characterNavigation?: SessionCharacterNavigation;
+    drawerMode?: boolean;
 }) {
     const title = usePlay(s => s.sessionTitle);
     const campaignName = usePlay(s => s.campaignName);
@@ -72,13 +73,14 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
     const sidebar = useRef<HTMLElement>(null);
     const launcher = useRef<HTMLButtonElement>(null);
 
-    // Close the phone menu at the desktop breakpoint; the rail is now visible.
+    // Close the phone menu at the desktop breakpoint unless fullscreen battle keeps drawer mode.
     useEffect(() => {
+        if (drawerMode) return;
         const media = window.matchMedia('(max-width: 640px)');
         const update = () => { if (!media.matches) setMenuOpen(false); };
         media.addEventListener('change', update);
         return () => media.removeEventListener('change', update);
-    }, [setMenuOpen]);
+    }, [setMenuOpen, drawerMode]);
     useEffect(() => {
         if (!menuOpen) return;
         const panel = sidebar.current;
@@ -103,7 +105,7 @@ export function SessionSidebar({ menuOpen, setMenuOpen, onOpenSettings, panelIte
         <button ref={launcher} type="button" className="session-menu-launcher" aria-label="Open session menu" title="Open session menu"
             aria-controls={id} aria-expanded={menuOpen} hidden={menuOpen} onClick={() => setMenuOpen(true)}><IconSidebar size={19} /></button>
         {menuOpen && <button type="button" className="session-sidebar-backdrop" aria-label="Close session menu" tabIndex={-1} onClick={() => setMenuOpen(false)} />}
-        <aside ref={sidebar} id={id} className={cx('session-sidebar', sidebarCollapsed && 'is-collapsed', menuOpen && 'is-open')}
+        <aside ref={sidebar} id={id} className={cx('session-sidebar', !drawerMode && sidebarCollapsed && 'is-collapsed', menuOpen && 'is-open')}
             aria-label="Session menu" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
             <div className="session-sidebar-top">
                 <Link to="/" className="session-sidebar-label session-sidebar-brand">AgenticDungeons</Link>

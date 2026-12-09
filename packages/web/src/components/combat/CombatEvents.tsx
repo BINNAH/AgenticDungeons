@@ -8,8 +8,9 @@ import { api } from '../../lib/api';
 import type { CombatEvent, NarrationClip } from '../../lib/types';
 import { browserPlayer, usePlay } from '../../store/play';
 import { useSettings } from '../../store/settings';
-import { IconArrowLeft, IconBook, IconPlay, IconSword } from '../icons';
+import { IconArrowLeft, IconBook, IconChat, IconPlay, IconSword } from '../icons';
 import { Avatar, cx, HpBar } from '../ui';
+import type { BattleUnitBubble } from '../../play/battle-chat';
 import { BattleDiceOverlay, BattleDieBadge, type BattleRollActor, type BattleRollMatchup } from './BattleDiceOverlay';
 import { combatLogRows } from './combat-log';
 import { afterInitiative, applyBattleEvents, battleBeats, battleTiming, emptyBattle, eventText, prepareBattle, revealedBattleEvents, settleBattle, type BattleBeat, type BattlePhase, type BattleState, type Fighter, type Side } from './battle';
@@ -111,16 +112,191 @@ function actionText(e: CombatEvent | undefined, landed: boolean): string | undef
     }
 }
 
-function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, inBattleRoll, beat, dockKey, acting, lunging, target, impact, anchor, initiative }: {
+type BubblePhase = 'fresh' | 'fading';
+interface RenderedBubble {
+    bubble: BattleUnitBubble;
+    phase: BubblePhase;
+}
+
+const BUBBLE_FRESH_MS = 7000;
+const BUBBLE_FADE_MS = 2600;
+const RECENT_MOUNT_MS = 10_000;
+
+/**
+ * Manages auto-fading speech bubbles attached to combatants.
+ * New turns enter fresh, gently ghost-fade after a beat, and disappear cleanly.
+ * Stale messages from earlier in the session are skipped on initial mount.
+ */
+function useUnitBubbles(
+    incoming: ReadonlyMap<string, BattleUnitBubble> | undefined,
+    allySpeech: Extract<CombatEvent, { type: 'ally_speech' }> | undefined,
+    reducedMotion: boolean,
+): { active: Map<string, RenderedBubble>; interact: (fighterKey: string) => void } {
+    const [entries, setEntries] = useState<Map<string, RenderedBubble>>(() => new Map());
+    const mountedAt = useRef(Date.now());
+    const initialized = useRef(false);
+    const seenKeys = useRef(new Set<string>());
+    const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+    const clearTimer = useCallback((fighterKey: string) => {
+        const existing = timers.current.get(fighterKey);
+        if (existing !== undefined) {
+            clearTimeout(existing);
+            timers.current.delete(fighterKey);
+        }
+    }, []);
+
+    const scheduleFade = useCallback((fighterKey: string, bubbleKey: string, freshMs = BUBBLE_FRESH_MS) => {
+        clearTimer(fighterKey);
+        const t1 = setTimeout(() => {
+            setEntries(prev => {
+                const cur = prev.get(fighterKey);
+                if (!cur || cur.bubble.key !== bubbleKey) return prev;
+                const next = new Map(prev);
+                next.set(fighterKey, { ...cur, phase: 'fading' });
+                return next;
+            });
+            const t2 = setTimeout(() => {
+                setEntries(prev => {
+                    const cur = prev.get(fighterKey);
+                    if (!cur || cur.bubble.key !== bubbleKey) return prev;
+                    const next = new Map(prev);
+                    next.delete(fighterKey);
+                    return next;
+                });
+                timers.current.delete(fighterKey);
+            }, reducedMotion ? 1000 : BUBBLE_FADE_MS);
+            timers.current.set(fighterKey, t2);
+        }, freshMs);
+        timers.current.set(fighterKey, t1);
+    }, [clearTimer, reducedMotion]);
+
+    useEffect(() => () => {
+        for (const t of timers.current.values()) clearTimeout(t);
+        timers.current.clear();
+    }, []);
+
+    // Ingest new incoming bubbles from transcript/dialogue.
+    useEffect(() => {
+        if (!incoming) return;
+        const firstRun = !initialized.current;
+        initialized.current = true;
+        const freshAdds: Array<[string, BattleUnitBubble]> = [];
+
+        for (const [fighterKey, bubble] of incoming.entries()) {
+            if (seenKeys.current.has(bubble.key)) continue;
+            seenKeys.current.add(bubble.key);
+            if (firstRun && !bubble.liveBeat && mountedAt.current - bubble.timestamp > RECENT_MOUNT_MS) {
+                continue;
+            }
+            freshAdds.push([fighterKey, bubble]);
+        }
+
+        if (!freshAdds.length) return;
+        setEntries(prev => {
+            const next = new Map(prev);
+            for (const [fighterKey, bubble] of freshAdds) {
+                next.set(fighterKey, { bubble, phase: 'fresh' });
+            }
+            return next;
+        });
+        for (const [fighterKey, bubble] of freshAdds) {
+            if (!bubble.liveBeat) scheduleFade(fighterKey, bubble.key);
+        }
+    }, [incoming, scheduleFade]);
+
+    // Sync active combat animation `ally_speech` beat directly onto its fighter.
+    const activeAllyKeyRef = useRef<{ fighterKey: string; bubbleKey: string } | null>(null);
+    useEffect(() => {
+        const prev = activeAllyKeyRef.current;
+        if (allySpeech) {
+            const fighterKey = allySpeech.name.toLowerCase();
+            const bubbleKey = `ally-beat:${fighterKey}:${allySpeech.text}`;
+            const bubble: BattleUnitBubble = {
+                key: bubbleKey,
+                fighter: allySpeech.name,
+                speaker: allySpeech.name,
+                kind: 'ally',
+                tag: 'AI ally',
+                text: allySpeech.text,
+                timestamp: Date.now(),
+                liveBeat: true,
+            };
+            clearTimer(fighterKey);
+            activeAllyKeyRef.current = { fighterKey, bubbleKey };
+            setEntries(curr => {
+                const next = new Map(curr);
+                next.set(fighterKey, { bubble, phase: 'fresh' });
+                return next;
+            });
+            return;
+        }
+        if (prev) {
+            activeAllyKeyRef.current = null;
+            scheduleFade(prev.fighterKey, prev.bubbleKey, 1600);
+        }
+    }, [allySpeech, clearTimer, scheduleFade]);
+
+    const interact = useCallback((fighterKey: string) => {
+        setEntries(prev => {
+            const cur = prev.get(fighterKey);
+            if (!cur) return prev;
+            const next = new Map(prev);
+            if (cur.phase === 'fading') {
+                next.set(fighterKey, { ...cur, phase: 'fresh' });
+                scheduleFade(fighterKey, cur.bubble.key, BUBBLE_FRESH_MS);
+            } else if (!cur.bubble.liveBeat) {
+                clearTimer(fighterKey);
+                next.delete(fighterKey);
+            }
+            return next;
+        });
+    }, [clearTimer, scheduleFade]);
+
+    return { active: entries, interact };
+}
+
+function Combatant({ fighter: f, cast, active, turnLabel, effect, rolling, inBattleRoll, beat, dockKey, acting, lunging, target, impact, anchor, initiative, bubble, rankIndex = 0, rankLength = 1, onBubbleClick }: {
     fighter: Fighter; cast: CombatCast; active: boolean; effect?: Feedback; rolling: boolean; inBattleRoll: boolean; beat: string; dockKey: string;
     turnLabel?: string;
     acting: boolean; lunging: boolean; target: boolean; impact: boolean; anchor: (node: HTMLDivElement | null) => void;
     initiative?: ReactNode;
+    bubble?: RenderedBubble;
+    rankIndex?: number;
+    rankLength?: number;
+    onBubbleClick?: () => void;
 }) {
     const down = f.hp === 0 || !!f.condition;
     const dockedDie = effect?.die !== undefined && !rolling;
+    const bubblePos = f.side === 'npc' ? 'is-below' : 'is-above';
+    const bubbleAlign = rankLength > 1 && rankIndex === 0
+        ? 'align-left'
+        : rankLength > 1 && rankIndex === rankLength - 1
+            ? 'align-right'
+            : 'align-center';
     return (
-        <div className={cx('battle-unit', active && 'is-active', down && 'is-down', acting && 'is-acting', lunging && 'is-lunging', target && 'is-target')} data-side={f.side} data-fighter={f.name}>
+        <div className={cx('battle-unit', active && 'is-active', down && 'is-down', acting && 'is-acting', lunging && 'is-lunging', target && 'is-target', bubble && 'has-bubble')} data-side={f.side} data-fighter={f.name}>
+            {bubble && (
+                <button
+                    key={bubble.bubble.key}
+                    type="button"
+                    onClick={onBubbleClick}
+                    className={cx('battle-unit-bubble', bubblePos, bubbleAlign, `is-${bubble.bubble.kind}`, bubble.phase === 'fading' && 'is-fading')}
+                    aria-label={`${bubble.bubble.speaker} says: ${bubble.bubble.text}. ${bubble.phase === 'fading' ? 'Tap to keep visible' : 'Tap to dismiss'}`}
+                    title={bubble.phase === 'fading' ? 'Tap to keep visible' : 'Tap to dismiss'}
+                >
+                    <span className="battle-unit-bubble-box">
+                        <span className="battle-unit-bubble-head">
+                            <span className="battle-unit-bubble-tag">{bubble.bubble.tag}</span>
+                        </span>
+                        <span className="battle-unit-bubble-text">“{bubble.bubble.text}”</span>
+                        {!bubble.bubble.liveBeat && bubble.phase === 'fresh' && (
+                            <span className="battle-unit-bubble-progress" aria-hidden="true"><span /></span>
+                        )}
+                    </span>
+                    <span className="battle-unit-bubble-tail" aria-hidden="true" />
+                </button>
+            )}
             <div className="battle-overhead" aria-hidden={initiative ? undefined : true}>
                 {initiative ?? (effect && <div key={dockedDie ? dockKey : beat} className={cx('battle-feedback', dockedDie && 'is-docked-roll', effect.tone && `is-${effect.tone}`)}>
                     <span className="battle-effect-label">{effect.label}</span>
@@ -226,7 +402,7 @@ function buildRollMatchup(beat: BattleBeat | undefined, fighters: Fighter[], cas
     }
 }
 
-export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost }: {
+export function CombatEvents({ events, cast, initial = emptyBattle(), settled, previous = [], animate, toolCallId, onFinished, onHp, initiative, initiativeRevealed = false, backgroundUrl, diceOnly = false, logOpen, onLogOpenChange, onBack, backControlsId, onDiceHost, bubbles, historyOpen = false, historyCount, onHistoryToggle }: {
     events: CombatEvent[]; cast: CombatCast; initial?: BattleState; settled?: BattleState; previous?: CombatEvent[]; animate: boolean;
     toolCallId?: string;
     onFinished?: () => void; onHp?: (name: string, hp: number) => void;
@@ -236,6 +412,10 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     logOpen: boolean; onLogOpenChange: (open: boolean) => void;
     onBack?: () => void; backControlsId?: string;
     onDiceHost?: (node: HTMLDivElement | null) => void;
+    bubbles?: ReadonlyMap<string, BattleUnitBubble>;
+    historyOpen?: boolean;
+    historyCount?: number;
+    onHistoryToggle?: () => void;
 }) {
     const dice = useSettings(s => s.dice);
     const playerVoice = useSettings(s => s.playerVoice);
@@ -454,6 +634,8 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
     const myRollPending = waiting.some(e => e.playerId === initiative?.playerId && !!e.playerId && !e.result);
     const showLog = logOpen && !initiative;
     const rollMatchup = inBattleRoll ? buildRollMatchup(beat, state.fighters, cast, rolls[rollIndex]?.event) : null;
+    const unitBubbles = useUnitBubbles(diceOnly ? undefined : bubbles, diceOnly ? undefined : allySpeech, reducedMotion);
+    const allyAttached = !!allySpeech && state.fighters.some(f => f.name.toLowerCase() === allySpeech.name.toLowerCase());
     // Keep the current turn visible without scrolling the battlefield or the page.
     useEffect(() => {
         const strip = orderStrip.current;
@@ -490,6 +672,22 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
                         onClick={() => { onLogOpenChange(false); completed.current = true; setRun(r => r + 1); setCursor(0); setPhase('windup'); setPlaying(true); }}>
                         <IconPlay size={14} />
                     </button> : null)}
+                {onHistoryToggle && (
+                    <button
+                        type="button"
+                        className="battle-hud-button battle-history-button"
+                        aria-pressed={historyOpen}
+                        aria-label="Battle history"
+                        data-tooltip="Battle history"
+                        onClick={onHistoryToggle}
+                    >
+                        <IconChat size={14} />
+                        <span className="battle-history-btn-label">History</span>
+                        {historyCount != null && historyCount > 0 && (
+                            <span className="battle-history-count">{historyCount > 99 ? '99+' : historyCount}</span>
+                        )}
+                    </button>
+                )}
                 {!initiative && <button type="button" className="battle-hud-button battle-hud-icon" aria-pressed={showLog} aria-controls={viewId}
                     aria-label={showLog ? 'Battle animation' : 'Combat log'} data-tooltip={showLog ? 'Battle animation' : 'Combat log'}
                     onClick={() => onLogOpenChange(!showLog)}>
@@ -513,25 +711,34 @@ export function CombatEvents({ events, cast, initial = emptyBattle(), settled, p
             ) : (
             <div className="battle-field" ref={field} style={{ ...trajectory, '--rank-size': rankSize, '--travel-ms': `${timing.travel}ms` } as CSSProperties}>
                 {backgroundUrl && <ArenaBackdrop key={backgroundUrl} url={backgroundUrl} />}
-                {(['enemies', 'party'] as const).map(side => <div key={side} className="battle-side" data-rank={side}>
+                {(['enemies', 'party'] as const).map(side => {
+                    const rankFighters = state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc');
+                    return <div key={side} className="battle-side" data-rank={side}>
                     <div className="battle-side-label">{side === 'party' ? 'YOUR PARTY' : 'ENEMIES'}</div>
                     <div className="battle-formation">
-                        {state.fighters.filter(f => side === 'party' ? f.side !== 'npc' : f.side === 'npc').map(f =>
-                            <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
+                        {rankFighters.map((f, index) => {
+                            const fKey = f.name.toLowerCase();
+                            return <Combatant key={f.name} fighter={f} cast={cast} active={!state.outcome && actor === f.name}
                                 turnLabel={!state.outcome && actor === f.name ? playing ? 'Acting' : cast.isMine(f.name) ? 'Your turn' : 'Up next' : undefined}
                                 effect={initiativeTrayBusy ? undefined : beatFeedback(beat, f.name, phase)} rolling={phase === 'windup' && !!beat?.roll} inBattleRoll={inBattleRoll}
                                 beat={`${run}-${cursor}-${phase}`} dockKey={`${run}-${cursor}`}
                                 acting={!initiativeTrayBusy && motion?.source === f.name} lunging={!initiativeTrayBusy && motion?.kind === 'melee' && motion.source === f.name && phase === 'travel'}
                                 target={!initiativeTrayBusy && motion?.target === f.name} impact={!initiativeTrayBusy && playing && landed}
-                                anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />)}
+                                bubble={unitBubbles.active.get(fKey)}
+                                rankIndex={index}
+                                rankLength={rankFighters.length}
+                                onBubbleClick={() => unitBubbles.interact(fKey)}
+                                anchor={node => { if (node) anchors.current.set(f.name, node); else anchors.current.delete(f.name); }} />;
+                        })}
                     </div>
-                </div>)}
+                </div>;
+                })}
                 <div className="battle-center">
                     <div role="status" aria-live="polite" aria-atomic="true" className={cx(status ? 'battle-status' : 'sr-only', state.outcome === 'victory' && 'is-victory')}>
                         {status ?? turnText}
                     </div>
                 </div>
-                {allySpeech && !diceOnly && (
+                {allySpeech && !allyAttached && !diceOnly && (
                     <div className={cx('battle-speech-layer', showLog && 'is-hidden')} role="status" aria-live="polite">
                         <div className="battle-speech-anchor">
                             <div key={`${run}-${cursor}`} className="battle-speech-card">

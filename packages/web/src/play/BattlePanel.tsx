@@ -5,6 +5,7 @@ import { socket } from '../lib/socket';
 import { finishAnimation, useAnimations } from '../store/animation';
 import { usePlay } from '../store/play';
 import { useCast } from './cast';
+import type { BattleUnitBubble } from './battle-chat';
 import type { Encounter } from './encounters';
 import { encounterBackground } from './arena-backgrounds';
 
@@ -41,7 +42,17 @@ export function useBattlePresentation() {
 }
 
 /** Story plays the shared dice tray; watching battle adds movement and impact effects. */
-export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId }: { battle: NonNullable<ReturnType<typeof useBattlePresentation>>; watching: boolean; onDiceHost?: (node: HTMLDivElement | null) => void; onBack?: () => void; storyId?: string }) {
+export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId, bubbles, historyOpen, historyCount, onHistoryToggle }: {
+    battle: NonNullable<ReturnType<typeof useBattlePresentation>>;
+    watching: boolean;
+    onDiceHost?: (node: HTMLDivElement | null) => void;
+    onBack?: () => void;
+    storyId?: string;
+    bubbles?: ReadonlyMap<string, BattleUnitBubble>;
+    historyOpen?: boolean;
+    historyCount?: number;
+    onHistoryToggle?: () => void;
+}) {
     const { ready, readyState, activeKey, selected, initial, table, game, cast, rollInitiative, revealedInitiatives, revealHp, backgroundUrl } = battle;
     // Keep the chosen view when a new action remounts its animation player.
     const [logOpen, setLogOpen] = useState(false);
@@ -51,11 +62,13 @@ export function BattlePanel({ battle, watching, onDiceHost, onBack, storyId }: {
                 {ready && readyState ? <CombatEvents key={ready.id} events={[]} initial={readyState} settled={readyState} cast={cast} animate={false}
                     onDiceHost={onDiceHost}
                     logOpen={false} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
+                    historyOpen={historyOpen} historyCount={historyCount} onHistoryToggle={onHistoryToggle}
                     initiative={{ prompt: ready, playerId: socket.playerId, roll: id => rollInitiative(ready.id, id) }} /> :
                 <CombatEvents key={selected?.item.key ?? 'table'} toolCallId={selected?.item.key} events={selected?.item.events ?? []} previous={selected?.before}
                     onDiceHost={onDiceHost}
                     backgroundUrl={backgroundUrl}
                     logOpen={logOpen} onLogOpenChange={setLogOpen} onBack={onBack} backControlsId={storyId}
+                    bubbles={bubbles} historyOpen={historyOpen} historyCount={historyCount} onHistoryToggle={onHistoryToggle}
                     initial={initial} settled={!activeKey && game?.combat?.active ? table : undefined} cast={cast} animate={!!activeKey} diceOnly={!watching}
                     initiativeRevealed={!!selected && revealedInitiatives.includes(selected.item.key)}
                     onFinished={activeKey ? () => finishAnimation(activeKey) : undefined}

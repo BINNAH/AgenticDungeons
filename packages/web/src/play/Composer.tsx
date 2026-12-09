@@ -184,7 +184,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
 
     return (
         <div className="play-composer shrink-0 border-t border-line bg-bg/95 backdrop-blur px-3 pt-2 safe-bottom">
-            <div className="max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
+            <div className="play-composer-inner max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 sm:gap-x-3">
                 {dm && !dm.ready && !ooc && (
                     <div className="sm:col-span-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                         No DM model is set up, so nobody will answer. {dm.hint}
@@ -192,7 +192,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
                 )}
                 {otherActivity && <div role="status" aria-live="polite" className="sm:col-span-2 text-[11px] text-dim">{otherActivity}</div>}
                 {waitingOn && !ooc && <div className="sm:col-span-2 truncate text-right text-[11px] text-dim">Waiting for <span className="text-sky-300">{waitingOn.name}</span></div>}
-                <div className="hidden sm:flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
+                <div className="play-composer-avatar hidden sm:flex w-14 min-h-14 flex-col items-center justify-center gap-1 text-center text-[11px] text-dim">
                     {me.length ? (
                         me.map(c => (
                             <span key={c.id} title={c.name} role="img" aria-label={c.name}>
