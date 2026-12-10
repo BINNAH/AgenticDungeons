@@ -27,5 +27,6 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local working notes (machine paths)
+# Local working notes and logs
 HANDOFF.md
+debug.log
