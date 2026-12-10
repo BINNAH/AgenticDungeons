@@ -50,7 +50,11 @@ vi.mock('../src/store/app', () => ({
 }));
 
 import { CharacterSheet } from '../src/components/sheet/CharacterSheet';
+import { ClassCrest } from '../src/components/sheet/ClassCrest';
 import { FightingStylePicker } from '../src/components/sheet/FightingStylePicker';
+import {
+    composeAppearanceWithChips, CREATION_CLASS_PROFILES, LOOK_CHIPS, previewAc, randomHeroName,
+} from '../src/lib/character-creation';
 import { EditCharacter } from '../src/pages/CharacterPage';
 import { NewCharacterPage } from '../src/pages/NewCharacterPage';
 
@@ -165,5 +169,61 @@ describe('Character creation & Fighting Style UI', () => {
         expect(barbSheet).toContain('Reckless Attack');
         expect(barbSheet).toContain('Danger Sense');
         expect(barbSheet).toContain('Extra Attack');
+    });
+
+    it('renders the Portrait & Bio Studio stage with portrait controls, style chips, story hooks, and Fighter fighting styles', () => {
+        appState.status.images.enabled = true;
+        try {
+            const fighterStudio = renderToStaticMarkup(createElement(NewCharacterPage, {
+                campaignId: null,
+                initialStage: 'studio',
+                initialClass: 'Fighter',
+            }));
+            expect(fighterStudio).toContain('Portrait studio');
+            expect(fighterStudio).toContain('Paint portrait');
+            expect(fighterStudio).toContain('Full set');
+            expect(fighterStudio).toContain('Visual style chips');
+            expect(fighterStudio).toContain(LOOK_CHIPS[0]);
+            expect(fighterStudio).toContain('Hook 1');
+            expect(fighterStudio).toContain('Fighting style');
+            expect(fighterStudio).toContain('Play as Aldric Stonehelm');
+
+            const rogueStudio = renderToStaticMarkup(createElement(NewCharacterPage, {
+                campaignId: 'camp-1',
+                initialStage: 'studio',
+                initialClass: 'Rogue',
+            }));
+            expect(rogueStudio).not.toContain('Fighting style');
+            expect(rogueStudio).toContain('Add Vespera Nightbreeze to party');
+        } finally {
+            appState.status.images.enabled = false;
+        }
+    });
+
+    it('renders custom SVG crests and computes AC previews, appearance chips, and race-matched random names', () => {
+        const crests = new Set(
+            CREATION_CLASS_PROFILES.map(p => renderToStaticMarkup(createElement(ClassCrest, { className: p.name }))),
+        );
+        expect(crests.size).toBe(5);
+        for (const svg of crests) {
+            expect(svg).toContain('<svg');
+            expect(svg).toContain('viewBox="0 0 64 64"');
+        }
+
+        const base = { str: 15, dex: 14, con: 14, int: 10, wis: 12, cha: 8 };
+        expect(previewAc('Fighter', base, 'dueling')).toBe(18);
+        expect(previewAc('Fighter', base, 'defense')).toBe(19);
+        expect(previewAc('Cleric', base)).toBe(18);
+        expect(previewAc('Barbarian', base)).toBe(14);
+        expect(previewAc('Rogue', base)).toBe(13);
+        expect(previewAc('Wizard', base)).toBe(12);
+
+        expect(composeAppearanceWithChips('Slender elf', [])).toBe('Slender elf.');
+        expect(composeAppearanceWithChips('Slender elf.', ['Scarred brow', 'Hooded cloak']))
+            .toBe('Slender elf; notable details: scarred brow, hooded cloak.');
+
+        for (let i = 0; i < 10; i++) {
+            expect(randomHeroName('Dwarf', 'Aldric Stonehelm')).not.toBe('Aldric Stonehelm');
+        }
     });
 });
